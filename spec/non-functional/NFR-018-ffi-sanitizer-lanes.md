@@ -25,7 +25,7 @@ This NFR supersedes the v1 §19 decision to skip `-Z sanitizer=address|thread` (
 
 ### Operational policy
 
-- Both sanitizers run on a **scheduled lane** (weekly + workflow_dispatch + tag push), NOT per-PR — building the extension and an instrumented test run under each sanitizer is too slow for PR latency, matching the miri/fuzz/mutants cadence.
+- Both sanitizers run on a **scheduled lane** (weekly + workflow_dispatch + tag push), NOT per-PR — building the extension and an instrumented test run under each sanitizer is too slow for PR latency.
 - TSAN target: a two-thread Python harness each calling `quire.load_repo` (the GIL-release concurrency case, TC-464) plus a concurrent `parse_document` mix, built with `-Z sanitizer=thread` on nightly.
 - ASAN target: the object-handoff test set (parse/extract/validate/render results crossing to Python, then dropped) built with `-Z sanitizer=address`, run under an ASAN-aware CPython where feasible (or `PYTHONMALLOC=malloc` to expose allocations).
 - A sanitizer-detected race/leak/UAF is a P0 bug with a committed reproducer (parity with [NFR-011-AC-4](./NFR-011-fuzz-testing.md)).

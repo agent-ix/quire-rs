@@ -11,8 +11,11 @@ MUTANTS_RUN_ID := $(shell date -u +%Y%m%dT%H%M%S%N)-$(shell od -An -N8 -tx1 /dev
 endif
 MUTANTS_OUTPUT_DIR ?= $(HOME)/.local/state/quire-rs/mutations/$(MUTANTS_RUN_ID)
 
-# Fuzz targets (must mirror .github/workflows/fuzz.yml matrix).
+# Fuzz targets run by `make fuzz` (NFR-011).
 FUZZ_TARGETS := \
+	fuzz_load_repo \
+	fuzz_resolution \
+	fuzz_validate_extract_query \
 	fuzz_parse_document \
 	fuzz_extract_frontmatter \
 	fuzz_apply_patch \
