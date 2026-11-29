@@ -55,6 +55,10 @@ For service/parser runtimes, the module SHALL expose `ExtractionContext`:
 
 `ExtractionContext` is the required path for `filament-parser-lib`, `filament-analysis-worker`, and `cloudmanager-local-sync` once they have fetched ObjectTypes from `filament-core-service`. Adding a Python-side parser, splitter, local registry fallback, or exception-string parser to those consumers is non-compliant.
 
+### Grammar functions and `module_root`
+
+`check_grammar(grammar_ref, archetype, document_text, module_root=None)` and `classify_properties(...)` with the same arguments take an optional `module_root`: one module directory or a search root of module directories. If `module_root` is given and no module loads from it, the function SHALL raise `QuireSchemaError` naming the path. It SHALL NOT continue with the default vocabularies.
+
 ### Exception hierarchy
 
 The module SHALL expose:
@@ -82,6 +86,7 @@ All new module-level functions SHALL release the GIL for the duration of the Rus
 | FR-028-AC-8 | For each new module-level function, a test starts a Rust operation on one Python thread and confirms an observing Python thread runs during a one-millisecond observation window before the operation returns, demonstrating that the binding released the GIL. This criterion checks GIL release; throughput is measured by applicable performance requirements. | Test |
 | FR-028-AC-9 | `ExtractionContext.from_object_types([...]).extract(name, text)` returns the same records and emitted edges as the Rust extractor for equivalent compiled ObjectTypes, without reading a module root or `.ix` registry. | Test |
 | FR-028-AC-10 | `ExtractionContext` accepts both a bare list of ObjectType dicts and the core API envelope `{items: [...]}`. | Test |
+| FR-028-AC-11 | `quire.check_grammar` and `quire.classify_properties` raise `QuireSchemaError` naming the path when `module_root` is absent from disk, is a file, is a directory with no module, is a module whose manifest does not load, or is an unexpanded `~` module directory; both accept a module directory and a search root that holds one. | Test |
 
 ## Dependencies
 

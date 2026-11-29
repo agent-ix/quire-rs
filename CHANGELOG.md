@@ -27,6 +27,9 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Fixed
 
+- Python `check_grammar` and `classify_properties` raise `QuireSchemaError`
+  when no module loads from a given `module_root`, instead of returning results
+  computed with the default vocabularies (FR-028-AC-11).
 - A constraint or metric row whose method cell is a retirement value
   (`Withdrawn`) is retired like an acceptance-criterion row (FR-050-AC-75).
 
