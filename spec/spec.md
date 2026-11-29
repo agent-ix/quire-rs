@@ -842,7 +842,8 @@ The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parall
 ### Implementation notes
 
 - Fuzzing ([NFR-011](./non-functional/NFR-011-fuzz-testing.md)) runs before each release (`make fuzz`) — NOT per-PR.
-- Mutants / **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run on weekly schedule + workflow_dispatch + tag push — NOT per-PR. Per-PR jobs are the cookiecutter floor (fmt/clippy/test/deny/audit-static) plus `cargo-audit`. Heavy hardening lanes are scheduled to keep PR latency low.
+- Mutation testing ([NFR-013](./non-functional/NFR-013-mutation-testing.md)) is explicitly invoked before release — NOT per-PR.
+- **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run on weekly schedule + workflow_dispatch + tag push — NOT per-PR. Per-PR jobs are the cookiecutter floor (fmt/clippy/test/deny/audit-static) plus `cargo-audit`. Heavy hardening lanes are scheduled to keep PR latency low.
 - `make ci` runs the per-PR set locally. `make hardening` runs the scheduled set locally for pre-tag verification (now incl. `make sanitize`).
 - **Miri retired (ADR 0006):** first-party `unsafe` is compile-impossible via `#![forbid(unsafe_code)]` ([NFR-003-AC-5](./non-functional/NFR-003-zero-unsafe.md)), so there is no first-party UB surface; dependency advisories are covered by `cargo-audit` ([NFR-014](./non-functional/NFR-014-advisory-checking.md)). The `python`-feature binding layer is covered by the pytest harness ([FR-023](./functional/FR-023-python-binding-surface.md)) + the sanitizer lanes ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)).
 - Discovered crashes / UB / advisory hits are P0 — fix or contain before next release.
