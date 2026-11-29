@@ -10,7 +10,7 @@ use jsonschema::ValidationError;
 use serde_json::Value;
 
 use crate::error::QuireError;
-use crate::loader::compile::CompiledArchetype;
+use crate::loader::compile::{number_outside_f64_range, CompiledArchetype};
 use crate::merge::deep_merge;
 
 /// Structured JSON Schema violation returned by manifest validation.
@@ -38,6 +38,9 @@ pub fn apply_patch(
 /// compiled schema. Returns the *first* violation; consumers wanting
 /// the full list can use [`validate_all`].
 pub fn validate(archetype: &CompiledArchetype, data: &Value) -> Result<(), QuireError> {
+    if let Some(violation) = number_range_violation(&archetype.name, data) {
+        return Err(violation);
+    }
     match archetype.validator.iter_errors(data).next() {
         Some(first) => Err(to_schema_violation(&archetype.name, &first)),
         None => Ok(()),
@@ -53,6 +56,9 @@ pub fn validate_block(block_type: &CompiledArchetype, data: &Value) -> Result<()
 /// Validate `data` and collect every violation as a `Vec<QuireError>`.
 /// Returns `Ok(())` when valid; `Err(Vec<QuireError>)` otherwise.
 pub fn validate_all(archetype: &CompiledArchetype, data: &Value) -> Result<(), Vec<QuireError>> {
+    if let Some(violation) = number_range_violation(&archetype.name, data) {
+        return Err(vec![violation]);
+    }
     let v: Vec<QuireError> = archetype
         .validator
         .iter_errors(data)
@@ -63,6 +69,18 @@ pub fn validate_all(archetype: &CompiledArchetype, data: &Value) -> Result<(), V
     } else {
         Err(v)
     }
+}
+
+/// The violation for `data` holding a number with no finite `f64` form, which
+/// the validator would panic on and so must not be handed.
+fn number_range_violation(archetype: &str, data: &Value) -> Option<QuireError> {
+    let (pointer, number) = number_outside_f64_range(data)?;
+    Some(QuireError::SchemaViolation {
+        archetype: archetype.to_string(),
+        field_path: json_pointer_to_dotted(&pointer),
+        expected: "a number in the finite f64 range".to_string(),
+        observed: preview_value(&Value::Number(number.clone())),
+    })
 }
 
 /// Map a `jsonschema::ValidationError` into the public

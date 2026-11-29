@@ -205,11 +205,43 @@ pub fn read_schema(path: &Path) -> Result<Value, String> {
         .map_err(|e| format!("schema {} is not valid JSON: {e}", path.display()))
 }
 
-/// Compile a parsed JSON Schema document into a runtime validator.
+/// Compile a parsed JSON Schema document into a runtime validator. A document
+/// holding a number outside the finite `f64` range is refused.
 pub fn compile_schema(schema: &Value) -> Result<Validator, String> {
+    check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
     schema_options(schema)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
+}
+
+/// Refuse a schema document holding, anywhere in it, a number with no finite
+/// `f64` form (`999e999`). `serde_json` is built with `arbitrary_precision`
+/// and keeps such a literal; `jsonschema` is not, assumes every number has an
+/// `f64` form, and panics on one that does not.
+pub(crate) fn check_number_range(schema: &Value) -> Result<(), String> {
+    match number_outside_f64_range(schema) {
+        None => Ok(()),
+        Some((pointer, number)) => Err(format!(
+            "number {number} at \"{pointer}\" is outside the supported range (finite f64)"
+        )),
+    }
+}
+
+/// The first number in `value` with no finite `f64` form, with its JSON pointer.
+pub(crate) fn number_outside_f64_range(value: &Value) -> Option<(String, &serde_json::Number)> {
+    match value {
+        Value::Number(number) => number.as_f64().is_none().then(|| (String::new(), number)),
+        Value::Array(items) => items.iter().enumerate().find_map(|(index, item)| {
+            let (rest, number) = number_outside_f64_range(item)?;
+            Some((format!("/{index}{rest}"), number))
+        }),
+        Value::Object(map) => map.iter().find_map(|(key, item)| {
+            let (rest, number) = number_outside_f64_range(item)?;
+            let key = key.replace('~', "~0").replace('/', "~1");
+            Some((format!("/{key}{rest}"), number))
+        }),
+        Value::Null | Value::Bool(_) | Value::String(_) => None,
+    }
 }
 
 /// The draft `schema` is compiled under, with the fallback this crate has
@@ -231,7 +263,34 @@ pub(crate) fn schema_draft(schema: &Value) -> jsonschema::Draft {
 
 /// Validation options for `schema` under [`schema_draft`].
 pub(crate) fn schema_options(schema: &Value) -> jsonschema::ValidationOptions<'static> {
-    jsonschema::options().with_draft(schema_draft(schema))
+    let options = jsonschema::options().with_draft(schema_draft(schema));
+    #[cfg(feature = "resolve-file")]
+    let options = options.with_retriever(CheckedFileRetriever);
+    options
+}
+
+/// `jsonschema`'s `file:` retrieval with [`check_number_range`] applied to the
+/// document read, which would otherwise reach the validator unchecked.
+#[cfg(feature = "resolve-file")]
+struct CheckedFileRetriever;
+
+#[cfg(feature = "resolve-file")]
+impl jsonschema::Retrieve for CheckedFileRetriever {
+    fn retrieve(
+        &self,
+        uri: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        if uri.scheme().as_str() != "file" {
+            return Err(format!("retrieval is limited to files, cannot fetch {uri}").into());
+        }
+        let path = uri.path().as_str();
+        // A drive path arrives as `/C:/...`.
+        #[cfg(windows)]
+        let path = path.trim_start_matches('/');
+        let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
+        check_number_range(&document)?;
+        Ok(document)
+    }
 }
 
 /// Convert a (module, archetype, path, reason) tuple into a

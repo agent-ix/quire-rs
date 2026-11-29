@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
-use crate::loader::compile::{schema_draft, schema_options};
+use crate::loader::compile::{check_number_range, schema_draft, schema_options};
 
 /// Where a module's files come from.
 pub enum SchemaSource<'a> {
@@ -425,6 +425,7 @@ fn compile_with_settings(
             format!("schema compile error: {e}"),
         )
     };
+    check_number_range(schema).map_err(|e| not_schema(&e))?;
     // Each resolved document is registered under its own id; one that
     // declares no `$schema` is read as draft-07, as `schema_options` does for
     // the root.
@@ -435,6 +436,7 @@ fn compile_with_settings(
         if id == "<root>" {
             continue;
         }
+        check_number_range(doc).map_err(|e| not_schema(&format!("{id}: {e}")))?;
         let resource = schema_draft(doc).create_resource(strip(doc));
         registry = registry.add(id, resource).map_err(|e| not_schema(&e))?;
     }
