@@ -1,8 +1,7 @@
 //! FR-070 typed Properties extraction (TC-1610..TC-1618, TC-1621, TC-1647).
 //! Plan-003 Task-018. Oracles: the golden fixtures in the `quire-fixtures`
-//! crate (PLAT-901) and this repo's own `config-version.bundle.json`.
+//! crate (PLAT-901) and the `semantic_bundle` index.
 
-use std::fs;
 use std::path::PathBuf;
 
 use ix_trace_rs::trace;
@@ -27,10 +26,7 @@ fn mapping_json(name: &str) -> Value {
 }
 
 fn bundle() -> BundleIndex {
-    serde_json::from_slice(
-        &fs::read(root().join("tests/fixtures/semantic/config-version.bundle.json")).unwrap(),
-    )
-    .unwrap()
+    serde_json::from_value(crate::semantic_bundle::config_bundle()).unwrap()
 }
 
 fn context(path: &str, bundle: BundleIndex) -> SemanticContext {

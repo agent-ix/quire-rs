@@ -191,7 +191,13 @@ def test_extract_filament_core_carries_the_semantic_record():
     """the Filament API payload is additive and equals the record."""
     entity = json.loads((FIXTURE_CRATE / "module-ok" / "schemas" / "Entity.json").read_text())
     markdown = (FIXTURE_CRATE / "mapping" / "config-version.table.md").read_text()
-    bundle = json.loads((FIXTURES / "config-version.bundle.json").read_text())
+    bundle = {
+        "package": "agent-ix/config-service",
+        "objects": [
+            {"id": "FR-006", "names": ["ConfigVersion"]},
+            {"id": "FR-005", "names": ["ConfigOverlay"]},
+        ],
+    }
     result = quire.extract_filament_core(
         {
             "projectId": "p",

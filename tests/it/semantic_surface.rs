@@ -12,6 +12,8 @@ use quire_rs::semantic::{compile_module_schema, AvailabilityState, SEMANTIC_V1_S
 use quire_rs::{extract_filament_core, FilamentExtractionInput, Registry};
 use serde_json::{json, Value};
 
+use crate::semantic_bundle::config_bundle;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
@@ -201,7 +203,10 @@ fn case_suite() {
             .collect();
         assert!(errors.is_empty(), "{name}: {errors:?}");
         assert_case(name, &case["expect"], &value);
-        records.insert(name.to_string(), value);
+        assert!(
+            records.insert(name.to_string(), value).is_none(),
+            "duplicate case name: {name}"
+        );
     }
     // The Rust outputs are the parity oracle for the Python and WASM legs.
     write_or_compare(
@@ -422,7 +427,7 @@ fn fixture_snapshot(with_context: bool) -> FilamentExtractionInput {
         "repoName": "config-service", "org": "agent-ix", "markdown": markdown, "objectTypes": [object_type]
     });
     if with_context {
-        input["semanticBundle"] = read_json("tests/fixtures/semantic/config-version.bundle.json");
+        input["semanticBundle"] = config_bundle();
     }
     serde_json::from_value(input).unwrap()
 }

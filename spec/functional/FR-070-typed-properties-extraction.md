@@ -59,7 +59,7 @@ tokens from the engine's verdict and never from the token's spelling.
   that has none passes an empty index, which is an explicit state, not a
   default.
 - The golden mapping fixtures of the `quire-fixtures` crate
-  (`crates/quire-fixtures/fixtures/mapping/`), plus a quire-rs-authored `config-version.bundle.json` index
+  (`crates/quire-fixtures/fixtures/mapping/`), plus a bundle index
   (`{ objects: [{ id: "FR-006", names: ["ConfigVersion"] }, { id: "FR-005", names: ["ConfigOverlay"] }] }`)
   under which the golden cases run.
 
@@ -269,7 +269,7 @@ with `semantic.internal-invalid-decl`, never be dropped.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-070-AC-1 | Under `config-version.bundle.json`, `config-version.table.md` extracts to the normalized `fields` of `config-version.expected.json`, every entry validating against `FieldDecl.json`. | Test |
+| FR-070-AC-1 | Under a bundle index naming `ConfigVersion` (FR-006) and `ConfigOverlay` (FR-005), `config-version.table.md` extracts to the normalized `fields` of `config-version.expected.json`, every entry validating against `FieldDecl.json`. | Test |
 | FR-070-AC-2 | `config-version.fence.md` extracts to the identical normalized array with `fieldsForm: fence`. | Test |
 | FR-070-AC-3 | `both-forms.md` yields `fields` `unavailable` (`both-forms`) and one `semantic.properties-both-forms` error at the fence start line recorded in `both-forms.expected.json`; a typed table followed by a bullet list yields the same code at the list's line; two `## Properties` headings yield `semantic.duplicate-section`. | Test |
 | FR-070-AC-4 | Every `Type` case in `cell-cases.json` yields the expected target, `decimal`, `unit`, placeholder, or diagnostic at the row; a token matching two bundle names yields `semantic.ambiguous-type` naming both; an empty index yields `unresolved` with reason `no-bundle-index`; a non-`Identifier` token yields `semantic.invalid-type-token`. | Test |

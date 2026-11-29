@@ -58,9 +58,8 @@ verbatim `clauseText` and the byte-identity constraints below.
   bounded corpus ([FR-025](./FR-025-spec-corpus-model.md)) that supplies the
   `BundleIndex`.
 - The semantic fixture suite `tests/fixtures/semantic/cases.json`: declarative
-  cases, each with `name`, `issue_ref`, `tags`, `input`, and `expect`; the
-  attribution test that governs `tests/fixtures/corpus_cases/` SHALL also
-  govern this file.
+  cases, each with a unique `name`, `input`, and `expect`. `issue_ref` and
+  `tags` select the cases other criteria name.
 - The checked-in assurance-v1 export (`tests/fixtures/assurance/export.json`), and properties-v1 criterion records (`tests/fixtures/properties/criterion-records.json`).
 
 ## Outputs
