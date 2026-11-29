@@ -2648,7 +2648,9 @@ fn tc_zero_target_coverage_is_not_full_and_fails_strict() {
     );
     assert!(!backed.is_hollow());
     assert_eq!(
-        strict_decision(&report, &[]).unwrap_err().inherited,
+        strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject)
+            .unwrap_err()
+            .inherited,
         [StrictCause::ZeroTargets]
     );
 }
@@ -4224,7 +4226,7 @@ fn tc2222_the_non_exempt_count_and_strict_verdict_exclude_exempt_rows() {
         evidence.strict_exempt_unbacked(),
         all_report.strict_exempt_unbacked()
     );
-    let causes = strict_decision(&evidence, &[])
+    let causes = strict_decision(&evidence, &[], quire_rs::evidence::WaiverPolicy::Reject)
         .err()
         .map(|r| r.inherited)
         .unwrap_or_default();
@@ -4349,7 +4351,10 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
     let report = report_for(&bundle, "iso").expect("model declared");
     assert_eq!(report.unbacked_rows.len(), 4);
     assert_eq!(report.non_exempt_unbacked(), 0);
-    assert!(strict_decision(&report, &[]).is_ok(), "{report:?}");
+    assert!(
+        strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject).is_ok(),
+        "{report:?}"
+    );
 
     let registry = Registry::load_module(&fixture_module("iso-obligations")).expect("module");
     let model = registry.traceability().expect("model");
@@ -4377,7 +4382,10 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
     };
     let evidence = compute_evidence(&[]);
     assert_eq!(evidence.non_exempt_unbacked(), 0);
-    assert!(strict_decision(&evidence, &[]).is_ok(), "{evidence:?}");
+    assert!(
+        strict_decision(&evidence, &[], quire_rs::evidence::WaiverPolicy::Reject).is_ok(),
+        "{evidence:?}"
+    );
 
     // An incomplete retained inventory still fails beside exempt-only rows.
     let entry = inv.entries().next().expect("selected target");
@@ -4390,16 +4398,20 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
     }];
     let failing = compute_evidence(&absent);
     assert_eq!(failing.non_exempt_unbacked(), 0);
-    assert!(!strict_decision(&failing, &[])
-        .unwrap_err()
-        .evidence
-        .is_empty());
+    assert!(
+        !strict_decision(&failing, &[], quire_rs::evidence::WaiverPolicy::Reject)
+            .unwrap_err()
+            .evidence
+            .is_empty()
+    );
 
     // Zero targets and a status lie still fail with only exempt rows unbacked.
     let mut zero = report.clone();
     zero.totals.total = 0;
     zero.totals.retired = 0;
-    let causes = strict_decision(&zero, &[]).unwrap_err().inherited;
+    let causes = strict_decision(&zero, &[], quire_rs::evidence::WaiverPolicy::Reject)
+        .unwrap_err()
+        .inherited;
     assert_eq!(causes, [StrictCause::ZeroTargets]);
 
     let mut lie = report.clone();
@@ -4411,16 +4423,20 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
         target_ids: vec!["FR-001-AC-1".into()],
         line: None,
     });
-    let causes = strict_decision(&lie, &[]).unwrap_err().inherited;
+    let causes = strict_decision(&lie, &[], quire_rs::evidence::WaiverPolicy::Reject)
+        .unwrap_err()
+        .inherited;
     assert_eq!(causes, [StrictCause::ContradictedStatus]);
 
     // One non-exempt unbacked row flips the verdict.
     let mixed = exemption_bundle("2222-strict-mixed", &["🚧 planned", "In Progress"]);
     let mixed = report_for(&mixed, "iso").expect("model declared");
-    assert!(strict_decision(&mixed, &[])
-        .unwrap_err()
-        .inherited
-        .contains(&StrictCause::UnbackedRows));
+    assert!(
+        strict_decision(&mixed, &[], quire_rs::evidence::WaiverPolicy::Reject)
+            .unwrap_err()
+            .inherited
+            .contains(&StrictCause::UnbackedRows)
+    );
 }
 
 #[trace("FR-050-AC-54")]
@@ -4496,7 +4512,12 @@ fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
     assert_eq!(retired_report.totals.retired, 1);
     assert_eq!(retired_report.totals.total, 0);
     assert!(
-        strict_decision(&retired_report, &[]).is_ok(),
+        strict_decision(
+            &retired_report,
+            &[],
+            quire_rs::evidence::WaiverPolicy::Reject
+        )
+        .is_ok(),
         "{retired_report:?}"
     );
 
@@ -4513,7 +4534,9 @@ fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
     assert_eq!(empty_report.totals.total, 0);
     assert_eq!(empty_report.totals.retired, 0);
     assert_eq!(
-        strict_decision(&empty_report, &[]).unwrap_err().inherited,
+        strict_decision(&empty_report, &[], quire_rs::evidence::WaiverPolicy::Reject)
+            .unwrap_err()
+            .inherited,
         [StrictCause::ZeroTargets]
     );
 
@@ -4522,7 +4545,7 @@ fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
     let live_report = report(&live, &retired_module);
     assert!(!live_report.unbacked_rows.is_empty(), "{live_report:?}");
     assert!(
-        strict_decision(&live_report, &[])
+        strict_decision(&live_report, &[], quire_rs::evidence::WaiverPolicy::Reject)
             .unwrap_err()
             .inherited
             .contains(&StrictCause::UnbackedRows)
@@ -4583,12 +4606,14 @@ fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
         evidence_report.unbacked_rows.is_empty(),
         "{evidence_report:?}"
     );
-    assert!(
-        !strict_decision(&evidence_report, &[])
-            .unwrap_err()
-            .evidence
-            .is_empty()
-    );
+    assert!(!strict_decision(
+        &evidence_report,
+        &[],
+        quire_rs::evidence::WaiverPolicy::Reject
+    )
+    .unwrap_err()
+    .evidence
+    .is_empty());
 }
 
 /// PLAT-1500: the rollup reads every table of a section, so a row of a second

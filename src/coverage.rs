@@ -99,6 +99,11 @@ pub struct UnbackedRow {
     /// not count it (FR-050-AC-64). Omitted on every other record.
     #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
     pub strict_exempt: bool,
+    /// The row's exact target carries an owner-recognized waiver on the
+    /// retained-evidence path (FR-078-AC-8). The row stays unbacked; only a
+    /// strict run whose policy accepts waivers leaves it out of the verdict.
+    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
+    pub waived: bool,
 }
 
 /// An explicitly retired declaration retained as historical identity.

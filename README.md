@@ -245,5 +245,12 @@ Existing `coverage::compute` calls and CLI invocations retain their behavior.
 Explicit evidence mode also evaluates empty input and incomplete native inventory;
 it never creates a source symbol or hides a failed requested act behind a source
 tag. The host prints the complete report and strict reasons before mapping success
-to exit 0 and rejection to exit 1. Owner-recognized waiver policy remains pending;
-waiver-shaped input is unevaluated, never passing evidence.
+to exit 0 and rejection to exit 1.
+
+A bridge reports an admitted waiver as a `waived` result for the exact target. A
+waiver is never a pass: it backs nothing, and `strict_decision` rejects it unless
+the host passes `WaiverPolicy::Accept`, which leaves out only the waived causes
+and the unbacked rows at their exact targets.
+
+`cargo run --example retained_evidence -- <passed|failed|waived> [--accept-waivers]`
+runs the whole path as a host.

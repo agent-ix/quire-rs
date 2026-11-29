@@ -7,6 +7,7 @@
 //! supported producer qualifier lives in Quoin; this module neither authenticates
 //! observations nor implements its audit or per-act qualification rules.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::CoverageReport;
@@ -187,6 +188,8 @@ pub enum CauseCode {
     QualificationRejected,
     /// The native selected inventory did not complete.
     InventoryIncomplete,
+    /// An owner-recognized waiver covers the act. It is never a pass.
+    Waived,
 }
 
 impl CauseCode {
@@ -206,6 +209,7 @@ impl CauseCode {
             Self::RecordConflict,
             Self::QualificationRejected,
             Self::InventoryIncomplete,
+            Self::Waived,
         ]
     }
     /// Stable machine code to print with the original target and locator.
@@ -224,6 +228,7 @@ impl CauseCode {
             Self::RecordConflict => "record-conflict",
             Self::QualificationRejected => "qualification-rejected",
             Self::InventoryIncomplete => "inventory-incomplete",
+            Self::Waived => "waived",
         }
     }
     /// Resolve an exact stable machine code without inspecting diagnostic prose.
@@ -395,10 +400,52 @@ pub struct InventoryCauseReport {
     pub detail: String,
 }
 
+/// One authored reference row, as a declared or criterion target must name it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowLocus<'r> {
+    /// Scope-relative document path.
+    pub document: &'r str,
+    /// The column the row's own id was read from.
+    pub id_column: &'r str,
+    /// The row's own id.
+    pub id: &'r str,
+    /// 1-based document line.
+    pub line: usize,
+}
+
 pub(crate) struct ReconciledEvidence<'a> {
     pub input: &'a BackingInput<'a>,
     pub accepted: Vec<RecordClaim<'a>>,
+    /// Native targets of `waived` results that resolved in the selection.
+    waived: Vec<EvidenceTarget<'a>>,
     pub results: Vec<EvidenceResult>,
+}
+
+/// The selected native target a waiver names. A waiver naming nothing the
+/// selection holds is reported under its lookup cause and waives nothing.
+#[implements("FR-078-AC-8")]
+#[implements("FR-078-AC-9")]
+fn waived_target<'a>(
+    inventory: &SelectedInventory,
+    target: Option<EvidenceTarget<'a>>,
+) -> Result<EvidenceTarget<'a>, (CauseCode, String)> {
+    let refused = |error: InventoryLookupError| (lookup_cause(error), error.to_string());
+    match target {
+        None => Err((
+            CauseCode::InvalidTarget,
+            "waiver names no selected target".into(),
+        )),
+        Some(EvidenceTarget::Criterion(identity)) => inventory
+            .lookup(&identity)
+            .map(|_| EvidenceTarget::Criterion(identity))
+            .map_err(refused),
+        Some(EvidenceTarget::Declared(declared))
+            if inventory.selection() == Some(declared.selection) =>
+        {
+            Ok(EvidenceTarget::Declared(declared))
+        }
+        Some(EvidenceTarget::Declared(_)) => Err(refused(InventoryLookupError::SelectionMismatch)),
+    }
 }
 
 fn lookup_cause(error: InventoryLookupError) -> CauseCode {
@@ -444,23 +491,40 @@ fn criterion_claim_matches_minted(
 }
 
 impl<'a> ReconciledEvidence<'a> {
-    /// Implements: FR-078
+    #[implements("FR-078-AC-6")]
+    #[implements("FR-078-AC-7")]
+    #[implements("FR-078-AC-8")]
+    #[implements("FR-078-AC-9")]
+    #[implements("FR-078-AC-10")]
+    #[implements("FR-078-AC-11")]
+    #[implements("FR-078-AC-19")]
     pub fn new(input: &'a BackingInput<'a>) -> Self {
         let mut this = Self {
             input,
             accepted: Vec::new(),
-            results: input
-                .results
-                .iter()
-                .map(|r| EvidenceResult {
-                    target: r.target.map(TargetLocus::from),
-                    requested_target: r.requested_target.into(),
-                    locator: r.locator.map(RetainedLocator::from),
-                    cause: r.cause,
-                    detail: r.detail.into(),
-                })
-                .collect(),
+            waived: Vec::new(),
+            results: Vec::new(),
         };
+        for result in input.results {
+            let mut cause = result.cause;
+            let mut detail = result.detail.to_string();
+            if cause == CauseCode::Waived {
+                match waived_target(input.inventory, result.target) {
+                    Ok(target) => this.waived.push(target),
+                    Err((refusal, why)) => {
+                        cause = refusal;
+                        detail = format!("{why}: {detail}");
+                    }
+                }
+            }
+            this.results.push(EvidenceResult {
+                target: result.target.map(TargetLocus::from),
+                requested_target: result.requested_target.into(),
+                locator: result.locator.map(RetainedLocator::from),
+                cause,
+                detail,
+            });
+        }
         if input.inventory.terminal() != InventoryTerminal::Complete {
             for cause in input.inventory.causes() {
                 this.results.push(EvidenceResult {
@@ -501,9 +565,14 @@ impl<'a> ReconciledEvidence<'a> {
                         "contradictory projections for retained record/run/entry".into(),
                     ))
                 }
+                // Every cause but `waived` contradicts a passing claim for its
+                // target wherever it was recorded; a waiver does so only on the
+                // claim's own record entry.
                 Ok(_)
                     if input.results.iter().any(|result| {
-                        result.target == Some(claim.target) && result.locator == Some(claim.locator)
+                        result.target == Some(claim.target)
+                            && (result.cause != CauseCode::Waived
+                                || result.locator == Some(claim.locator))
                     }) =>
                 {
                     Some((
@@ -554,15 +623,21 @@ impl<'a> ReconciledEvidence<'a> {
         root: &std::path::Path,
     ) {
         let context = self.input.inventory.matches_spec(spec, root, model);
-        let declarations_match = self.accepted.iter().all(|claim| match claim.target {
-            EvidenceTarget::Criterion(_) => true,
-            EvidenceTarget::Declared(target) => spec.documents().iter().any(|document| {
-                crate::coverage::relative(root, &document.path) == target.document
-                    && document.raw() == target.raw
-            }),
-        });
+        let declarations_match = self
+            .accepted
+            .iter()
+            .map(|claim| claim.target)
+            .chain(self.waived.iter().copied())
+            .all(|target| match target {
+                EvidenceTarget::Criterion(_) => true,
+                EvidenceTarget::Declared(target) => spec.documents().iter().any(|document| {
+                    crate::coverage::relative(root, &document.path) == target.document
+                        && document.raw() == target.raw
+                }),
+            });
         if context.is_err() || !declarations_match {
             self.accepted.clear();
+            self.waived.clear();
             self.results.push(EvidenceResult {
                 target: None,
                 requested_target: String::new(),
@@ -618,18 +693,43 @@ impl<'a> ReconciledEvidence<'a> {
         })
     }
 
-    pub fn backs_row(&self, document: &str, id: &str, line: usize) -> bool {
-        self.accepted.iter().any(|claim| {
-            matches!(claim.target, EvidenceTarget::Declared(target)
-            if target.document == document && target.id == id && target.line == Some(line))
+    #[implements("FR-078-AC-9")]
+    pub fn backs_row(&self, row: RowLocus<'_>) -> bool {
+        self.names_row(self.accepted.iter().map(|claim| claim.target), row)
+    }
+
+    /// Whether a resolved waiver names exactly this reference row.
+    #[implements("FR-078-AC-8")]
+    #[implements("FR-078-AC-9")]
+    pub fn waives_row(&self, row: RowLocus<'_>) -> bool {
+        self.names_row(self.waived.iter().copied(), row)
+    }
+
+    /// Whether any of `targets` is this exact row: a declared target at that
+    /// locus whose declaration reads the row's id column, or the selected
+    /// criterion authored there.
+    #[implements("FR-078-AC-9")]
+    fn names_row(
+        &self,
+        targets: impl Iterator<Item = EvidenceTarget<'a>> + Clone,
+        row: RowLocus<'_>,
+    ) -> bool {
+        targets.clone().any(|target| {
+            matches!(target, EvidenceTarget::Declared(target)
+            if target.document == row.document
+                && target.id == row.id
+                && target.line == Some(row.line)
+                && target
+                    .declaration
+                    .id_columns()
+                    .is_some_and(|columns| columns.matches(row.id_column)))
         }) || self.input.inventory.entries().any(|entry| {
-            entry.identity().document() == document
-                && entry.obligation().id == id
-                && entry.line() == Some(line)
-                && self
-                    .accepted
-                    .iter()
-                    .any(|claim| claim.target == EvidenceTarget::Criterion(entry.identity()))
+            entry.identity().document() == row.document
+                && entry.obligation().id == row.id
+                && entry.line() == Some(row.line)
+                && targets
+                    .clone()
+                    .any(|target| target == EvidenceTarget::Criterion(entry.identity()))
         })
     }
 }
@@ -698,27 +798,54 @@ pub struct StrictRejection {
     pub declared_inputs: Vec<DeclaredInputError>,
 }
 
+/// How a strict run treats owner-recognized waivers (FR-078-AC-8).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WaiverPolicy {
+    /// A waived act rejects like any other non-passing act.
+    #[default]
+    Reject,
+    /// Waived acts, and the unbacked rows at their exact targets, do not reject.
+    Accept,
+}
+
 /// Decide strict coverage, retaining evidence and inherited failures together.
 ///
 /// The host supplies actual declared-input evaluation errors and prints the full
 /// coverage report and reasons before mapping `Ok` to exit 0 or `Err` to exit 1.
-/// Implements: FR-078
+/// `waivers` is the host's policy; it changes only the verdict, never the report.
+#[implements("FR-078-AC-6")]
+#[implements("FR-078-AC-8")]
+#[implements("FR-078-AC-16")]
+#[implements("FR-050-AC-66")]
 pub fn strict_decision(
     report: &CoverageReport,
     declared_inputs: &[DeclaredInputError],
+    waivers: WaiverPolicy,
 ) -> Result<(), StrictRejection> {
     let mut inherited = Vec::new();
     if report.totals.total == 0 && report.totals.retired == 0 {
         inherited.push(StrictCause::ZeroTargets);
     }
+    let accepting = waivers == WaiverPolicy::Accept;
     // FR-050-AC-66: strict-exempt rows (planned/blocked/parked) do not count.
-    if report.non_exempt_unbacked() > 0 {
+    // FR-078-AC-8: an accepted waiver also leaves its exact row out.
+    if report
+        .unbacked_rows
+        .iter()
+        .any(|row| !row.strict_exempt && !(accepting && row.waived))
+    {
         inherited.push(StrictCause::UnbackedRows);
     }
     if !report.status_lies.is_empty() {
         inherited.push(StrictCause::ContradictedStatus);
     }
-    let evidence = report.evidence_results.clone().unwrap_or_default();
+    let evidence: Vec<EvidenceResult> = report
+        .evidence_results
+        .iter()
+        .flatten()
+        .filter(|result| !(accepting && result.cause == CauseCode::Waived))
+        .cloned()
+        .collect();
     if inherited.is_empty() && evidence.is_empty() && declared_inputs.is_empty() {
         Ok(())
     } else {

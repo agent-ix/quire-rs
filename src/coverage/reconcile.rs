@@ -7,6 +7,7 @@ use ix_trace_rs::implements;
 
 use crate::corpus::declared_tables;
 use crate::corpus::spec::Spec;
+use crate::evidence::RowLocus;
 use crate::registry::Registry;
 use crate::symbols::trace::{IdKinds, OutsideMarkerId, SymbolGraph, VerifiesRelation};
 use crate::traceability::{StatusClass, TraceTargetEvidence, TraceabilityModel};
@@ -134,7 +135,8 @@ pub(super) fn resolve_formalizes(
     "FR-050-AC-64",
     "FR-050-AC-71",
     "FR-050-AC-72",
-    "FR-050-AC-74"
+    "FR-050-AC-74",
+    "FR-078-AC-8"
 )]
 pub(super) fn reconcile(
     spec: &Spec,
@@ -319,12 +321,24 @@ pub(super) fn reconcile(
                     .iter()
                     .any(|id| row_backed.contains(id.as_str()) || qualified(id)),
             };
-            let is_backed = source_backed
-                || evidence.is_some_and(|evidence| {
-                    row_id.as_deref().is_some_and(|id| {
-                        evidence.backs_row(&relative(root, &row.path), id, row.line)
-                    })
+            // The row as a retained claim or waiver must name it.
+            let locus = declaration
+                .row_id_column
+                .as_deref()
+                .zip(row_id.as_deref())
+                .map(|(id_column, id)| RowLocus {
+                    document: &document,
+                    id_column,
+                    id,
+                    line: row.line,
                 });
+            let is_backed = source_backed
+                || evidence
+                    .zip(locus)
+                    .is_some_and(|(evidence, locus)| evidence.backs_row(locus));
+            let waived = evidence
+                .zip(locus)
+                .is_some_and(|(evidence, locus)| evidence.waives_row(locus));
 
             // CR-083: an undeclared status is classified **above** the backed
             // early-continue, and that placement is the whole point. Vocabulary
@@ -401,6 +415,7 @@ pub(super) fn reconcile(
                 target_ids: answerable.clone(),
                 line: Some(row.line),
                 strict_exempt: own_exempt.unwrap_or(false),
+                waived,
             });
 
             // A method that mints no symbol leaves a factually unbacked row but

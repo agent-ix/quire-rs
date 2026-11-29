@@ -33,10 +33,9 @@ fn target_locus() -> impl Strategy<Value = TargetLocus> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// FR-078-AC-6: the public retained-result vocabulary survives its JSON
+    /// The public retained-result vocabulary survives its JSON
     /// report boundary without losing the original request, locus or cause.
     #[test]
-    #[trace("FR-078-AC-6")]
     fn tc1799_evidence_result_json_round_trip_preserves_cause_and_locators(
         requested_target in ".{0,48}",
         detail in ".{0,64}",
@@ -58,10 +57,9 @@ proptest! {
         prop_assert_eq!(decoded, result);
     }
 
-    /// FR-078-AC-6: a qualified binder's complete identity and provenance
+    /// A qualified binder's complete identity and provenance
     /// survive the same retained JSON boundary.
     #[test]
-    #[trace("FR-078-AC-6")]
     fn tc1799_record_binder_json_round_trip_preserves_identity(
         target in target_locus(),
         record in ".{1,24}",
@@ -134,7 +132,6 @@ fn tc1799_trace_trailer_binds_its_id_and_ids_fold_to_segments() {
 
 /// Healthy control for the `fuzz_assurance_export` target: the valid v1 fixture
 /// is accepted as reader input and round-trips unchanged.
-#[trace("FR-078-AC-6")]
 #[test]
 fn tc1799_valid_assurance_fixture_is_accepted_and_round_trips() {
     let bytes = include_bytes!("../fixtures/assurance/v1.json");

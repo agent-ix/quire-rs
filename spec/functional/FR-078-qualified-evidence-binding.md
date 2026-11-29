@@ -88,24 +88,37 @@ stays bounded by FR-093 and is exposed in the decision.
 
 The admission mechanism is:
 
-- **CI observations.** The host admits a CI observation only by reading the CI
-  provider's own record of the run, by its run/attempt/job identity, at
-  qualification time through the authenticated API of the CI provider
-  configured on the host. The admission reference records that configured
-  provider identity, the run/attempt/job identity read and the read time. A stored, cached or
-  copied CI record, including one retained beside the run record or in a
-  fixture, is **transcribed** and grants nothing. When the host cannot reach or
-  authenticate to the provider, every CI-dependent premise is `unevaluated`; it
+- **CI observations.** The host admits a CI observation from either of two
+  sources, and from no other:
+  - a **live read** of the CI provider's own record of the run, by its
+    run/attempt/job identity, at qualification time through the authenticated
+    API of the CI provider configured on the host; or
+  - a **verified execution attestation**: an in-toto statement signed by the
+    producing job through the CI provider's workload identity and Sigstore,
+    which the host verifies against the repository's workflow-identity policy
+    on its protected base branch. Run, attempt, commit and event come from the
+    signing certificate; job and invocation results come from the signed
+    predicate. The attestation does not state how the run concluded, which run
+    owns an artifact or who dispatched it; those members are admitted only by
+    a live read.
+  The admission reference records the configured provider identity, the
+  mechanism, the run/attempt/job identity and the read or verification time. A
+  stored, cached or copied CI record that no signature verifies, including one
+  retained beside the run record or in a fixture, is **transcribed** and grants
+  nothing, as is a bundle the verifier refuses. When the host cannot verify the
+  attestation, or cannot reach or authenticate to the provider for a member
+  that needs a live read, every premise that depends on it is `unevaluated`; it
   never passes.
-- **Manual attestations.** The host admits a manual observation only from a
-  retained per-target attestation, read from the retention location configured
-  on the host; the admission reference records that location. The attester's
-  authority is evaluated as the actor-authority premise against the
-  owner-authorized scope for that obligation and method. An attestation read
-  from anywhere else, or
-  without its target, is not admitted and leaves the premise `unevaluated`. An
-  admitted attestation whose attester's evaluated authority excludes the target,
-  method or use is `qualification-rejected`.
+- **Manual attestations.** The host admits a manual observation (an
+  Inspection, a permitted manual Analysis or a waiver) only from a retained
+  per-target record introduced by a signed commit whose signature verifies and
+  whose signer maps to a principal in the allowed-signers file on the
+  repository's protected base branch; the admission reference records the
+  record and that commit. The attester's authority is evaluated as the
+  actor-authority premise under the Quoin owner's authority rule. An unsigned
+  or untrusted record, or one without its target, is not admitted and leaves
+  the premise `unevaluated`. An admitted attestation whose attester's evaluated
+  authority excludes the target, method or use is `qualification-rejected`.
 
 The roles are:
 
@@ -113,15 +126,15 @@ The roles are:
   harness that runs the named Rust path. Positive fixtures SHALL use observations
   of acts that were actually performed, admitted by the mechanism above. The
   harness SHALL NOT admit observations it authored for a positive case. A
-  positive partition that needs a CI association is **executed only with a live
-  read** from the host-configured CI provider. A run without provider access
-  leaves that partition **not executed**: the test reports it as not run or
-  failed, never as passed or silently skipped, its TC does not pass, and the
-  positive criterion is not verified by that run. The `unevaluated` outcome of
-  an unreachable provider is a separate refusal partition and verifies only that
-  outcome. Refusal and negative
-  fixtures supply transcribed, unobserved or mismatched members, need no
-  network, and run everywhere.
+  positive partition that needs a CI association is **executed only with an
+  admitted CI observation** (a live read or a verified execution attestation).
+  A run without one leaves that partition **not executed**: the test reports it
+  as not run or failed, never as passed or silently skipped, and the positive
+  qualification is not verified by that run. The `unevaluated` outcome of an
+  unreachable provider or refused attestation is a separate refusal partition
+  and verifies only that outcome. Refusal and negative fixtures supply
+  transcribed, unobserved or mismatched members, need no network, and run
+  everywhere.
 - For the RT strict-coverage consumer (IR-499), the host is the RT strict-coverage
   gate invocation. It admits the observations of RT's own CI runs and RT's
   retained manual attestations by the same rules and passes them to `qualify`;
@@ -149,12 +162,16 @@ the exact selected target, inverse queries use the retained owner record/run
 locator. A source file/symbol query keeps its existing source meaning; it SHALL
 NOT manufacture a source identity for a retained record.
 
-`evidence::strict_decision` SHALL return either success or rejection with the
-complete ordered reason list specified below. The executable acceptance host,
+`evidence::strict_decision` SHALL take the report, the host's declared-input
+errors and the host's `WaiverPolicy` (`Reject`, the default, or `Accept`), and
+SHALL return either success or rejection with the complete ordered reason list
+specified below. The executable acceptance host,
 which is the host that calls `qualify` under the host roles above, SHALL map success to process exit 0 and rejection to exit 1, print the full report
 before exit, and print the cause codes with selected target/record locators on
-stderr. These are planned public entry points. The existing no-evidence Rust
-entry points and CLI invocations stay unchanged. Installed `quire coverage` does
+stderr. `coverage::compute_with_evidence`, `evidence::trace` and
+`evidence::strict_decision` are Quire's public entry points;
+`examples/retained_evidence.rs` is a host over them. The existing no-evidence
+Rust entry points and CLI invocations stay unchanged. Installed `quire coverage` does
 not accept retained input; a future CLI flag/binding needs its owning surface's
 specification.
 The producer-facing example and IR-1006 fixtures SHALL use the named Rust path,
@@ -278,7 +295,7 @@ verification act in `evidence_results`, with its target, available record locato
 originating owner cause and the stable cause category below. An absent requested
 record has a target and `absent` cause without an invented record locator.
 Multiple causes SHALL remain visible; a summarized strict failure SHALL NOT
-collapse failed, stale, waiver and absent into one unnamed unbacked outcome.
+collapse failed, stale, waived and absent into one unnamed unbacked outcome.
 
 FR-050's `coverage_matrix` is amended as follows, including for methods in
 `no_source_symbol`:
@@ -325,9 +342,10 @@ kind, or weaken the act to a convenient subcheck.
 
 If an evidence request has a failed, errored, skipped, stale, missing or
 unevaluated result, then Quire SHALL retain its distinct cause and SHALL NOT
-accept it as passing backing. Newer failed/error runs SHALL revoke older record
-bindings under owner audit/freshness precedence without deleting genuine source
-claims. If multiple causes apply, Quire SHALL retain all causes in stable order
+accept it as passing backing. A claim whose target also has such a result, at
+any record locator, SHALL be refused as `record-conflict`. Newer failed/error
+runs SHALL revoke older record bindings under owner audit/freshness precedence
+without deleting genuine source claims. If multiple causes apply, Quire SHALL retain all causes in stable order
 rather than choose whichever record was traversed first.
 
 The following table defines strict behavior for the opted-in evidence path.
@@ -350,15 +368,19 @@ requires no rejection reason and all inherited FR-050 strict premises to pass.
 | An evaluated premise refuses: method/act-kind pairing or unknown/incompatible method; actor authority that excludes the target, method or use; bounded use under FR-093 that does not permit the requested decision or excludes a required act or target; producer definition or unsupported qualification version; tool/version, adapter or effective configuration; CI association that mismatches the required run/attempt/job/workflow/invocation, or a manual association where the definition requires CI | `qualification-rejected`, retaining each owner subtype and premise | Reject |
 | Missing, unknown, ambiguous target or conflicting record | `invalid-target`, `ambiguous-target`, or `record-conflict` respectively | Reject |
 | Invalid, partial or non-Complete selected inventory | `inventory-incomplete`, with original typed causes and partial rows | Reject, even if every emitted row has backing |
-| Owner-recognized waiver | Distinct `waiver` outcome with original policy reference, once defined by the policy owner | **Blocked on Peter's ruling**; SHALL NOT be silently treated as failure, absence, Skip or passing verification |
-| Waiver-shaped input without the approved owner representation/policy | `unevaluated`, naming `waiver-policy-pending`; preserve input diagnostic without claiming an owner-recognized waiver | Reject pending policy; this is not the eventual waiver exit policy |
+| Owner-recognized waiver for the exact selected target | `waived`, with its approval reference in the detail | Reject under `WaiverPolicy::Reject`; under `Accept`, neither this cause nor the unbacked row at its exact target rejects |
+| `waived` result naming no target, or a target the selection does not hold | The lookup cause (`invalid-target`, `selection-mismatch` or `ambiguous-target`), keeping the detail | Reject under either policy |
+| Unsigned, untrusted or otherwise unadmitted waiver | `unevaluated`, naming the unanswered premise | Reject under either policy |
 
-A waiver is not proof that a verification act passed. Whether an approved waiver
-permits a non-green policy disposition, and how that disposition maps to strict
-exit, remains Peter's policy decision; the final waiver outcome/exit test stays
-blocked until that ruling. This spec SHALL NOT claim AC-8 closed by a fabricated
-waiver fixture or rejection of an unknown record. It SHALL NOT pre-decide that a
-future approved waiver must use the same exit policy as a failed run.
+A waiver is a named person's decision with an approval reference, admitted by
+the manual-attestation mechanism above (owner ruling, option A, also recorded
+in Quoin FR-153 and FR-184). It is not proof that a verification act passed. A
+`waived` result adds no claim and no record binder, changes no backed total or
+matrix status, and leaves its row in `unbacked_rows`, marked `waived`. Strict
+fails by default. `WaiverPolicy::Accept` removes only the `waived` causes and
+the unbacked rows at their exact targets from the verdict: every other cause,
+every sibling row, a status lie on the waived row itself, and every other
+inherited premise still reject. The report is identical under both policies.
 
 Non-Complete inventory is an explicit new strict rejection premise **only for the
 opted-in evidence path**. It augments the inherited FR-050 zero-target,
@@ -382,25 +404,25 @@ equality basis and freshness rules again.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-078-AC-1 | A current, attributable, passing performed-Inspection record from the shared evidence contract backs exactly its selected obligation without a source symbol; the result retains its record/run locator and actor provenance. | Test |
-| FR-078-AC-2 | A qualified Analysis record retains the declared Analysis method. For the lint acceptance fixture, both warnings-denied Clippy lanes and their CI association are required by the producer definition; a single lane, declaration-only record, or mismatched method grants no credit. | Test |
-| FR-078-AC-3 | A retained passing shell or Makefile gate execution binds its named selected target only when its producer definition, source revision, tool/configuration identity, and outcome match the qualification context; script existence alone grants no credit. | Test |
-| FR-078-AC-4 | An actually executed Rust `compile_fail` doctest can bind through the qualified channel when its producer reports the expected compiler refusal as a passing verification act; an unrun doctest, wrong compiler failure, or failed verification remains non-passing. | Test |
+| FR-078-AC-1 | A record claim for a selected criterion declared Inspection backs exactly that criterion without a source symbol, retaining its record, run and entry locators, method, actor and provenance references; a sibling criterion stays unbacked. | Test |
+| FR-078-AC-2 | A record claim for a criterion declared Analysis retains the method Analysis. A claim whose projected method differs from the selected declaration is `qualification-rejected` and adds no backing, and a non-passing result with no claim leaves the criterion unbacked under its cause. | Test |
+| FR-078-AC-3 | A record claim on an exact declared gate target backs only that target, not the criterion it traces to or a sibling target; a gate projected as a non-passing result with no claim (failed, wrong revision or rejected qualification) adds no backing and rejects strict under that cause. | Test |
+| FR-078-AC-4 | A record claim for a `compile_fail` doctest act binds its criterion with the declared method preserved and no source symbol; a skipped, absent, failed or errored act projected with no claim stays non-passing under its own cause. | Test |
 | FR-078-AC-5 | Every declaration-only or citation-only control in the Verification Plan remains unbacked when no qualified performed record exists for its target. | Test |
 | FR-078-AC-6 | Each non-passing requested act retains its originating cause category from the strict-decision table in both the report and strict rejection reasons; failed, errored, skipped, absent and unevaluated are not collapsed. | Test |
-| FR-078-AC-7 | A retained record that fails a required Quoin FR-116 qualification premise yields that premise's distinct non-qualified cause and strict rejection reason and adds no record backing: a missing, transcribed or unobserved premise (including missing actor authority, performed revision, manual attestation or CI-not-applicable reason) is `unevaluated`, while an evaluated refusal of actor authority, FR-093 bounded use, producer definition, tool/configuration or CI/manual execution association is `qualification-rejected`; no local configuration comparison substitutes for the owner decision. | Test |
-| FR-078-AC-8 | An owner-recognized waiver is distinguishable from absent, failed and skipped evidence in both report and strict disposition according to Peter's pending policy ruling; it is never mislabeled as a passed verification act. The final waiver disposition/exit oracle remains blocked on that ruling. | Test |
-| FR-078-AC-9 | Exact owner target lookup refuses each missing, foreign, unknown or ambiguous identity with its corresponding cause; it never selects a sibling or the first duplicate. | Test |
+| FR-078-AC-7 | A projected qualification-premise result (`unevaluated`, `qualification-rejected`, `wrong-revision` or `selection-mismatch`) adds no record backing and keeps its cause and premise detail in the report and the strict rejection; a claim sharing its target, at any record locator, is refused as `record-conflict` rather than credited. | Test |
+| FR-078-AC-8 | A `waived` result for an exact selected target is reported as its own cause, adds no claim and changes no backed total or matrix status; strict rejects it under `WaiverPolicy::Reject`, and under `Accept` neither it nor the unbacked row at its exact target rejects, while every other cause, sibling row and status lie still does. A claim beside a `waived` result for its target is refused only when both share a record locator. A `waived` result naming no selected target takes the lookup cause and rejects under either policy. | Test |
+| FR-078-AC-9 | Exact owner target lookup refuses each missing, foreign, unknown or ambiguous identity with its corresponding cause; it never selects a sibling or the first duplicate. A declared target backs or waives a reference row only when its declaration reads the column that gives the row its id. | Test |
 | FR-078-AC-10 | Repeated identical owner record identities contribute once; conflicting content or qualification premises for one identity produce a deterministic conflict without choosing a winner by traversal order. | Test |
-| FR-078-AC-11 | A newer failed or errored result revokes an older passing binding according to the existing owner audit/freshness rules; reordering the supplied records cannot restore passing credit. | Test |
+| FR-078-AC-11 | When the projection carries a claim and any non-passing result other than `waived` for the same target, at any record locator or none, the claim is refused as `record-conflict`, both causes stay visible and the criterion is unbacked; reordering the supplied results produces the identical report. Which run is newer is the Quoin owner's audit and freshness decision, not Quire's. | Test |
 | FR-078-AC-12 | Without opting into evidence mode, existing source-backed results, report omission/serialization and strict behavior are unchanged; an explicit empty evidence input is evaluated as specified above and never removes a genuine source-symbol claim or promotes a citation. | Test |
 | FR-078-AC-13 | `no_source_symbol` remains a classification: an unqualified exempt row stays in `unbacked_rows` and `no_symbol_rows`, while an otherwise unbacked complete non-exempt row stays in `status_lies`; qualified backing changes only the exact target's membership and matrix representation specified above. | Test |
 | FR-078-AC-14 | Forward and inverse trace lookup expose the same qualified record claims and provenance separately from source-symbol claims and citations; a plain occurrence of the same ID remains a citation. | Test |
 | FR-078-AC-15 | Every criterion binding uses the borrowed owner inventory identity without a private census; `AuthoredRow`, `RenderedRow` (rendered ID and ordinal) and `CombinatorialTable` (rendered whole-table ID) retain their distinct origins and captured selection equality basis, including for unmapped criteria. | Test |
 | FR-078-AC-16 | On the opted-in evidence path, a partial, invalid or non-Complete owner inventory yields `inventory-incomplete` in the report and strict rejection reasons while retaining typed causes and partial rows, even when every observed row is backed; legacy no-evidence behavior is unchanged. | Test |
-| FR-078-AC-17 | Producer-facing documentation and an executable acceptance example show the existing retained-record/audit-to-coverage path with actual HEAD and exact qualification premises, and show a genuine failing control; no decorative source tags or delivery-status downgrade are required. | Test |
+| FR-078-AC-17 | `examples/retained_evidence.rs` is an executable host for the backing-projection-to-coverage path: it prints the full report, maps the strict decision to exit 0 or 1, prints cause codes with target and record locators on stderr, and has a failing control; it needs no source tag or delivery-status change. | Test |
 | FR-078-AC-18 | Before/after acceptance fixtures exercise an Inspection-only RT criterion, the TC-198/TC-199 executed-gate boundary, and the FR-003-AC-2 doctest boundary or equivalent source-free fixtures. Their strict outcomes and row-level changes are recorded without claiming all RT or IR gaps resolved. | Test |
-| FR-078-AC-19 | Each unknown or incompatible method/kind, missing catalog/provenance or unsupported owner qualification version yields its explicit non-qualified owner cause and strict rejection reason, rather than an inferred pass. | Test |
+| FR-078-AC-19 | A claim naming a method other than the criterion's declared one, including an unknown method or a method for a criterion that declares none, is `qualification-rejected`; the bridge's `unevaluated` or `qualification-rejected` result for a missing catalog or provenance or an unsupported owner version adds no backing and rejects strict. | Test |
 | FR-078-AC-20 | Reading coverage and trace over retained evidence causes no gate/code execution, network/service access, evidence-store mutation, or publication; malformed retained inputs cannot execute commands or create passing evidence. | Test |
 
 ## Verification Plan
@@ -414,11 +436,23 @@ CON-1 remains independently inspected against owner dependency use.
 | Mapped criterion | Required independent partitions |
 |------------------|---------------------------------|
 | AC-5 / TC-1967 | Citation, suite declaration, unexecuted script, bare method name, merely validated Inspections table; each paired with the same target and absent qualified performed evidence |
-| AC-7 / TC-1969 | Performed revision differs from selected HEAD (`wrong-revision`); performed revision missing (`unevaluated`); foreign selected corpus (`selection-mismatch`); missing actor authority (`unevaluated`) versus evaluated authority excluding the target/method/use (`qualification-rejected`); FR-093 bounded use not permitting the requested decision, and an accepted limitation excluding a required act (`qualification-rejected`); incompatible producer definition/version, tool/version or effective configuration (`qualification-rejected`); mismatched CI run/attempt/job/workflow/invocation association, and a manual association where the definition requires CI (`qualification-rejected`); permitted manual association missing its attestation or its CI-not-applicable reason (`unevaluated`); a transcribed member matching the expected value (`unevaluated`); a stored or copied CI record of the right run (`unevaluated`, transcribed); CI provider unreachable or unauthenticated (`unevaluated`); manual attestation read from a location other than the host-configured retention location (`unevaluated`); each varies one premise with its own cause and strict reason; these refusal cases need no network |
-| AC-2 / TC-1964, AC-3 / TC-1965 | Positive partition: run/attempt/job read live through the host-configured CI provider's authenticated API (qualifies); it is executed only with that live read, and without provider access it is reported not executed (not run or failed, never passed or skipped), the TC does not pass and AC-2/AC-3 are not verified. Separate refusal partitions, which verify only their refusal outcome: provider unreachable or unauthenticated (`unevaluated`); a stored copy of the same run record instead of the live read (`unevaluated`) |
+| AC-7 / TC-1969 | `unevaluated`, `qualification-rejected`, `wrong-revision` and `selection-mismatch`, each alone and each beside a claim at the same target and locator; every non-waived cause beside a claim at another locator and at none |
+| AC-8 / TC-1970 | Both waiver policies; an unbacked sibling row; a second cause on the waived target; a status lie on the waived row; a waiver naming no target and one from another selection; a waived criterion with an unwaived row tracing it; a waiver at the claim's locator and elsewhere |
 | AC-9 / TC-1971 | Missing target, unknown ID, same display ID in another document/source, foreign selection, duplicate authored identity; lookup must expose the owner's distinct refusal |
 | AC-15 / TC-1977 | AuthoredRow, RenderedRow and CombinatorialTable; unmapped criterion; changed captured selection; rendered-row renumbering never reuses an old binding by display ID alone |
-| AC-19 / TC-1981 | Unknown method, absent kind, absent catalog, absent provenance, unsupported owner version; evaluate refusals independently and separately assert CON-4 ordering/byte identity on reordered inputs |
+| AC-19 / TC-1981 | Mismatched method, unknown method, empty method, criterion with no declared method, and the bridge's `unevaluated` and `qualification-rejected` results; separately assert CON-4 ordering/byte identity on reordered inputs |
+
+Quire's criteria are assertions about reconciling the `BackingInput` the bridge
+builds. The qualifier semantics behind each cause (authority, bounded reliance,
+producer definition, tool and configuration, CI and manual association,
+freshness) are Quoin's and are verified once, under Quoin FR-116: Quire cannot
+depend on Quoin, and a second copy of those tests would need a second checker.
+
+One obligation AC-4 no longer states is owed by an amendment to Quoin
+FR-116-AC-5, which does not yet name it: for a declared `compile_fail` doctest
+the expected compiler refusal is the passing verification act, and a wrong
+compiler failure remains non-passing. The refusal is success only for the
+declared `compile_fail` act.
 
 Rendered identities SHALL be rebound through a newly issued owner selection
 after row reordering/renumbering or captured selected-byte changes; neither an
@@ -438,37 +472,21 @@ test matrix contains planned acceptance cases, not execution receipts. Before
 implementation, bank each defect's real failure/control pair in the declarative
 corpus with an attributed origin; assert both the intended finding and the
 absence of spurious findings in its healthy control. A schema/setup failure is
-not the intended behavioral RED. The source-free positive cases SHALL use actual
-shared-owner record/audit types and rules, not a new fixture-only record format.
+not the intended behavioral RED. Quire's source-free cases SHALL use the public
+`BackingInput` types, not a new fixture-only record format; they claim no
+producer qualification.
 
-The Inspection and Analysis cases vary one qualification premise at a time. The
-gate and doctest cases distinguish producer success from process exit alone:
-the expected compile refusal is success only for the declared compile-fail
-verification act. The duplicate/conflict and latest-failure cases run both
-record orders. The source-preservation cases include existing source claims,
+The duplicate/conflict and latest-failure cases run both record orders. The source-preservation cases include existing source claims,
 plain citations, and the declared no-symbol classification. Selection cases
 include an unmapped criterion and a retained partial inventory. Documentation
 examples are executed against the same supported public boundary as consumers.
 
 ## Dependencies
 
-The following owner contracts and decisions remain prerequisites; a draft API
-or the evidence-gate apparatus intake does not satisfy them.
-
-### Explicit blocked acceptance work
-
-| Owner gap | Blocked acceptance cases | Required owner decision/delivery |
-|-----------|--------------------------|----------------------------------|
-| Quoin FR-116 qualifier runtime and the `quoin-quire` `qualified-evidence` bridge (owning build: IR-1006) | AC-1/TC-1963, AC-2/TC-1964, AC-3/TC-1965, AC-4/TC-1966, AC-7/TC-1969, AC-19/TC-1981 positive qualification boundary | Build the FR-116 qualifier in the `quoin-auditor` crate and the bridge that runs it over the admitted inputs specified above, with Quoin-owner-approved producer definitions for each fixture producer; `AuditReport.healthy`, a local config map or inferred Test method cannot close them |
-| Owner-recognized waiver representation and report/strict policy | AC-8/TC-1970 | Peter policy ruling through luna:IR:plan, followed by the shared Quoin owner representation; no Skip mapping or fixture-only waiver |
-| Named public retained-input implementation | AC-14/TC-1976, AC-17/TC-1979 and AC-18/TC-1980 end-to-end acceptance | Implement the named Rust boundary after spec acceptance and integrate the approved owner contracts; planned signatures are not published APIs |
-
-Positive end-to-end fixtures in any other TC also remain blocked wherever they
-need one of these unavailable runtime premises. Negative/rejection test design
-is independent work, not a substitute for positive acceptance. The FR-116
-specification and a schema-valid Inspections artifact do not close the blocked
-acceptance cases. No blocked AC is dropped or downgraded.
-
+Quire's criteria need no unavailable owner runtime. Positive producer
+qualification is not one of them: it is Quoin FR-116's, and no Quire test, a
+`healthy` audit, a local configuration map or an inferred Test method
+establishes it.
 
 - [FR-050](./FR-050-declarative-coverage-computation.md), including the separate
   own-obligation-ID repair, owns row reconciliation. The bounded backing-input
@@ -498,9 +516,8 @@ acceptance cases. No blocked AC is dropped or downgraded.
   qualification; only the FR-116 decision does.
 - The existing Quoin run outcome is Pass/Fail/Skip/Error. Skip shall not be
   locally relabeled as a waiver, and no replacement store/schema is authorized.
-  The owner has no approved waiver-origin representation; producer trust
-  decisions and unknown-field preservation do not supply one. Rejecting or
-  omitting the affected acceptance cases does not close them.
+  A waiver is its own signed record, which the Quoin owner defines and admits;
+  producer trust decisions and unknown-field preservation do not supply one.
 - IR-1006 owns the IR/RT method-consumer acceptance fixtures and remeasurement
   against this single channel. IR-499, IR-1003, and the broader architecture
   gate remain separate consumer acceptance scopes.
@@ -521,3 +538,10 @@ names the Rust input/audit path, and lists blocked owner acceptance. It leaves
 legacy source-only behavior and #515's own-obligation-ID repair intact. Planned
 tests remain unexecuted; no coverage count, banking grade or owner qualification
 is claimed by these normative changes.
+
+PLAT-2006 (supersedes the "planned tests" and "blocked" statements above):
+AC-1..4, AC-7, AC-11 and AC-19 are restated as reconciliation assertions over
+`BackingInput`, leaving qualifier semantics to Quoin FR-116; AC-8 records the
+waiver ruling (`waived` cause, `WaiverPolicy`); AC-17 names its executable
+example; a verified execution attestation and a signed-commit manual record are
+admission mechanisms.

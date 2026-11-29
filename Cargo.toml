@@ -46,6 +46,10 @@ crate-type = ["cdylib", "rlib"]
 name = "spec_validate"
 test = true
 
+[[example]]
+name = "retained_evidence"
+test = true
+
 [lints]
 workspace = true
 
