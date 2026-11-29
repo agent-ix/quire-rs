@@ -8,7 +8,7 @@ With a semantic module and Python caller in place, add a `unit` table locator an
 
 ## Before you start
 
-You need a module with semantic extraction enabled and the artifact index for its dimension and unit types.
+Build and [install the Python binding](USAGE.md#install-the-python-binding). You need a module with semantic extraction enabled and the artifact index for its dimension and unit types.
 
 ## Steps
 

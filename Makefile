@@ -504,10 +504,8 @@ check-wasm:
 ci: release-evidence-preflight fmt-check lint check-python check-python-symbols check-typescript-symbols check-shell-symbols check-no-adapters check-wasm check-tools test deny deny-grammars audit-property audit-static validate
 
 # =============================================================================
-# Python wheel / sdist + local-publish (pypi.ix)
+# Python wheel / sdist
 # =============================================================================
-
-LOCAL_PYPI_URL ?= http://pypi.ix/root/dev/
 
 .PHONY: wheel
 wheel:
@@ -531,16 +529,6 @@ pytest:
 ci-python: wheel
 	pip install --force-reinstall --no-deps --no-index --find-links dist quire
 	pytest tests/python/ -q
-
-# Publish the abi3 wheel + sdist to the local devpi index (pypi.ix).
-# Mirrors the filament-* `make local-publish` convention.
-.PHONY: local-publish
-local-publish: wheel sdist
-	@echo "📦 Publishing quire to local PyPI ($(LOCAL_PYPI_URL))..."
-	@devpi use $(LOCAL_PYPI_URL)
-	@devpi login root --password=''
-	@devpi upload --from-dir dist/
-	@echo "Published quire to $(LOCAL_PYPI_URL)"
 
 .PHONY: hardening
 hardening: audit-static cargo-audit mutants fuzz loom sanitize

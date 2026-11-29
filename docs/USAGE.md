@@ -507,6 +507,22 @@ let updated = quire::update_section(&quire::parse_document(&md), "Description", 
 
 For manifest and bundle examples, see [Extract a unit model from Markdown](how-to-extract-a-unit-model.md).
 
+#### Install the Python binding
+
+No `quire` wheel is published. The `quire` package on PyPI is an unrelated project, so do not run `pip install quire`. Build the wheel from a release tag. You need Git, a Rust toolchain and Python 3.9 or newer.
+
+```bash
+git clone --branch v0.63.5 --depth 1 --recurse-submodules --shallow-submodules \
+  https://github.com/agent-ix/quire-rs.git
+cd quire-rs
+python3 -m venv .venv
+. .venv/bin/activate
+pip install 'maturin>=1.7,<2'
+maturin build --release
+pip install target/wheels/quire-*.whl
+python -c "import quire"
+```
+
 Module-level functions: `parse_document(text)`, `load_repo(root)`,
 `validate(archetype_name, module_root, data)`,
 `validate_document(archetype_name, module_root, text)`,

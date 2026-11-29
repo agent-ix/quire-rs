@@ -10,6 +10,14 @@ Use three tables to extract a value stream with ordered stages, typed capability
 
 Use quire-rs 0.63.5 and a module that exports `value_stream`. The extraction request needs a bundle index and allowed links for the capability and process records.
 
+Download the request file into the directory you run the code from:
+
+```sh
+mkdir -p docs/examples
+curl -fsSLo docs/examples/value-stream-request.json \
+  https://raw.githubusercontent.com/agent-ix/quire-rs/main/docs/examples/value-stream-request.json
+```
+
 ## Steps
 
 1. **Add the stage table.** Each stage has an identifier, order, name, and value.
