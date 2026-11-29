@@ -542,6 +542,10 @@ A `module_root` such as `~/modules/iso` is not expanded, so `validate_document` 
 with an unknown archetype error. The exception is `Registry.load_from`: it takes
 [search roots](#discovery), and the loader expands a leading `~` in them.
 
+`check_grammar(grammar_ref, archetype, text, module_root=None)` and `classify_properties`
+(same arguments) accept a module directory or a search root. Both raise `QuireSchemaError`
+when no module loads from the `module_root` you give.
+
 ```python
 import os
 import quire

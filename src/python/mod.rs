@@ -155,6 +155,28 @@ fn validate_document<'py>(
     Ok(out)
 }
 
+/// Load the registry for a grammar function's `module_root`: one module
+/// directory (it has `manifest.yaml`) or a search root of module directories.
+/// A root that loads no module raises `QuireSchemaError`, so a bad path never
+/// reads as a module that declares no vocabulary.
+fn grammar_registry(module_root: &str) -> PyResult<crate::Registry> {
+    let path = Path::new(module_root);
+    let registry = if path.join("manifest.yaml").is_file() {
+        crate::Registry::load_module(path)
+    } else {
+        crate::Registry::load_from(&[path])
+    }
+    .map_err(quire_error_to_schema_pyerr)?;
+    if registry.module_names().next().is_none() {
+        let mut message = format!("no module loaded from module_root: {module_root}");
+        for failure in registry.failures() {
+            message.push_str(&format!("; {}: {}", failure.path.display(), failure.reason));
+        }
+        return Err(QuireSchemaError::new_err(message));
+    }
+    Ok(registry)
+}
+
 /// Run the requirement-grammar bundle `grammar_ref` (e.g. `iso-spec-core`)
 /// against `document_text` as the resolved `archetype` (FR-042). Returns the
 /// list of grammar findings — the same findings the in-process Rust
@@ -183,19 +205,7 @@ fn check_grammar<'py>(
         let empty = crate::grammar::GrammarLexicon::empty();
         // `module_root` may be a single module dir (has `manifest.yaml`) or a
         // search root whose children are modules — merged like the CLI does.
-        let registry = match &module {
-            Some(m) => {
-                let path = Path::new(m);
-                let r = if path.join("manifest.yaml").is_file() {
-                    crate::Registry::load_module(path)
-                } else {
-                    crate::Registry::load_from(&[path])
-                }
-                .map_err(quire_error_to_schema_pyerr)?;
-                Some(r)
-            }
-            None => None,
-        };
+        let registry = module.as_deref().map(grammar_registry).transpose()?;
         let lexicon = registry.as_ref().map_or(&empty, |r| r.lexicon_matcher());
         // FR-048: with a module, apply its merged severity map (an `off` check
         // is dropped, an `error` check is surfaced as such); without, the
@@ -287,19 +297,7 @@ fn classify_properties<'py>(
             let doc = crate::parse_document(&text);
             let line_offset = crate::validate_document::body_line_offset(&text);
             let empty = crate::grammar::GrammarLexicon::empty();
-            let registry = match &module {
-                Some(m) => {
-                    let path = Path::new(m);
-                    let r = if path.join("manifest.yaml").is_file() {
-                        crate::Registry::load_module(path)
-                    } else {
-                        crate::Registry::load_from(&[path])
-                    }
-                    .map_err(quire_error_to_schema_pyerr)?;
-                    Some(r)
-                }
-                None => None,
-            };
+            let registry = module.as_deref().map(grammar_registry).transpose()?;
             let lexicon = registry.as_ref().map_or(&empty, |r| r.lexicon_matcher());
             let observable = match registry.as_ref() {
                 Some(r) => r.observable_verbs_matcher(),
@@ -1238,9 +1236,15 @@ mod tests {
     use pyo3::Python;
     use serde_json::{json, Value};
 
-    use super::{check_grammar, classify_properties, py_to_json};
+    use super::{check_grammar, classify_properties, py_to_json, QuireSchemaError};
     use crate::grammar::property::{AcClassification, Span};
     use crate::grammar::GrammarFinding;
+
+    /// `Python::attach` for a test binary, which has to start the interpreter.
+    fn attach<R>(body: impl FnOnce(Python<'_>) -> R) -> R {
+        Python::initialize();
+        Python::attach(body)
+    }
 
     fn span_json(span: Option<&Span>) -> Value {
         span.map_or(Value::Null, |span| {
@@ -1306,7 +1310,7 @@ mod tests {
             "| FR-001-AC-1 | Navigation works. | Test |\n",
         );
 
-        Python::attach(|py| {
+        attach(|py| {
             let binding = check_grammar(py, "iso-spec-core", "FR", markdown, None)
                 .expect("PyO3 grammar check");
             let actual = py_to_json(binding.as_any()).expect("Python findings convert to JSON");
@@ -1343,7 +1347,7 @@ mod tests {
             "| FR-001-AC-2 | The loader emits a `Duplicate` diagnostic for the second declaration. | Test |\n",
         );
 
-        Python::attach(|py| {
+        attach(|py| {
             let binding = classify_properties(py, "iso-spec-core", "FR", markdown, None)
                 .expect("PyO3 classifier");
             let actual = py_to_json(binding.as_any()).expect("Python records convert to JSON");
@@ -1357,6 +1361,74 @@ mod tests {
                 crate::grammar::GrammarVocabularies::defaults(),
             );
             assert_eq!(actual, rust_records_json(&rust));
+        });
+    }
+
+    /// Module roots from which no module loads. The `~` case is literal: the
+    /// binding does not expand it for a module directory.
+    fn unloadable_module_roots(scratch: &std::path::Path) -> Vec<String> {
+        let file = scratch.join("a-file");
+        std::fs::write(&file, "not a module").expect("write file");
+        let empty = scratch.join("empty");
+        std::fs::create_dir(&empty).expect("create empty dir");
+        let broken = scratch.join("broken");
+        std::fs::create_dir(&broken).expect("create broken module dir");
+        std::fs::write(broken.join("manifest.yaml"), "name: [").expect("write manifest");
+        let mut roots: Vec<String> = [scratch.join("absent"), file, empty, broken]
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        roots.push("~/quire-no-such-module".to_string());
+        roots
+    }
+
+    #[trace("FR-028-AC-11")]
+    #[test]
+    fn check_grammar_rejects_a_module_root_that_loads_no_module() {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        attach(|py| {
+            for root in unloadable_module_roots(scratch.path()) {
+                let error =
+                    check_grammar(py, "iso-spec-core", "FR", "", Some(&root)).expect_err(&root);
+                assert!(
+                    error.is_instance_of::<QuireSchemaError>(py),
+                    "{root}: {error}"
+                );
+                assert!(error.to_string().contains(&root), "{root}: {error}");
+            }
+        });
+    }
+
+    #[trace("FR-028-AC-11")]
+    #[test]
+    fn classify_properties_rejects_a_module_root_that_loads_no_module() {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        attach(|py| {
+            for root in unloadable_module_roots(scratch.path()) {
+                let error = classify_properties(py, "iso-spec-core", "FR", "", Some(&root))
+                    .expect_err(&root);
+                assert!(
+                    error.is_instance_of::<QuireSchemaError>(py),
+                    "{root}: {error}"
+                );
+                assert!(error.to_string().contains(&root), "{root}: {error}");
+            }
+        });
+    }
+
+    #[trace("FR-028-AC-11")]
+    #[test]
+    fn grammar_functions_accept_a_module_dir_and_a_search_root() {
+        let scratch = tempfile::tempdir().expect("tempdir");
+        let module = scratch.path().join("m");
+        std::fs::create_dir(&module).expect("create module dir");
+        std::fs::write(module.join("manifest.yaml"), "name: m\n").expect("write manifest");
+        attach(|py| {
+            for root in [module.as_path(), scratch.path()] {
+                let root = root.to_string_lossy();
+                check_grammar(py, "iso-spec-core", "FR", "", Some(&root)).expect("check");
+                classify_properties(py, "iso-spec-core", "FR", "", Some(&root)).expect("classify");
+            }
         });
     }
 }
