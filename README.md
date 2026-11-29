@@ -148,11 +148,9 @@ Build it from the repository root with:
 maturin build --release
 ```
 
-Install the published wheel from the internal `pypi.ix` index:
-
-```bash
-pip install quire   # from the internal pypi.ix index
-```
+No wheel is published. The `quire` package on PyPI is an unrelated project. To
+build and install the binding, see
+[Install the Python binding](docs/USAGE.md#install-the-python-binding).
 
 **WASM** — consume via the [`quire-wasm`](#related-projects) npm package, or build with
 `--features wasm` and `Registry::from_inline_parts`.

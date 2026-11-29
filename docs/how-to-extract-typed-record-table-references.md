@@ -10,6 +10,14 @@ Declare a table property as a semantic identifier to resolve its cell value agai
 
 Use quire-rs 0.63.5 and a module with the `record-sections` mapping. The record schema must reference the semantic identifier schema and allow the target object type.
 
+The request file is on the `main` branch and is not in tag v0.63.5. Download it into the directory you run the code from:
+
+```sh
+mkdir -p docs/examples
+curl -fsSLo docs/examples/typed-record-table-request.json \
+  https://raw.githubusercontent.com/agent-ix/quire-rs/main/docs/examples/typed-record-table-request.json
+```
+
 ## Steps
 
 1. **Write the record table.** The table heading names the schema property, and the column heading names the nested field.

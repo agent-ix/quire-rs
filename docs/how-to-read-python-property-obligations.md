@@ -8,7 +8,7 @@ Call `classify_properties` to inspect the extracted property labels and their so
 
 ## Before you start
 
-Use the Python binding from quire-rs 0.63.5. Provide Markdown for an artifact type that has a binding-criteria table.
+Build and [install the Python binding](USAGE.md#install-the-python-binding) from tag v0.63.5. Provide Markdown for an artifact type that has a binding-criteria table.
 
 ## Steps
 
