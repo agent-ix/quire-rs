@@ -5,7 +5,7 @@
 //! `extract`, and the merge+validate path.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use ix_trace_rs::trace;
@@ -42,7 +42,7 @@ fn parse_is_deterministic_across_threads() {
 }
 
 proptest! {
-    #[trace("NFR-006-AC-2")]
+    #[trace("NFR-006-AC-2", "NFR-006-M-1")]
     #[test]
     fn parse_is_equal_across_one_hundred_identical_runs(input in ".*") {
         let baseline = parse_document(&input);
@@ -84,52 +84,59 @@ fn thousand_document_walk_is_sorted_and_equal_at_one_and_eight_threads() {
     assert_eq!(one_thread, eight_threads);
 }
 
-const FR_DOC: &str = "---\nid: FR-001\ntitle: Determinism\ntype: FR\n---\n\n\
-## Description\n\nThe engine is deterministic.\n\n\
-## Specification\n\nGiven identical input it produces identical output.\n\n\
-## Acceptance Criteria\n\nAll runs agree.\n\n\
-## Dependencies\n\nNone.\n";
+/// FR documents: the frontmatter, then any mix of the sections the FR archetype reads,
+/// repeated, missing, reordered or mixed with arbitrary text, so the diagnostics vary.
+fn fr_document() -> impl Strategy<Value = String> {
+    let block = prop_oneof![
+        Just("## Description\n\nThe engine is deterministic.\n\n".to_string()),
+        Just("## Specification\n\nIdentical input, identical output.\n\n".to_string()),
+        Just("## Acceptance Criteria\n\nAll runs agree.\n\n".to_string()),
+        Just("## Dependencies\n\nNone.\n\n".to_string()),
+        ".{0,40}".prop_map(|text| format!("{text}\n\n")),
+    ];
+    proptest::collection::vec(block, 0..8).prop_map(|blocks| {
+        format!(
+            "---\nid: FR-001\ntitle: Determinism\ntype: FR\n---\n\n{}",
+            blocks.concat()
+        )
+    })
+}
 
-#[trace("NFR-006-AC-4")]
-// validate_document + extract on the same input
-// 100× across threads yield equal ValidationResult (ordered diagnostics)
-// and ExtractionResult (records + edges + diagnostics) every time.
-#[test]
-fn validate_document_and_extract_are_deterministic_across_threads() {
-    let r = Arc::new(Registry::load_from(&[modules_root().as_path()]).expect("load"));
-    let arch_name = "FR";
-    let doc = Arc::new(parse_document(FR_DOC));
-
-    let v_baseline = {
-        let arch = r.archetype(arch_name).expect("FR archetype");
-        validate_document(arch, FR_DOC)
-    };
-    let e_baseline = {
-        let arch = r.archetype(arch_name).expect("FR archetype");
+proptest! {
+    // validate_document + extract on the same input 100 times across threads yield equal
+    // ValidationResult (ordered diagnostics) and ExtractionResult (records + edges +
+    // diagnostics), or the same extraction error, every time.
+    #[trace("NFR-006-AC-4", "NFR-006-M-2")]
+    #[test]
+    fn validate_document_and_extract_are_deterministic_across_threads(text in fr_document()) {
+        static REGISTRY: OnceLock<Registry> = OnceLock::new();
+        let registry = REGISTRY
+            .get_or_init(|| Registry::load_from(&[modules_root().as_path()]).expect("load"));
+        let arch = registry.archetype("FR").expect("FR archetype");
         let dsl = arch.body_extraction().expect("FR has body_extraction");
-        extract(&doc, dsl).expect("extract")
-    };
+        let doc = parse_document(&text);
+        let run = || {
+            (
+                validate_document(arch, &text),
+                extract(&doc, dsl).map_err(|error| error.to_string()),
+            )
+        };
+        let baseline = run();
 
-    let handles: Vec<_> = (0..32)
-        .map(|_| {
-            let r = Arc::clone(&r);
-            let doc = Arc::clone(&doc);
-            let v_baseline = v_baseline.clone();
-            let e_baseline = e_baseline.clone();
-            thread::spawn(move || {
-                for _ in 0..4 {
-                    let arch = r.archetype(arch_name).expect("FR archetype");
-                    let got_v = validate_document(arch, FR_DOC);
-                    assert_eq!(got_v, v_baseline);
-                    let dsl = arch.body_extraction().expect("dsl");
-                    let got_e = extract(&doc, dsl).expect("extract");
-                    assert_eq!(got_e, e_baseline);
-                }
-            })
-        })
-        .collect();
-    for h in handles {
-        h.join().unwrap();
+        let results: Vec<_> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| (0..25).map(|_| run()).collect::<Vec<_>>()))
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().expect("thread"))
+                .collect()
+        });
+
+        prop_assert_eq!(results.len(), 100);
+        for result in results {
+            prop_assert_eq!(&result, &baseline);
+        }
     }
 }
 

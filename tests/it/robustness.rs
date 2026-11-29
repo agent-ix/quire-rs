@@ -4,7 +4,7 @@
 //! frontmatter-only, and deeply nested heading inputs) and asserts
 //! `parse_document`, `validate_document`, and `extract` each return a
 //! value or typed error without panicking across all generated cases.
-//! Run with `PROPTEST_CASES=512` in CI.
+//! Each property runs 512 cases.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -38,9 +38,10 @@ fn exercise(text: &str) {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(512))]
 
     // Arbitrary unicode strings.
+    #[trace("NFR-019-AC-2", "NFR-019-M-2")]
     #[test]
     fn no_panic_on_arbitrary_strings(s in ".*") {
         exercise(&s);
@@ -48,6 +49,7 @@ proptest! {
 
     // Fence-heavy / heading-heavy inputs assembled from a small alphabet of
     // structural tokens (frontmatter delimiters, fences, headings, pipes).
+    #[trace("NFR-019-AC-2", "NFR-019-M-2")]
     #[test]
     fn no_panic_on_structural_token_soup(
         tokens in proptest::collection::vec(

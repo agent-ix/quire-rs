@@ -63,7 +63,7 @@ pub struct Obligation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criticality: Option<String>,
     /// Test-case ids the method cell names, e.g. `Test (TC-707)` → `["TC-707"]`
-    /// (FR-053-AC-11).
+    /// (FR-053-AC-32).
     ///
     /// The engine already parses these — `method_of` finds the same `(` to know
     /// where the method name ends, and the reconciliation resolves the row

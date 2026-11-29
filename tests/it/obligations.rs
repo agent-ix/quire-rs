@@ -526,7 +526,7 @@ fn tc843_nested_obligation_does_not_repeat_the_record() {
     assert!(object.contains_key("source"));
 }
 
-#[trace("FR-053-AC-11")]
+#[trace("FR-053-AC-32")]
 // the obligation carries the test-case ids its method
 // cell names, so a consumer binding evidence keyed on a TEST CASE can join.
 //
