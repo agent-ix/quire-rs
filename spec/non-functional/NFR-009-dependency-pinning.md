@@ -6,9 +6,6 @@ relationships:
   - target: "ix://agent-ix/quire-rs/spec/stakeholder/StR-004"
     type: "traces_to"
     cardinality: "1:1"
-  - target: "ix://agent-ix/quire-rs/spec/non-functional/NFR-001"
-    type: "traces_to"
-    cardinality: "1:1"
   - target: "ix://agent-ix/quire-rs/spec/assets/adr/0012-yaml-engine-maintenance-and-parity"
     type: "depends_on"
 ---

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.agent-ix.org/example/library-core/Shelf.json",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string" },
+    "books": {
+      "type": "array",
+      "items": {
+        "$ref": "https://schemas.agent-ix.org/example/library-core/Book.json"
+      }
+    }
+  }
+}

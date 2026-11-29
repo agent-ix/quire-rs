@@ -13,10 +13,6 @@ type: ADR
 ## Context
 
 `quire-rs` [FR-002](../../functional/FR-002-schema-validation-pipeline.md) + [FR-013](../../functional/FR-013-archetype-loader.md) require a Rust JSON Schema validator crate.
-The chosen crate is load-bearing for [NFR-001](../../non-functional/NFR-001-render-latency.md) (render <1 ms median)
-because validation cost dominates the render-path budget for small
-templates with complex schemas.
-
 [NFR-009-AC-2](../../non-functional/NFR-009-dependency-pinning.md) requires this decision be benchmark-driven and recorded.
 
 ## Options surveyed
@@ -49,8 +45,7 @@ Rationale:
 4. **Performance baseline**: see `benches/validator_choice.rs`. On the
    baseline runner (M-class Apple Silicon, dev profile) the validator
    completes a representative `is_valid` call in single-digit µs for
-   the FR schema; this comfortably fits inside [NFR-001](../../non-functional/NFR-001-render-latency.md)'s per-render
-   1 ms budget once render-template work is added in.
+   the FR schema.
 
 ## Revision: 0.18 to 0.56 (quire-rs#429)
 

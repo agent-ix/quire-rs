@@ -1,0 +1,96 @@
+manifest_version: 1.0.0
+name: library-core
+version: 0.1.0
+description: "Hand-written load fixture: the catalogue side of a small lending library."
+semantic:
+  contract_version: 1.0.0
+  package: example/library-core
+  exports:
+  - Book
+  - Shelf
+  - call-number
+  targets: [json-schema, markdown]
+  mappings: [frontmatter, section, typed-table]
+  compatibility_posture: additive
+  legacy_forms: warning
+edge_types:
+  references: { description: a record mentions another, category: traceability }
+  contains: { description: a shelf holds a book, category: structural }
+  depends_on: { description: a lending record needs another, category: traceability }
+archetypes:
+- kind: catalogue
+  name: Catalogue
+  doc_backed: true
+  supports_membership: true
+grammars:
+- name: catalogue
+  version: 0.1.0
+  description: Catalogue records
+  doc_kinds:
+  - spec
+artifact_types:
+- name: Book
+  grammar_ref: catalogue
+  frontmatter_schema_ref: schemas/book-frontmatter.schema.json
+  data_schema:
+    schema: schemas/Book.json
+  defaults:
+    id_pattern: BK-{next:03d}
+  allowed_links:
+  - references
+  body_extraction:
+    yield_pattern:
+      match:
+        title:
+          from: heading
+          level: 1
+          required: true
+          assert:
+            level: 1
+        summary:
+          from: section_body
+          after_heading: Summary
+          required: true
+          assert:
+            level: 2
+        copies_table:
+          from: table_row
+          under_section: Copies
+          required: false
+          assert:
+            columns:
+            - ID
+            - Condition
+            min_rows: 1
+            id_column: ID
+            id_pattern: ^{id}-CP-\d+$
+- name: Shelf
+  grammar_ref: catalogue
+  frontmatter_schema_ref: schemas/shelf-frontmatter.schema.json
+  data_schema:
+    schema: schemas/Shelf.json
+  defaults:
+    id_pattern: SH-{next:03d}
+  allowed_links:
+  - contains
+  body_extraction:
+    yield_pattern:
+      match:
+        location:
+          from: section_body
+          after_heading: Location
+          required: true
+object_types:
+- name: call-number
+  data_schema:
+    schema: schemas/CallNumber.json
+  body_extraction:
+    yield_pattern:
+      iterate_over:
+        section_path: [Call Numbers]
+        kind: heading
+        depth: 1
+      per_match:
+        class:
+          from: heading
+          level: 3
