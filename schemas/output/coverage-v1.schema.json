@@ -350,7 +350,8 @@
             "ambiguous-target",
             "record-conflict",
             "qualification-rejected",
-            "inventory-incomplete"
+            "inventory-incomplete",
+            "waived"
           ]
         },
         "detail": {
@@ -600,7 +601,8 @@
           "minimum": 1,
           "description": "1-based document line of the matrix row (#210). Additive under FR-055-CON-3: absent on a payload from an engine predating the field."
         },
-        "strict_exempt": {"const": true, "description": "FR-050-AC-64: the row's status is planned, blocked or parked, so a strict run does not count it. Omitted on every other record."}
+        "strict_exempt": {"const": true, "description": "FR-050-AC-64: the row's status is planned, blocked or parked, so a strict run does not count it. Omitted on every other record."},
+        "waived": {"const": true, "description": "FR-078-AC-8: the row's exact target carries an owner-recognized waiver. The row stays unbacked. Omitted on every other record."}
       }
     },
     "StatusLie": {

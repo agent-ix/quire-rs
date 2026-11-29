@@ -12,6 +12,7 @@
     "invalid-target",
     "ambiguous-target",
     "record-conflict",
-    "qualification-rejected"
+    "qualification-rejected",
+    "waived"
   ]
 }

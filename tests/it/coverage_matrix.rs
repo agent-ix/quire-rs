@@ -776,7 +776,8 @@ fn retained_backing_components_reconcile_named_source_free_boundaries() {
             report.coverage_matrix[0].criteria[0].record_binders,
             Some(vec![])
         );
-        let rejection = strict_decision(&report, &[]).unwrap_err();
+        let rejection =
+            strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject).unwrap_err();
         assert_eq!(rejection.evidence[0].cause, CauseCode::Absent);
         assert!(rejection.evidence[0].locator.is_none());
 
@@ -840,7 +841,7 @@ fn retained_backing_components_reconcile_named_source_free_boundaries() {
         assert!(report.unbacked_rows.is_empty());
         assert!(report.no_symbol_rows.is_empty());
         assert_eq!(report.totals.backed, baseline.totals.backed + 1);
-        assert!(strict_decision(&report, &[]).is_ok());
+        assert!(strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject).is_ok());
         assert_eq!(
             trace(&backing, TraceQuery::Target(entry.identity().into())),
             *criterion.record_binders.as_ref().unwrap()
@@ -877,11 +878,13 @@ fn retained_backing_components_reconcile_named_source_free_boundaries() {
             .as_ref()
             .unwrap()
             .is_empty());
-        assert!(strict_decision(&report, &[])
-            .unwrap_err()
-            .evidence
-            .iter()
-            .any(|r| r.cause == CauseCode::Failed));
+        assert!(
+            strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject)
+                .unwrap_err()
+                .evidence
+                .iter()
+                .any(|r| r.cause == CauseCode::Failed)
+        );
         assert_eq!(
             compute(&spec, &registry, &graph, &root).unwrap().to_json(),
             legacy_json
@@ -896,6 +899,7 @@ fn retained_backing_components_reconcile_named_source_free_boundaries() {
     "FR-078-AC-13",
     "FR-078-AC-14",
     "FR-078-AC-15",
+    "FR-078-AC-18",
     "FR-078-CON-3"
 )]
 #[test]
@@ -1015,7 +1019,12 @@ fn retained_gate_targets_do_not_discharge_inspection_siblings() {
         quire_rs::evidence::trace(&backing, TraceQuery::Run("component-run")).len(),
         3
     );
-    assert!(quire_rs::evidence::strict_decision(&report, &[]).is_err());
+    assert!(quire_rs::evidence::strict_decision(
+        &report,
+        &[],
+        quire_rs::evidence::WaiverPolicy::Reject
+    )
+    .is_err());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1171,13 +1180,24 @@ fn retained_backing_uses_native_snapshot_and_preserves_partial_population() {
                 .unwrap()
                 .iter()
                 .any(|r| r.cause == CauseCode::InventoryIncomplete));
-            assert!(quire_rs::evidence::strict_decision(&report, &[]).is_err());
+            assert!(quire_rs::evidence::strict_decision(
+                &report,
+                &[],
+                quire_rs::evidence::WaiverPolicy::Reject
+            )
+            .is_err());
         }
         fs::remove_dir_all(root).unwrap();
     }
 }
 
-#[trace("FR-078-AC-6", "FR-078-AC-10", "FR-078-AC-12", "FR-078-CON-3", "FR-078-CON-4")]
+#[trace(
+    "FR-078-AC-6",
+    "FR-078-AC-10",
+    "FR-078-AC-12",
+    "FR-078-CON-3",
+    "FR-078-CON-4"
+)]
 #[test]
 fn retained_results_preserve_source_claims_all_causes_and_record_order() {
     use quire_rs::evidence::{ActResult, BackingInput, CauseCode, RecordClaim, RecordLocator};
@@ -1213,7 +1233,7 @@ fn retained_results_preserve_source_claims_all_causes_and_record_order() {
     .unwrap();
     assert!(!cause_data["issue_ref"].as_str().unwrap().is_empty());
     let causes: Vec<CauseCode> = serde_json::from_value(cause_data["cases"].clone()).unwrap();
-    assert_eq!(causes.len(), 12);
+    assert_eq!(causes.len(), 13);
     let results: Vec<_> = causes
         .iter()
         .map(|cause| ActResult {
@@ -1247,11 +1267,13 @@ fn retained_results_preserve_source_claims_all_causes_and_record_order() {
         CoverageMatrixStatus::Tagged
     );
     assert!(report.unbacked_rows.is_empty());
-    assert_eq!(report.evidence_results.as_ref().unwrap().len(), 12);
-    let rejection = quire_rs::evidence::strict_decision(&report, &[]).unwrap_err();
+    assert_eq!(report.evidence_results.as_ref().unwrap().len(), 13);
+    let rejection =
+        quire_rs::evidence::strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject)
+            .unwrap_err();
     assert_eq!(
         rejection.evidence.len(),
-        12,
+        13,
         "source backing never erases a requested failed act"
     );
     assert!(rejection.inherited.is_empty());
@@ -1273,8 +1295,12 @@ fn retained_results_preserve_source_claims_all_causes_and_record_order() {
     .unwrap();
     assert_eq!(report.to_json(), reordered_report.to_json());
     assert_eq!(
-        quire_rs::evidence::strict_decision(&report, &[]),
-        quire_rs::evidence::strict_decision(&reordered_report, &[]),
+        quire_rs::evidence::strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject),
+        quire_rs::evidence::strict_decision(
+            &reordered_report,
+            &[],
+            quire_rs::evidence::WaiverPolicy::Reject
+        ),
         "strict rejection reasons retain the same order"
     );
 
@@ -1350,8 +1376,12 @@ fn retained_results_preserve_source_claims_all_causes_and_record_order() {
     .unwrap();
     assert_eq!(report.to_json(), reversed_conflict_report.to_json());
     assert_eq!(
-        quire_rs::evidence::strict_decision(&report, &[]),
-        quire_rs::evidence::strict_decision(&reversed_conflict_report, &[]),
+        quire_rs::evidence::strict_decision(&report, &[], quire_rs::evidence::WaiverPolicy::Reject),
+        quire_rs::evidence::strict_decision(
+            &reversed_conflict_report,
+            &[],
+            quire_rs::evidence::WaiverPolicy::Reject
+        ),
         "conflict rejection reasons retain the same order"
     );
     fs::remove_dir_all(root).unwrap();
@@ -2286,4 +2316,582 @@ fn retained_coverage_and_trace_treat_untrusted_strings_as_data() {
     assert_eq!(before, fs::read(root.join("spec/FR-001.md")).unwrap());
     assert!(!root.join("published.json").exists());
     let _ = fs::remove_dir_all(&root);
+}
+
+/// One selected scope of authored criterion rows, with its native inventory.
+struct Reconcile {
+    root: PathBuf,
+    registry: Registry,
+    spec: Spec,
+    inventory: quire_rs::obligation::inventory::SelectedInventory,
+}
+
+impl Reconcile {
+    /// `rows` are `(id, method)` pairs of `spec/FR-001.md`; `matrix` rows are
+    /// `(test case id, traced criterion, status)` rows of `spec/tests.md`.
+    fn new(name: &str, rows: &[(&str, &str)], matrix: &[(&str, &str, &str)]) -> Self {
+        use quire_rs::obligation::inventory::{inventory, InventoryOptions};
+        let root = tmpdir(name);
+        let criteria: String = rows
+            .iter()
+            .map(|(id, method)| format!("| {id} | The act shall pass. | {method} |\n"))
+            .collect();
+        write(
+            &root,
+            "spec/FR-001.md",
+            &format!(
+                "---\nid: FR-001\ntype: FR\n---\n\n## Acceptance Criteria\n\n| ID | Criteria | Verification |\n|---|---|---|\n{criteria}"
+            ),
+        );
+        if !matrix.is_empty() {
+            let cases: String = matrix
+                .iter()
+                .map(|(id, traced, status)| format!("| {id} | {traced} | {status} |\n"))
+                .collect();
+            write(
+                &root,
+                "spec/tests.md",
+                &format!(
+                    "---\nid: TM-001\ntype: TestMatrix\n---\n\n## Test Cases\n\n| ID | Traces To | Status |\n|---|---|---|\n{cases}"
+                ),
+            );
+        }
+        let registry = Registry::load_module(&fixture_module("iso-obligations")).unwrap();
+        let inventory = inventory(
+            &root,
+            registry.traceability().unwrap(),
+            &["acceptance-criterion"],
+            InventoryOptions::default(),
+        );
+        let spec = Spec::from_path(&root.join("spec"));
+        Self {
+            root,
+            registry,
+            spec,
+            inventory,
+        }
+    }
+
+    fn target(&self, id: &str) -> quire_rs::evidence::EvidenceTarget<'_> {
+        self.inventory
+            .entries()
+            .find(|entry| entry.obligation().id == id)
+            .expect("selected criterion")
+            .identity()
+            .into()
+    }
+
+    fn report(
+        &self,
+        claims: &[quire_rs::evidence::RecordClaim<'_>],
+        results: &[quire_rs::evidence::ActResult<'_>],
+    ) -> CoverageReport {
+        quire_rs::coverage::compute_with_evidence(
+            &self.spec,
+            &self.registry,
+            &sym_trace::SymbolGraph::default(),
+            &self.root,
+            &quire_rs::evidence::BackingInput {
+                inventory: &self.inventory,
+                claims,
+                results,
+            },
+            EvidenceCoverageMode::Strict,
+        )
+        .unwrap()
+    }
+}
+
+impl Drop for Reconcile {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+const LOCATOR: quire_rs::evidence::RecordLocator<'static> = quire_rs::evidence::RecordLocator {
+    record: "owner/record",
+    run: "owner/run",
+    entry: "owner/entry",
+};
+
+fn claim_of<'a>(
+    target: quire_rs::evidence::EvidenceTarget<'a>,
+    method: &'a str,
+) -> quire_rs::evidence::RecordClaim<'a> {
+    quire_rs::evidence::RecordClaim {
+        target,
+        locator: LOCATOR,
+        method,
+        actor: "owner/actor",
+        provenance: &["owner/qualification"],
+    }
+}
+
+fn result_of(
+    target: quire_rs::evidence::EvidenceTarget<'_>,
+    cause: quire_rs::evidence::CauseCode,
+) -> quire_rs::evidence::ActResult<'_> {
+    quire_rs::evidence::ActResult {
+        target: Some(target),
+        requested_target: "FR-001-AC-1",
+        locator: None,
+        cause,
+        detail: "owner premise detail",
+    }
+}
+
+fn criterion<'r>(
+    report: &'r CoverageReport,
+    id: &str,
+) -> &'r quire_rs::coverage::CoverageMatrixCriterion {
+    report
+        .coverage_matrix
+        .iter()
+        .flat_map(|requirement| &requirement.criteria)
+        .find(|criterion| criterion.id == id)
+        .expect("reported criterion")
+}
+
+fn unbacked_ids(report: &CoverageReport) -> Vec<&str> {
+    report
+        .unbacked_rows
+        .iter()
+        .filter_map(|row| row.row_id.as_deref())
+        .collect()
+}
+
+fn causes_of(report: &CoverageReport) -> Vec<quire_rs::evidence::CauseCode> {
+    report
+        .evidence_results
+        .iter()
+        .flatten()
+        .map(|result| result.cause)
+        .collect()
+}
+
+fn strict(
+    report: &CoverageReport,
+    waivers: quire_rs::evidence::WaiverPolicy,
+) -> Result<(), quire_rs::evidence::StrictRejection> {
+    quire_rs::evidence::strict_decision(report, &[], waivers)
+}
+
+const REJECT: quire_rs::evidence::WaiverPolicy = quire_rs::evidence::WaiverPolicy::Reject;
+const ACCEPT: quire_rs::evidence::WaiverPolicy = quire_rs::evidence::WaiverPolicy::Accept;
+
+#[trace("FR-078-AC-1")]
+#[test]
+fn an_inspection_claim_backs_exactly_its_criterion_and_retains_its_provenance() {
+    let scope = Reconcile::new(
+        "ac1",
+        &[("FR-001-AC-1", "Inspection"), ("FR-001-AC-2", "Inspection")],
+        &[],
+    );
+    let claims = [claim_of(scope.target("FR-001-AC-1"), "Inspection")];
+    let report = scope.report(&claims, &[]);
+
+    let backed = criterion(&report, "FR-001-AC-1");
+    assert_eq!(backed.status, CoverageMatrixStatus::QualifiedRecord);
+    assert!(
+        backed.binders.is_empty(),
+        "no source symbol is manufactured"
+    );
+    let binder = &backed.record_binders.as_ref().unwrap()[0];
+    assert_eq!(binder.locator.record, "owner/record");
+    assert_eq!(binder.locator.run, "owner/run");
+    assert_eq!(binder.locator.entry, "owner/entry");
+    assert_eq!(binder.method, "Inspection");
+    assert_eq!(binder.actor, "owner/actor");
+    assert_eq!(binder.provenance, ["owner/qualification"]);
+    assert_eq!(
+        criterion(&report, "FR-001-AC-2").status,
+        CoverageMatrixStatus::MethodWithoutSymbol
+    );
+    assert_eq!(unbacked_ids(&report), ["FR-001-AC-2"]);
+}
+
+#[trace("FR-078-AC-2")]
+#[test]
+fn an_analysis_claim_keeps_its_method_and_a_mismatched_method_grants_nothing() {
+    use quire_rs::evidence::CauseCode;
+    let scope = Reconcile::new("ac2", &[("FR-001-AC-1", "Analysis")], &[]);
+    let target = scope.target("FR-001-AC-1");
+
+    let qualified = [claim_of(target, "Analysis")];
+    let report = scope.report(&qualified, &[]);
+    assert_eq!(
+        criterion(&report, "FR-001-AC-1")
+            .record_binders
+            .as_ref()
+            .unwrap()[0]
+            .method,
+        "Analysis"
+    );
+    assert!(strict(&report, REJECT).is_ok());
+
+    let relabeled = [claim_of(target, "Test")];
+    let report = scope.report(&relabeled, &[]);
+    assert_eq!(causes_of(&report), [CauseCode::QualificationRejected]);
+    assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"]);
+    assert!(strict(&report, REJECT).is_err());
+
+    let one_lane = [result_of(target, CauseCode::Absent)];
+    let report = scope.report(&[], &one_lane);
+    assert_eq!(causes_of(&report), [CauseCode::Absent]);
+    assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"]);
+}
+
+#[trace("FR-078-AC-3")]
+#[test]
+fn a_gate_claim_binds_only_the_named_gate_target() {
+    use quire_rs::evidence::{declared_target, CauseCode, EvidenceTarget};
+    let scope = Reconcile::new(
+        "ac3",
+        &[("FR-001-AC-1", "Test")],
+        &[
+            ("TC-001", "FR-001-AC-1", "🚧"),
+            ("TC-002", "FR-001-AC-1", "🚧"),
+        ],
+    );
+    let gate: EvidenceTarget<'_> = declared_target(
+        &scope.inventory,
+        &scope.spec,
+        "test-case",
+        "spec/tests.md",
+        "TC-001",
+    )
+    .unwrap()
+    .into();
+    let claims = [claim_of(gate, "Test")];
+    let report = scope.report(&claims, &[]);
+    assert_eq!(unbacked_ids(&report), ["TC-002", "FR-001-AC-1"]);
+    assert_eq!(report.record_binders.as_ref().unwrap().len(), 1);
+    assert!(
+        criterion(&report, "FR-001-AC-1")
+            .record_binders
+            .as_ref()
+            .unwrap()
+            .is_empty(),
+        "a gate receipt does not discharge the criterion it traces to"
+    );
+
+    for cause in [
+        CauseCode::Failed,
+        CauseCode::WrongRevision,
+        CauseCode::QualificationRejected,
+    ] {
+        let results = [result_of(gate, cause)];
+        let report = scope.report(&[], &results);
+        assert_eq!(causes_of(&report), [cause]);
+        assert_eq!(
+            unbacked_ids(&report),
+            ["TC-001", "TC-002", "FR-001-AC-1"],
+            "{cause:?}"
+        );
+        assert!(strict(&report, REJECT).is_err());
+    }
+}
+
+#[trace("FR-078-AC-4")]
+#[test]
+fn a_compile_fail_claim_keeps_its_method_and_unrun_outcomes_stay_non_passing() {
+    use quire_rs::evidence::CauseCode;
+    let scope = Reconcile::new("ac4", &[("FR-001-AC-1", "compile-time-check")], &[]);
+    let target = scope.target("FR-001-AC-1");
+    let claims = [claim_of(target, "compile-time-check")];
+    let report = scope.report(&claims, &[]);
+    let backed = criterion(&report, "FR-001-AC-1");
+    assert_eq!(backed.status, CoverageMatrixStatus::QualifiedRecord);
+    assert_eq!(
+        backed.record_binders.as_ref().unwrap()[0].method,
+        "compile-time-check"
+    );
+    assert!(backed.binders.is_empty());
+
+    for cause in [
+        CauseCode::Skipped,
+        CauseCode::Absent,
+        CauseCode::Failed,
+        CauseCode::Errored,
+    ] {
+        let results = [result_of(target, cause)];
+        let report = scope.report(&[], &results);
+        assert_eq!(causes_of(&report), [cause]);
+        assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"]);
+        assert_eq!(report.totals.backed, 0);
+        assert!(strict(&report, REJECT).is_err());
+    }
+}
+
+#[trace("FR-078-AC-7")]
+#[test]
+fn a_projected_premise_refusal_adds_no_backing_and_refuses_a_contradicting_claim() {
+    use quire_rs::evidence::{ActResult, CauseCode};
+    let scope = Reconcile::new("ac7", &[("FR-001-AC-1", "Test")], &[]);
+    let target = scope.target("FR-001-AC-1");
+    for cause in [
+        CauseCode::Unevaluated,
+        CauseCode::QualificationRejected,
+        CauseCode::WrongRevision,
+        CauseCode::SelectionMismatch,
+    ] {
+        let results = [ActResult {
+            locator: Some(LOCATOR),
+            ..result_of(target, cause)
+        }];
+        let report = scope.report(&[], &results);
+        assert_eq!(causes_of(&report), [cause]);
+        assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"]);
+        let rejection = strict(&report, REJECT).unwrap_err();
+        assert_eq!(rejection.evidence[0].detail, "owner premise detail");
+
+        let claims = [claim_of(target, "Test")];
+        let report = scope.report(&claims, &results);
+        assert!(report.record_binders.as_ref().unwrap().is_empty());
+        let mut expected = vec![cause, CauseCode::RecordConflict];
+        expected.sort();
+        let mut actual = causes_of(&report);
+        actual.sort();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[trace("FR-078-AC-8")]
+#[test]
+fn a_waived_act_is_never_a_pass_and_only_an_accepting_policy_passes_it() {
+    use quire_rs::evidence::{CauseCode, StrictCause};
+    let scope = Reconcile::new("ac8", &[("FR-001-AC-1", "Inspection")], &[]);
+    let waived = [result_of(scope.target("FR-001-AC-1"), CauseCode::Waived)];
+    let report = scope.report(&[], &waived);
+
+    assert_eq!(causes_of(&report), [CauseCode::Waived]);
+    assert_eq!(CauseCode::Waived.as_str(), "waived");
+    assert_eq!(report.totals.backed, 0);
+    assert!(report.record_binders.as_ref().unwrap().is_empty());
+    assert_eq!(
+        criterion(&report, "FR-001-AC-1").status,
+        CoverageMatrixStatus::MethodWithoutSymbol
+    );
+    assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"]);
+    assert!(report.unbacked_rows[0].waived);
+
+    let rejection = strict(&report, REJECT).unwrap_err();
+    assert_eq!(rejection.evidence[0].cause, CauseCode::Waived);
+    assert_eq!(rejection.inherited, [StrictCause::UnbackedRows]);
+    assert_eq!(strict(&report, ACCEPT), Ok(()));
+}
+
+#[trace("FR-078-AC-8")]
+#[test]
+fn an_accepted_waiver_covers_only_its_exact_target_and_only_the_waived_cause() {
+    use quire_rs::evidence::{CauseCode, StrictCause};
+    let scope = Reconcile::new(
+        "ac8-scope",
+        &[("FR-001-AC-1", "Inspection"), ("FR-001-AC-2", "Inspection")],
+        &[],
+    );
+    let target = scope.target("FR-001-AC-1");
+
+    // A sibling's missing evidence still rejects.
+    let waived = [result_of(target, CauseCode::Waived)];
+    let report = scope.report(&[], &waived);
+    let rejection = strict(&report, ACCEPT).unwrap_err();
+    assert!(rejection.evidence.is_empty());
+    assert_eq!(rejection.inherited, [StrictCause::UnbackedRows]);
+
+    // Another cause on the waived target still rejects.
+    let sibling = [claim_of(scope.target("FR-001-AC-2"), "Inspection")];
+    let mixed = [
+        result_of(target, CauseCode::Waived),
+        result_of(target, CauseCode::Failed),
+    ];
+    let report = scope.report(&sibling, &mixed);
+    let rejection = strict(&report, ACCEPT).unwrap_err();
+    assert_eq!(rejection.evidence.len(), 1);
+    assert_eq!(rejection.evidence[0].cause, CauseCode::Failed);
+
+    // With the sibling backed, the waiver alone passes an accepting run.
+    let report = scope.report(&sibling, &waived);
+    assert_eq!(strict(&report, ACCEPT), Ok(()));
+    assert!(strict(&report, REJECT).is_err());
+}
+
+#[trace("FR-078-AC-8")]
+#[test]
+fn an_accepted_waiver_does_not_excuse_a_row_that_claims_completion() {
+    use quire_rs::evidence::{declared_target, CauseCode, EvidenceTarget, StrictCause};
+    let scope = Reconcile::new(
+        "ac8-lie",
+        &[("FR-001-AC-1", "Test")],
+        &[("TC-001", "FR-001-AC-1", "✅")],
+    );
+    let case: EvidenceTarget<'_> = declared_target(
+        &scope.inventory,
+        &scope.spec,
+        "test-case",
+        "spec/tests.md",
+        "TC-001",
+    )
+    .unwrap()
+    .into();
+    let waived = [
+        result_of(scope.target("FR-001-AC-1"), CauseCode::Waived),
+        result_of(case, CauseCode::Waived),
+    ];
+    let report = scope.report(&[], &waived);
+    assert!(report.unbacked_rows.iter().all(|row| row.waived));
+    assert_eq!(
+        strict(&report, ACCEPT).unwrap_err().inherited,
+        [StrictCause::ContradictedStatus]
+    );
+}
+
+#[trace("FR-078-AC-8", "FR-078-AC-9")]
+#[test]
+fn a_waiver_naming_no_selected_target_is_refused_under_either_policy() {
+    use quire_rs::evidence::{ActResult, CauseCode};
+    let scope = Reconcile::new("ac8-foreign", &[("FR-001-AC-1", "Test")], &[]);
+    let foreign = Reconcile::new("ac8-other", &[("FR-001-AC-9", "Test")], &[]);
+    let claims = [claim_of(scope.target("FR-001-AC-1"), "Test")];
+    for (target, expected) in [
+        (None, CauseCode::InvalidTarget),
+        (
+            Some(foreign.target("FR-001-AC-9")),
+            CauseCode::SelectionMismatch,
+        ),
+    ] {
+        let waived = [ActResult {
+            target,
+            requested_target: "FR-001-AC-9",
+            locator: None,
+            cause: CauseCode::Waived,
+            detail: "approval-ref",
+        }];
+        let report = scope.report(&claims, &waived);
+        assert_eq!(causes_of(&report), [expected]);
+        let rejection = strict(&report, ACCEPT).unwrap_err();
+        assert_eq!(rejection.evidence[0].cause, expected);
+        assert!(rejection.evidence[0].detail.ends_with("approval-ref"));
+    }
+}
+
+#[trace("FR-078-AC-11")]
+#[test]
+fn a_newer_failed_result_keeps_an_older_claim_revoked_in_either_order() {
+    use quire_rs::evidence::{ActResult, CauseCode, RecordLocator};
+    let scope = Reconcile::new("ac11", &[("FR-001-AC-1", "Test")], &[]);
+    let target = scope.target("FR-001-AC-1");
+    let older = claim_of(target, "Test");
+    let newer = RecordLocator {
+        record: "owner/record",
+        run: "owner/newer-run",
+        entry: "owner/entry",
+    };
+    let mut results = [
+        ActResult {
+            locator: Some(LOCATOR),
+            ..result_of(target, CauseCode::Stale)
+        },
+        ActResult {
+            locator: Some(newer),
+            ..result_of(target, CauseCode::Failed)
+        },
+    ];
+    let first = scope.report(&[older], &results);
+    results.reverse();
+    let second = scope.report(&[older], &results);
+
+    assert_eq!(first.to_json(), second.to_json());
+    assert!(first.record_binders.as_ref().unwrap().is_empty());
+    assert_eq!(unbacked_ids(&first), ["FR-001-AC-1"]);
+    for cause in [CauseCode::Stale, CauseCode::Failed] {
+        assert!(causes_of(&first).contains(&cause), "{cause:?}");
+    }
+}
+
+#[trace("FR-078-AC-19")]
+#[test]
+fn unknown_or_incompatible_methods_and_owner_refusals_never_infer_a_pass() {
+    use quire_rs::evidence::CauseCode;
+    let scope = Reconcile::new("ac19", &[("FR-001-AC-1", "Inspection")], &[]);
+    let target = scope.target("FR-001-AC-1");
+    for method in ["Test", "NotAMethod", ""] {
+        let claims = [claim_of(target, method)];
+        let report = scope.report(&claims, &[]);
+        assert_eq!(causes_of(&report), [CauseCode::QualificationRejected]);
+        assert_eq!(unbacked_ids(&report), ["FR-001-AC-1"], "{method:?}");
+        assert!(strict(&report, ACCEPT).is_err());
+    }
+    // A criterion that declares no method cannot be claimed under any.
+    let blank = Reconcile::new("ac19-blank", &[("FR-001-AC-1", "")], &[]);
+    let claims = [claim_of(blank.target("FR-001-AC-1"), "Test")];
+    let report = blank.report(&claims, &[]);
+    assert_eq!(causes_of(&report), [CauseCode::QualificationRejected]);
+
+    // The bridge's refusal for a missing catalog or unsupported version.
+    for cause in [CauseCode::Unevaluated, CauseCode::QualificationRejected] {
+        let results = [result_of(target, cause)];
+        let report = scope.report(&[], &results);
+        assert_eq!(causes_of(&report), [cause]);
+        assert_eq!(report.totals.backed, 0);
+        assert!(strict(&report, ACCEPT).is_err());
+    }
+}
+
+#[trace("FR-078-AC-18")]
+#[test]
+fn source_free_boundaries_change_only_their_own_rows_before_and_after() {
+    use quire_rs::evidence::CauseCode;
+    let cases: Vec<BackingComponentCase> = serde_json::from_str(include_str!(
+        "../fixtures/corpus_cases/qualified-evidence-cases.json"
+    ))
+    .unwrap();
+    let rows: Vec<(&str, &str)> = cases
+        .iter()
+        .map(|case| (case.id.as_str(), case.method.as_str()))
+        .collect();
+    let scope = Reconcile::new("ac18", &rows, &[]);
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    for (index, (id, method)) in rows.iter().enumerate() {
+        let absent = [result_of(scope.target(id), CauseCode::Absent)];
+        let before = scope.report(&[], &absent);
+        assert!(strict(&before, REJECT).is_err());
+        assert_eq!(before.totals.backed, 0);
+
+        let claims = [claim_of(scope.target(id), method)];
+        let after = scope.report(&claims, &[]);
+        assert_eq!(after.totals.backed, 1, "{id}");
+        let mut remaining = ids.clone();
+        remaining.remove(index);
+        let mut actual = unbacked_ids(&after);
+        actual.sort_unstable();
+        remaining.sort_unstable();
+        assert_eq!(actual, remaining, "{id} changes only its own row");
+        assert_eq!(
+            criterion(&after, id).status,
+            CoverageMatrixStatus::QualifiedRecord
+        );
+        for other in ids.iter().filter(|other| *other != id) {
+            assert_eq!(
+                criterion(&after, other).status,
+                criterion(&before, other).status
+            );
+        }
+        // Three siblings remain unbacked, so the run is still not green.
+        assert!(strict(&after, REJECT).is_err());
+    }
+    let claims: Vec<_> = rows
+        .iter()
+        .map(|(id, method)| quire_rs::evidence::RecordClaim {
+            locator: quire_rs::evidence::RecordLocator {
+                entry: id,
+                ..LOCATOR
+            },
+            ..claim_of(scope.target(id), method)
+        })
+        .collect();
+    let all = scope.report(&claims, &[]);
+    assert!(all.unbacked_rows.is_empty());
+    assert!(all.no_symbol_rows.is_empty());
+    assert_eq!(strict(&all, REJECT), Ok(()));
 }

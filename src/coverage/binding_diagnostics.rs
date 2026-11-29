@@ -558,6 +558,7 @@ mod cr136_near_miss {
             target_ids: vec![target.to_string()],
             line: None,
             strict_exempt: false,
+            waived: false,
         }
     }
 

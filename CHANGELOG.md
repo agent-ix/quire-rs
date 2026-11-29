@@ -12,6 +12,13 @@ bumps; once 1.0 ships, semver is strict.
 - A `key_product` locator assert: a table's rows cover each combination of
   values listed by other tables in the document exactly once, and further
   columns name only listed values (FR-033-AC-19..22).
+- Waivers on the retained-evidence path (FR-078-AC-8): `CauseCode::Waived`
+  (`waived`), `UnbackedRow::waived` and the `retained_evidence` example.
+
+### Changed
+
+- **Breaking:** `evidence::strict_decision` takes a `WaiverPolicy`
+  (`Reject` or `Accept`) as its third argument.
 
 ## [0.63.5] — 2026-11-27
 

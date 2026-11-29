@@ -394,6 +394,11 @@ pub(super) fn reconcile(
             if own_exempt.is_none() && row_id.is_some() {
                 declared_status_pending.push(unbacked_rows.len());
             }
+            let waived = evidence.is_some_and(|evidence| {
+                row_id
+                    .as_deref()
+                    .is_some_and(|id| evidence.waives_row(&document, id, row.line))
+            });
             unbacked_rows.push(UnbackedRow {
                 reference: declaration.name.clone(),
                 document: document.clone(),
@@ -401,6 +406,7 @@ pub(super) fn reconcile(
                 target_ids: answerable.clone(),
                 line: Some(row.line),
                 strict_exempt: own_exempt.unwrap_or(false),
+                waived,
             });
 
             // A method that mints no symbol leaves a factually unbacked row but

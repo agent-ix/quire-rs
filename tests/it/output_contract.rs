@@ -196,7 +196,8 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
             "row_id": "FR-001-AC-1",
             "target_ids": ["TC-001"],
             "line": 9,
-            "strict_exempt": true
+            "strict_exempt": true,
+            "waived": true
         }],
         "retired_rows": [{
             "reference": "traces-to",
@@ -294,6 +295,10 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
             "value": "safety",
             "state": "excused",
             "documents": ["spec.md"]
+        }],
+        "parented_target_groups": [{
+            "parent_target": "suite", "parent_id": "SUITE-001", "parent_document": "tests.md",
+            "child_target": "test-case", "child_ids": ["TC-001"]
         }],
         // FR-090: additive, like the rest.
         "carried_vocabulary": {"tier": ["dim", "soft", "bright"]},
@@ -722,6 +727,7 @@ fn tc957_line_keys_are_optional_in_both_directions() {
         target_ids: vec!["TC-001".to_string()],
         line: None,
         strict_exempt: false,
+        waived: false,
     });
     report.untracked_symbols.push(UntrackedSymbol {
         path: "src/lib.rs".to_string(),
