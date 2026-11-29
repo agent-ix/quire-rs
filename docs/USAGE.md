@@ -310,6 +310,7 @@ optional and only some apply per locator kind (unknown keys are rejected at load
 | `max_rows`       | `table_row`                 | Maximum row count.                       |
 | `min_items`      | `list_item`                 | Minimum item count.                      |
 | `id_column`      | `table_row`                 | Which column holds the id.               |
+| `key_product`    | `table_row`                 | Rows cover each combination of other tables' column values once. |
 
 `{field}` tokens in an assert pattern interpolate a previously extracted frontmatter field;
 an unresolved token raises `UnresolvedField`.

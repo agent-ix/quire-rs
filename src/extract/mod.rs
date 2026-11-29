@@ -15,6 +15,7 @@ pub mod assert_eval;
 pub mod dsl;
 mod frontmatter_lines;
 pub mod interpolate;
+mod key_product;
 pub mod locator;
 
 use indexmap::IndexMap;
