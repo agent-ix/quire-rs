@@ -468,7 +468,7 @@ fn tc840_classification_carries_the_obligation() {
     assert_eq!(plain[0].signals, records[0].signals);
 }
 
-#[trace("FR-053-AC-11")]
+#[trace("FR-053-AC-32")]
 // the coverage report carries the records, and a model
 // declaring no sources carries an empty list that serializes away entirely, so
 // FR-050-AC-7 byte-identity holds for every module that has not adopted them.

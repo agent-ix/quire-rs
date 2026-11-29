@@ -972,9 +972,9 @@ def _filament_input(markdown):
     }
 
 
-@pytest.mark.trace("FR-046-AC-1", "NFR-020-AC-3")
+@pytest.mark.trace("FR-046-AC-1")
 def test_extract_filament_core_tier1_binding():
-    """Python half: the binding returns native core-data JSON, not a
+    """The binding returns native core-data JSON, not a
     string, with a validated graph node carrying frontmatter id/title."""
     result = quire.extract_filament_core(
         _filament_input("---\nid: FR-001\ntitle: Pay vendors\nobject: capability\n---\n# Body\n")
@@ -1062,7 +1062,7 @@ def test_extract_filament_core_qualifies_refs_with_required_caller_org():
         quire.extract_filament_core(request_without_org)
 
 
-@pytest.mark.trace("FR-046-AC-1", "NFR-020-AC-3")
+@pytest.mark.trace("FR-046-AC-1")
 def test_extract_filament_core_malformed_frontmatter_reports_parse_failure():
     """a complete-but-unparsable frontmatter block surfaces a
     `parse_failed` error through the binding (reaches Filament index_errors)."""
@@ -1074,7 +1074,7 @@ def test_extract_filament_core_malformed_frontmatter_reports_parse_failure():
 
 def test_extract_core_data_is_alias_and_deterministic():
     """`extract_core_data` aliases `extract_filament_core`; identical input
-    yields byte-identical JSON (NFR-020-AC-3 native-value parity)."""
+    yields byte-identical JSON."""
     import json
 
     inp = _filament_input("---\nid: FR-001\nobject: capability\ndepends_on:\n  - FR-002\n---\n")
