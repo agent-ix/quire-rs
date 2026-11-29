@@ -10,7 +10,7 @@ Use a relationship table and module mapping to extract typed links from a docume
 
 Use quire-rs 0.63.5 and a module that enables the `relationships` mapping. The request also needs a bundle index, a relation vocabulary, and a data schema for each typed link. The Python step needs the [Python binding](USAGE.md#install-the-python-binding).
 
-The request file is on the `main` branch and is not in tag v0.63.5. Download it into the directory you run the code from:
+Download the request file into the directory you run the code from:
 
 ```sh
 mkdir -p docs/examples

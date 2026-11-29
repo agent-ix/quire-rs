@@ -509,7 +509,7 @@ For manifest and bundle examples, see [Extract a unit model from Markdown](how-t
 
 #### Install the Python binding
 
-No `quire` wheel is published for 0.63.5. The `quire` package on PyPI is an unrelated project, so do not run `pip install quire`. Build the wheel from the release tag. You need Git, a Rust toolchain and Python 3.9 or newer.
+No `quire` wheel is published. The `quire` package on PyPI is an unrelated project, so do not run `pip install quire`. Build the wheel from a release tag. You need Git, a Rust toolchain and Python 3.9 or newer.
 
 ```bash
 git clone --branch v0.63.5 --depth 1 --recurse-submodules --shallow-submodules \

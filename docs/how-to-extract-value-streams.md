@@ -10,7 +10,7 @@ Use three tables to extract a value stream with ordered stages, typed capability
 
 Use quire-rs 0.63.5 and a module that exports `value_stream`. The extraction request needs a bundle index and allowed links for the capability and process records.
 
-The request file is on the `main` branch and is not in tag v0.63.5. Download it into the directory you run the code from:
+Download the request file into the directory you run the code from:
 
 ```sh
 mkdir -p docs/examples

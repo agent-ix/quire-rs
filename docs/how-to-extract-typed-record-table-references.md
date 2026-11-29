@@ -10,7 +10,7 @@ Declare a table property as a semantic identifier to resolve its cell value agai
 
 Use quire-rs 0.63.5 and a module with the `record-sections` mapping. The record schema must reference the semantic identifier schema and allow the target object type.
 
-The request file is on the `main` branch and is not in tag v0.63.5. Download it into the directory you run the code from:
+Download the request file into the directory you run the code from:
 
 ```sh
 mkdir -p docs/examples
