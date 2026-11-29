@@ -1387,6 +1387,7 @@ fn obligation_source_rows<'a>(
 /// value, whether or not a reference declaration reads its table: constraint
 /// and metric rows are obligation sources only. Rows a reference declaration
 /// already retired are not recorded twice.
+#[implements("FR-050-AC-75")]
 fn retire_by_method(
     spec: &Spec,
     root: &Path,
@@ -1446,6 +1447,7 @@ fn retire_by_method(
 }
 
 /// Join retirement to selected obligation rows without changing their population.
+#[implements("FR-050-AC-56")]
 fn retired_obligation_flags(
     spec: &Spec,
     root: &Path,
