@@ -537,10 +537,14 @@ Classes: `Registry` (`load_from`, `from_env`, `archetype_names`, `validate`), `S
 Exceptions: `QuireBaseError` → `QuireValidationError`, `QuireSchemaError`, `QuireParseError`.
 The GIL is released on heavy Rust work.
 
+Pass module paths with `~` already expanded; the binding does not expand it.
+
 ```python
+import os
 import quire
 
-result = quire.validate_document("FR", "~/.ix/filament/modules/spec-artifacts-iso", text)
+module = os.path.expanduser("~/.ix/filament/modules/spec-artifacts-iso")
+result = quire.validate_document("FR", module, text)
 if result["errors"]:
     raise SystemExit(result["errors"])
 ```
