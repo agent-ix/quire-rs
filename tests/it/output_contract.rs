@@ -2,14 +2,16 @@
 //!
 //! The schemas are hand-authored artifacts under `schemas/output/`. These tests
 //! are what make them a contract rather than documentation: a payload change
-//! that the schema does not describe fails here, in the same run that the
-//! CR-057 byte-golden fails, so the two are reviewed together.
+//! that the schema does not describe fails here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use jsonschema::Validator;
+use quire_rs::coverage::compute;
+use quire_rs::symbols::{extract_tree_excluding, trace as symbol_trace};
+use quire_rs::{Registry, Spec};
 use serde_json::{json, Value};
 
 fn repo() -> PathBuf {
@@ -78,14 +80,18 @@ fn collect_declared_properties(node: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// The coverage report the engine computes over the coverage fixture corpus,
+/// with the code walk excluding the document root.
 fn baseline() -> Value {
-    let path = repo()
-        .join("tests")
-        .join("fixtures")
-        .join("coverage_baseline")
-        .join("expected.json");
-    serde_json::from_str(&fs::read_to_string(&path).expect("baseline present"))
-        .expect("baseline is valid JSON")
+    let fixture = repo().join("tests/fixtures/coverage_baseline");
+    let scope = fixture.join("scope");
+    let registry = Registry::load_module(&fixture.join("module")).expect("load fixture module");
+    let spec = Spec::from_path(&scope.join("spec"));
+    let extraction = extract_tree_excluding(&scope, &[Path::new("spec")]);
+    let model = registry.traceability().cloned().unwrap_or_default();
+    let graph = symbol_trace::bind(&extraction, &model);
+    let report = compute(&spec, &registry, &graph, &scope).expect("model declared");
+    serde_json::from_str(&report.to_json()).expect("report is valid JSON")
 }
 
 #[trace("FR-055-AC-1")]
@@ -117,15 +123,15 @@ fn tc854_published_schemas_are_valid_and_versioned() {
 }
 
 #[trace("FR-055-AC-2")]
-// the CR-057 byte-golden corpus is also the contract
-// corpus — one input, two gates, reviewed in one diff.
+// the report computed over the coverage fixture corpus
+// conforms to the published schema.
 #[test]
 fn tc855_coverage_baseline_conforms() {
     let schema = compile("coverage-v1.schema.json");
     let errs = errors(&schema, &baseline());
     assert!(
         errs.is_empty(),
-        "the checked-in baseline violates the published contract:\n{errs:#?}"
+        "the fixture corpus report violates the published contract:\n{errs:#?}"
     );
 }
 

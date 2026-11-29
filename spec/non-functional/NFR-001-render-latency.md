@@ -49,17 +49,17 @@ The Filament editor ([US-004](../usecase/US-004-filament-editor-rerender.md)) re
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-001-AC-1 | (RETIRED) A criterion benchmark `bench_render_fr` measures `render("fr", baseline_value)` and reports median below 1 ms. | Analysis |
-| NFR-001-AC-2 | (RETIRED) A criterion benchmark for each of the 10 archetypes reports median below 1 ms. | Analysis |
+| NFR-001-AC-1 | RETIRED: A criterion benchmark `bench_render_fr` measures `render("fr", baseline_value)` and reports median below 1 ms. | Withdrawn |
+| NFR-001-AC-2 | RETIRED: A criterion benchmark for each of the 10 archetypes reports median below 1 ms. | Withdrawn |
 | NFR-001-AC-3 | RETIRED: A regression test compares the latest measurement against a stored baseline; a >10% slowdown fails CI. | Withdrawn |
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| `render(archetype, data)` latency (typical artifact, canonical M2 Pro) | < 1 ms median | 1 ms median | performance-benchmarking (Criterion) |
-| Render latency on Ubuntu x86_64 CI runner | within +50% of canonical | < 1.5 ms median | performance-benchmarking (Criterion) |
-| Same-runner regression vs stored baseline | no slowdown | < 10% slowdown | performance-benchmarking (Criterion) |
+| RETIRED: `render(archetype, data)` latency (typical artifact, canonical M2 Pro) | < 1 ms median | 1 ms median | Withdrawn |
+| RETIRED: Render latency on Ubuntu x86_64 CI runner | within +50% of canonical | < 1.5 ms median | Withdrawn |
+| RETIRED: Same-runner regression vs stored baseline | no slowdown | < 10% slowdown | Withdrawn |
 
 ## Verification
 

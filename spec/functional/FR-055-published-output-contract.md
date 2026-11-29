@@ -102,13 +102,11 @@ pinned to v1 keeps a schema that describes what it was written against.
 > `properties` map in both published artifacts, so a declared
 > `engine.schema_version` fails here rather than in a consumer.
 
-### The gate rides the baseline that already exists
+### The conformance input
 
-CR-057 checked in `tests/fixtures/coverage_baseline/expected.json` and byte-diffs
-it on every run, with regeneration a deliberate reviewable act. The conformance
-check validates **that same file** against the published schema. One corpus, two
-gates, and a payload change now fails both unless the schema is updated with it —
-which is exactly the review moment the contract needs.
+The conformance check computes the coverage report over the fixture corpus at
+`tests/fixtures/coverage_baseline/` and validates it against the published
+schema, so a payload change fails unless the schema is updated with it.
 
 ### What is not enforced here
 
@@ -121,7 +119,7 @@ gates the part it emits: every criterion record.
 
 ## Inputs
 
-- The checked-in coverage baseline corpus and its expected report.
+- The coverage fixture corpus.
 - Classification records produced from a fixture document.
 
 ## Outputs
@@ -170,7 +168,7 @@ value outside them is a defect a consumer should hear about.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-055-AC-1 | Both published schemas are themselves valid JSON Schema draft 2020-12 documents, and each carries a `$id` ending in its versioned filename. | Test |
-| FR-055-AC-2 | The checked-in coverage baseline report validates against `coverage-v1.schema.json` with zero errors, so the byte-golden corpus and the contract are gated over one input. | Test |
+| FR-055-AC-2 | The coverage report computed over the coverage fixture corpus validates against `coverage-v1.schema.json` with zero errors. | Test |
 | FR-055-AC-3 | A coverage report over a corpus exercising obligations, criteria counts and scan diagnostics validates against the schema, so the optional keys are covered by a payload that carries them rather than only by one that omits them. | Test |
 | FR-055-AC-4 | Every criterion record emitted for a fixture document validates against the `Criterion` definition in `properties-v1.schema.json`. | Test |
 | FR-055-AC-5 | A payload with an added field is rejected by its schema, confirming `additionalProperties: false` holds everywhere rather than only at the root. | Test |

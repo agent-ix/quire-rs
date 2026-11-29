@@ -413,8 +413,7 @@ sanitize:
 		-p lsan_before_exit tests/python/test_bindings.py \
 		-k 'parse_document_returns_structured_object or extract_envelope_returns_extraction_and_edges or extract_frontmatter_returns_dict_or_none or binding_returns_materialized_values_without_python_json_reparse' -q
 
-# The corpus-scale benchmark (quire-rs#231, CR-099) — `coverage-baseline`'s
-# byte-diff pattern extended from one fixture to the whole corpus.
+# The corpus-scale benchmark (quire-rs#231, CR-099).
 #
 # Ratchet, not threshold: a run may only match-or-beat the checked-in value,
 # and lowering one requires `bench-update` plus a written justification in the
@@ -438,14 +437,6 @@ bench-update:
 measurement-collection:
 	test -n "$(OUTPUT)" || { echo "OUTPUT= is required"; exit 1; }
 	$(CARGO) run --locked -p quire-bench --bin quire-measurements -- --consumer "$(QUIRE_CLI)" --module "$(BENCH_MODULE)" --output "$(OUTPUT)"
-
-.PHONY: coverage-baseline-update
-coverage-baseline-update:
-	@echo "Regenerating the FR-050-AC-7 coverage baseline (CR-057)."
-	@echo "The resulting diff belongs in the pull request — a change to what"
-	@echo "coverage reconciles is reviewable, not absorbable."
-	QUIRE_UPDATE_COVERAGE_BASELINE=1 cargo test --locked --test it coverage_baseline::tc824_coverage_report_matches_the_checked_in_baseline
-	@git --no-pager diff --stat -- tests/fixtures/coverage_baseline/expected.json
 
 # The #212 gate: the engine under test validates its own spec/ tree. PR #204
 # corrupted a hand-kept spec table, every target below stayed green, and the
