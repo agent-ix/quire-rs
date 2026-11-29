@@ -159,6 +159,7 @@ fn validate_document<'py>(
 /// directory (it has `manifest.yaml`) or a search root of module directories.
 /// A root that loads no module raises `QuireSchemaError`, so a bad path never
 /// reads as a module that declares no vocabulary.
+#[implements("FR-028-AC-11")]
 fn grammar_registry(module_root: &str) -> PyResult<crate::Registry> {
     let path = Path::new(module_root);
     let registry = if path.join("manifest.yaml").is_file() {
