@@ -60,7 +60,7 @@ During the v0.3.6 stabilization the Miri job proved a poor fit:
 | First-party `unsafe` / UB (default build) | `#![forbid(unsafe_code)]` — compile-time impossible |
 | First-party `unsafe` on the `python` build | inspection of `src/` for `unsafe` blocks ([NFR-003-AC-4](../../non-functional/NFR-003-zero-unsafe.md)) |
 | Dependency unsoundness (known advisories) | `cargo-audit` / RUSTSEC ([NFR-014](../../non-functional/NFR-014-advisory-checking.md)) + tight version pins ([NFR-009](../../non-functional/NFR-009-dependency-pinning.md)) |
-| Concurrency (the rayon fan-out) | `loom` exhaustive interleaving ([NFR-017](../../non-functional/NFR-017-concurrency-permutation.md)) + `check_no_shared_mutable.sh` |
+| Concurrency (the rayon fan-out) | no shared mutable state, audited by `check_no_shared_mutable.sh` ([FR-024-AC-9](../../functional/FR-024-parallel-repo-walk.md)); the lazy body cache is raced under TSAN ([FR-025-AC-8](../../functional/FR-025-spec-corpus-model.md)) |
 | FFI boundary (PyO3) | TSAN/ASAN sanitizer lanes ([NFR-018](../../non-functional/NFR-018-ffi-sanitizer-lanes.md)) + the [FR-023](../../functional/FR-023-python-binding-surface.md) pytest harness |
 
 ## Consequences

@@ -1,6 +1,6 @@
 ---
 id: FR-072
-title: "Semantic extraction surface with explicit availability across Rust, Python, and WASM"
+title: "Semantic extraction surface with explicit availability across Rust and Python"
 type: FR
 verification_method: test
 evidence:
@@ -31,13 +31,13 @@ relationships:
     type: "requires"
     cardinality: "1:1"
 ---
-# FR-072: Semantic extraction surface with explicit availability across Rust, Python, and WASM
+# FR-072: Semantic extraction surface with explicit availability across Rust and Python
 
 ## Description
 
 The engine SHALL expose the FR-070/FR-071 extraction as one additive
 `semantic` record on the existing surfaces: the library, `validate_document`,
-the Filament extraction API, and its Python and WASM bindings.
+the Filament extraction API, and its Python binding.
 
 The engine SHALL give every absence an explicit state and every diagnostic a
 locus, so that a consumer distinguishes what was not declared from what could
@@ -117,11 +117,11 @@ verbatim `clauseText` and the byte-identity constraints below.
   type.
 - The Python binding SHALL return the record through the existing
   `extract_filament_core` and through a new `extract_semantic` function.
-- The WASM binding (`agent-ix/quire-wasm#3`) SHALL expose `extractSemantic`
-  beside `extractFilamentCore`. Bindings convert input and output only and
-  carry no extraction policy ([FR-046](./FR-046-filament-extraction-bindings.md) AC-3).
+- Bindings SHALL convert input and output only and carry no extraction policy
+  ([FR-046](./FR-046-filament-extraction-bindings.md) AC-3).
 - Repeated extraction over identical input SHALL produce byte-identical JSON,
-  and the three surfaces SHALL agree as JSON values on every fixture case.
+  and the Rust and Python surfaces SHALL agree as JSON values on every fixture
+  case.
 - The record SHALL validate against `semantic-v1.schema.json` (JSON Schema
   2020-12, `additionalProperties: false` on every object except the two whose
   keys are data, `$id` ending in `semantic-v1.schema.json`). The two
@@ -157,7 +157,7 @@ verbatim `clauseText` and the byte-identity constraints below.
 | FR-072-AC-3 | A Filament snapshot with a `semantic` context yields `dataJson.semantic` and diagnostics with `locus` and mapped severity; the same document without the context yields a result equal to the checked-in baseline byte-for-byte. | Test |
 | FR-072-AC-4 | A snapshot naming `contractVersion: 2.0.0` is refused with the FR-069 code before any node is produced. | Test |
 | FR-072-AC-5 | `validate_document` over `legacy-free-table.md` reports the legacy-form warning at its line, and over `both-forms.md` the both-forms error at the fence line, with the library's codes; the error fails validation. | Test |
-| FR-072-AC-6 | The Python binding's `extract_filament_core` and `extract_semantic` return JSON values equal to the Rust output for every fixture case under `make ci-python`; the WASM leg is verified by `agent-ix/quire-wasm#3` against the same fixture file. | Test |
+| FR-072-AC-6 | The Python binding's `extract_filament_core` and `extract_semantic` return JSON values equal to the Rust output for every fixture case under `make ci-python`. | Test |
 | FR-072-AC-7 | Two extractions over identical input serialize byte-identically; editing an unrelated section changes no declaration, span, or diagnostic. | Test |
 | FR-072-AC-8 | `semantic-v1.schema.json` is valid 2020-12 with `additionalProperties: false` on every object except the record's top level (exactly a `SemanticId[]` for typed relation keys) and `clauseText` (exactly a string map), and the checked-in `cases.expected.json` records pin every field and state token; removing or renaming a pinned field fails the fixture test. | Test |
 | FR-072-AC-9 | Assurance-v1 outputs, and the properties-v1 criterion records `quire-rs` produces (values and order; the envelope is `quire-cli`'s), equal their checked-in fixtures byte-for-byte, and `CoreExtractionDiagnostic.severity` values remain within `info`, `warning`, `error`. | Test |
@@ -165,4 +165,4 @@ verbatim `clauseText` and the byte-identity constraints below.
 ## Dependencies
 
 - **Upstream**: [FR-069](./FR-069-semantic-module-contract-at-load.md), [FR-070](./FR-070-typed-properties-extraction.md), [FR-071](./FR-071-clause-and-operation-extraction.md), [FR-046](./FR-046-filament-extraction-bindings.md), [FR-032](./FR-032-validate-document.md), [FR-055](./FR-055-published-output-contract.md)
-- **Downstream**: `agent-ix/filament-core-data#36`, `agent-ix/filament-parser-lib#8`, `agent-ix/quire-wasm#3`, `agent-ix/filament-core-service#23`
+- **Downstream**: `agent-ix/filament-core-data#36`, `agent-ix/filament-parser-lib#8`, `agent-ix/filament-core-service#23`

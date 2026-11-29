@@ -1,7 +1,5 @@
 //! NFR-021 boundary and compatibility gates (TC-1619, TC-1620, TC-1627,
-//! TC-1628, TC-1640, TC-1641, TC-1642). Plan-003 Task-021. TC-1636 (WASM
-//! parity) is external: agent-ix/quire-wasm#3 runs it against
-//! `tests/fixtures/semantic/cases.json` + `cases.expected.json`.
+//! TC-1628, TC-1640, TC-1641, TC-1642). Plan-003 Task-021.
 
 use std::fs;
 use std::path::PathBuf;

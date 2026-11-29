@@ -14,28 +14,21 @@ relationships:
 
 **As a** Filament sync or IDE runtime maintainer
 **I want** one canonical engine to extract document objects, graph edges, and diagnostics
-**So that** Python, WASM, and Electron consumers produce the same core data without sidecars or duplicated policy.
+**So that** consumers get the same core data without duplicated policy.
 
 ## Context
 
-Filament extraction policy currently spans `filament-parser-lib`, the `quire` Python
-binding, and the published `@agent-ix/quire-wasm` package. The cutover is valuable only
-if the canonical policy lives in `quire-rs` and the bindings are thin wrappers over the
-same Rust implementation.
+Filament extraction policy currently spans `filament-parser-lib` and the `quire` Python
+binding. The cutover is valuable only if the canonical policy lives in `quire-rs` and
+the binding is a thin wrapper over the same Rust implementation.
 
 ## Acceptance Examples (Illustrative)
 
-### [US-016-EX-1] IDE worker extracts without Python
-
-- **Given** an IDE worker receives markdown plus ObjectType snapshots
-- **When** it extracts core data
-- **Then** the worker calls the `quire-wasm` binding in-process and receives the same graph/object payload shape as Python consumers
-
-### [US-016-EX-2] Parser library delegates without drift
+### [US-016-EX-1] Parser library delegates without drift
 
 - **Given** `filament-parser-lib` receives the same markdown and ObjectType snapshots
 - **When** it calls the Python `quire` binding
-- **Then** the returned core extraction payload matches the WASM binding for the same fixture
+- **Then** the returned core extraction payload matches the Rust engine's output for the same input
 
 ## Dependencies (Contextual)
 

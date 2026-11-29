@@ -26,8 +26,7 @@ If a future release introduces an `unsafe` block (e.g. for FFI), the addition re
 > is checked by inspection (AC-4). This supersedes the
 > scheduled Miri job ([NFR-012](./NFR-012-miri-ub-check.md), retired): with zero first-party `unsafe` enforced at
 > compile time, there is no first-party UB surface for Miri to interpret; dependency
-> advisories are covered by `cargo-audit` ([NFR-014](./NFR-014-advisory-checking.md)) and the concurrency surface by
-> `loom` ([NFR-017](./NFR-017-concurrency-permutation.md)).
+> advisories are covered by `cargo-audit` ([NFR-014](./NFR-014-advisory-checking.md)).
 
 ## Rationale
 

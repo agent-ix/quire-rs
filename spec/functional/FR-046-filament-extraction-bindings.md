@@ -1,6 +1,6 @@
 ---
 id: FR-046
-title: "Expose Filament extraction through Python and WASM"
+title: "Expose Filament extraction through Python and keep the core WASM-buildable"
 type: FR
 relationships:
   - target: "ix://agent-ix/quire-rs/spec/usecase/US-016"
@@ -10,13 +10,13 @@ relationships:
   - target: "ix://agent-ix/quire-rs/spec/functional/FR-023"
     type: "extends"
 ---
-# [FR-046] Expose Filament extraction through Python and WASM
+# [FR-046] Expose Filament extraction through Python and keep the core WASM-buildable
 
 ## Description
 
 The `quire-rs` distribution SHALL expose the canonical Filament extraction engine through
-both the Python `quire` wheel and the `@agent-ix/quire-wasm` package, with both bindings
-delegating to the same Rust implementation.
+the Python `quire` wheel, delegating to the Rust implementation, and the core SHALL still
+build for `wasm32`.
 
 ## Inputs
 
@@ -31,10 +31,6 @@ delegating to the same Rust implementation.
 
 - The Python binding SHALL accept native Python dict/list/scalar values and return native
   Python dict/list/scalar values without spawning a subprocess.
-- The WASM binding SHALL accept JavaScript objects and return JavaScript objects with the
-  same field names and values as the Python binding for the same fixture input.
-- The `@agent-ix/quire-wasm` package SHALL continue to export the existing
-  `parseDocument`, `extractFromBlob`, and `validateFromBlob` surfaces.
 - Binding layers SHALL NOT contain independent extraction policy.
 - Binding layers SHALL translate inputs and outputs only.
 
@@ -43,17 +39,14 @@ delegating to the same Rust implementation.
 | ID | Constraint | Type | Validation |
 |----|------------|------|------------|
 | FR-046-CON-1 | The Python binding SHALL NOT use `subprocess`, sockets, or JSON-over-stdio for this extraction path. | Architecture | Inspection |
-| FR-046-CON-2 | The WASM binding SHALL be loadable by Electron worker code without requiring a Python runtime or local sidecar process. | Architecture | Test |
-| FR-046-CON-3 | TypeScript declarations for `@agent-ix/quire-wasm` SHALL include the new Filament extraction export. | Compatibility | Inspection |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-046-AC-1 | Python and WASM bindings return equivalent JSON for Tier 1, Tier 2, relationship, malformed-link, and extraction-error fixtures. | Test |
-| FR-046-AC-2 | `@agent-ix/quire-wasm` exports the new extraction API and updated `.d.ts` declarations while existing `parseDocument`, `extractFromBlob`, and `validateFromBlob` smoke tests continue to pass. | Test |
+| FR-046-AC-1 | The Python binding returns native values, not a JSON string: a Tier 1 document yields one validated node, and unparsable frontmatter yields a `parse_failed` error. | Test |
 | FR-046-AC-3 | Static inspection finds no extraction-policy branches in binding code beyond input/output conversion and error mapping. | Inspection |
-| FR-046-AC-4 | A default Rust build without the Python feature remains free of Python/CPython linkage, and a WASM target check succeeds with filesystem-free features. | Test |
+| FR-046-AC-4 | A default Rust build without the Python feature remains free of Python/CPython linkage, and a WASM target check with filesystem-free features succeeds: `make check-wasm`, run by the CI "Wasm feature check" step. | Static |
 
 ## Dependencies
 
