@@ -134,7 +134,8 @@ pub(super) fn resolve_formalizes(
     "FR-050-AC-64",
     "FR-050-AC-71",
     "FR-050-AC-72",
-    "FR-050-AC-74"
+    "FR-050-AC-74",
+    "FR-078-AC-8"
 )]
 pub(super) fn reconcile(
     spec: &Spec,

@@ -7,6 +7,7 @@
 //! supported producer qualifier lives in Quoin; this module neither authenticates
 //! observations nor implements its audit or per-act qualification rules.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::CoverageReport;
@@ -409,6 +410,8 @@ pub(crate) struct ReconciledEvidence<'a> {
 
 /// The selected native target a waiver names. A waiver naming nothing the
 /// selection holds is reported under its lookup cause and waives nothing.
+#[implements("FR-078-AC-8")]
+#[implements("FR-078-AC-9")]
 fn waived_target<'a>(
     inventory: &SelectedInventory,
     target: Option<EvidenceTarget<'a>>,
@@ -475,6 +478,13 @@ fn criterion_claim_matches_minted(
 }
 
 impl<'a> ReconciledEvidence<'a> {
+    #[implements("FR-078-AC-6")]
+    #[implements("FR-078-AC-7")]
+    #[implements("FR-078-AC-8")]
+    #[implements("FR-078-AC-9")]
+    #[implements("FR-078-AC-10")]
+    #[implements("FR-078-AC-11")]
+    #[implements("FR-078-AC-19")]
     pub fn new(input: &'a BackingInput<'a>) -> Self {
         let mut this = Self {
             input,
@@ -675,6 +685,7 @@ impl<'a> ReconciledEvidence<'a> {
     }
 
     /// Whether a resolved waiver names exactly this reference row.
+    #[implements("FR-078-AC-8")]
     pub fn waives_row(&self, document: &str, id: &str, line: usize) -> bool {
         self.names_row(self.waived.iter().copied(), document, id, line)
     }
@@ -781,6 +792,10 @@ pub enum WaiverPolicy {
 /// The host supplies actual declared-input evaluation errors and prints the full
 /// coverage report and reasons before mapping `Ok` to exit 0 or `Err` to exit 1.
 /// `waivers` is the host's policy; it changes only the verdict, never the report.
+#[implements("FR-078-AC-6")]
+#[implements("FR-078-AC-8")]
+#[implements("FR-078-AC-16")]
+#[implements("FR-050-AC-66")]
 pub fn strict_decision(
     report: &CoverageReport,
     declared_inputs: &[DeclaredInputError],
