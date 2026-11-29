@@ -7,6 +7,16 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.64.1] — 2026-11-29
+
+### Fixed
+
+- A schema holding a number outside the finite `f64` range (`999e999`) no
+  longer panics the validator (NFR-011). A schema with such a number anywhere in
+  it, or in a document its `$ref` reaches, is refused with the number and its
+  JSON pointer. `validate`, `validate_all` and `apply_patch` report a value
+  holding one as a schema violation.
+
 ## [0.64.0] — 2026-11-29
 
 ### Added

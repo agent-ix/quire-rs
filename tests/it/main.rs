@@ -61,6 +61,8 @@ mod props_metamorphic;
 mod qualified_trace_ids;
 mod quality_lints;
 mod record_carry;
+#[path = "../regression/schema_number_range.rs"]
+mod regression_schema_number_range;
 mod relation_report;
 mod release_workflow;
 mod required_relations;
