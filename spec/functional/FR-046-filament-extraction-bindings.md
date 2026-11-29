@@ -46,7 +46,7 @@ build for `wasm32`.
 |----|----------|--------------|
 | FR-046-AC-1 | The Python binding returns native values, not a JSON string: a Tier 1 document yields one validated node, and unparsable frontmatter yields a `parse_failed` error. | Test |
 | FR-046-AC-3 | Static inspection finds no extraction-policy branches in binding code beyond input/output conversion and error mapping. | Inspection |
-| FR-046-AC-4 | A default Rust build without the Python feature remains free of Python/CPython linkage, and a WASM target check succeeds with filesystem-free features. | Test |
+| FR-046-AC-4 | A default Rust build without the Python feature remains free of Python/CPython linkage, and a WASM target check with filesystem-free features succeeds: `make check-wasm`, run by the CI "Wasm feature check" step. | Static |
 
 ## Dependencies
 

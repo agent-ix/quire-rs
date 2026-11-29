@@ -63,9 +63,9 @@ id patterns — see ADR 0005 #3).
    on the existing FRs (CR-002 pattern, [FR-024](../../functional/FR-024-parallel-repo-walk.md)), not silent edits.
 
 `validate_document` is an engine/API function in `quire-rs`. Every surface —
-quire-cli (`quire validate <doc.md>`), `filament_parser` via the wheel,
-quire-wasm — is a thin caller of the same function; no validation logic is
-duplicated in a surface.
+quire-cli (`quire validate <doc.md>`) and `filament_parser` via the wheel —
+is a thin caller of the same function; no validation logic is duplicated in a
+surface.
 
 ## Options considered
 

@@ -39,8 +39,7 @@ The dependency change does not redesign parsing. Existing
 `serde_yaml::from_str`, `from_slice`, `from_value`, `Value`, `Mapping`, and
 `to_string` call sites retain their behavior and error boundaries.
 
-Any future YAML package change reopens this decision and requires a fresh
-differential and the affected parity suites.
+Any future YAML package change reopens this decision.
 
 ## Alternatives considered
 

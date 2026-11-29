@@ -1,17 +1,15 @@
-//! NFR-017 — concurrency permutation for the lazy body cache first-touch.
+//! A loom model of the lazy body cache first-touch contract. It runs no
+//! production code, so it carries no requirement tag.
 //!
 //! Run on the scheduled lane: `make loom` (sets `RUSTFLAGS=--cfg loom`).
 //! Without the flag this file compiles to an empty test binary.
 
 #![cfg(loom)]
 
-use ix_trace_rs::trace;
 use loom::sync::atomic::{AtomicUsize, Ordering};
 use loom::sync::{Arc, Mutex};
 use loom::thread;
 
-#[trace("NFR-017-AC-4")]
-//
 // The FR-025 lazy body cache (CR-047): two threads first-touch the SAME
 // document's body cell, and the contract is exactly-once init with every
 // racer observing the one stored value. The production primitive is std

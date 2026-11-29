@@ -169,9 +169,7 @@ impl RepoLoad {
 > and every hit must either fail the build or appear in a **named exemption
 > list** (`file|match-substring|why`) stating what is exempt and why. The
 > concurrency risk the blanket ban stood in for moves to explicit coverage:
-> [NFR-017](../non-functional/NFR-017-concurrency-permutation.md)-AC-4 (loom
-> first-touch permutation, TC-815) and the
-> [NFR-018](../non-functional/NFR-018-ffi-sanitizer-lanes.md) TSAN lane
+> the [NFR-018](../non-functional/NFR-018-ffi-sanitizer-lanes.md) TSAN lane
 > (TC-816).
 
 > **CR-048 note (2026-08-15):** CR-044's *silent* drop is inverted — the

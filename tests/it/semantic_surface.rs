@@ -208,7 +208,7 @@ fn case_suite() {
             "duplicate case name: {name}"
         );
     }
-    // The Rust outputs are the parity oracle for the Python and WASM legs.
+    // The Rust outputs are the parity oracle for the Python binding.
     write_or_compare(
         "tests/fixtures/semantic/cases.expected.json",
         &format!("{}\n", serde_json::to_string_pretty(&records).unwrap()),

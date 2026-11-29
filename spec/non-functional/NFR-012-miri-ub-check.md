@@ -20,7 +20,7 @@ relationships:
 > **Stacked-Borrows false-positive inside rayon's thread pool** (a sound, upstream-
 > Miri-tested crate), ran >1h, and `rust-lib-cookiecutter` treats "miri-on-main" as
 > opt-in. Dependency unsoundness is covered by **cargo-audit** (RUSTSEC advisories,
-> [NFR-014](./NFR-014-advisory-checking.md)) + tight pins ([NFR-009](./NFR-009-dependency-pinning.md)); the concurrency surface by **loom** ([NFR-017](./NFR-017-concurrency-permutation.md)).
+> [NFR-014](./NFR-014-advisory-checking.md)) + tight pins ([NFR-009](./NFR-009-dependency-pinning.md)).
 > All ACs below are retired (un-bolded; excluded from the AC→TC integrity tally).
 
 ## Statement

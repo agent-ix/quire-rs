@@ -13,8 +13,7 @@
 // for it — and it is now covered rather than assumed:
 // `tests/corpus_concurrency.rs` races the real cell over 8 threads × 16
 // documents and reproduces the rayon-forcing shape, on the NFR-018 TSAN lane
-// (TC-816). The NFR-017 loom model (TC-815) mirrors the once-cell *contract*,
-// since loom ships no `OnceLock` model and cannot instrument std's.
+// (TC-816). loom ships no `OnceLock` model and cannot instrument std's.
 //
 // This is the named exemption in `scripts/audits/check_no_shared_mutable.sh`,
 // which scopes to `src/corpus` **and** `src/python` for exactly that reason.
