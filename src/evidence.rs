@@ -693,12 +693,14 @@ impl<'a> ReconciledEvidence<'a> {
         })
     }
 
+    #[implements("FR-078-AC-9")]
     pub fn backs_row(&self, row: RowLocus<'_>) -> bool {
         self.names_row(self.accepted.iter().map(|claim| claim.target), row)
     }
 
     /// Whether a resolved waiver names exactly this reference row.
     #[implements("FR-078-AC-8")]
+    #[implements("FR-078-AC-9")]
     pub fn waives_row(&self, row: RowLocus<'_>) -> bool {
         self.names_row(self.waived.iter().copied(), row)
     }
@@ -706,6 +708,7 @@ impl<'a> ReconciledEvidence<'a> {
     /// Whether any of `targets` is this exact row: a declared target at that
     /// locus whose declaration reads the row's id column, or the selected
     /// criterion authored there.
+    #[implements("FR-078-AC-9")]
     fn names_row(
         &self,
         targets: impl Iterator<Item = EvidenceTarget<'a>> + Clone,
