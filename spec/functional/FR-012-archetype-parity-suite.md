@@ -24,10 +24,9 @@ relationships:
 > retirement and rationale are recorded in `spec.md` §2bis. Quality gate **G2** is
 > retired with it. New work does not target this FR.
 
-> **CR note (retired verification methods — PLAT-1966, 2026-11-26):** The
+> **CR note (retired verification methods — PLAT-2059, 2026-11-29):** The
 > retained render-parity criteria are historical after render removal. Their
-> verification methods are `None` so the matrix does not count them as open
-> test gaps.
+> verification method is `Withdrawn` and their ids are not reused.
 
 ## Description
 
@@ -58,11 +57,11 @@ This list is informational, not normative — `corpus.yaml` and the on-disk fixt
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-012-AC-1 | RETIRED — `tests/render_parity/corpus.yaml` exists; lists at least the three modules above; each listed module's archetypes have at least one fixture pair under `tests/render_parity/<name>/`. | None |
-| FR-012-AC-2 | RETIRED — `cargo test --test render_parity` reports `>= 17` passing assertions at the v1 baseline (one per archetype × number of fixtures). | None |
-| FR-012-AC-3 | RETIRED — A regression test: deliberately mutate a template in one of the loaded modules (e.g. change `{{ id }}` to `{{ id }}!`) and confirm the parity suite detects and fails with a diff pointing to the affected archetype. | None |
-| FR-012-AC-4 | RETIRED — A fixture-regeneration script `scripts/regenerate_parity_fixtures.sh` invokes the Python Jinja2 reference renderer over every `input.json` and writes the resulting `expected.md`. The script is human-invoked only when the Python reference intentionally changes. | None |
-| FR-012-AC-5 | RETIRED — Adding a new archetype to the corpus (new module + new fixtures) increases the parity suite's assertion count without any Rust source change. | None |
+| FR-012-AC-1 | RETIRED — `tests/render_parity/corpus.yaml` exists; lists at least the three modules above; each listed module's archetypes have at least one fixture pair under `tests/render_parity/<name>/`. | Withdrawn |
+| FR-012-AC-2 | RETIRED — `cargo test --test render_parity` reports `>= 17` passing assertions at the v1 baseline (one per archetype × number of fixtures). | Withdrawn |
+| FR-012-AC-3 | RETIRED — A regression test: deliberately mutate a template in one of the loaded modules (e.g. change `{{ id }}` to `{{ id }}!`) and confirm the parity suite detects and fails with a diff pointing to the affected archetype. | Withdrawn |
+| FR-012-AC-4 | RETIRED — A fixture-regeneration script `scripts/regenerate_parity_fixtures.sh` invokes the Python Jinja2 reference renderer over every `input.json` and writes the resulting `expected.md`. The script is human-invoked only when the Python reference intentionally changes. | Withdrawn |
+| FR-012-AC-5 | RETIRED — Adding a new archetype to the corpus (new module + new fixtures) increases the parity suite's assertion count without any Rust source change. | Withdrawn |
 
 ## Dependencies
 

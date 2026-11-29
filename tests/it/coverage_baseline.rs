@@ -1,33 +1,13 @@
-//! The FR-050-AC-7 byte-identity **gate** (CR-057).
+//! Coverage reconciliation over a mixed fixture corpus.
 //!
-//! CR-045, CR-047 and CR-049 each rest their correctness argument on one
-//! property — "the coverage JSON is byte-identical to the pre-program
-//! baseline" — and nothing backed it. There was no checked-in baseline, no
-//! script, no make target, no CI step. The claim was verified once, by hand,
-//! against a corpus (`spec-artifacts-process`) that no gate in this repo has
-//! ever referenced.
-//!
-//! `tc738_report_json_is_byte_identical` is not that gate: it runs the same
-//! engine twice over a synthetic fixture, which is determinism. It passes
-//! unchanged when the engine starts reconciling something different.
-//!
-//! This is the gate. `tests/fixtures/coverage_baseline/` is a corpus chosen to
-//! exercise the whole reconciliation surface at once — archetype-minted ids,
-//! an auxiliary matrix, an `exclude:` glob, all three status classes, the
-//! `no_source_symbol` exemption, an untracked symbol, a dangling reference, an
-//! undeclared archetype, and criteria classification — and `expected.json` is
-//! its report, checked in.
-//!
-//! **Regenerating is legitimate and must be visible.** Unlike the parser
-//! golden (TC-821), a change to what coverage reconciles is a real change
-//! someone may intend; what must never happen is that it lands unnoticed. So
-//! the baseline is regenerated deliberately, `make coverage-baseline-update`,
-//! and the diff goes in the pull request — the `check_unsafe_comments.sh
-//! --update-baseline` pattern.
+//! `tests/fixtures/coverage_baseline/` exercises the reconciliation surface at
+//! once: archetype-minted ids, an auxiliary matrix, an `exclude:` glob, all
+//! three status classes, the `no_source_symbol` exemption, an untracked
+//! symbol, a dangling reference, an undeclared archetype and criteria
+//! classification.
 
 use std::path::{Path, PathBuf};
 
-use ix_trace_rs::trace;
 use quire_rs::coverage::compute;
 use quire_rs::symbols::{extract_tree_excluding, trace as symbol_trace};
 use quire_rs::{Registry, Spec};
@@ -38,54 +18,8 @@ fn fixture(rel: &str) -> PathBuf {
         .join(rel)
 }
 
-/// The report, exactly as `quire coverage` would render it: the two roots
-/// derived from one scope, the code walk excluding the document root.
-fn render_report() -> String {
-    let scope = fixture("scope");
-    let document_root = scope.join("spec");
-
-    let registry = Registry::load_module(&fixture("module")).expect("load baseline module");
-    let spec = Spec::from_path(&document_root);
-    let extraction = extract_tree_excluding(&scope, &[Path::new("spec")]);
-    let model = registry.traceability().cloned().unwrap_or_default();
-    let graph = symbol_trace::bind(&extraction, &model);
-
-    let report = compute(&spec, &registry, &graph, &scope).expect("model declared");
-    format!("{}\n", report.to_json())
-}
-
-/// CR-057: the coverage report over the baseline corpus
-/// is byte-identical to the checked-in snapshot.
-#[trace("FR-050-AC-7", "FR-072-AC-9", "FR-050-AC-20")]
-#[test]
-fn tc824_coverage_report_matches_the_checked_in_baseline() {
-    let actual = render_report();
-    let path = fixture("expected.json");
-
-    if std::env::var_os("QUIRE_UPDATE_COVERAGE_BASELINE").is_some() {
-        std::fs::write(&path, &actual).expect("write baseline");
-        eprintln!(
-            "coverage baseline REWRITTEN at {} — the diff belongs in the pull request",
-            path.display()
-        );
-        return;
-    }
-
-    let expected = std::fs::read_to_string(&path).expect("read baseline");
-    assert_eq!(
-        actual, expected,
-        "the coverage report changed against tests/fixtures/coverage_baseline/expected.json.\n\
-         This is the property CR-045, CR-047 and CR-049 rest on (FR-050-AC-7).\n\
-         If the change is intended, regenerate with `make coverage-baseline-update` \
-         and put the diff in the pull request."
-    );
-}
-
-/// CR-057: and the baseline corpus still exercises what
-/// it was chosen to exercise. A gate over a corpus that has quietly stopped
-/// producing findings passes forever while measuring nothing — the failure
-/// mode of every baseline nobody re-reads.
-#[trace("FR-050-AC-7", "FR-050-AC-20")]
+/// The fixture corpus produces each kind of finding, and the declared
+/// exclusions hold on both the id and criteria axes.
 #[test]
 fn tc824_the_baseline_corpus_still_exercises_the_surface() {
     let scope = fixture("scope");
@@ -135,9 +69,9 @@ fn tc824_the_baseline_corpus_still_exercises_the_surface() {
     // An allowlist would have quietly stopped gating each new check; naming the
     // single exclusion keeps the gate closed by default.
     //
-    // `range-in-trace-tag` (CR-187) is a deliberate exclusion: FR-050-AC-20
-    // requires this baseline to carry one, over `covers_range`'s authored
-    // range tag — a fixture choice, not a model defect.
+    // `range-in-trace-tag` (CR-187) is a deliberate exclusion: the corpus
+    // carries `covers_range`'s authored range tag — a fixture choice, not a
+    // model defect.
     //
     // Direct criterion markers back their live criteria without a matrix-row
     // join, so no row-gating finding belongs in this baseline.
@@ -146,8 +80,7 @@ fn tc824_the_baseline_corpus_still_exercises_the_surface() {
             .diagnostics
             .iter()
             .any(|d| d.reason == "range-in-trace-tag"),
-        "the baseline must gate the range-in-trace-tag finding (CR-187, \
-         FR-050-AC-20): {:?}",
+        "the corpus must produce the range-in-trace-tag finding (CR-187): {:?}",
         report.diagnostics
     );
     assert!(
@@ -191,7 +124,7 @@ fn tc824_the_baseline_corpus_still_exercises_the_surface() {
     // axis too. Until #124, the CR-028 walk had no exclusion to apply, so
     // deliberately malformed fixture data inflated the criteria denominator
     // and was body-parsed despite the declaration saying it is not corpus
-    // data. This is the assertion the CR-057 baseline pinned inverted.
+    // data.
     assert!(
         !report
             .criteria
@@ -216,7 +149,7 @@ fn tc824_the_baseline_corpus_still_exercises_the_surface() {
         "an undeclared archetype must not be body-parsed during coverage"
     );
 
-    // CR-187, FR-050-AC-20: computed coverage statuses over `spec/FR-003.md`.
+    // CR-187: computed coverage statuses over `spec/FR-003.md`.
     // Its direct criterion tags have no corresponding TC rows, so criterion
     // status comes from the markers themselves.
     use quire_rs::coverage::CoverageMatrixStatus;

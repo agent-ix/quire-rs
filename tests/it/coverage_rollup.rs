@@ -3613,7 +3613,13 @@ fn tc1878_interface_acceptance_criteria_register_as_obligations() {
     );
 }
 
-#[trace("FR-050-AC-53", "FR-050-AC-55", "FR-050-AC-56", "FR-050-AC-57")]
+#[trace(
+    "FR-050-AC-53",
+    "FR-050-AC-55",
+    "FR-050-AC-56",
+    "FR-050-AC-57",
+    "FR-050-AC-75"
+)]
 #[test]
 fn retired_declarations_keep_live_gaps_and_historical_identity() {
     let cases: serde_json::Value = serde_json::from_str(include_str!(
@@ -3629,9 +3635,14 @@ fn retired_declarations_keep_live_gaps_and_historical_identity() {
         .expect("compile published schema");
     for case in cases.as_array().expect("cases") {
         let name = case["name"].as_str().expect("case name");
-        assert_eq!(
-            case["issue_ref"],
-            "https://linear.app/agent-ix/issue/PLAT-1236"
+        assert!(
+            [
+                "https://linear.app/agent-ix/issue/PLAT-1236",
+                "https://linear.app/agent-ix/issue/PLAT-2059"
+            ]
+            .map(serde_json::Value::from)
+            .contains(&case["issue_ref"]),
+            "{name}"
         );
         let root = tempfile::tempdir().expect("temporary scope");
         let module = root.path().join("module");
@@ -3733,7 +3744,12 @@ fn retired_declarations_keep_live_gaps_and_historical_identity() {
             expected_ids("unknown_methods"),
             "{name}"
         );
-        assert_eq!(report.retired_rows.len(), report.totals.retired, "{name}");
+        // A metric row mints no trace target, so it is a retired row that no
+        // group total counts.
+        let retired_row_count = case["expect"]["retired_rows"]
+            .as_u64()
+            .map_or(report.totals.retired, |rows| rows as usize);
+        assert_eq!(report.retired_rows.len(), retired_row_count, "{name}");
         if report.retired_rows.is_empty() {
             assert!(wire.get("retired_rows").is_none(), "{name}");
             assert!(wire["totals"].get("retired").is_none(), "{name}");
@@ -4444,8 +4460,8 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
 // row, and an incomplete explicit evidence inventory still fail independently.
 #[test]
 fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
-    use quire_rs::evidence::{ActResult, BackingInput, CauseCode, StrictCause, strict_decision};
-    use quire_rs::obligation::inventory::{InventoryOptions, inventory};
+    use quire_rs::evidence::{strict_decision, ActResult, BackingInput, CauseCode, StrictCause};
+    use quire_rs::obligation::inventory::{inventory, InventoryOptions};
 
     let root = tmpdir("ac54");
     let module = root.join("retired-module");

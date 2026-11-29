@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use ix_trace_rs::trace;
 use quire_rs::grammar::{GrammarSeverityLevel, GrammarSeverityMap};
 use quire_rs::{
-    parse_document, validate_bundle, validate_bundle_at, BundleFinding, BundlePosture, BundleReport,
-    CorpusMember, LoadedDocument, Registry, RepoLoad, Spec,
+    parse_document, validate_bundle, validate_bundle_at, BundleFinding, BundlePosture,
+    BundleReport, CorpusMember, LoadedDocument, Registry, RepoLoad, Spec,
 };
 
 fn fixture_module(name: &str) -> PathBuf {
@@ -124,10 +124,7 @@ fn tc911_upward_findings_are_ordered_by_document_then_id_and_repeat() {
         .collect::<Vec<_>>();
     assert_eq!(
         ordered,
-        [
-            (shared_path.clone(), "FR-001"),
-            (shared_path, "FR-002")
-        ],
+        [(shared_path.clone(), "FR-001"), (shared_path, "FR-002")],
         "findings sharing a document sort by artifact id"
     );
     fs::remove_dir_all(&root).ok();

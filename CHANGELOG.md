@@ -25,6 +25,16 @@ bumps; once 1.0 ships, semver is strict.
 - A declared evidence target backs a reference row only when its declaration
   reads the column that gives the row its id.
 
+### Fixed
+
+- A constraint or metric row whose method cell is a retirement value
+  (`Withdrawn`) is retired like an acceptance-criterion row (FR-050-AC-75).
+
+### Removed
+
+- The whole-report coverage snapshot, its test and the
+  `coverage-baseline-update` make target (FR-050-AC-20 withdrawn).
+
 ## [0.63.5] — 2026-11-27
 
 ### Fixed

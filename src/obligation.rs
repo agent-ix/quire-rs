@@ -310,7 +310,7 @@ fn document_rating(
 /// A `Verification` cell reads `Test (TC-707)`: the method is `Test` and
 /// `TC-707` is the reference FR-049's integrity check reads from the same cell.
 /// Both readings are correct and neither consumes the other.
-fn method_of(cell: &str) -> Option<String> {
+pub(crate) fn method_of(cell: &str) -> Option<String> {
     let head = match cell.find('(') {
         Some(idx) => &cell[..idx],
         None => cell,

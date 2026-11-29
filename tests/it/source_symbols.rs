@@ -54,7 +54,7 @@ fn rust_marker_with_spaced_ids_and_trailing_comma_binds_each_id_once() {
 #[trace("FR-051-AC-26")]
 #[test]
 fn uncompiled_tree_with_missing_dependency_still_extracts_and_binds() {
-    use quire_rs::symbols::{SymbolKind, extract_tree, trace::bind};
+    use quire_rs::symbols::{extract_tree, trace::bind, SymbolKind};
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 

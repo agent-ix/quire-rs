@@ -440,5 +440,52 @@
       },
       "retired_criterion_id": "OBL-FR-001-1"
     }
+  },
+  {
+    "name": "constraint-row-method-retirement",
+    "issue_ref": "https://linear.app/agent-ix/issue/PLAT-2059",
+    "input": {
+      "module": "name: retired-declarations\nversion: 0.1.0\nartifact_types:\n- name: FR\ntraceability:\n  trace_targets:\n  - name: constraint\n    archetype: FR\n    section: Constraints\n    id_column: ID\n  obligations:\n  - name: constraint\n    target: constraint\n    statement_column: Constraint\n    method_column: Validation\n  vocabularies:\n    retired: [Withdrawn]\n  trace_tags:\n    markers:\n    - name: rust-trace\n      language: rust\n      pattern: '#\\[trace\\(([^)]*)\\)\\]'\nverification_catalog:\n  unit:\n    name: Unit test\n    class: Test\n    definition: An executable assertion.\n    evidence_kind: Unit\n",
+      "documents": {
+        "FR-001.md": "---\nid: FR-001\ntype: FR\n---\n\n## Constraints\n\n| ID | Constraint | Type | Validation |\n|---|---|---|---|\n| FR-001-CON-1 | Withdrawn by the owner decision; ID never reused. | Technical | Withdrawn |\n| FR-001-CON-2 | The live constraint remains required. | Technical | Test |\n"
+      },
+      "sources": {}
+    },
+    "expect": {
+      "total": 1,
+      "backed": 0,
+      "retired": 1,
+      "unbacked": [],
+      "status_lies": [],
+      "unknown_methods": [],
+      "retired_cells": {
+        "Validation": "Withdrawn"
+      },
+      "retired_criterion_id": "FR-001-CON-1"
+    }
+  },
+  {
+    "name": "metric-row-method-retirement",
+    "issue_ref": "https://linear.app/agent-ix/issue/PLAT-2059",
+    "input": {
+      "module": "name: retired-declarations\nversion: 0.1.0\nartifact_types:\n- name: NFR\ntraceability:\n  obligations:\n  - name: nfr-metric\n    archetype: NFR\n    section: Measurement and Evaluation\n    id_format: \"{document}-M-{row}\"\n    statement_column: Metric\n    method_column: Method\n  vocabularies:\n    retired: [Withdrawn]\n  trace_tags:\n    markers:\n    - name: rust-trace\n      language: rust\n      pattern: '#\\[trace\\(([^)]*)\\)\\]'\nverification_catalog:\n  unit:\n    name: Unit test\n    class: Test\n    definition: An executable assertion.\n    evidence_kind: Unit\n",
+      "documents": {
+        "NFR-001.md": "---\nid: NFR-001\ntype: NFR\n---\n\n## Measurement and Evaluation\n\n| Metric | Target | Method |\n|---|---|---|\n| Live latency | 10 ms | Test |\n| Withdrawn measurement | 0 | Withdrawn (owner decision) |\n"
+      },
+      "sources": {}
+    },
+    "expect": {
+      "total": 0,
+      "backed": 0,
+      "retired": 0,
+      "retired_rows": 1,
+      "unbacked": [],
+      "status_lies": [],
+      "unknown_methods": [],
+      "retired_cells": {
+        "Method": "Withdrawn (owner decision)"
+      },
+      "retired_criterion_id": "NFR-001-M-2"
+    }
   }
 ]

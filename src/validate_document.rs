@@ -1487,14 +1487,12 @@ yield_pattern:
         // The archetype schema does not type these optional fields, so these
         // errors specifically prove the per-document concept-shape check ran.
         for (field, value) in [("description", "7"), ("tags", "x")] {
-            let malformed = format!(
-                "---\nid: FR-001\ntitle: A Thing\ntype: FR\n{field}: {value}\n---\n"
-            );
+            let malformed =
+                format!("---\nid: FR-001\ntitle: A Thing\ntype: FR\n{field}: {value}\n---\n");
             let result = validate_document(&a, &malformed);
             assert!(
                 result.errors.iter().any(|error| {
-                    error.reason == ValidationReason::Frontmatter
-                        && error.message.contains(field)
+                    error.reason == ValidationReason::Frontmatter && error.message.contains(field)
                 }),
                 "expected a frontmatter error naming {field}, got: {:?}",
                 result.errors
@@ -1502,7 +1500,8 @@ yield_pattern:
         }
 
         // Explicit archetype selection must still accept a typeless document.
-        let typeless = "---\nid: FR-001\ntitle: A Thing\ndescription: A requirement\ntags: [safety]\n---\n";
+        let typeless =
+            "---\nid: FR-001\ntitle: A Thing\ndescription: A requirement\ntags: [safety]\n---\n";
         let typeless_result = validate_document(&a, typeless);
         assert!(
             typeless_result.is_valid,

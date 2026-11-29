@@ -16,10 +16,9 @@ relationships:
 > required-coverage tally. The retirement and rationale are recorded in `spec.md`
 > §2bis. New work does not target this FR.
 
-> **CR note (retired verification methods — PLAT-1966, 2026-11-26):** The
+> **CR note (retired verification methods — PLAT-2059, 2026-11-29):** The
 > historical criteria below are no longer obligations after render removal.
-> Their verification methods are `None` so the matrix does not count them as
-> open test gaps.
+> Their verification method is `Withdrawn` and their ids are not reused.
 
 ## Description
 
@@ -45,10 +44,10 @@ Custom MiniJinja filters added by `quire-rs` SHALL be pure (no I/O, no global st
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-004-AC-1 | (RETIRED) A test renders an FR with a template that references a field absent from `FrData` and asserts the returned error is `QuireError::TemplateError` naming the missing field. | None |
-| FR-004-AC-2 | (RETIRED) A test constructs a `Renderer`, calls `render` from N=64 threads concurrently for 10000 iterations total, and asserts no panic, no race, byte-identical outputs. | None |
-| FR-004-AC-3 | (RETIRED) A criterion bench measures the cost of `Renderer::new()` and reports it; FR-004 documents the expected one-time cost (in the µs range). Subsequent render calls do NOT pay this cost. | None |
-| FR-004-AC-4 | (RETIRED) A test loads a template containing `{% include "other.j2" %}` and asserts `QuireError::ArchetypeLoadError` with the "include not supported" reason. | None |
+| FR-004-AC-1 | (RETIRED) A test renders an FR with a template that references a field absent from `FrData` and asserts the returned error is `QuireError::TemplateError` naming the missing field. | Withdrawn |
+| FR-004-AC-2 | (RETIRED) A test constructs a `Renderer`, calls `render` from N=64 threads concurrently for 10000 iterations total, and asserts no panic, no race, byte-identical outputs. | Withdrawn |
+| FR-004-AC-3 | (RETIRED) A criterion bench measures the cost of `Renderer::new()` and reports it; FR-004 documents the expected one-time cost (in the µs range). Subsequent render calls do NOT pay this cost. | Withdrawn |
+| FR-004-AC-4 | (RETIRED) A test loads a template containing `{% include "other.j2" %}` and asserts `QuireError::ArchetypeLoadError` with the "include not supported" reason. | Withdrawn |
 
 ## Dependencies
 

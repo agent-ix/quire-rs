@@ -364,7 +364,8 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
         // Honor .gitignore even when `root` is not itself a git repo
         // (the default `require_git(true)` would otherwise ignore it).
         .require_git(false)
-        .follow_links(false); // linked directories are not traversed; loops are diagnosed separately.
+        // Linked directories are not traversed; loops are diagnosed separately.
+        .follow_links(false);
     // Cookiecutter template trees below the root are not this repo's documents.
     builder.filter_entry(|e| {
         !(e.depth() > 0
