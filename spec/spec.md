@@ -135,7 +135,7 @@ This specification does not govern:
 - **Cross-document graph queries — *general/stateful*.** `agent-ix/quire` ships a React provider that indexes multiple parsed documents and exposes hooks for cross-doc queries. The *general, stateful* graph engine remains out of scope: no persistence of a resolved graph, no query/traversal DSL, no caching across calls, no incremental reparse on change, and no resolution of references that point into a **different** spec. These are service-layer concerns (see ADR-0002). **Carve-out:** the bounded, in-memory, ephemeral **per-spec corpus** ([FR-025](./functional/FR-025-spec-corpus-model.md)/026/027) and its immutable assurance projection ([FR-067](./functional/FR-067-versioned-assurance-export.md)/068) are in scope. The projection serializes the already-resolved structure; it does not persist, extend, or reinterpret it. The rule is: intra-spec resolution = `quire-rs`; inter-spec or stateful = service layer ([StR-006](./stakeholder/StR-006-whole-spec-corpus.md)).
 - CRDT or OT live-editing semantics.
 - **Rendering markdown from typed data, in any form.** Retired in v0.4 (§2bis.C): no MiniJinja environment, no templates, no whole-artifact or per-block render, no render-parity suite. Markdown is authored directly.
-- Heavy hardening tooling (kani formal verification, shuttle concurrency permutation, sim-spire) — opt-in via future cookiecutter variant. (Standard Rust safety hygiene — `forbid(unsafe_code)`, fuzz, mutants, advisory — is required and in scope. Scheduled Miri was retired per ADR 0006; loom ([NFR-017](./non-functional/NFR-017-concurrency-permutation.md)) is adopted for the concurrency surface.)
+- Heavy hardening tooling (kani formal verification, shuttle concurrency permutation, sim-spire) — opt-in via future cookiecutter variant. (Standard Rust safety hygiene — `forbid(unsafe_code)`, fuzz, mutants, advisory — is required and in scope. Scheduled Miri was retired per ADR 0006.)
 - Real-time multi-user editing.
 - Generating Rust types from JSON Schemas. Downstream Rust consumers that want typed bindings author them by hand or use `schemars` themselves — `quire-rs` does not derive types.
 
@@ -699,7 +699,7 @@ Functional requirements SHALL be verified using one or more of:
 - **Controlled-corpus cases** — a seeded defect and its minimally-repaired control, read in place from `agent-ix/qa-corpus`, graded on the L1/L2/L3 detection ladder ([FR-065](./functional/FR-065-controlled-corpus-contract.md))
 - **Criterion benchmarks** — for NFR latency targets
 - **Python binding tests (`pytest`)** — the `python`-feature wheel is verified from Python via a `pytest` harness (built with `maturin develop`): parse/validate/extract parity vs the Rust API, exception-mapping, GIL-release concurrency, and abi3 cross-version import ([FR-023](./functional/FR-023-python-binding-surface.md) / [NFR-016](./non-functional/NFR-016-binding-overhead.md)). The Rust test suite cannot exercise the FFI boundary; pytest is the verification method for the binding layer.
-- **Concurrency + FFI hardening** — `loom` exhaustive interleaving on the parallel-walk path ([NFR-017](./non-functional/NFR-017-concurrency-permutation.md)) and scheduled `TSAN`/`ASAN` lanes on the built extension ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)) cover the concurrency and FFI surfaces. (First-party `unsafe`/UB is compile-impossible via `forbid(unsafe_code)`, [NFR-003](./non-functional/NFR-003-zero-unsafe.md); the Miri job was retired — ADR 0006.)
+- **Concurrency + FFI hardening** — scheduled `TSAN`/`ASAN` lanes on the built extension ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)) cover the concurrency and FFI surfaces. (First-party `unsafe`/UB is compile-impossible via `forbid(unsafe_code)`, [NFR-003](./non-functional/NFR-003-zero-unsafe.md); the Miri job was retired — ADR 0006.)
 
 Verification evidence SHALL reference test cases in `test_cases/`.
 
@@ -818,32 +818,31 @@ If the syncer violates this contract (non-atomic writes, malformed YAML, etc.), 
 | ~~`cargo miri test --lib`~~ **RETIRED** (ADR 0006) | Removed — zero first-party `unsafe` (now compile-enforced by `forbid`); dependency UB → cargo-audit; Miri false-positived on rayon | [NFR-012](./non-functional/NFR-012-miri-ub-check.md) (retired) |
 | **`cargo-mutants` on high-value paths** | Test-quality validation | [NFR-013](./non-functional/NFR-013-mutation-testing.md) |
 | **`cargo-audit` daily + on PR** | RustSec advisory check | [NFR-014](./non-functional/NFR-014-advisory-checking.md) |
-| **`loom` on the parallel-walk path** *(v0.3)* | Exhaustive interleaving for the rayon fan-out ([FR-024](./functional/FR-024-parallel-repo-walk.md)) | [NFR-017](./non-functional/NFR-017-concurrency-permutation.md) |
 | **`TSAN` on the Python extension** *(v0.3)* | Data races in the GIL-release window ([FR-023](./functional/FR-023-python-binding-surface.md)) | [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) |
 | **`ASAN` on the Python extension** *(v0.3)* | Memory errors in FFI object handoff ([FR-023](./functional/FR-023-python-binding-surface.md)) | [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) |
 
 ### v0.3 re-review (corpus + bindings)
 
-The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parallel-repo-walk.md)), a CPython C-ABI boundary ([FR-023](./functional/FR-023-python-binding-surface.md)), and untrusted on-disk trees — invalidated two v1 skip rationales. **loom** (was skipped: "no synchronization primitives") and the **address/thread sanitizers** (were skipped: "marginal for safe Rust above the unsafe-comment audit") are now adopted, scoped to the new surfaces. The remaining skips below were re-examined against v0.3 and still hold, with refreshed rationale.
+The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parallel-repo-walk.md)), a CPython C-ABI boundary ([FR-023](./functional/FR-023-python-binding-surface.md)), and untrusted on-disk trees — invalidated a v1 skip rationale. The **address/thread sanitizers** (were skipped: "marginal for safe Rust above the unsafe-comment audit") are now adopted, scoped to the new surfaces. The remaining skips below were re-examined against v0.3 and still hold, with refreshed rationale.
 
 ### Skipped (with rationale)
 
 | Tool | Skipped because |
 |---|---|
 | **kani** (model checker) | Best for algorithm kernels with complex invariants and bounded state. `quire-rs` parser is a linear walk; slug normalization is straightforward. v0.3 reference resolution ([FR-026](./functional/FR-026-intra-spec-reference-resolution.md)) is a hash-join with no complex invariant. `proptest` already covers the relevant invariants at lower operational cost. |
-| **shuttle** (randomized scheduler) | `loom` ([NFR-017](./non-functional/NFR-017-concurrency-permutation.md)) adopted instead for the one concurrent path (the [FR-024](./functional/FR-024-parallel-repo-walk.md) data-parallel collect). At v0.3's concurrency size, loom's exhaustive small-scope checking is sufficient and stronger than shuttle's randomized scheduling. Reconsider shuttle only if a future version adds shared-mutable concurrency (a cache/pool). |
+| **shuttle** (randomized scheduler) | The one shared cell, the lazy body cache, is raced on real threads under TSAN ([FR-025-AC-8](./functional/FR-025-spec-corpus-model.md), [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)). Reconsider shuttle only if a future version adds more shared-mutable concurrency (a pool). |
 | **cargo-careful** (std-with-debug-asserts) | Marginal for a `forbid(unsafe_code)` pure-Rust core (no first-party `unsafe`); dependency advisories are covered by cargo-audit. (The FFI boundary cargo-careful cannot reach is covered by [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) sanitizers.) |
 | **cargo-vet** (supply-chain attestation) | High org-wide operational lift (audits, vetted versions, maintained `audits.toml`). v0.3 expands the dependency surface (`ignore`, `rayon`, `sha2`, `uuid`; `pyo3`/`maturin` feature-gated), which raises the *priority* for org-level adoption — but it remains better adopted org-wide than crate-by-crate. `cargo-audit` ([NFR-014](./non-functional/NFR-014-advisory-checking.md)) covers advisories meanwhile. Defer to ix-org policy. |
 | **Big-endian qemu tests** | `quire-rs` is text-in / text-out. v0.3 id derivation (SHA-256 → UUID5) is byte-deterministic regardless of host endianness; no endian-sensitive binary serialization. |
 | **SIMD differential tests** | `quire-rs` does not use SIMD. rayon data-parallelism is task-level, not SIMD. |
 | **pgrx multi-version test lanes** | N/A — `quire-rs` is not a PostgreSQL extension. |
 
-**Moved to Adopted in v0.3:** `loom` (now [NFR-017](./non-functional/NFR-017-concurrency-permutation.md)), `-Z sanitizer=thread` + `-Z sanitizer=address` (now [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)). See the Adopted table above.
+**Moved to Adopted in v0.3:** `-Z sanitizer=thread` + `-Z sanitizer=address` (now [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)). See the Adopted table above.
 
 ### Implementation notes
 
-- Fuzz / mutants / **loom ([NFR-017](./non-functional/NFR-017-concurrency-permutation.md))** / **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run on weekly schedule + workflow_dispatch + tag push — NOT per-PR. Per-PR jobs are the cookiecutter floor (fmt/clippy/test/deny/audit-static) plus `cargo-audit`. Heavy hardening lanes are scheduled to keep PR latency low.
-- `make ci` runs the per-PR set locally. `make hardening` runs the scheduled set locally for pre-tag verification (now incl. `make loom` + `make sanitize`).
+- Fuzz / mutants / **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run on weekly schedule + workflow_dispatch + tag push — NOT per-PR. Per-PR jobs are the cookiecutter floor (fmt/clippy/test/deny/audit-static) plus `cargo-audit`. Heavy hardening lanes are scheduled to keep PR latency low.
+- `make ci` runs the per-PR set locally. `make hardening` runs the scheduled set locally for pre-tag verification (now incl. `make sanitize`).
 - **Miri retired (ADR 0006):** first-party `unsafe` is compile-impossible via `#![forbid(unsafe_code)]` ([NFR-003-AC-5](./non-functional/NFR-003-zero-unsafe.md)), so there is no first-party UB surface; dependency advisories are covered by `cargo-audit` ([NFR-014](./non-functional/NFR-014-advisory-checking.md)). The `python`-feature binding layer is covered by the pytest harness ([FR-023](./functional/FR-023-python-binding-surface.md)) + the sanitizer lanes ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)).
 - Discovered crashes / UB / advisory hits are P0 — fix or contain before next release.
 

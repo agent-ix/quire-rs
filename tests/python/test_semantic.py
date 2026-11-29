@@ -50,6 +50,27 @@ def test_extract_semantic_is_deterministic():
         assert [d["code"] for d in first["diagnostics"]] == [d["code"] for d in second["diagnostics"]]
 
 
+@pytest.mark.trace("NFR-021-M-3")
+def test_semantic_output_mismatch_count_is_zero():
+    """Count mismatches across repeated runs and against the Rust records.
+
+    The Rust suite asserts its own output equals `cases.expected.json`, so a
+    Python result equal to that record equals the Rust surface.
+    """
+    expected = _expected()
+    cases = _cases()
+    assert cases
+    mismatches = []
+    for case in cases:
+        first = quire.extract_semantic(case["input"])
+        second = quire.extract_semantic(case["input"])
+        if json.dumps(first) != json.dumps(second):
+            mismatches.append((case["name"], "repeated run"))
+        if first != expected[case["name"]]:
+            mismatches.append((case["name"], "Rust record"))
+    assert mismatches == []
+
+
 @pytest.mark.trace("FR-075-AC-20")
 def test_physical_model_unit_matches_rust_golden():
     """The Python binding matches the Rust record for dimension and unit output."""

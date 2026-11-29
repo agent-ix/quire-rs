@@ -62,10 +62,6 @@ struct ExpectedEdge {
 // explicit `edges:` order, refs and metadata.
 #[trace("FR-045-AC-4")]
 // relationship sugar fields and their provenance.
-#[trace("FR-046-AC-2")]
-// `ix://` passthrough and bare-target normalization.
-#[trace("FR-046-AC-3")]
-// body `ix://` links become `references` edges.
 #[trace("FR-045-AC-6")]
 // duplicate edges dedupe, first wins, with a diagnostic.
 #[trace("FR-045-AC-6")]
@@ -76,8 +72,6 @@ struct ExpectedEdge {
 // a schema failure prevents node emission.
 #[trace("FR-045-AC-6")]
 // unknown object, no frontmatter, bad plugin flag.
-#[trace("FR-046-AC-4")]
-// the negative scope — wikilinks, `spec://`, prose, http.
 #[test]
 fn filament_core_graph_fixture_corpus() {
     for fixture in fixtures() {

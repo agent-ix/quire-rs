@@ -72,7 +72,7 @@ impl Spec {
 | FR-025-AC-5 | A test confirms the `Spec` public surface exposes no persistence, no watcher-registration, and no external-resolution method (scope guard, [StR-006-AC-4](../stakeholder/StR-006-whole-spec-corpus.md)) — enforced by an API-surface test/doc-test enumerating the allowed methods. | Test |
 | FR-025-AC-6 | After construction, queries answer with no filesystem read (the same removed-source method as [FR-013-AC-5](./FR-013-archetype-loader.md)), confirming the corpus is fully in-memory ([StR-006-AC-1](../stakeholder/StR-006-whole-spec-corpus.md)) — **including lazy body materialisation** (CR-047): first-touch `body()` parses the verbatim text captured at load and performs no filesystem read either. | Inspection |
 | FR-025-AC-7 | `len`/`by_id`/`by_type`/`diagnostics` and the [FR-026](./FR-026-intra-spec-reference-resolution.md)/[FR-027](./FR-027-whole-spec-query-api.md) edge queries (`edges`/`outgoing`/`referencing`/`dangling`/`orphans`) complete with **zero body parses**; touching one document's body then parses exactly that document (CR-047). | Test |
-| FR-025-AC-8 | Concurrent first-touch of the same document's body parses **exactly once** and every racer receives the identical `QuireDocument` (CR-047; the loom model in [NFR-017-AC-4](../non-functional/NFR-017-concurrency-permutation.md), raced for real under the [NFR-018](../non-functional/NFR-018-ffi-sanitizer-lanes.md) TSAN lane). | Test |
+| FR-025-AC-8 | Concurrent first-touch of the same document's body parses **exactly once** and every racer receives the identical `QuireDocument` (CR-047; raced on real threads under the [NFR-018](../non-functional/NFR-018-ffi-sanitizer-lanes.md) TSAN lane). | Test |
 
 > **CR-049 note (2026-08-15):** The caller-declared-depth paragraph is new
 > (agent-ix/quire-rs#94, umbrella #90). It states what the lazy tier is
@@ -97,7 +97,7 @@ impl Spec {
 > exemption** in `scripts/audits/check_no_shared_mutable.sh`, not a silenced
 > pattern; the FR-024-AC-9 guarantee itself narrows to the parallel walk
 > fan-out, which never touches the cell. Concurrency risk is carried by
-> NFR-017-AC-4 (loom, TC-815) and the NFR-018 TSAN lane (TC-816).
+> the NFR-018 TSAN lane (TC-816).
 
 ## Dependencies
 

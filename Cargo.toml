@@ -18,7 +18,7 @@ default-members = ["."]
 resolver = "2"
 
 [workspace.lints.rust]
-# `loom` is set by the scheduled NFR-017 concurrency lane (`make loom`).
+# `loom` is set by the scheduled concurrency lane (`make loom`).
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
 
 [workspace.lints.clippy]
@@ -143,9 +143,8 @@ spec-objects-architecture-fixture = { path = "crates/spec-objects-architecture-f
 tempfile = "^3"
 proptest = "^1"
 criterion = "^0.5"
-# Concurrency-permutation harness (NFR-017). Only compiled under
-# `--cfg loom`; the scheduled `make loom` lane sets that flag. Models the
-# FR-024 data-parallel collect abstractly (loom cannot model rayon).
+# Concurrency-permutation harness. Only compiled under `--cfg loom`; the
+# scheduled `make loom` lane sets that flag.
 [target.'cfg(loom)'.dependencies]
 loom = "^0.7"
 
