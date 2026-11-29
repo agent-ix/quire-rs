@@ -537,14 +537,19 @@ Classes: `Registry` (`load_from`, `from_env`, `archetype_names`, `validate`), `S
 Exceptions: `QuireBaseError` → `QuireValidationError`, `QuireSchemaError`, `QuireParseError`.
 The GIL is released on heavy Rust work.
 
-Expand `~` with `os.path.expanduser` before you pass a path, as you would for `open()`.
-A `module_root` such as `~/modules/iso` is not expanded, so `validate_document` fails
-with an unknown archetype error. The exception is `Registry.load_from`: it takes
-[search roots](#discovery), and the loader expands a leading `~` in them.
-
 `check_grammar(grammar_ref, archetype, text, module_root=None)` and `classify_properties`
 (same arguments) accept a module directory or a search root. Both raise `QuireSchemaError`
 when no module loads from the `module_root` you give.
+
+Expand `~` with `os.path.expanduser` before you pass a path, as you would for `open()`.
+A module directory is used as given: `validate_document` with `~/modules/iso` fails with
+an unknown archetype error. The loader expands a leading `~` only in
+[search roots](#discovery), which are:
+
+- the paths given to `Registry.load_from`;
+- the entries of `IX_FILAMENT_MODULES_PATH` and `IX_SCHEMA_PATH` that `Registry.from_env`
+  reads;
+- a `module_root` of `check_grammar` or `classify_properties` that names a search root.
 
 ```python
 import os

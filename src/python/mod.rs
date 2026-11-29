@@ -1432,4 +1432,42 @@ mod tests {
             }
         });
     }
+
+    /// Restores `HOME` when dropped, including when an assertion panics.
+    struct RestoreHome(Option<std::ffi::OsString>);
+
+    impl Drop for RestoreHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(home) => std::env::set_var("HOME", home),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+
+    #[trace("FR-028-AC-11")]
+    #[test]
+    fn grammar_functions_reject_a_tilde_module_dir_that_exists_under_home() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let module = home.path().join("m");
+        std::fs::create_dir(&module).expect("create module dir");
+        std::fs::write(module.join("manifest.yaml"), "name: m\n").expect("write manifest");
+        let _lock = crate::loader::HOME_ENV_LOCK.lock().expect("home env lock");
+        let _restore = RestoreHome(std::env::var_os("HOME"));
+        std::env::set_var("HOME", home.path());
+        attach(|py| {
+            // `~` as a search root expands to the directory that holds `m`.
+            check_grammar(py, "iso-spec-core", "FR", "", Some("~")).expect("check");
+            classify_properties(py, "iso-spec-core", "FR", "", Some("~")).expect("classify");
+            // `~/m` names that same module directly and is not expanded.
+            for error in [
+                check_grammar(py, "iso-spec-core", "FR", "", Some("~/m")).expect_err("check"),
+                classify_properties(py, "iso-spec-core", "FR", "", Some("~/m"))
+                    .expect_err("classify"),
+            ] {
+                assert!(error.is_instance_of::<QuireSchemaError>(py), "{error}");
+                assert!(error.to_string().contains("~/m"), "{error}");
+            }
+        });
+    }
 }
