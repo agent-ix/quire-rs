@@ -7,6 +7,7 @@ use ix_trace_rs::implements;
 
 use crate::corpus::declared_tables;
 use crate::corpus::spec::Spec;
+use crate::evidence::RowLocus;
 use crate::registry::Registry;
 use crate::symbols::trace::{IdKinds, OutsideMarkerId, SymbolGraph, VerifiesRelation};
 use crate::traceability::{StatusClass, TraceTargetEvidence, TraceabilityModel};
@@ -320,12 +321,24 @@ pub(super) fn reconcile(
                     .iter()
                     .any(|id| row_backed.contains(id.as_str()) || qualified(id)),
             };
-            let is_backed = source_backed
-                || evidence.is_some_and(|evidence| {
-                    row_id.as_deref().is_some_and(|id| {
-                        evidence.backs_row(&relative(root, &row.path), id, row.line)
-                    })
+            // The row as a retained claim or waiver must name it.
+            let locus = declaration
+                .row_id_column
+                .as_deref()
+                .zip(row_id.as_deref())
+                .map(|(id_column, id)| RowLocus {
+                    document: &document,
+                    id_column,
+                    id,
+                    line: row.line,
                 });
+            let is_backed = source_backed
+                || evidence
+                    .zip(locus)
+                    .is_some_and(|(evidence, locus)| evidence.backs_row(locus));
+            let waived = evidence
+                .zip(locus)
+                .is_some_and(|(evidence, locus)| evidence.waives_row(locus));
 
             // CR-083: an undeclared status is classified **above** the backed
             // early-continue, and that placement is the whole point. Vocabulary
@@ -395,11 +408,6 @@ pub(super) fn reconcile(
             if own_exempt.is_none() && row_id.is_some() {
                 declared_status_pending.push(unbacked_rows.len());
             }
-            let waived = evidence.is_some_and(|evidence| {
-                row_id
-                    .as_deref()
-                    .is_some_and(|id| evidence.waives_row(&document, id, row.line))
-            });
             unbacked_rows.push(UnbackedRow {
                 reference: declaration.name.clone(),
                 document: document.clone(),

@@ -400,6 +400,19 @@ pub struct InventoryCauseReport {
     pub detail: String,
 }
 
+/// One authored reference row, as a declared or criterion target must name it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RowLocus<'r> {
+    /// Scope-relative document path.
+    pub document: &'r str,
+    /// The column the row's own id was read from.
+    pub id_column: &'r str,
+    /// The row's own id.
+    pub id: &'r str,
+    /// 1-based document line.
+    pub line: usize,
+}
+
 pub(crate) struct ReconciledEvidence<'a> {
     pub input: &'a BackingInput<'a>,
     pub accepted: Vec<RecordClaim<'a>>,
@@ -552,9 +565,14 @@ impl<'a> ReconciledEvidence<'a> {
                         "contradictory projections for retained record/run/entry".into(),
                     ))
                 }
+                // Every cause but `waived` contradicts a passing claim for its
+                // target wherever it was recorded; a waiver does so only on the
+                // claim's own record entry.
                 Ok(_)
                     if input.results.iter().any(|result| {
-                        result.target == Some(claim.target) && result.locator == Some(claim.locator)
+                        result.target == Some(claim.target)
+                            && (result.cause != CauseCode::Waived
+                                || result.locator == Some(claim.locator))
                     }) =>
                 {
                     Some((
@@ -675,37 +693,37 @@ impl<'a> ReconciledEvidence<'a> {
         })
     }
 
-    pub fn backs_row(&self, document: &str, id: &str, line: usize) -> bool {
-        self.names_row(
-            self.accepted.iter().map(|claim| claim.target),
-            document,
-            id,
-            line,
-        )
+    pub fn backs_row(&self, row: RowLocus<'_>) -> bool {
+        self.names_row(self.accepted.iter().map(|claim| claim.target), row)
     }
 
     /// Whether a resolved waiver names exactly this reference row.
     #[implements("FR-078-AC-8")]
-    pub fn waives_row(&self, document: &str, id: &str, line: usize) -> bool {
-        self.names_row(self.waived.iter().copied(), document, id, line)
+    pub fn waives_row(&self, row: RowLocus<'_>) -> bool {
+        self.names_row(self.waived.iter().copied(), row)
     }
 
-    /// Whether any of `targets` is this exact row: the declared target at that
-    /// locus, or the selected criterion authored there.
+    /// Whether any of `targets` is this exact row: a declared target at that
+    /// locus whose declaration reads the row's id column, or the selected
+    /// criterion authored there.
     fn names_row(
         &self,
         targets: impl Iterator<Item = EvidenceTarget<'a>> + Clone,
-        document: &str,
-        id: &str,
-        line: usize,
+        row: RowLocus<'_>,
     ) -> bool {
         targets.clone().any(|target| {
             matches!(target, EvidenceTarget::Declared(target)
-            if target.document == document && target.id == id && target.line == Some(line))
+            if target.document == row.document
+                && target.id == row.id
+                && target.line == Some(row.line)
+                && target
+                    .declaration
+                    .id_columns()
+                    .is_some_and(|columns| columns.matches(row.id_column)))
         }) || self.input.inventory.entries().any(|entry| {
-            entry.identity().document() == document
-                && entry.obligation().id == id
-                && entry.line() == Some(line)
+            entry.identity().document() == row.document
+                && entry.obligation().id == row.id
+                && entry.line() == Some(row.line)
                 && targets
                     .clone()
                     .any(|target| target == EvidenceTarget::Criterion(entry.identity()))

@@ -342,9 +342,10 @@ kind, or weaken the act to a convenient subcheck.
 
 If an evidence request has a failed, errored, skipped, stale, missing or
 unevaluated result, then Quire SHALL retain its distinct cause and SHALL NOT
-accept it as passing backing. Newer failed/error runs SHALL revoke older record
-bindings under owner audit/freshness precedence without deleting genuine source
-claims. If multiple causes apply, Quire SHALL retain all causes in stable order
+accept it as passing backing. A claim whose target also has such a result, at
+any record locator, SHALL be refused as `record-conflict`. Newer failed/error
+runs SHALL revoke older record bindings under owner audit/freshness precedence
+without deleting genuine source claims. If multiple causes apply, Quire SHALL retain all causes in stable order
 rather than choose whichever record was traversed first.
 
 The following table defines strict behavior for the opted-in evidence path.
@@ -409,11 +410,11 @@ equality basis and freshness rules again.
 | FR-078-AC-4 | A record claim for a `compile_fail` doctest act binds its criterion with the declared method preserved and no source symbol; a skipped, absent, failed or errored act projected with no claim stays non-passing under its own cause. | Test |
 | FR-078-AC-5 | Every declaration-only or citation-only control in the Verification Plan remains unbacked when no qualified performed record exists for its target. | Test |
 | FR-078-AC-6 | Each non-passing requested act retains its originating cause category from the strict-decision table in both the report and strict rejection reasons; failed, errored, skipped, absent and unevaluated are not collapsed. | Test |
-| FR-078-AC-7 | A projected qualification-premise result (`unevaluated`, `qualification-rejected`, `wrong-revision` or `selection-mismatch`) adds no record backing and keeps its cause and premise detail in the report and the strict rejection; a claim sharing its target and record locator is refused as `record-conflict` rather than credited. | Test |
-| FR-078-AC-8 | A `waived` result for an exact selected target is reported as its own cause, adds no claim and changes no backed total or matrix status; strict rejects it under `WaiverPolicy::Reject`, and under `Accept` neither it nor the unbacked row at its exact target rejects, while every other cause, sibling row and status lie still does. A `waived` result naming no selected target takes the lookup cause and rejects under either policy. | Test |
-| FR-078-AC-9 | Exact owner target lookup refuses each missing, foreign, unknown or ambiguous identity with its corresponding cause; it never selects a sibling or the first duplicate. | Test |
+| FR-078-AC-7 | A projected qualification-premise result (`unevaluated`, `qualification-rejected`, `wrong-revision` or `selection-mismatch`) adds no record backing and keeps its cause and premise detail in the report and the strict rejection; a claim sharing its target, at any record locator, is refused as `record-conflict` rather than credited. | Test |
+| FR-078-AC-8 | A `waived` result for an exact selected target is reported as its own cause, adds no claim and changes no backed total or matrix status; strict rejects it under `WaiverPolicy::Reject`, and under `Accept` neither it nor the unbacked row at its exact target rejects, while every other cause, sibling row and status lie still does. A claim beside a `waived` result for its target is refused only when both share a record locator. A `waived` result naming no selected target takes the lookup cause and rejects under either policy. | Test |
+| FR-078-AC-9 | Exact owner target lookup refuses each missing, foreign, unknown or ambiguous identity with its corresponding cause; it never selects a sibling or the first duplicate. A declared target backs or waives a reference row only when its declaration reads the column that gives the row its id. | Test |
 | FR-078-AC-10 | Repeated identical owner record identities contribute once; conflicting content or qualification premises for one identity produce a deterministic conflict without choosing a winner by traversal order. | Test |
-| FR-078-AC-11 | When the projection carries an older claim, a `stale` result at that claim's locator and a newer failed or errored result, the claim is refused, both causes stay visible and the criterion is unbacked; reordering the supplied results produces the identical report. Which run is newer is the Quoin owner's audit and freshness decision, not Quire's. | Test |
+| FR-078-AC-11 | When the projection carries a claim and any non-passing result other than `waived` for the same target, at any record locator or none, the claim is refused as `record-conflict`, both causes stay visible and the criterion is unbacked; reordering the supplied results produces the identical report. Which run is newer is the Quoin owner's audit and freshness decision, not Quire's. | Test |
 | FR-078-AC-12 | Without opting into evidence mode, existing source-backed results, report omission/serialization and strict behavior are unchanged; an explicit empty evidence input is evaluated as specified above and never removes a genuine source-symbol claim or promotes a citation. | Test |
 | FR-078-AC-13 | `no_source_symbol` remains a classification: an unqualified exempt row stays in `unbacked_rows` and `no_symbol_rows`, while an otherwise unbacked complete non-exempt row stays in `status_lies`; qualified backing changes only the exact target's membership and matrix representation specified above. | Test |
 | FR-078-AC-14 | Forward and inverse trace lookup expose the same qualified record claims and provenance separately from source-symbol claims and citations; a plain occurrence of the same ID remains a citation. | Test |
@@ -435,8 +436,8 @@ CON-1 remains independently inspected against owner dependency use.
 | Mapped criterion | Required independent partitions |
 |------------------|---------------------------------|
 | AC-5 / TC-1967 | Citation, suite declaration, unexecuted script, bare method name, merely validated Inspections table; each paired with the same target and absent qualified performed evidence |
-| AC-7 / TC-1969 | `unevaluated`, `qualification-rejected`, `wrong-revision` and `selection-mismatch`, each alone and each beside a claim at the same target and locator |
-| AC-8 / TC-1970 | Both waiver policies; an unbacked sibling row; a second cause on the waived target; a status lie on the waived row; a waiver naming no target and one from another selection |
+| AC-7 / TC-1969 | `unevaluated`, `qualification-rejected`, `wrong-revision` and `selection-mismatch`, each alone and each beside a claim at the same target and locator; every non-waived cause beside a claim at another locator and at none |
+| AC-8 / TC-1970 | Both waiver policies; an unbacked sibling row; a second cause on the waived target; a status lie on the waived row; a waiver naming no target and one from another selection; a waived criterion with an unwaived row tracing it; a waiver at the claim's locator and elsewhere |
 | AC-9 / TC-1971 | Missing target, unknown ID, same display ID in another document/source, foreign selection, duplicate authored identity; lookup must expose the owner's distinct refusal |
 | AC-15 / TC-1977 | AuthoredRow, RenderedRow and CombinatorialTable; unmapped criterion; changed captured selection; rendered-row renumbering never reuses an old binding by display ID alone |
 | AC-19 / TC-1981 | Mismatched method, unknown method, empty method, criterion with no declared method, and the bridge's `unevaluated` and `qualification-rejected` results; separately assert CON-4 ordering/byte identity on reordered inputs |
@@ -446,6 +447,12 @@ builds. The qualifier semantics behind each cause (authority, bounded reliance,
 producer definition, tool and configuration, CI and manual association,
 freshness) are Quoin's and are verified once, under Quoin FR-116: Quire cannot
 depend on Quoin, and a second copy of those tests would need a second checker.
+
+One obligation AC-4 no longer states is owed by an amendment to Quoin
+FR-116-AC-5, which does not yet name it: for a declared `compile_fail` doctest
+the expected compiler refusal is the passing verification act, and a wrong
+compiler failure remains non-passing. The refusal is success only for the
+declared `compile_fail` act.
 
 Rendered identities SHALL be rebound through a newly issued owner selection
 after row reordering/renumbering or captured selected-byte changes; neither an

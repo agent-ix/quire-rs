@@ -19,6 +19,11 @@ bumps; once 1.0 ships, semver is strict.
 
 - **Breaking:** `evidence::strict_decision` takes a `WaiverPolicy`
   (`Reject` or `Accept`) as its third argument.
+- A record claim whose target also has a non-passing result other than
+  `waived` is refused as `record-conflict` at any record locator, not only at
+  its own.
+- A declared evidence target backs a reference row only when its declaration
+  reads the column that gives the row its id.
 
 ## [0.63.5] — 2026-11-27
 

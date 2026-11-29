@@ -2895,3 +2895,158 @@ fn source_free_boundaries_change_only_their_own_rows_before_and_after() {
     assert!(all.no_symbol_rows.is_empty());
     assert_eq!(strict(&all, REJECT), Ok(()));
 }
+
+#[trace("FR-078-AC-11", "FR-078-AC-8")]
+#[test]
+fn a_claim_beside_a_non_passing_result_for_its_target_is_refused_at_any_locator() {
+    use quire_rs::evidence::{ActResult, CauseCode, RecordLocator};
+    let scope = Reconcile::new("any-locator", &[("FR-001-AC-1", "Test")], &[]);
+    let target = scope.target("FR-001-AC-1");
+    let claims = [claim_of(target, "Test")];
+    let elsewhere = RecordLocator {
+        record: "owner/record",
+        run: "owner/newer-run",
+        entry: "owner/entry",
+    };
+    for cause in CauseCode::all()
+        .iter()
+        .copied()
+        .filter(|cause| *cause != CauseCode::Waived)
+    {
+        for locator in [Some(elsewhere), None] {
+            let results = [ActResult {
+                locator,
+                ..result_of(target, cause)
+            }];
+            let report = scope.report(&claims, &results);
+            assert!(
+                report.record_binders.as_ref().unwrap().is_empty(),
+                "{cause:?}"
+            );
+            assert_eq!(
+                criterion(&report, "FR-001-AC-1").status,
+                CoverageMatrixStatus::Untagged
+            );
+            assert_eq!(report.totals.backed, 0);
+            assert!(causes_of(&report).contains(&CauseCode::RecordConflict));
+            assert!(causes_of(&report).contains(&cause));
+        }
+    }
+
+    // A waiver of another act does not contradict the passing claim; one on
+    // the claim's own record entry does.
+    for (locator, backed) in [(Some(elsewhere), 1), (None, 1), (Some(LOCATOR), 0)] {
+        let results = [ActResult {
+            locator,
+            ..result_of(target, CauseCode::Waived)
+        }];
+        let report = scope.report(&claims, &results);
+        assert_eq!(report.record_binders.as_ref().unwrap().len(), backed);
+    }
+}
+
+#[trace("FR-078-AC-8")]
+#[test]
+fn waiving_a_criterion_does_not_waive_the_test_case_row_that_traces_it() {
+    use quire_rs::evidence::{CauseCode, StrictCause};
+    let scope = Reconcile::new(
+        "ac8-tracing-row",
+        &[("FR-001-AC-1", "Test")],
+        &[("TC-001", "FR-001-AC-1", "🚧")],
+    );
+    let waived = [result_of(scope.target("FR-001-AC-1"), CauseCode::Waived)];
+    let report = scope.report(&[], &waived);
+
+    let marked: Vec<_> = report
+        .unbacked_rows
+        .iter()
+        .map(|row| (row.row_id.as_deref().unwrap(), row.waived))
+        .collect();
+    assert_eq!(marked, [("TC-001", false), ("FR-001-AC-1", true)]);
+    assert_eq!(
+        strict(&report, ACCEPT).unwrap_err().inherited,
+        [StrictCause::UnbackedRows]
+    );
+}
+
+#[trace("FR-050-AC-66", "FR-078-AC-8")]
+#[test]
+fn a_waived_row_is_not_counted_as_strict_exempt() {
+    use quire_rs::evidence::CauseCode;
+    let scope = Reconcile::new("ac66-waived", &[("FR-001-AC-1", "Test")], &[]);
+    let waived = [result_of(scope.target("FR-001-AC-1"), CauseCode::Waived)];
+    let report = scope.report(&[], &waived);
+
+    assert!(report.unbacked_rows[0].waived);
+    assert!(!report.unbacked_rows[0].strict_exempt);
+    assert_eq!(report.strict_exempt_unbacked(), 0);
+    assert_eq!(report.totals.strict_exempt_unbacked, 0);
+    assert_eq!(report.non_exempt_unbacked(), 1);
+}
+
+#[trace("FR-078-AC-8", "FR-078-AC-9")]
+#[test]
+fn a_declared_target_covers_a_row_only_when_its_declaration_reads_that_id() {
+    use quire_rs::evidence::{declared_target, CauseCode, EvidenceTarget};
+    use quire_rs::obligation::inventory::{inventory, InventoryOptions};
+    let mut scope = Reconcile::new("row-declaration", &[("FR-001-AC-1", "Test")], &[]);
+    // A second declaration reads another column of the same table.
+    write(
+        &scope.root,
+        "spec/tests.md",
+        "---\nid: TM-001\ntype: TestMatrix\n---\n\n## Test Cases\n\n| ID | Alias | Traces To | Status |\n|---|---|---|---|\n| TC-001 | TC-001 | FR-001-AC-1 | 🚧 |\n",
+    );
+    let anchor = "  - name: test-case\n    archetype: TestMatrix\n    section: Test Cases\n    id_column: ID\n";
+    let manifest =
+        fs::read_to_string(fixture_module("iso-obligations").join("manifest.yaml")).unwrap();
+    assert!(manifest.contains(anchor));
+    write(
+        &scope.root,
+        "module/manifest.yaml",
+        &manifest.replace(
+            anchor,
+            &format!("{anchor}  - name: test-alias\n    archetype: TestMatrix\n    section: Test Cases\n    id_column: Alias\n"),
+        ),
+    );
+    scope.registry = Registry::load_module(&scope.root.join("module")).unwrap();
+    scope.inventory = inventory(
+        &scope.root,
+        scope.registry.traceability().unwrap(),
+        &["acceptance-criterion"],
+        InventoryOptions::default(),
+    );
+    scope.spec = Spec::from_path(&scope.root.join("spec"));
+
+    let target = |declaration: &str| -> EvidenceTarget<'_> {
+        declared_target(
+            &scope.inventory,
+            &scope.spec,
+            declaration,
+            "spec/tests.md",
+            "TC-001",
+        )
+        .unwrap()
+        .into()
+    };
+    let row = |report: &CoverageReport| {
+        report
+            .unbacked_rows
+            .iter()
+            .find(|row| row.row_id.as_deref() == Some("TC-001"))
+            .map(|row| row.waived)
+    };
+
+    let claims = [claim_of(target("test-case"), "Test")];
+    assert_eq!(
+        row(&scope.report(&claims, &[])),
+        None,
+        "the row's own declaration"
+    );
+    let claims = [claim_of(target("test-alias"), "Test")];
+    assert_eq!(row(&scope.report(&claims, &[])), Some(false));
+
+    let waived = [result_of(target("test-case"), CauseCode::Waived)];
+    assert_eq!(row(&scope.report(&[], &waived)), Some(true));
+    let waived = [result_of(target("test-alias"), CauseCode::Waived)];
+    assert_eq!(row(&scope.report(&[], &waived)), Some(false));
+}

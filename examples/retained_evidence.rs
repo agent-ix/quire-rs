@@ -19,6 +19,7 @@
 //! [`RecordClaim`] qualifies nothing.
 
 use std::error::Error;
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -128,38 +129,48 @@ fn parse(args: &[String]) -> Option<(Act, WaiverPolicy)> {
     }
 }
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let Some((act, waivers)) = parse(&args) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+/// The whole host: parse, run, print, and return the process exit code (0 for a
+/// passing strict decision, 1 for a rejection, 2 for a usage or setup error).
+fn host(
+    args: &[String],
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<u8, Box<dyn Error>> {
+    let Some((act, waivers)) = parse(args) else {
+        writeln!(stderr, "{USAGE}")?;
+        return Ok(2);
     };
-    let (report, verdict) = match run(act, waivers) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::from(2);
-        }
-    };
-    println!("{}", report.to_json());
+    let (report, verdict) = run(act, waivers)?;
+    writeln!(stdout, "{}", report.to_json())?;
     let Err(rejection) = verdict else {
-        return ExitCode::SUCCESS;
+        return Ok(0);
     };
     for result in &rejection.evidence {
         let record = result.locator.as_ref().map_or_else(
             || "no record".to_string(),
             |at| format!("{} {} {}", at.record, at.run, at.entry),
         );
-        eprintln!(
+        writeln!(
+            stderr,
             "{} {} {record}",
             result.cause.as_str(),
             result.requested_target
-        );
+        )?;
     }
     for cause in &rejection.inherited {
-        eprintln!("inherited {cause:?}");
+        writeln!(stderr, "inherited {cause:?}")?;
     }
-    ExitCode::FAILURE
+    Ok(1)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code =
+        host(&args, &mut std::io::stdout(), &mut std::io::stderr()).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            2
+        });
+    ExitCode::from(code)
 }
 
 #[cfg(test)]
@@ -168,7 +179,48 @@ mod tests {
     use quire_rs::coverage::CoverageMatrixStatus;
     use quire_rs::evidence::{CauseCode, StrictCause, WaiverPolicy};
 
-    use super::{run, Act};
+    use super::{host, run, Act};
+
+    /// Exit code, whether a report was printed, and stderr.
+    fn invoke(args: &[&str]) -> (u8, bool, String) {
+        let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let code = host(&args, &mut stdout, &mut stderr).unwrap();
+        let printed = serde_json::from_slice::<serde_json::Value>(&stdout)
+            .is_ok_and(|report| report["evidence_results"].is_array());
+        (code, printed, String::from_utf8(stderr).unwrap())
+    }
+
+    #[trace("FR-078-AC-17")]
+    #[test]
+    fn the_host_maps_the_decision_to_an_exit_code_and_prints_causes_on_stderr() {
+        const RECORD: &str = "spec/evidence/runs/inspection.json \
+            inspection/2026-01-01T00:00:00Z decoder-inspection";
+        assert_eq!(invoke(&["passed"]), (0, true, String::new()));
+        assert_eq!(
+            invoke(&["failed"]),
+            (
+                1,
+                true,
+                format!("failed FR-001-AC-1 {RECORD}\ninherited UnbackedRows\n")
+            )
+        );
+        assert_eq!(
+            invoke(&["waived"]),
+            (
+                1,
+                true,
+                format!("waived FR-001-AC-1 {RECORD}\ninherited UnbackedRows\n")
+            )
+        );
+        assert_eq!(
+            invoke(&["waived", "--accept-waivers"]),
+            (0, true, String::new())
+        );
+        let (code, printed, stderr) = invoke(&["unknown"]);
+        assert_eq!((code, printed), (2, false));
+        assert!(stderr.starts_with("usage:"), "{stderr}");
+    }
 
     #[trace("FR-078-AC-17")]
     #[test]
