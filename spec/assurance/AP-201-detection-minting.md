@@ -55,10 +55,9 @@ adjudication remains necessary for policy or semantic-quality claims.
 
 ## Measurement Policy
 
-Quire owns MP-201 through MP-208 and the engine benchmark producer that records
-them under `spec/evidence/measurements`. Corpus inventory and Quoin
-finding-quality measurements remain in their owning repositories; the
-portfolio reads those stores without moving or retyping their observations.
+Quire owns MP-201 through MP-208 and the engine benchmark producer for them.
+Corpus inventory and Quoin finding-quality measurements remain in their owning
+repositories.
 Promotion from observation or ratchet to a target or gate requires an
 owner-approved plan change.
 

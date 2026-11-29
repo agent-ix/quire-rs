@@ -390,12 +390,12 @@ fn unregistered_target_type_does_not_satisfy_role_token() {
     );
 }
 
-/// The real valid `order_schema.md` architecture fixture has an authored
-/// realization edge to FR-004. Its harvested navigation reference to the same
-/// target must not become a second Tier-2 kind check.
+/// A document with an authored realization edge to FR-004 also yields a
+/// harvested navigation reference to it, which must not become a second Tier-2
+/// kind check.
 #[trace("FR-040-AC-9")]
 #[test]
-fn architecture_order_schema_synthetic_reference_is_not_checked() {
+fn a_synthetic_reference_beside_an_authored_edge_is_not_checked() {
     let manifest = r#"
 name: architecture-edge-fixture
 artifact_types:
@@ -419,37 +419,28 @@ edge_types:
     );
     let registry = Registry::from_inline_parts(manifest.as_bytes(), &schemas)
         .expect("architecture fixture registry");
-    let root = tmpdir("architecture-order-schema");
-    write(
-        &root,
-        "design/order_schema.md",
-        include_str!("../fixtures/corpus_cases/plat-1689/failure/spec/design/order_schema.md"),
-    );
-    write(&root, "functional/FR-004.md", &doc("FR-004", "FR", None));
-    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
-    fs::remove_dir_all(root).expect("remove architecture fixture bundle");
-    assert_eq!(
-        target_findings(&report),
-        0,
-        "the source-authored edge is valid; its synthetic reference is navigation: {report:?}"
-    );
+    // A design document whose authored edge to FR-004 is allowed, and whose
+    // body also links the same target. `data_schema` may not author a
+    // `references` edge to an FR.
+    let findings_for = |authored: &str| {
+        let design = format!(
+            "---\nid: DS-001\ntype: data_schema\nobject: data_schema\nrelationships:\n\
+             - target: ix://example/shop/FR-004\n  type: {authored}\n---\n# DS-001\n\n\
+             Realizes [the requirement](ix://example/shop/FR-004).\n"
+        );
+        let root = tmpdir(&format!("synthetic-reference-{authored}"));
+        write(&root, "design/DS-001.md", &design);
+        write(&root, "functional/FR-004.md", &doc("FR-004", "FR", None));
+        let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+        fs::remove_dir_all(root).expect("remove design bundle");
+        target_findings(&report)
+    };
 
-    let control_root = tmpdir("architecture-order-schema-control");
-    write(
-        &control_root,
-        "design/order_schema.md",
-        include_str!("../fixtures/corpus_cases/plat-1689/control/spec/design/order_schema.md"),
-    );
-    write(
-        &control_root,
-        "functional/FR-004.md",
-        include_str!("../fixtures/corpus_cases/plat-1689/control/spec/functional/FR-004.md"),
-    );
-    let control = validate_bundle_at(&control_root, &registry, BundlePosture::Strict);
-    fs::remove_dir_all(control_root).expect("remove architecture control bundle");
     assert_eq!(
-        target_findings(&control),
+        findings_for("realizes_requirement"),
         0,
-        "healthy registered target control stays clear: {control:?}"
+        "the authored edge is valid; the synthetic reference is navigation"
     );
+    // The same target is resolved and checked once `references` is authored.
+    assert_eq!(findings_for("references"), 1);
 }

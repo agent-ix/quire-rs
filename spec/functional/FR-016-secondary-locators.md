@@ -51,7 +51,7 @@ YAML serialization handles both shapes via untagged deserialization.
 | FR-016-AC-4 | A `domain`-shaped extraction DSL with fallback chains for both `entities` (`Entities` / `Entity List`) and `ubiquitous_language` (`Ubiquitous Language` / `Language`) returns the authored text for the canonical and fallback headings. The fallback document reports `FallbackLocatorUsed` for each key at position 1; the canonical document has no fallback diagnostic. | Test |
 
 > **CR-016:** The former Python parity oracle is no longer independent: at
-> `filament-parser-lib` HEAD `b204d332259d7776d038835c5fe58ac883ae047b`, Tier-2
+> `filament-parser-lib`, Tier-2
 > extraction delegates to `registry.extract_tier2`. AC-4 therefore verifies the
 > two `spec-objects-business` fallback chains against explicit fixture outcomes
 > instead of comparing Quire with itself through the downstream wrapper.
