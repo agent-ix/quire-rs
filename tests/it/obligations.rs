@@ -468,7 +468,7 @@ fn tc840_classification_carries_the_obligation() {
     assert_eq!(plain[0].signals, records[0].signals);
 }
 
-#[trace("FR-053-AC-32")]
+#[trace("FR-053-AC-11")]
 // the coverage report carries the records, and a model
 // declaring no sources carries an empty list that serializes away entirely, so
 // FR-050-AC-7 byte-identity holds for every module that has not adopted them.
@@ -526,7 +526,7 @@ fn tc843_nested_obligation_does_not_repeat_the_record() {
     assert!(object.contains_key("source"));
 }
 
-#[trace("FR-053-AC-11")]
+#[trace("FR-053-AC-32")]
 // the obligation carries the test-case ids its method
 // cell names, so a consumer binding evidence keyed on a TEST CASE can join.
 //

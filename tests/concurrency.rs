@@ -3,14 +3,12 @@
 //! `load_repo`'s parse fan-out (FR-024) is *data-parallel*: each task
 //! produces an **owned** result, and the results are collected then
 //! sorted — there is no shared mutable state, no `Mutex`/`RwLock`/
-//! `Atomic` in first-party code (FR-024-AC-9). This test proves that
-//! invariant under loom's exhaustive interleaving.
+//! `Atomic` in first-party code (FR-024-AC-9).
 //!
-//! loom cannot model rayon's thread pool, so we model the *pattern*
-//! abstractly: N threads each compute an owned `(key, value)`, joined
-//! into a `Vec`, then `sort_by_key`. The claim under test: for every
-//! interleaving, (a) there is no data race, and (b) the sorted output
-//! is identical regardless of completion order.
+//! loom cannot model rayon's thread pool, so the first test only models the
+//! *pattern*: two threads each return an owned `(key, value)`, joined into
+//! a `Vec`, then `sort_by_key`. It runs no production code and shares no
+//! state, so it is not evidence for any criterion.
 //!
 //! Run on the scheduled lane: `make loom` (sets `RUSTFLAGS=--cfg loom`).
 //! Without the flag this file compiles to an empty test binary.
@@ -22,7 +20,6 @@ use loom::sync::atomic::{AtomicUsize, Ordering};
 use loom::sync::{Arc, Mutex};
 use loom::thread;
 
-#[trace("NFR-017-AC-1", "NFR-017-M-1", "NFR-017-M-2")]
 #[test]
 fn parallel_collect_is_race_free_and_order_independent() {
     loom::model(|| {
