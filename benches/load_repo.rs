@@ -1,6 +1,6 @@
 //! TC-455 / NFR-015: `load_repo` throughput on a synthetic corpus,
-//! measured at 1 and 8 threads. Asserts the two walk medians and prints the
-//! speedup.
+//! measured at 1 and 8 threads. Asserts the walk medians and that the parse
+//! fan-out scales with cores (parallel efficiency of the full parse).
 //!
 //! Since CR-047 the walk parses headers only, so `load_repo_1k` measures
 //! the header-tier walk; `load_repo_1k_bodies` additionally forces every
@@ -71,7 +71,7 @@ fn median(pool: &ThreadPool, run: impl Fn() -> RepoLoad + Sync) -> Duration {
     samples[MEDIAN_SAMPLES / 2]
 }
 
-#[trace("FR-024-AC-8", "NFR-015-AC-1")]
+#[trace("FR-024-AC-8", "NFR-015-AC-1", "NFR-015-AC-2")]
 fn bench_load_repo(c: &mut Criterion) {
     let root = synthetic_corpus();
 
@@ -86,6 +86,14 @@ fn bench_load_repo(c: &mut Criterion) {
     eprintln!(
         "load_repo {DOC_COUNT}-document median speedup: 1-thread={walk_1:?}, 8-thread={walk_8:?}, \
          ratio={speedup:.3}x"
+    );
+    let [full_1, full_8] = pools
+        .each_ref()
+        .map(|pool| median(pool, || walk_bodies(&root)));
+    let efficiency = full_1.as_secs_f64() / (8.0 * full_8.as_secs_f64());
+    eprintln!(
+        "load_repo with bodies median: 1-thread={full_1:?}, 8-thread={full_8:?}, \
+         parallel efficiency={efficiency:.3}"
     );
 
     // Header-tier walk only (the CR-047 lazy-body default).
@@ -116,6 +124,10 @@ fn bench_load_repo(c: &mut Criterion) {
     assert!(
         walk_8 < Duration::from_millis(200),
         "8-thread median {walk_8:?}"
+    );
+    assert!(
+        efficiency >= 0.6,
+        "parallel efficiency {efficiency:.3} is below 0.6 (1-thread={full_1:?}, 8-thread={full_8:?})"
     );
 }
 
