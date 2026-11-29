@@ -7,6 +7,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.64.0] — 2026-11-29
+
 ### Added
 
 - A `key_product` locator assert: a table's rows cover each combination of
