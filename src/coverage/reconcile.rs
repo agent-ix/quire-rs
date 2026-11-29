@@ -10,7 +10,7 @@ use crate::corpus::spec::Spec;
 use crate::evidence::RowLocus;
 use crate::registry::Registry;
 use crate::symbols::trace::{IdKinds, OutsideMarkerId, SymbolGraph, VerifiesRelation};
-use crate::traceability::{StatusClass, TraceTargetEvidence, TraceabilityModel};
+use crate::traceability::{ObligationSource, StatusClass, TraceTargetEvidence, TraceabilityModel};
 
 use super::binding_diagnostics::{
     binding_diagnostics, formalizes_diagnostics, legacy_implements_diagnostics,
@@ -499,6 +499,7 @@ pub(super) fn reconcile(
             line: Some(relation.line),
         })
         .collect();
+    retire_by_method(spec, root, model, &mut retired_loci, &mut retired_rows);
     let mut counts: BTreeMap<(String, String), (usize, usize, usize)> = BTreeMap::new();
     for entry in &mut minted {
         entry.retired = retired_at(&retired_loci, &entry.document, entry.line, &entry.id);
@@ -1330,6 +1331,120 @@ fn retired_at(
         || retired.contains(&(document.to_string(), line, None))
 }
 
+/// The declared rows one row-per-obligation source reads, with the id column a
+/// target-bound source names. `None` for a source with no single declaring row.
+fn obligation_source_rows<'a>(
+    spec: &Spec,
+    root: &Path,
+    model: &'a TraceabilityModel,
+    source: &'a ObligationSource,
+    model_exclude: &declared_tables::ExcludeSet,
+    ctx: &mut declared_tables::ScanContext,
+) -> Option<(Vec<declared_tables::ScannedRow>, Option<&'a str>)> {
+    // An aggregate obligation has no single declaring row to retire.
+    if source.combinatorial.is_some() {
+        return None;
+    }
+    let target = source.target.as_ref().and_then(|name| {
+        model
+            .trace_targets
+            .iter()
+            .find(|target| &target.name == name)
+    });
+    let (archetype, section, id_column) = match target {
+        // Load validation admits only table-row targets here.
+        Some(target) => (
+            target.archetype.as_str(),
+            target
+                .section
+                .as_ref()
+                .expect("validated table target section"),
+            Some(target.id_column()?),
+        ),
+        None => (source.archetype.as_deref()?, source.section.as_ref()?, None),
+    };
+    let exclude = declared_tables::ExcludeSet::compile_validated(&source.exclude);
+    let rows = declared_tables::scan(
+        spec,
+        root,
+        declared_tables::DeclaredScope {
+            name: &source.name,
+            archetype,
+            exclude: &exclude,
+            model_exclude,
+            mints: None,
+            status_column: None,
+            kind_column: None,
+            target_required: false,
+        },
+        section,
+        ctx,
+    );
+    Some((rows, id_column))
+}
+
+/// Retire every row whose own declared verification method is a retirement
+/// value, whether or not a reference declaration reads its table: constraint
+/// and metric rows are obligation sources only. Rows a reference declaration
+/// already retired are not recorded twice.
+fn retire_by_method(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+    retired: &mut BTreeSet<(String, usize, Option<String>)>,
+    retired_rows: &mut Vec<RetiredRow>,
+) {
+    if model.vocabularies.retired.is_empty() {
+        return;
+    }
+    let mut loci: BTreeSet<(String, usize)> = retired
+        .iter()
+        .map(|(document, line, _)| (document.clone(), *line))
+        .collect();
+    let model_exclude = declared_tables::ExcludeSet::compile_validated(&model.exclude);
+    let mut ctx = declared_tables::ScanContext::default();
+    for source in &model.obligations {
+        let Some(method_column) = source.method_column.as_deref() else {
+            continue;
+        };
+        let Some((rows, id_column)) =
+            obligation_source_rows(spec, root, model, source, &model_exclude, &mut ctx)
+        else {
+            continue;
+        };
+        for row in rows {
+            let Some(value) = row.cell(method_column).filter(|cell| {
+                crate::obligation::method_of(cell)
+                    .is_some_and(|method| model.vocabularies.is_retired(&method))
+            }) else {
+                continue;
+            };
+            let row_id = match id_column {
+                Some(column) => match row.cell(column) {
+                    Some(id) => Some(id.to_string()),
+                    None => continue,
+                },
+                None => None,
+            };
+            let document = relative(root, &row.path);
+            if !loci.insert((document.clone(), row.line)) {
+                continue;
+            }
+            retired.insert((document.clone(), row.line, row_id.clone()));
+            retired_rows.push(RetiredRow {
+                reference: source.name.clone(),
+                document,
+                target_ids: row_id.iter().cloned().collect(),
+                row_id,
+                line: row.line,
+                column: method_column.to_string(),
+                value: value.to_string(),
+                cells: row.cells.clone(),
+            });
+        }
+    }
+}
+
 /// Join retirement to selected obligation rows without changing their population.
 fn retired_obligation_flags(
     spec: &Spec,
@@ -1350,55 +1465,12 @@ fn retired_obligation_flags(
     let model_exclude = declared_tables::ExcludeSet::compile_validated(&model.exclude);
     let mut ctx = declared_tables::ScanContext::default();
     for source in &model.obligations {
-        // An aggregate obligation has no single declaring row to retire.
-        if source.combinatorial.is_some() {
+        let Some((scanned, id_column)) =
+            obligation_source_rows(spec, root, model, source, &model_exclude, &mut ctx)
+        else {
             continue;
-        }
-        let target = source.target.as_ref().and_then(|name| {
-            model
-                .trace_targets
-                .iter()
-                .find(|target| &target.name == name)
-        });
-        let (archetype, section, id_column) = match target {
-            // Load validation admits only table-row targets here.
-            Some(target) => match target.id_column() {
-                Some(id_column) => (
-                    target.archetype.as_str(),
-                    target
-                        .section
-                        .as_ref()
-                        .expect("validated table target section"),
-                    Some(id_column),
-                ),
-                None => continue,
-            },
-            None => {
-                let (Some(archetype), Some(section)) =
-                    (source.archetype.as_deref(), source.section.as_ref())
-                else {
-                    continue;
-                };
-                (archetype, section, None)
-            }
         };
-        let exclude = declared_tables::ExcludeSet::compile_validated(&source.exclude);
-        for row in declared_tables::scan(
-            spec,
-            root,
-            declared_tables::DeclaredScope {
-                name: &source.name,
-                archetype,
-                exclude: &exclude,
-                model_exclude: &model_exclude,
-                mints: None,
-                status_column: None,
-                kind_column: None,
-                target_required: false,
-            },
-            section,
-            &mut ctx,
-        ) {
+        for row in scanned {
             let Some(statement) = row.cell(&source.statement_column) else {
                 continue;
             };

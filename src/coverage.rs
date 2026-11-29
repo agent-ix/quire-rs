@@ -112,6 +112,8 @@ pub struct UnbackedRow {
 /// retain the original statement and withdrawal reason without interpreting them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetiredRow {
+    /// The reference declaration that retired the row, or the obligation
+    /// source when the row's own method retired it (FR-050-AC-75).
     pub reference: String,
     pub document: String,
     pub row_id: Option<String>,

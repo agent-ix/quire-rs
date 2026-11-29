@@ -21,10 +21,9 @@ relationships:
 > tally. The retirement and rationale are recorded in `spec.md` §2bis. Quality gate
 > **G2** (render parity) is retired with it. New work does not target this FR.
 
-> **CR note (retired verification methods — PLAT-1966, 2026-11-26):** The
-> retained historical criteria below are not obligations after the feature's
-> retirement. Their verification methods are `None` so the matrix does not
-> count them as open test gaps.
+> **CR note (retired verification methods — PLAT-2059, 2026-11-29):** The
+> criteria marked `(RETIRED)` with method `Withdrawn` are not obligations after
+> the feature's retirement. Their ids are not reused.
 
 ## Description
 
@@ -56,11 +55,11 @@ A convenience function `render_by_name(registry: &ArchetypeRegistry, name: &str,
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-001-AC-1 | (RETIRED) For each archetype in the Filament v1 corpus (currently `spec-artifacts-iso` + `spec-artifacts-app` + `spec-artifacts-process` = 17 types), feeding the same `data` JSON through `quire-rs::render` and the Python Jinja2 reference produces byte-identical output. | None |
-| FR-001-AC-2 | (RETIRED) `render_by_name(registry, "nonexistent", ...)` returns `Err(QuireError::UnknownArchetype { name: "nonexistent" })`. | None |
-| FR-001-AC-3 | (RETIRED) `render` against a CompiledArchetype with data missing a required field returns `Err(QuireError::SchemaViolation)` whose first violation has the field path and references the schema's `required` constraint. | None |
-| FR-001-AC-4 | (RETIRED) A proptest exercises `render` from 64 concurrent threads against a fixed `CompiledArchetype` and asserts no panic, no UB, byte-identical outputs for identical input. | None |
-| FR-001-AC-5 | (RETIRED) Adding a new archetype to Filament (i.e., a new schema + template pair) is a data-only change — no `quire-rs` source code change is required. | None |
+| FR-001-AC-1 | (RETIRED) For each archetype in the Filament v1 corpus (currently `spec-artifacts-iso` + `spec-artifacts-app` + `spec-artifacts-process` = 17 types), feeding the same `data` JSON through `quire-rs::render` and the Python Jinja2 reference produces byte-identical output. | Withdrawn |
+| FR-001-AC-2 | (RETIRED) `render_by_name(registry, "nonexistent", ...)` returns `Err(QuireError::UnknownArchetype { name: "nonexistent" })`. | Withdrawn |
+| FR-001-AC-3 | (RETIRED) `render` against a CompiledArchetype with data missing a required field returns `Err(QuireError::SchemaViolation)` whose first violation has the field path and references the schema's `required` constraint. | Withdrawn |
+| FR-001-AC-4 | (RETIRED) A proptest exercises `render` from 64 concurrent threads against a fixed `CompiledArchetype` and asserts no panic, no UB, byte-identical outputs for identical input. | Withdrawn |
+| FR-001-AC-5 | (RETIRED) Adding a new archetype to Filament (i.e., a new schema + template pair) is a data-only change — no `quire-rs` source code change is required. | Withdrawn |
 
 ## Dependencies
 
