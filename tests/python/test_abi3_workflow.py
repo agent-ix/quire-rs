@@ -6,11 +6,11 @@ import pytest
 import yaml
 
 
-@pytest.mark.trace("FR-023-AC-6", "NFR-016-AC-3")
+@pytest.mark.trace("FR-023-AC-6")
 def test_same_abi3_wheel_is_smoke_imported_on_two_python_minors():
     """Check CI reuses one built wheel for imports on two Python minors.
 
-    Trace: FR-023-AC-6, NFR-016-AC-3
+    Trace: FR-023-AC-6
     """
     workflow_path = (
         Path(__file__).resolve().parents[2] / ".github/workflows/wheels.yml"
