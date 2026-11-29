@@ -4460,8 +4460,8 @@ fn tc2222_strict_decision_passes_exempt_only_rows_and_keeps_every_other_premise(
 // row, and an incomplete explicit evidence inventory still fail independently.
 #[test]
 fn tc_strict_keeps_empty_live_and_inventory_premises_around_retired_rows() {
-    use quire_rs::evidence::{ActResult, BackingInput, CauseCode, StrictCause, strict_decision};
-    use quire_rs::obligation::inventory::{InventoryOptions, inventory};
+    use quire_rs::evidence::{strict_decision, ActResult, BackingInput, CauseCode, StrictCause};
+    use quire_rs::obligation::inventory::{inventory, InventoryOptions};
 
     let root = tmpdir("ac54");
     let module = root.join("retired-module");

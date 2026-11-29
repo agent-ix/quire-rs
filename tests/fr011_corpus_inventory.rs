@@ -441,7 +441,7 @@ fn verify_generated_metadata(generated: &GeneratedInput, source: &str) {
         .filter_map(|line| line.strip_prefix("# corpus "))
         .collect::<Vec<_>>();
     for expected in [
-        format!("origin=generated-input-only"),
+        "origin=generated-input-only".to_string(),
         format!("module={}", generated.module),
         format!("object_type={}", generated.name),
         format!("source_repository={}", generated.source_repository),
@@ -507,10 +507,9 @@ fn verify_locator_substrate(generated: &GeneratedInput, dsl: &YamlValue, root: &
                     .get("path")
                     .and_then(YamlValue::as_sequence)
                     .expect("frontmatter path");
-                let value = path.iter().fold(Some(&frontmatter), |current, part| {
-                    let part = part.as_str()?;
-                    current?.get(part)
-                });
+                let value = path
+                    .iter()
+                    .try_fold(&frontmatter, |current, part| current.get(part.as_str()?));
                 let value = value.unwrap_or_else(|| {
                     panic!(
                         "missing frontmatter substrate for {} field {field}",

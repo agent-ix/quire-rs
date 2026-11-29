@@ -43,12 +43,10 @@ fn tc_2314_load_repo_bench_uses_the_stored_baseline_and_regression_gate() {
                 .is_some_and(|name| name.starts_with("Enforce regression band"))
         })
         .expect("perf job enforces a regression band");
-    assert!(
-        gate_step["run"]
-            .as_str()
-            .expect("regression step has a command")
-            .contains("quire-perf-gate")
-    );
+    assert!(gate_step["run"]
+        .as_str()
+        .expect("regression step has a command")
+        .contains("quire-perf-gate"));
     assert_eq!(
         gate_step["env"]["QUIRE_PERF_BAND"].as_str(),
         Some("0.50"),

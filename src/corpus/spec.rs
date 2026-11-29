@@ -617,6 +617,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[trace("FR-027-AC-7")]
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test re-runs itself under strace; the library itself spawns nothing"
+    )]
     fn every_query_avoids_corpus_filesystem_reads_after_construction() {
         const CHILD_FLAG: &str = "QUIRE_FR027_STRACE_CHILD";
         const CORPUS_ROOT: &str = "QUIRE_FR027_CORPUS_ROOT";
@@ -637,11 +641,10 @@ mod tests {
             assert_eq!(spec.by_id("FR-001").unwrap().id, "FR-001");
             assert!(spec.by_qualified_id("org/repo", "FR-001").is_none());
             assert_eq!(spec.by_type("FR").len(), 2);
-            assert!(
-                spec.diagnostics()
-                    .iter()
-                    .any(|diagnostic| matches!(diagnostic, Diagnostic::DanglingReference { .. }))
-            );
+            assert!(spec
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| matches!(diagnostic, Diagnostic::DanglingReference { .. })));
             assert_eq!(spec.referencing("FR-002").len(), 1);
             assert_eq!(spec.outgoing("FR-001").len(), 1);
             assert_eq!(spec.dangling().len(), 1);
