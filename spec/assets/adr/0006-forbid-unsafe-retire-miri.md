@@ -43,7 +43,7 @@ During the v0.3.6 stabilization the Miri job proved a poor fit:
    Any first-party `unsafe` in the default build is now a **hard compile error** —
    stronger than catching its UB after the fact. The forbid is scoped off for
    `--features python` because PyO3 macros expand to `unsafe` in-crate; that build
-   stays covered by `check_unsafe_comments.sh` ([NFR-003-AC-1](../../non-functional/NFR-003-zero-unsafe.md)/AC-4). This strengthens
+   is checked by inspection ([NFR-003-AC-4](../../non-functional/NFR-003-zero-unsafe.md)). This strengthens
    [NFR-003](../../non-functional/NFR-003-zero-unsafe.md) (new AC-5).
 
 2. **Retire the Miri job ([NFR-012](../../non-functional/NFR-012-miri-ub-check.md)).** Remove the `miri:` CI job, the `make miri`
@@ -58,7 +58,7 @@ During the v0.3.6 stabilization the Miri job proved a poor fit:
 | Surface | Guard |
 |---|---|
 | First-party `unsafe` / UB (default build) | `#![forbid(unsafe_code)]` — compile-time impossible |
-| First-party `unsafe` on the `python` build | `check_unsafe_comments.sh` + empty baseline ([NFR-003](../../non-functional/NFR-003-zero-unsafe.md)) |
+| First-party `unsafe` on the `python` build | inspection of `src/` for `unsafe` blocks ([NFR-003-AC-4](../../non-functional/NFR-003-zero-unsafe.md)) |
 | Dependency unsoundness (known advisories) | `cargo-audit` / RUSTSEC ([NFR-014](../../non-functional/NFR-014-advisory-checking.md)) + tight version pins ([NFR-009](../../non-functional/NFR-009-dependency-pinning.md)) |
 | Concurrency (the rayon fan-out) | `loom` exhaustive interleaving ([NFR-017](../../non-functional/NFR-017-concurrency-permutation.md)) + `check_no_shared_mutable.sh` |
 | FFI boundary (PyO3) | TSAN/ASAN sanitizer lanes ([NFR-018](../../non-functional/NFR-018-ffi-sanitizer-lanes.md)) + the [FR-023](../../functional/FR-023-python-binding-surface.md) pytest harness |

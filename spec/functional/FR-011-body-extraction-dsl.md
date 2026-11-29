@@ -166,8 +166,12 @@ only the first block.
 > delegates Tier 2 extraction to `registry.extract_tier2`; the reference has no
 > independent Locator evaluator. Comparing its output with Quire would compare
 > the engine with itself. AC-1 therefore checks direct expected outputs for each
-> primitive against one small fixture. This does not close AC-5's separate
-> cross-repository parity sweep.
+> primitive against one small fixture.
+
+> **CR-008 note (2026-11-29):** AC-5 is retired. It compared extraction output
+> with records recorded from a retired Python implementation, over manifests
+> copied from other repositories. Neither the comparison nor the copies check a
+> behaviour this requirement does not already cover through its other criteria.
 
 ### DSL structural validation (load-time)
 
@@ -223,7 +227,7 @@ Single-yield DSLs return `records.len() <= 1`; multi-yield returns one record pe
 | FR-011-AC-1 | Each of the 6 Locator primitives is exercised by at least one unit test against the shared small fixture document: `frontmatter_field` resolves `FR-001`, `section_body` resolves `the purpose`, `code_block` finds a Mermaid body containing `A-->B`, `table_row` resolves two rows with the first beginning `GET` then `/a`, `list_item` resolves two items with the first `**Auth** — token-based`, and `heading` resolves `Purpose` and `API`. | Test |
 | FR-011-AC-2 | A multi-yield DSL with `iterate_over: { section_path: [Algorithms], kind: heading, depth: 1 }` against a document with 3 sub-headings under "Algorithms" emits exactly 3 records. | Test |
 | FR-011-AC-4 | A DSL with `required: true` against a missing value returns `QuireError::MissingField` naming the DSL key. | Test |
-| FR-011-AC-5 | A parity sweep evaluates every `body_extraction` DSL in the five named `spec-objects-*` modules (the corpus in `tests/fixtures/fr011-body-extraction/`) against an input document for that type, and asserts each `ExtractionResult.records` matches the records of an independent Tier-2 reference implementation for the same input. A DSL with no input or no reference records fails the sweep. | Test |
+| FR-011-AC-5 | RETIRED: A parity sweep over other repositories' module manifests against a Python reference implementation. | Withdrawn |
 | FR-011-AC-6 | A DSL with both `match` and `iterate_over` set under `yield_pattern` produces `QuireError::ArchetypeLoadError` at load time, NOT at evaluation time. | Test |
 | FR-011-AC-7 | A DSL with an unknown key (e.g. `from: section_bodyy` typo) produces `QuireError::ArchetypeLoadError` at load time. | Test |
 | FR-011-AC-8 | A DSL with `iterate_over.section_path: [Nonexistent]` against a document missing that section returns `ExtractionResult { records: [], diagnostics: [IterateRootMissing] }`. | Test |

@@ -13,6 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::trace;
 use quire_rs::{validate_document, Registry};
 
 fn tmpdir() -> PathBuf {
@@ -47,6 +48,7 @@ fn copy_dir(src: &Path, dst: &Path) {
 
 const DOC: &str = "---\nid: DEMO-001\ntitle: post-load rename\n---\n\n# DEMO-001\n\nok\n";
 
+#[trace("FR-013-AC-5")]
 #[test]
 fn validate_after_load_survives_post_load_source_rename() {
     let bootstrap = Path::new(env!("CARGO_MANIFEST_DIR"))

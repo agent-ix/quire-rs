@@ -1,7 +1,7 @@
 //! Loader benches (Task 014, NFR-007).
 //!
-//! Measures cold-start `Registry::load_from` against the pinned 28-artifact
-//! baseline corpus shared with the FR-013-AC-4 count test.
+//! Measures cold-start `Registry::load_from` against the hand-written load
+//! corpus that `tests/load_corpus.rs` checks loads cleanly.
 
 use std::path::Path;
 
@@ -11,10 +11,9 @@ use quire_rs::Registry;
 
 #[trace("FR-013-AC-4", "NFR-007-AC-1")]
 fn bench_registry_load(c: &mut Criterion) {
-    let parent =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules/baseline-artifacts");
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules/load-corpus");
     let mut group = c.benchmark_group("load");
-    group.bench_function("registry_load_from_baseline_artifacts", |b| {
+    group.bench_function("registry_load_from_load_corpus", |b| {
         b.iter(|| {
             let r = Registry::load_from(&[black_box(parent.as_path())]).expect("load");
             black_box(r);

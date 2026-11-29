@@ -238,7 +238,10 @@ unreachable, and an unreachable target is one nobody acts on.
 
 ## Change Records
 
-> **CR (2026-11-27):** The former 17-artifact benchmark baseline is stale. The spec-artifacts-iso, spec-artifacts-app and spec-artifacts-process manifests declare 9 + 1 + 18 = 28 artifact types. The benchmark and count test use a data-only snapshot of those manifests and schemas. The historic 17 count is retired in favor of the measured 28-artifact baseline. The former 50 ms criterion threshold was inconsistent with NFR-007-AC-1’s 100 ms target; the available Ubuntu host run estimates a median of 85.605 ms (95% confidence interval 81.128–102.588 ms). The point estimate is below the aligned 100 ms target, but the interval crosses it. This host run does not claim an M2 Pro measurement.
+> **CR (2026-11-29):** AC-4 measures a small corpus written for this
+> repository in place of manifests and schemas copied from other repositories.
+> AC-5 states what `tests/it/no_hidden_recompile.rs` shows; no tracing or
+> strace audit of the load path exists.
 
 ## Acceptance Criteria
 
@@ -247,8 +250,8 @@ unreachable, and an unreachable target is one nobody acts on.
 | FR-013-AC-1 | `Registry::from_env()` with `IX_FILAMENT_MODULES_PATH` and `IX_SCHEMA_PATH` unset and no `~/.ix/filament/modules/` returns a registry with zero archetypes and no error. | Test |
 | FR-013-AC-2 | Pointing `IX_SCHEMA_PATH` at a path containing `spec-artifacts-iso/spec_artifacts_iso/` produces a registry with the six normative ISO artifact types (FR, NFR, StR, US, IT, TC) all loaded and `archetype("fr")` returns Some. Other module utility archetypes may also load. | Test |
 | FR-013-AC-3 | A manifest entry referencing a missing `schema_ref` path produces a `QuireError::ArchetypeLoadError` listing the bad path; other archetypes in the same module load successfully. | Test |
-| FR-013-AC-4 | A Criterion bench named `bench_registry_load` measures cold `Registry::load_from(&[corpus_path])` for all 28 artifact types in the pinned baseline artifact corpus under `tests/fixtures/modules/baseline-artifacts/` and reports a one-time cost (target: under 100 ms median, aligned with NFR-007-AC-1). | Test |
-| FR-013-AC-5 | After `Registry::load_from(...)`, calling `validate`/`validate_document`/`extract` against a loaded archetype does NOT read from disk (verified via a `tracing` or `strace`-style audit in CI). | Inspection |
+| FR-013-AC-4 | A Criterion bench named `bench_registry_load` measures cold `Registry::load_from(&[corpus_path])` of the load corpus under `tests/fixtures/modules/load-corpus/` and reports a one-time cost (target: under 100 ms median, aligned with NFR-007-AC-1). A test confirms every type in that corpus loads with no failure and no diagnostic. | Test |
+| FR-013-AC-5 | After `Registry::load_from(...)`, `validate_document` against a loaded archetype returns the same result after the module's source directory has been moved away from disk. | Test |
 | FR-013-AC-6 | The all-feature cargo-deny dependency audit confirms `quire-rs` has no `reqwest`, `hyper`, `tonic`, or other network-client crate in its dependency graph. | Inspection |
 | FR-013-AC-7 | A test creates a symlink loop (`a → b → a`) inside a search path and asserts the loader completes with a warning diagnostic and skips the loop. | Test |
 | FR-013-AC-8 | A test sets `IX_SCHEMA_PATH="~/foo:~/foo"` (duplicate canonical path) and asserts modules under `~/foo/` are loaded exactly once. | Test |

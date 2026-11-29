@@ -32,7 +32,7 @@ Tracks dependencies on external systems or repos whose state affects when `quire
 ## Validator crate choice
 
 - **Status**: pending bench-driven ADR ([NFR-009-AC-2](../non-functional/NFR-009-dependency-pinning.md); see `spec/assets/adr/0001-validator-crate.md`)
-- **Affects**: [NFR-001](../non-functional/NFR-001-render-latency.md) (render <1ms), [FR-002](../functional/FR-002-schema-validation-pipeline.md) (validation pipeline)
+- **Affects**: [FR-002](../functional/FR-002-schema-validation-pipeline.md) (validation pipeline)
 - **Resolution**: decided at Task 005 implementation start
 
 ## Windows support

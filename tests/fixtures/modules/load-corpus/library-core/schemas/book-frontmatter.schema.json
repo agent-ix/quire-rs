@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id", "title"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^BK-[0-9]+$" },
+    "title": { "type": "string", "minLength": 1 },
+    "published": { "type": "integer", "minimum": 1450 }
+  }
+}
