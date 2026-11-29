@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "type": "object",
-  "required": ["id", "due"],
-  "properties": {
-    "id": { "type": "string", "pattern": "^LN-[0-9]+$" },
-    "due": { "type": "string", "format": "date" }
-  }
-}

@@ -80,7 +80,7 @@ the Filament parser cutover. This amends the v0.3 PyO3 binding work.
 
 - [x] **NFR-001** Render median <1ms per archetype (criterion bench; CI regression gate)
 - [x] **NFR-002** Parse 5MB <500ms median (criterion bench; CI regression gate)
-- [x] **NFR-003** Zero unsafe blocks in v1 (`audit-unsafe` baseline empty)
+- [x] **NFR-003** Zero unsafe blocks in v1 (compile-time `forbid(unsafe_code)`)
 - [x] **NFR-004** License hygiene (`cargo deny check licenses`)
 - [x] **NFR-005** Field-keyed actionable error format; no raw validator/serde leak
 - [x] **NFR-006** Determinism: identical input → byte-identical output (proptest 10 000×, no observable HashMap)
@@ -132,7 +132,7 @@ the Filament parser cutover. This amends the v0.3 PyO3 binding work.
 
 ### Cross-cutting NFRs
 
-- **NFR-003 (zero unsafe)**: enforced by `make audit-unsafe`; applies to all source files. Already wired up via scaffold.
+- **NFR-003 (zero unsafe)**: enforced by the crate-root `forbid(unsafe_code)` in the default build.
 - **NFR-004 (license hygiene)**: `make deny`; applies to dep additions. Already wired up.
 - **NFR-005 (error shape)**: applies to every error path in FR-001..016. Best implemented alongside `QuireError` itself.
 - **NFR-006 (determinism)**: applies to render path (FR-001, FR-004), parse path (FR-005..010), extract path (FR-011, FR-016), and writeback path (FR-021, FR-022). Verified by proptest in each path's task.
@@ -198,7 +198,7 @@ the Filament parser cutover. This amends the v0.3 PyO3 binding work.
 
 ### Static / Snapshot (13)
 
-- TC-009 (schema surface snapshot), TC-031 (corpus.yaml exists), TC-050 (audit-unsafe), TC-051 (cargo deny), TC-058 (no HashMap audit), TC-062 (no schemars dep), TC-085 (no net deps), TC-121 (no recompile audit), TC-131 (IX_SCHEMA_PATH dedup), TC-202 (parity-notes.md), TC-203 (cookiecutter baseline), TC-204 (CI workflow), TC-201 (no shell-out).
+- TC-009 (schema surface snapshot), TC-031 (corpus.yaml exists), TC-051 (cargo deny), TC-058 (no HashMap audit), TC-062 (no schemars dep), TC-085 (no net deps), TC-121 (no recompile audit), TC-131 (IX_SCHEMA_PATH dedup), TC-202 (parity-notes.md), TC-203 (cookiecutter baseline), TC-204 (CI workflow), TC-201 (no shell-out).
 
 ### Compile-time assertions (2)
 

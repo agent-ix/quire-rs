@@ -161,8 +161,7 @@ only the first block.
 > typed diagram anchors + DSL multi-value support).
 
 > **CR-007 note (2026-11-26):** FR-011-AC-1 no longer requires parity with the
-> `filament-parser-lib` Python reference. At upstream `agent-ix/filament-parser-lib`
-> HEAD `b204d332259d7776d038835c5fe58ac883ae047b`, `filament_parser/dispatch.py`
+> `filament-parser-lib` Python reference. Its `filament_parser/dispatch.py`
 > delegates Tier 2 extraction to `registry.extract_tier2`; the reference has no
 > independent Locator evaluator. Comparing its output with Quire would compare
 > the engine with itself. AC-1 therefore checks direct expected outputs for each
@@ -170,8 +169,9 @@ only the first block.
 
 > **CR-008 note (2026-11-29):** AC-5 is retired. It compared extraction output
 > with records recorded from a retired Python implementation, over manifests
-> copied from other repositories. Neither the comparison nor the copies check a
-> behaviour this requirement does not already cover through its other criteria.
+> copied from other repositories. The locator primitives and yield patterns are
+> covered by this requirement's other criteria, and fallback chains by
+> [FR-016](./FR-016-secondary-locators.md).
 
 ### DSL structural validation (load-time)
 
