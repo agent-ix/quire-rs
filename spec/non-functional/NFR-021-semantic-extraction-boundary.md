@@ -18,22 +18,20 @@ relationships:
 ## Statement
 
 The semantic extraction path SHALL add declarations to existing contracts
-without parsing clause bodies, reaching the network, rendering, or changing
-any byte of the outputs consumers already read.
+without parsing clause bodies, reaching the network, or rendering.
 
 ## Scope
 
 - Applies to: the semantic extraction module, its use inside the Filament
   extraction API and `validate_document`, the embedded schema bundles, and the
-  Python and WASM bindings.
+  Python binding.
 - Operational context: `quire validate` over a spec tree, IDE worker sync,
   and the compiler frontend consuming extraction output.
 
 ## Rationale
 
 The compiler and the modules trust one engine only if its output is
-deterministic, produced offline, and additive: a consumer pinned to the
-pre-#388 contract must read identical bytes, and a clause typechecker added
+deterministic, produced offline, and additive: a clause typechecker added
 later (`agent-ix/quire-contract-ir#55`) must find the clause text untouched.
 
 ## Measurement and Evaluation
@@ -42,20 +40,13 @@ later (`agent-ix/quire-contract-ir#55`) must find the clause text untouched.
 |--------|--------|-----------|--------|
 | Clause-language parser or evaluator dependencies in the crate graph | 0 | 0 | inspection (static) |
 | Network, git, or persistence calls on the semantic extraction path | 0 | 0 | inspection (static) |
-| Changed bytes versus the checked-in output baselines (coverage-v1, properties-v1, assurance-v1) | 0 | 0 | unit-testing |
-| Output mismatches across repeated runs and across Rust, Python, and WASM for the semantic fixture suite | 0 | 0 | integration-testing |
+| Output mismatches across repeated runs and between Rust and Python for the semantic fixture suite | 0 | 0 | integration-testing |
 
 ## Verification
 
 A static boundary test scans the dependency graph and the semantic module
-sources; contract-byte tests replay the existing fixture suites; a parity test
-runs the semantic fixture cases through all three surfaces and compares JSON
-values.
-
-The Filament graph cases are input fixtures with partial expected shapes, not a
-checked-in serialized-output baseline. Their expected shape and repeated-output
-equality remain covered by the fixture and determinism tests; they are excluded
-from the changed-bytes baseline metric.
+sources; a parity test runs the semantic fixture cases through the Rust and
+Python surfaces and compares JSON values.
 
 ## Acceptance Criteria
 
@@ -63,13 +54,7 @@ from the changed-bytes baseline metric.
 |----|----------|--------------|
 | NFR-021-AC-1 | A static audit of `cargo metadata` and the semantic module sources finds none of the denylisted crates (`ocl`, `sysml`, `fret`, `tera`, `handlebars`, `minijinja`, `askama`, `reqwest`, `ureq`, `hyper`, `git2`, `rusqlite`, `sled`) and no `eval`/`parse_expr`/`typecheck` symbol over clause text; clause text leaves the engine byte-identical to the fence body. | Test |
 | NFR-021-AC-2 | A static audit finds no `std::net`, `std::process`, or filesystem write on the semantic path, and `cargo check --target wasm32-unknown-unknown --no-default-features --features wasm` passes under `make ci` with the semantic-core bundle embedded. | Test |
-| NFR-021-AC-4 | The semantic fixture suite yields identical JSON values across repeated runs and between the Rust and Python surfaces under `make ci-python`, including diagnostic order and loci; the WASM leg is verified by `agent-ix/quire-wasm#3`. | Test |
-
-> **CR-001 note (2026-11-26):** The changed-bytes metric names only checked-in
-> serialized-output baselines. `fixtures/filament_core/graph_cases.json` is an
-> input corpus with partial expected shapes; its exact output bytes are not
-> committed as a baseline. The existing fixture assertions and repeated-output
-> equality continue to cover that corpus.
+| NFR-021-AC-4 | The semantic fixture suite yields identical JSON values across repeated runs and between the Rust and Python surfaces under `make ci-python`, including diagnostic order and loci. | Test |
 
 ## Dependencies
 

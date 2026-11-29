@@ -18,7 +18,7 @@ outputs are deterministic for identical markdown and ObjectType snapshot inputs.
 
 ## Scope
 
-- Applies to: the canonical Filament extraction module and its Python/WASM bindings.
+- Applies to: the canonical Filament extraction module and its Python binding.
 - Operational context: IDE worker sync, parser-lib compatibility calls, and future sync
   consumers.
 
@@ -33,11 +33,10 @@ produce identical results without hidden runtime dependencies or side effects.
 |--------|--------|-----------|--------|
 | Runtime side-effect dependencies in extraction module | 0 | 0 | inspection (static) |
 | Repeated-output mismatch count for parity fixtures | 0 | 0 | unit-testing |
-| Python/WASM binding divergence count for shared fixtures | 0 | 0 | integration-testing |
 
 ## Verification
 
-Static inspection and parity tests verify that extraction does not reach into persistence,
+Static inspection and determinism tests verify that extraction does not reach into persistence,
 IPC, network, CloudManager sync, or embedding concerns, and that repeated runs produce
 the same JSON output for the same inputs.
 
@@ -47,7 +46,6 @@ the same JSON output for the same inputs.
 |----|----------|--------------|
 | NFR-020-AC-1 | Static inspection finds no PGlite, Electron, HTTP/auth, CloudManager sync, workspace watcher, or embedding dependencies in the extraction module or bindings. | Inspection |
 | NFR-020-AC-2 | A deterministic fixture suite runs the same extraction input repeatedly and observes identical output ordering and record ids. | Test |
-| NFR-020-AC-3 | Binding parity fixtures compare Python and WASM output as JSON values, not stringified subprocess payloads. | Test |
 
 ## Dependencies
 

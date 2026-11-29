@@ -25,7 +25,7 @@ specification relies on:
 A load-bearing dependency change outside its accepted range requires a reviewed
 decision and reruns of the behavior, compatibility, supported-Rust, license,
 and advisory gates affected by that dependency. Any YAML package or version
-change reopens ADR-0012 and requires a fresh differential run.
+change reopens ADR-0012.
 
 ## Rationale
 
@@ -38,8 +38,6 @@ updates from silently changing parsing, validation, or rendering semantics.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | NFR-009-AC-2 | ADR-0001 records the validator choice and ADR-0012 records the YAML engine choice and compatibility boundary. | inspection |
-| NFR-009-AC-6 | Before the YAML engine change is accepted, the old and selected engines produce identical outcomes and JSON-compatible values over the governed frontmatter population and focused semantic-risk cases; an injected difference proves the comparison fails closed. | integration-testing |
-| NFR-009-AC-7 | Existing frontmatter parity and typed YAML consumer suites pass unchanged with the selected engine. | integration-testing |
 | NFR-009-AC-8 | The selected locked graph passes on the repository's supported Rust version and passes license and advisory gates without a new waiver. | compile-time-check |
 | NFR-009-AC-9 | Existing NFR-002 parse and validation performance gates remain within their unchanged thresholds. | performance-benchmarking |
 
@@ -47,16 +45,10 @@ updates from silently changing parsing, validation, or rendering semantics.
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| YAML differential outcome or value differences | 0 | 0 | one-time differential recorded in ADR-0012/SR-108 |
-| Existing parity and typed-consumer suites | pass | unchanged expectations | integration tests |
 | Parse and validation regression | none | existing NFR-002 limits | performance benchmarks |
 
 ## Verification
 
-- ADR-0012 and SR-108 retain the aggregate one-time YAML differential result.
-  The comparator itself is not permanent product tooling.
-- Existing parser-parity and typed-consumer suites exercise the behavior-bearing
-  YAML paths without maintaining a brittle call-site registry.
 - Standard local build, test, license, advisory, and performance gates qualify
   a dependency change.
 

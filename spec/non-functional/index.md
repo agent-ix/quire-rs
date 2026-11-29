@@ -22,7 +22,7 @@ description: "Index of artifacts in this directory."
 * [NFR-014: RustSec Advisory Checking (cargo-audit)](./NFR-014-advisory-checking.md)
 * [NFR-015: Repository Walk Throughput Scales With Cores](./NFR-015-repo-walk-throughput.md)
 * [NFR-016: Python Binding Overhead Bounded; abi3 Stability](./NFR-016-binding-overhead.md)
-* [NFR-017: Concurrency Permutation for the Parallel Walk (loom)](./NFR-017-concurrency-permutation.md)
+* [NFR-017: Concurrency Permutation for the Lazy Body Cache (loom)](./NFR-017-concurrency-permutation.md)
 * [NFR-018: FFI Sanitizer Lanes (TSAN + ASAN on the Python Extension)](./NFR-018-ffi-sanitizer-lanes.md)
 * [NFR-019: Input Robustness: No Panic on Arbitrary Input](./NFR-019-input-robustness.md)
 

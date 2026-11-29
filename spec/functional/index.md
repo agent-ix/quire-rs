@@ -48,7 +48,7 @@ description: "Index of artifacts in this directory."
 * [FR-043: Module-Supplied Concrete Lexicon for the Grammar](./FR-043-module-concrete-lexicon.md)
 * [FR-044: Project Ubiquitous-Language Lexicon for the Grammar](./FR-044-project-glossary-lexicon.md)
 * [FR-045: Canonical Filament core extraction engine](./FR-045-filament-core-extraction-engine.md)
-* [FR-046: Expose Filament extraction through Python and WASM](./FR-046-filament-extraction-bindings.md)
+* [FR-046: Expose Filament extraction through Python and keep the core WASM-buildable](./FR-046-filament-extraction-bindings.md)
 * [FR-047: Acceptance-Criteria Grammar](./FR-047-acceptance-criteria-grammar.md)
 * [FR-048: Per-Check Grammar Severity Configuration](./FR-048-per-check-grammar-severity.md)
 * [FR-049: Verification-Reference Integrity](./FR-049-verification-reference-integrity.md)

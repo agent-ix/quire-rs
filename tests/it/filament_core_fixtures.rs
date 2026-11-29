@@ -62,7 +62,6 @@ struct ExpectedEdge {
 // explicit `edges:` order, refs and metadata.
 #[trace("FR-045-AC-4")]
 // relationship sugar fields and their provenance.
-#[trace("FR-046-AC-2")]
 // `ix://` passthrough and bare-target normalization.
 #[trace("FR-046-AC-3")]
 // body `ix://` links become `references` edges.
