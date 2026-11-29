@@ -1544,5 +1544,47 @@ mod tests {
                 vec![expected]
             );
         }
+
+        // The same holds for a `references` column and its source.
+        let keys = "    keys:\n      Row: { section: Names, column: Name }\n";
+        for (reference, expected) in [
+            (
+                "      Row2: { section: Names, column: Name }\n",
+                "column 'Row2' not found in table headers [\"Row\"]",
+            ),
+            (
+                "      Row: { section: Absent, column: Name }\n",
+                "key_product source section 'Absent' column 'Name' not found",
+            ),
+        ] {
+            let p = prim(&format!(
+                "from: table_row\nunder_section: Grid\nassert:\n  key_product:\n{keys}    references:\n{reference}"
+            ));
+            let a = p.assert().unwrap().clone();
+            assert_eq!(
+                messages(&evaluate_assert(&doc, &p, &a, None)),
+                vec![expected]
+            );
+        }
+    }
+
+    #[trace("FR-033-AC-22")]
+    #[test]
+    fn key_product_refuses_a_source_that_lists_no_value() {
+        // With no listed value there is no combination to miss, so a table
+        // with no rows would otherwise pass.
+        let doc = parse_document(concat!(
+            "## Names\n| Name |\n| - |\n|  |\n\n",
+            "## Grid\n| Row |\n| - |\n",
+        ));
+        let p = prim(concat!(
+            "from: table_row\nunder_section: Grid\nassert:\n  key_product:\n    keys:\n",
+            "      Row: { section: Names, column: Name }\n",
+        ));
+        let a = p.assert().unwrap().clone();
+        assert_eq!(
+            messages(&evaluate_assert(&doc, &p, &a, None)),
+            vec!["key_product source section 'Names' column 'Name' lists no value"]
+        );
     }
 }

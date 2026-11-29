@@ -254,6 +254,19 @@ pub fn validate_assert_for_kind(
                 reason: format!("assert key `key_product` declares no `keys` (key '{key}')"),
             });
         }
+        // One column judged twice would report each of its cells twice.
+        if let Some(column) = product
+            .references
+            .keys()
+            .find(|column| product.keys.contains_key(*column))
+        {
+            return Err(QuireError::DslValidationError {
+                archetype: archetype.to_string(),
+                reason: format!(
+                    "assert key `key_product` names column '{column}' in both `keys` and `references` (key '{key}')"
+                ),
+            });
+        }
     }
     Ok(())
 }
@@ -282,6 +295,10 @@ mod tests {
             let error = load(from, keys).expect_err("refused at load");
             assert!(error.to_string().contains("key_product"), "{error}");
         }
+
+        let overlap = "{ Row: { section: Names, column: Name } }\n          references: { Row: { section: Names, column: Name } }";
+        let error = load("table_row", overlap).expect_err("column in both maps");
+        assert!(error.to_string().contains("'Row'"), "{error}");
     }
 
     #[test]

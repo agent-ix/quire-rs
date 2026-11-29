@@ -140,6 +140,18 @@ fn resolve<'a>(
             });
             continue;
         };
+        // With nothing listed there is no combination to miss, so a table
+        // with no rows would pass without having been judged.
+        if listed.is_empty() {
+            findings.push(Finding {
+                row: None,
+                message: format!(
+                    "key_product source section '{}' column '{}' lists no value",
+                    source.section, source.column
+                ),
+            });
+            continue;
+        }
         resolved.push(Column {
             name,
             index,
