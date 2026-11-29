@@ -43,5 +43,5 @@ Python pytest emitter from its pinned public Git revision, and installs the
 TypeScript emitter from npmjs. The harness runs passing and intentional-failure
 fixtures for Rust, Python and TypeScript, validates the JUnit symbol, file and
 trace fields, and records each result into a fresh temporary Quoin evidence
-store. It uses task-local caches and configuration, does not use npm.ix, and
-does not change the committed evidence bindings.
+store. It uses task-local caches and configuration, and does not change the
+committed evidence bindings.

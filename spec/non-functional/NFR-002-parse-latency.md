@@ -19,7 +19,7 @@ For smaller documents the target is sublinear in input size up to the headings c
 
 ### Cross-runner policy
 
-Per-runner baselines stored separately (Apple Silicon M2 Pro canonical; Ubuntu x86_64 CI allowance +50%). Same regression-gate policy as [NFR-001](./NFR-001-render-latency.md).
+Per-runner baselines stored separately (Apple Silicon M2 Pro canonical; Ubuntu x86_64 CI allowance +50%). A slowdown of more than 10% against the same-runner stored baseline fails the regression gate.
 
 ## Rationale
 

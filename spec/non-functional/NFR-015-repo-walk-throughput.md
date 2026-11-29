@@ -24,7 +24,7 @@ The directory walk component is I/O-bound and excluded from the scaling claim; t
 
 ### Cross-runner policy
 
-Per-runner baselines stored separately (Apple Silicon M2 Pro canonical; Ubuntu x86_64 CI allowance +50%). Same regression-gate policy as [NFR-001](./NFR-001-render-latency.md)/[NFR-002](./NFR-002-parse-latency.md).
+Per-runner baselines stored separately (Apple Silicon M2 Pro canonical; Ubuntu x86_64 CI allowance +50%). Same regression-gate policy as [NFR-002](./NFR-002-parse-latency.md).
 
 ## Rationale
 

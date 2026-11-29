@@ -946,7 +946,7 @@ was missing, needed by `src/assurance.rs`/`src/semantic/surface.rs`), and
 removal of the stale `CORPUS_TOKEN` from `ci.yml` (the three repos it gated
 are all public now). `0.47.1` is the first version whose tag, `Cargo.toml`,
 and published wheel content all agree — no code changes from what's already
-live in the internal GCP registry under `0.47.0`.
+published under `0.47.0`.
 
 ## [0.47.0] — 2026-09-22
 
