@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Added
+
+- A `key_product` locator assert: a table's rows cover each combination of
+  values listed by other tables in the document exactly once, and further
+  columns name only listed values (FR-033-AC-19..22).
+
 ## [0.63.5] — 2026-11-27
 
 ### Fixed

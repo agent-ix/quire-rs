@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use indexmap::IndexMap;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -207,6 +208,31 @@ pub enum ColumnRef {
     Index(usize),
 }
 
+/// `assert.key_product` (FR-033): the rows of the asserted table cover each
+/// combination of the key sources' values exactly once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyProduct {
+    /// Asserted-table column → the listed column its values come from, in the
+    /// order a combination is named. At least one.
+    pub keys: IndexMap<String, ColumnSource>,
+    /// Further asserted-table columns whose cells must be listed by a source,
+    /// but are not part of the combination.
+    #[serde(default)]
+    pub references: IndexMap<String, ColumnSource>,
+}
+
+/// A column of another table in the same document: the first table under the
+/// heading `section` whose header has `column`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColumnSource {
+    /// Heading of the section holding the source table.
+    pub section: String,
+    /// Header of the source column.
+    pub column: String,
+}
+
 /// Optional `assert:` facet on a body-extraction locator (FR-033).
 ///
 /// Evaluated by `validate_document` (FR-032) in an asserting posture and
@@ -287,6 +313,10 @@ pub struct LocatorAssert {
     /// [`column_choices`](Self::column_choices) (FR-060). `table_row` only.
     #[serde(default)]
     pub column_vocabularies: Option<BTreeMap<String, String>>,
+    /// The cross-row rule of a table against other tables of the document
+    /// (FR-033-AC-19..22). `table_row` only.
+    #[serde(default)]
+    pub key_product: Option<KeyProduct>,
 }
 
 impl LocatorAssert {
@@ -305,6 +335,7 @@ impl LocatorAssert {
             && self.from_vocabulary.is_none()
             && self.column_vocabularies.is_none()
             && self.column_patterns.is_none()
+            && self.key_product.is_none()
     }
 }
 

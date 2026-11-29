@@ -32,12 +32,30 @@ The facet supports these optional keys:
 - `choices` — a fixed set of allowed values the located **scalar** content MUST be one of (an enum constraint; case-sensitive, exact match after trim). Legal on the same scalar content locators as scalar `id_pattern` (`section_body`, `heading`, `list_item`, `frontmatter_field`); illegal on `table_row` (use `column_choices`) and `code_block`. Like `matches`, it does NOT fire when the locator resolves to no values.
 - `column_choices` — a map of table column header → allowed value set; every data cell in that column MUST be one of the listed values. **`table_row` only.**
 - `column_patterns` — a map of table column header → regex (with `{field}` interpolation, [FR-034](./FR-034-assert-field-interpolation.md)); every data cell in that column MUST match. **`table_row` only.**
+- `key_product` — a rule over the rows of the located table and the columns of other tables in the same document ([key product](#key-product)). **`table_row` only.**
 
 The `assert` facet SHALL be **structurally validated at load time** alongside the
 existing DSL validation (`validate_dsl`, [FR-011](./FR-011-body-extraction-dsl.md)): unknown keys, type errors, and
 asserts that are nonsensical for the locator kind (e.g. `columns` on a
 `section_body` locator) SHALL surface as load-time `ArchetypeLoadFailure`, not at
 validate time.
+
+<a id="key-product"></a>
+
+### Key product
+
+`key_product` declares that the rows of the asserted table cover each combination of some listed values exactly once:
+
+```yaml
+key_product:
+  keys:        # at least one; each is a column of the asserted table
+    Row:    { section: Row names,    column: Name }
+    Column: { section: Column names, column: Name }
+  references:  # optional; further columns drawn from a listed column
+    Group:  { section: Groups, column: Group }
+```
+
+A source `{section, column}` is the first table under the heading `section` whose header has `column`. Its values are that column's trimmed, non-blank cells, each counted once. A **combination** is one value of every key column, taken from that column's source. Values compare exactly (case-sensitive, after trim). `{field}` interpolation does not apply.
 
 > **CR-008 note:** The `matches` content-assert key (FR-033-AC-10) was added so a
 > content locator can assert the *shape* of its located body against a regex —
@@ -85,6 +103,10 @@ validate time.
 | FR-033-AC-16 | A row-scoped assert failure — `column_choices`, `column_patterns`, `id_pattern` — reports the offending **row's own** document line rather than the table's start line, and carries the row's `id_column` cell as `row_id` when the assert declares one; the rendered message leads with that id. A table-scoped failure (`columns`, `min_rows`, table-not-found, column-not-found) keeps the located section's line and carries no `row_id`. An assert declaring no `id_column`, or a table lacking that header, yields a row line and no id — never a guessed one. | Test |
 | FR-033-AC-17 | A `table_row` locator declaring `assert: {columns: ...}` whose header conforms still fails with reason `row-width` for every data row whose authored cell count differs from the header's (too few or too many cells), at that row's own document line and carrying its `id_column` cell as `row_id` when declared; a table whose rows all match the header's width reports no `row-width` failure. Cells are counted as the row's GFM cells: the optional leading and trailing delimiter pipes are not cells; a backslash-escaped pipe (`\|`) is cell text, not a delimiter; an unescaped pipe inside a code span IS a delimiter (as in GFM); and an empty cell, including an empty trailing one, counts. A header mismatch is reported once as `assert` and does not additionally report row widths. `row-width` is an error. | Test |
 | FR-033-AC-18 | Every locator exposes the 1-based document line (frontmatter included) of each value it located, independent of any assert, and the line travels with the value through filtering (`regex`, a missing `column` cell, dropped placeholders, a fallback chain): `frontmatter_field` the line of the last key of its `path` (the line where that key begins, flow-style values included; a list value has the key's line and no per-item line); `heading` the heading's line; `section_body` the line of the heading that owns the body; `code_block` the line of its opening fence; `list_item` the item's line; `table_row` each row's own line. A locator that located nothing exposes no line. The line of an assert failure and the line exposed for the same value are the same number. | Test |
+| FR-033-AC-19 | A `table_row` locator with `assert: {key_product: ...}` passes when its rows carry every combination of the key sources' values exactly once, and fails with reason `assert` for a missing combination, naming each key column and its value, at the located section's line with no `row_id`. At most 20 missing combinations are named; one further failure gives the count of the others. | Test |
+| FR-033-AC-20 | Under `key_product`, each row that repeats the combination of an earlier row fails with reason `assert`, naming the combination, at that row's own line and carrying its `id_column` cell as `row_id` when declared. | Test |
+| FR-033-AC-21 | Under `key_product`, a cell of a key column or a `references` column that its source does not list fails with reason `assert` at that row's own line (with `row_id` as in AC-20), naming the column, the value, the source and the row's key values. A row with an unlisted key value covers no combination. | Test |
+| FR-033-AC-22 | Under `key_product`, a source whose section or column cannot be found or lists no value, or a key or `references` column absent from the asserted table, fails with reason `assert` naming it; the rule never passes by having nothing to read. `key_product` is illegal on every non-`table_row` locator, illegal with an empty `keys`, and illegal when one column is named in both `keys` and `references`, at load time. | Test |
 
 > **PLAT-1476 note:** AC-18 is new. Line numbers were produced inside the assert evaluator only, so a finding from any other check could not name the line of a located value. The line is now a property of the located value; assert behavior (AC-16) is unchanged.
 

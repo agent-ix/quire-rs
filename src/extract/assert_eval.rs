@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::ast::QuireDocument;
 use crate::extract::interpolate::interpolate;
+use crate::extract::key_product;
 use crate::extract::locator::{ColumnRef, LocatorAssert, LocatorKind, LocatorPrimitive};
 use crate::query::{parse_bullet_list, section as q_section, sections as q_sections};
 
@@ -285,6 +286,7 @@ fn check_table(
             || assert.id_pattern.is_some()
             || assert.column_choices.is_some()
             || assert.column_patterns.is_some()
+            || assert.key_product.is_some()
         {
             failures.push(AssertFailure {
                 reason: AssertReason::Assert,
@@ -459,6 +461,21 @@ fn check_table(
                 }
             };
             check_table_column_pattern(&table, assert, col, &re, line, &row_lines, failures);
+        }
+    }
+
+    if let Some(product) = &assert.key_product {
+        for finding in key_product::evaluate(doc, &table, product) {
+            let row = finding.row;
+            failures.push(AssertFailure {
+                reason: AssertReason::Assert,
+                message: finding.message,
+                line: row.and_then(|n| row_lines.get(n).copied()).or(line),
+                row_id: row
+                    .and_then(|n| table.rows.get(n))
+                    .and_then(|cells| row_identity(&table, assert, cells)),
+                doc_line: None,
+            });
         }
     }
 }
@@ -1375,5 +1392,199 @@ mod tests {
         let fails = evaluate_assert(&doc, &p, &a, None);
         assert_eq!(fails.len(), 1, "{fails:?}");
         assert!(fails[0].message.contains("do not match asserted columns"));
+    }
+
+    /// A grid table whose rows must cover `Row` x `Column`, each row also
+    /// naming a listed group. `rows` are the grid's data rows.
+    fn key_product_failures(rows: &[&str]) -> Vec<AssertFailure> {
+        let doc = parse_document(&format!(
+            concat!(
+                "## Row names\n| Name |\n| - |\n| a |\n| b |\n\n",
+                "## Column names\n| Name |\n| - |\n| x |\n| y |\n\n",
+                "## Groups\n| Group |\n| - |\n| g |\n\n",
+                "## Grid\n| Row | Column | Group |\n| - | - | - |\n{}\n",
+            ),
+            rows.join("\n")
+        ));
+        let p = prim(concat!(
+            "from: table_row\n",
+            "under_section: Grid\n",
+            "assert:\n",
+            "  id_column: Row\n",
+            "  key_product:\n",
+            "    keys:\n",
+            "      Row: { section: Row names, column: Name }\n",
+            "      Column: { section: Column names, column: Name }\n",
+            "    references:\n",
+            "      Group: { section: Groups, column: Group }\n",
+        ));
+        let a = p.assert().unwrap().clone();
+        evaluate_assert(&doc, &p, &a, None)
+    }
+
+    fn messages(failures: &[AssertFailure]) -> Vec<&str> {
+        failures.iter().map(|f| f.message.as_str()).collect()
+    }
+
+    const FULL_GRID: [&str; 4] = [
+        "| a | x | g |",
+        "| a | y | g |",
+        "| b | x | g |",
+        "| b | y | g |",
+    ];
+
+    #[trace("FR-033-AC-19")]
+    #[test]
+    fn key_product_requires_every_combination() {
+        assert_eq!(key_product_failures(&FULL_GRID), vec![]);
+
+        let failures = key_product_failures(&FULL_GRID[..3]);
+        assert_eq!(
+            messages(&failures),
+            vec!["no row for the combination Row 'b', Column 'y'"]
+        );
+        assert_eq!(failures[0].reason, AssertReason::Assert);
+        assert_eq!(failures[0].row_id, None);
+        // The grid's heading line, 0-based in the body.
+        assert_eq!(failures[0].line, Some(17));
+    }
+
+    #[trace("FR-033-AC-19")]
+    #[test]
+    fn key_product_names_at_most_twenty_missing_combinations() {
+        let levels: String = (0..5).map(|n| format!("| v{n} |\n")).collect();
+        let doc = parse_document(&format!(
+            "## Names\n| Name |\n| - |\n{levels}\n## Grid\n| Row | Column |\n| - | - |\n| v0 | v0 |\n"
+        ));
+        let p = prim(concat!(
+            "from: table_row\n",
+            "under_section: Grid\n",
+            "assert:\n",
+            "  key_product:\n",
+            "    keys:\n",
+            "      Row: { section: Names, column: Name }\n",
+            "      Column: { section: Names, column: Name }\n",
+        ));
+        let a = p.assert().unwrap().clone();
+        let failures = evaluate_assert(&doc, &p, &a, None);
+        assert_eq!(failures.len(), 21, "{failures:?}");
+        assert_eq!(failures[20].message, "4 further combination(s) have no row");
+    }
+
+    #[trace("FR-033-AC-20")]
+    #[test]
+    fn key_product_refuses_a_repeated_combination_at_its_row() {
+        let mut rows = FULL_GRID.to_vec();
+        rows.push("| a | y | g |");
+        let failures = key_product_failures(&rows);
+        assert_eq!(
+            messages(&failures),
+            vec!["more than one row for the combination Row 'a', Column 'y'"]
+        );
+        assert_eq!(failures[0].row_id.as_deref(), Some("a"));
+        assert_eq!(failures[0].line, Some(24));
+    }
+
+    #[trace("FR-033-AC-21")]
+    #[test]
+    fn key_product_refuses_unlisted_values_naming_the_row_combination() {
+        let mut rows = FULL_GRID.to_vec();
+        rows[1] = "| a | y | other |";
+        let failures = key_product_failures(&rows);
+        assert_eq!(
+            messages(&failures),
+            vec![
+                "column 'Group' value 'other' is not listed in section 'Groups' column 'Group' \
+                 (row has Row 'a', Column 'y')"
+            ]
+        );
+        assert_eq!(failures[0].row_id.as_deref(), Some("a"));
+        assert_eq!(failures[0].line, Some(21));
+
+        // An unlisted key value covers no combination.
+        let mut rows = FULL_GRID.to_vec();
+        rows[3] = "| b | z | g |";
+        assert_eq!(
+            messages(&key_product_failures(&rows)),
+            vec![
+                "column 'Column' value 'z' is not listed in section 'Column names' column 'Name' \
+                 (row has Row 'b', Column 'z')",
+                "no row for the combination Row 'b', Column 'y'",
+            ]
+        );
+    }
+
+    #[trace("FR-033-AC-22")]
+    #[test]
+    fn key_product_fails_when_it_cannot_read_a_source_or_column() {
+        let doc = parse_document(concat!(
+            "## Names\n| Name |\n| - |\n| a |\n\n",
+            "## Grid\n| Row |\n| - |\n| a |\n",
+        ));
+        for (keys, expected) in [
+            (
+                "      Row: { section: Absent, column: Name }\n",
+                "key_product source section 'Absent' column 'Name' not found",
+            ),
+            (
+                "      Row: { section: Names, column: Absent }\n",
+                "key_product source section 'Names' column 'Absent' not found",
+            ),
+            (
+                "      Other: { section: Names, column: Name }\n",
+                "column 'Other' not found in table headers [\"Row\"]",
+            ),
+        ] {
+            let p = prim(&format!(
+                "from: table_row\nunder_section: Grid\nassert:\n  key_product:\n    keys:\n{keys}"
+            ));
+            let a = p.assert().unwrap().clone();
+            assert_eq!(
+                messages(&evaluate_assert(&doc, &p, &a, None)),
+                vec![expected]
+            );
+        }
+
+        // The same holds for a `references` column and its source.
+        let keys = "    keys:\n      Row: { section: Names, column: Name }\n";
+        for (reference, expected) in [
+            (
+                "      Row2: { section: Names, column: Name }\n",
+                "column 'Row2' not found in table headers [\"Row\"]",
+            ),
+            (
+                "      Row: { section: Absent, column: Name }\n",
+                "key_product source section 'Absent' column 'Name' not found",
+            ),
+        ] {
+            let p = prim(&format!(
+                "from: table_row\nunder_section: Grid\nassert:\n  key_product:\n{keys}    references:\n{reference}"
+            ));
+            let a = p.assert().unwrap().clone();
+            assert_eq!(
+                messages(&evaluate_assert(&doc, &p, &a, None)),
+                vec![expected]
+            );
+        }
+    }
+
+    #[trace("FR-033-AC-22")]
+    #[test]
+    fn key_product_refuses_a_source_that_lists_no_value() {
+        // With no listed value there is no combination to miss, so a table
+        // with no rows would otherwise pass.
+        let doc = parse_document(concat!(
+            "## Names\n| Name |\n| - |\n|  |\n\n",
+            "## Grid\n| Row |\n| - |\n",
+        ));
+        let p = prim(concat!(
+            "from: table_row\nunder_section: Grid\nassert:\n  key_product:\n    keys:\n",
+            "      Row: { section: Names, column: Name }\n",
+        ));
+        let a = p.assert().unwrap().clone();
+        assert_eq!(
+            messages(&evaluate_assert(&doc, &p, &a, None)),
+            vec!["key_product source section 'Names' column 'Name' lists no value"]
+        );
     }
 }

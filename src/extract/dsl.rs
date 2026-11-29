@@ -10,6 +10,7 @@
 //! contain unknown keys (FR-011-AC-7).
 
 use indexmap::IndexMap;
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::error::QuireError;
@@ -150,6 +151,7 @@ fn validate_primitive_assert(
 /// as a `DslValidationError` naming the archetype + locator key so the
 /// loader reports it as an `ArchetypeLoadFailure` at load time, not at
 /// validate time.
+#[implements("FR-033-AC-22")]
 pub fn validate_assert_for_kind(
     archetype: &str,
     key: &str,
@@ -241,6 +243,31 @@ pub fn validate_assert_for_kind(
     if assert.column_vocabularies.is_some() && !table_only {
         return reject("column_vocabularies");
     }
+    // FR-033-AC-22: a rule over no key column would judge nothing.
+    if let Some(product) = &assert.key_product {
+        if !table_only {
+            return reject("key_product");
+        }
+        if product.keys.is_empty() {
+            return Err(QuireError::DslValidationError {
+                archetype: archetype.to_string(),
+                reason: format!("assert key `key_product` declares no `keys` (key '{key}')"),
+            });
+        }
+        // One column judged twice would report each of its cells twice.
+        if let Some(column) = product
+            .references
+            .keys()
+            .find(|column| product.keys.contains_key(*column))
+        {
+            return Err(QuireError::DslValidationError {
+                archetype: archetype.to_string(),
+                reason: format!(
+                    "assert key `key_product` names column '{column}' in both `keys` and `references` (key '{key}')"
+                ),
+            });
+        }
+    }
     Ok(())
 }
 
@@ -251,6 +278,27 @@ mod tests {
 
     fn parse(yaml: &str) -> ExtractionDsl {
         serde_yaml::from_str(yaml).expect("parse")
+    }
+
+    #[trace("FR-033-AC-22")]
+    #[test]
+    fn key_product_is_a_table_row_assert_with_at_least_one_key() {
+        let load = |from: &str, keys: &str| {
+            let dsl = parse(&format!(
+                "yield_pattern:\n  match:\n    k:\n      from: {from}\n      under_section: S\n      assert:\n        key_product:\n          keys: {keys}\n"
+            ));
+            validate_dsl("T", &dsl)
+        };
+        let one_key = "{ Row: { section: Names, column: Name } }";
+        load("table_row", one_key).expect("legal on table_row");
+        for (from, keys) in [("list_item", one_key), ("table_row", "{}")] {
+            let error = load(from, keys).expect_err("refused at load");
+            assert!(error.to_string().contains("key_product"), "{error}");
+        }
+
+        let overlap = "{ Row: { section: Names, column: Name } }\n          references: { Row: { section: Names, column: Name } }";
+        let error = load("table_row", overlap).expect_err("column in both maps");
+        assert!(error.to_string().contains("'Row'"), "{error}");
     }
 
     #[test]
