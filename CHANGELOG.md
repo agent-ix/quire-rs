@@ -7,6 +7,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.64.0] — 2026-11-29
+
 ### Added
 
 - A `key_product` locator assert: a table's rows cover each combination of
@@ -37,6 +39,16 @@ bumps; once 1.0 ships, semver is strict.
 
 - The whole-report coverage snapshot, its test and the
   `coverage-baseline-update` make target (FR-050-AC-20 withdrawn).
+- Requirement rows that cannot be verified in this repository (#809):
+  - NFR-017 (loom concurrency permutation) and its pattern-only loom test.
+    The loom model of the lazy body cache stays, untagged, on the scheduled
+    `make loom` lane; FR-025-AC-8 is backed by the TSAN race test.
+  - WASM binding claims: FR-046-CON-2, FR-046-CON-3, FR-046-AC-2,
+    NFR-020-AC-3 and the Python/WASM divergence metric. FR-046-AC-1,
+    FR-072-AC-6 and NFR-021-AC-4 now cover the Python binding only, and
+    FR-046-AC-4 is checked by `make check-wasm`.
+  - The one-time YAML engine differential rows NFR-009-AC-6 and
+    NFR-009-AC-7, and NFR-021's checked-in output-baseline metric.
 
 ## [0.63.5] — 2026-11-27
 

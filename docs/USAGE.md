@@ -512,7 +512,7 @@ For manifest and bundle examples, see [Extract a unit model from Markdown](how-t
 No `quire` wheel is published. The `quire` package on PyPI is an unrelated project, so do not run `pip install quire`. Build the wheel from a release tag. You need Git, a Rust toolchain and Python 3.9 or newer.
 
 ```bash
-git clone --branch v0.63.5 --depth 1 --recurse-submodules --shallow-submodules \
+git clone --branch v0.64.0 --depth 1 --recurse-submodules --shallow-submodules \
   https://github.com/agent-ix/quire-rs.git
 cd quire-rs
 python3 -m venv .venv
