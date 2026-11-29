@@ -22,24 +22,7 @@ relationships:
 
 ## Statement
 
-`quire_rs::render(archetype, data)` for an artifact of typical size SHALL complete in under **1 ms median** on the canonical baseline runner (Apple Silicon M2 Pro, release build, long-lived `Environment` already constructed per [FR-004](../functional/FR-004-minijinja-strict-environment.md)).
-
-"Typical size" means: the artifact's typed `data` serialized as JSON is under 8 KB, the rendered markdown output is under 32 KB, and the template has no `{% for %}` loop iterating more than 100 elements.
-
-For artifacts outside the typical envelope (large embedded blocks, hundreds of relationships), latency targets are linear in input size — no quadratic blowup.
-
-### Cross-runner policy
-
-CI runs on Ubuntu x86_64 (per `.github/workflows/ci.yml`). Per-runner baselines are stored separately:
-
-| Runner | Baseline file | Target |
-|---|---|---|
-| Apple Silicon M2 Pro (canonical) | `target/criterion/render/*/base/estimates.json` | Median < 1 ms |
-| Ubuntu x86_64 (CI) | `target/criterion/render/*/ci-x86_64/estimates.json` | Median within +50% of canonical (i.e. < 1.5 ms) |
-
-The +50% allowance reflects expected single-core perf gap. Other M-class models (M1, M3, M4) may run faster but SHOULD NOT regress against M2 Pro baseline.
-
-A criterion regression test compares the latest measurement against the same-runner stored baseline; a >10% slowdown fails CI.
+RETIRED: `quire-rs` has no render path, so this requirement imposes no latency obligation.
 
 ## Rationale
 
@@ -63,5 +46,4 @@ The Filament editor ([US-004](../usecase/US-004-filament-editor-rerender.md)) re
 
 ## Verification
 
-- Criterion benches in `benches/render.rs` execute on every PR with a stored baseline.
-- `make bench-render` runs the suite locally; results stored in `target/criterion/`.
+None. The requirement is retired and has nothing to verify.

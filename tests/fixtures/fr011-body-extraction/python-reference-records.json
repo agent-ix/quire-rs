@@ -1,9 +1,4 @@
 {
-  "compatibility_adaptation": "under_section -> after_heading; assert ignored by extraction; section tree flattened to the historical evaluator AST; first fallback locator selected",
-  "input_count": 72,
-  "oracle_api": "filament_parser.tier2.extract_tier2",
-  "oracle_commit": "310d6744bd8fa90f261d888c0287818aa9308d8e",
-  "oracle_repository": "agent-ix/filament-parser-lib",
   "records": {
     "architecture::action": [
       {

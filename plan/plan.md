@@ -20,7 +20,7 @@ the Filament parser cutover. This amends the v0.3 PyO3 binding work.
 - [x] Update FR-028, US-003, and ADR-0002 so the spec no longer implies
   service runtimes should use a filesystem registry.
 - [x] Verification: `cargo test --features python` and Python binding tests
-  pass; `quire 0.3.4` wheel/sdist published to `pypi.ix`.
+  pass; `quire 0.3.4` wheel/sdist published.
 
 ## Core invariant
 

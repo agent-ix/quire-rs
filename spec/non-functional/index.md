@@ -13,7 +13,7 @@ description: "Index of artifacts in this directory."
 * [NFR-004: License Hygiene Across Transitive Dependencies](./NFR-004-license-hygiene.md)
 * [NFR-005: Schema Validation Errors Are Field-Keyed and Actionable](./NFR-005-actionable-schema-errors.md)
 * [NFR-006: Determinism: Identical Input Produces Byte-Identical Output](./NFR-006-determinism.md)
-* [NFR-007: Archetype Load Cost Amortized Across Renders](./NFR-007-load-cost-amortized.md)
+* [NFR-007: Archetype Load Cost Amortized Across Calls](./NFR-007-load-cost-amortized.md)
 * [NFR-009: Dependency Version Pinning Policy](./NFR-009-dependency-pinning.md)
 * [NFR-010: Public API Stability and Semver Policy](./NFR-010-api-stability.md)
 * [NFR-011: Fuzz Testing on Untrusted-Input Surfaces](./NFR-011-fuzz-testing.md)
