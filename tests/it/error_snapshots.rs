@@ -7,7 +7,7 @@ use ix_trace_rs::trace;
 use quire_rs::{validate, Registry};
 use serde_json::json;
 
-#[trace("NFR-005-AC-3")]
+#[trace("NFR-005-AC-3", "NFR-005-M-4")]
 #[test]
 fn schema_violation_snapshot_covers_every_fixture_archetype() {
     let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules");

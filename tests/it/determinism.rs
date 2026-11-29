@@ -42,7 +42,7 @@ fn parse_is_deterministic_across_threads() {
 }
 
 proptest! {
-    #[trace("NFR-006-AC-2")]
+    #[trace("NFR-006-AC-2", "NFR-006-M-1")]
     #[test]
     fn parse_is_equal_across_one_hundred_identical_runs(input in ".*") {
         let baseline = parse_document(&input);
@@ -90,7 +90,7 @@ const FR_DOC: &str = "---\nid: FR-001\ntitle: Determinism\ntype: FR\n---\n\n\
 ## Acceptance Criteria\n\nAll runs agree.\n\n\
 ## Dependencies\n\nNone.\n";
 
-#[trace("NFR-006-AC-4")]
+#[trace("NFR-006-AC-4", "NFR-006-M-2")]
 // validate_document + extract on the same input
 // 100× across threads yield equal ValidationResult (ordered diagnostics)
 // and ExtractionResult (records + edges + diagnostics) every time.
