@@ -178,9 +178,12 @@ if !result.is_valid {
 Python:
 
 ```python
+import os
 import quire
 
-result = quire.validate_document("FR", "~/.ix/filament/modules/spec-artifacts-iso", doc_text)
+# The binding does not expand `~` in a module path.
+module = os.path.expanduser("~/.ix/filament/modules/spec-artifacts-iso")
+result = quire.validate_document("FR", module, doc_text)
 print(result["errors"], result["warnings"])
 ```
 

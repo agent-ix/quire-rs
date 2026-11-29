@@ -537,7 +537,10 @@ Classes: `Registry` (`load_from`, `from_env`, `archetype_names`, `validate`), `S
 Exceptions: `QuireBaseError` → `QuireValidationError`, `QuireSchemaError`, `QuireParseError`.
 The GIL is released on heavy Rust work.
 
-Pass module paths with `~` already expanded; the binding does not expand it.
+Expand `~` with `os.path.expanduser` before you pass a path, as you would for `open()`.
+A `module_root` such as `~/modules/iso` is not expanded, so `validate_document` fails
+with an unknown archetype error. The exception is `Registry.load_from`: it takes
+[search roots](#discovery), and the loader expands a leading `~` in them.
 
 ```python
 import os
