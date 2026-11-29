@@ -41,18 +41,18 @@ degrade to typed errors, not crashes.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-019-AC-1 | A `cargo-fuzz` target feeds arbitrary byte slices (as lossy `&str`) into `parse_document`, `validate_document`, and `extract` and runs clean (no panic / no UB) for the scheduled fuzz duration; any discovered crash is committed as a regression reproducer (parity with [NFR-011-AC-4](./NFR-011-fuzz-testing.md)). | Test |
+| NFR-019-AC-1 | A `cargo-fuzz` target feeds arbitrary byte slices (as lossy `&str`) into `parse_document`, `validate_document`, and `extract` and runs clean (no panic / no UB) when fuzzed before each release; any discovered crash is committed as a regression reproducer (parity with [NFR-011-AC-4](./NFR-011-fuzz-testing.md)). | Test |
 | NFR-019-AC-2 | A proptest generates random strings (including empty, fence-only, frontmatter-only, and deeply nested heading inputs) and asserts `parse_document`, `validate_document`, and `extract` each return a value or typed error without panicking across all generated cases. | Test |
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| Panics / UB from `parse_document`/`validate_document`/`extract` on arbitrary bytes | 0 | 0 | fuzzing (cargo-fuzz, scheduled lane) |
+| Panics / UB from `parse_document`/`validate_document`/`extract` on arbitrary bytes | 0 | 0 | fuzzing (cargo-fuzz, pre-release) |
 | property-based-testing (proptest) cases returning value-or-typed-error without panic | 100% | 100% | property-based-testing (proptest, `PROPTEST_CASES=512`) |
 | Discovered crash committed as regression reproducer | Pass | Pass | Inspection |
 
 ## Verification
 
-- Fuzz target under `fuzz/fuzz_targets/` on the scheduled fuzz lane ([NFR-011](./NFR-011-fuzz-testing.md)).
+- Fuzz target under `fuzz/fuzz_targets/`, run before each release ([NFR-011](./NFR-011-fuzz-testing.md)).
 - Proptest in `tests/it/robustness.rs` run on every PR (`PROPTEST_CASES=512`).
