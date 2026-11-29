@@ -4,9 +4,6 @@
 //! `operations.expected.json`, `operations-cases.json`,
 //! and the `config-version` golden.
 
-use std::fs;
-use std::path::PathBuf;
-
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 use quire_rs::semantic::{
@@ -15,10 +12,6 @@ use quire_rs::semantic::{
 };
 use quire_rs::Registry;
 use serde_json::{json, Value};
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn mapping(name: &str) -> String {
     quire_fixtures::mapping_fixture(name)
@@ -29,10 +22,7 @@ fn mapping_json(name: &str) -> Value {
 }
 
 fn bundle() -> BundleIndex {
-    serde_json::from_slice(
-        &fs::read(root().join("tests/fixtures/semantic/config-version.bundle.json")).unwrap(),
-    )
-    .unwrap()
+    serde_json::from_value(crate::semantic_bundle::config_bundle()).unwrap()
 }
 
 fn context(path: &str) -> SemanticContext {

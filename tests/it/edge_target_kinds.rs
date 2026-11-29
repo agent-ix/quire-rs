@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
-use quire_rs::{validate_bundle_at, BundlePosture, BundleReport, Registry};
+use quire_rs::{validate_bundle_at, BundlePosture, BundleReport, Registry, Spec};
 
 fn tmpdir(tag: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
@@ -432,15 +432,19 @@ edge_types:
         write(&root, "design/DS-001.md", &design);
         write(&root, "functional/FR-004.md", &doc("FR-004", "FR", None));
         let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+        let harvested = Spec::from_path(&root)
+            .outgoing("DS-001")
+            .iter()
+            .any(|e| e.target == "FR-004" && e.edge_type == "references");
         fs::remove_dir_all(root).expect("remove design bundle");
-        target_findings(&report)
+        (harvested, target_findings(&report))
     };
 
     assert_eq!(
         findings_for("realizes_requirement"),
-        0,
-        "the authored edge is valid; the synthetic reference is navigation"
+        (true, 0),
+        "the body link is harvested, and as navigation it is not checked"
     );
     // The same target is resolved and checked once `references` is authored.
-    assert_eq!(findings_for("references"), 1);
+    assert_eq!(findings_for("references"), (true, 1));
 }
