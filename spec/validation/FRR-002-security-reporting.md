@@ -147,7 +147,7 @@ relationships:
 
 ## Rationale
 
-Under IU-001, these proposed features do not themselves falsely claim a verification, trace, discharge, or approval result. The ratings are human decisions and are not calculated.
+Under IU-001, these features do not themselves falsely claim a verification, trace, discharge, or approval result. The ratings are accepted human decisions and are not calculated.
 
 ## Assurance activities
 
