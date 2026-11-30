@@ -63,7 +63,7 @@ relationships:
 
 ## Rationale
 
-Under IU-001, each feature below can itself produce a false verification, trace, discharge, or approval claim. These proposed feature ratings remain human decisions and are not calculated.
+Under IU-001, each feature below can itself produce a false verification, trace, discharge, or approval claim. These feature ratings are accepted human decisions and are not calculated.
 
 ## Feature-specific reasons
 
