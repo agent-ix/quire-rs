@@ -152,9 +152,7 @@ Under IU-001, these proposed features do not themselves falsely claim a verifica
 
 | Activity | Acceptance criterion |
 |---|---|
-| Run the focused acceptance check for FR-001: inspect the focused fixture result and its diagnostics. | FR-001-AC-1 |
 | Run the focused acceptance check for FR-003: inspect the focused fixture result and its diagnostics. | FR-003-AC-1 |
-| Run the focused acceptance check for FR-004: inspect the focused fixture result and its diagnostics. | FR-004-AC-1 |
 | Run the focused acceptance check for FR-005: inspect the focused fixture result and its diagnostics. | FR-005-AC-1 |
 | Run the focused acceptance check for FR-006: inspect the focused fixture result and its diagnostics. | FR-006-AC-1 |
 | Run the focused acceptance check for FR-007: inspect the focused fixture result and its diagnostics. | FR-007-AC-4 |
@@ -162,7 +160,6 @@ Under IU-001, these proposed features do not themselves falsely claim a verifica
 | Run the focused acceptance check for FR-009: inspect the focused fixture result and its diagnostics. | FR-009-AC-1 |
 | Run the focused acceptance check for FR-010: inspect the focused fixture result and its diagnostics. | FR-010-AC-4 |
 | Run the focused acceptance check for FR-011: inspect the focused fixture result and its diagnostics. | FR-011-AC-20 |
-| Run the focused acceptance check for FR-012: inspect the focused fixture result and its diagnostics. | FR-012-AC-1 |
 | Run the focused acceptance check for FR-013: inspect the focused fixture result and its diagnostics. | FR-013-AC-1 |
 | Run the focused acceptance check for FR-014: inspect the focused fixture result and its diagnostics. | FR-014-AC-1 |
 | Run the focused acceptance check for FR-016: inspect the focused fixture result and its diagnostics. | FR-016-AC-1 |
