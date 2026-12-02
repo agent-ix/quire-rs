@@ -2497,7 +2497,7 @@ edge_types:
         let carried = validate_document_in_bundle(
             &registry,
             artifact,
-            &text.replace("```quire", "```ocl"),
+            &text.replace("```filament", "```ocl"),
             package,
             None,
         );

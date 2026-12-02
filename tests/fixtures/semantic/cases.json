@@ -151,7 +151,7 @@
         "available"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| id | UUID | 1 | identity |\n\n## Invariants\n\n### notArchived\n\n```quire\nnot (self.summary = \"archived\")\n```\n\n### archived\n\n```quire\nresult.summary = \"archived\"\n```\n\n## Operations\n\n### archive\n\n| Param | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| reason | String | 1 | nonEmpty |\n| delay | Duration [ms] | 0..1 | |\n\nReturns: ConfigVersion[1]\nPre: notArchived\nPost: archived\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| id | UUID | 1 | identity |\n\n## Invariants\n\n### notArchived\n\n```filament\nnot (self.summary = \"archived\")\n```\n\n### archived\n\n```filament\nresult.summary = \"archived\"\n```\n\n## Operations\n\n### archive\n\n| Param | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| reason | String | 1 | nonEmpty |\n| delay | Duration [ms] | 0..1 | |\n\nReturns: ConfigVersion[1]\nPre: notArchived\nPost: archived\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -1140,7 +1140,7 @@
         "TC-1630"
       ],
       "input": {
-        "markdown": "---\nid: FR-900\ntitle: Thing\nobject: entity\n---\n# FR-900\n\n## Invariants\n\n### inv\n\n```quire\nClause: ./x.md#inv\nPre: nothing\n```\n\n## Operations\n\n### op\n\nPre: inv\nPre: inv\n",
+        "markdown": "---\nid: FR-900\ntitle: Thing\nobject: entity\n---\n# FR-900\n\n## Invariants\n\n### inv\n\n```filament\nClause: ./x.md#inv\nPre: nothing\n```\n\n## Operations\n\n### op\n\nPre: inv\nPre: inv\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3673,7 +3673,7 @@
         "resolves"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1 and y(a, b)\nModifies: total\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1 and y(a, b)\nModifies: total\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3741,7 +3741,7 @@
         "control"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a, b\nModifies: total\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a, b\nModifies: total\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3786,7 +3786,7 @@
         "refusal"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPost: missing\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPost: missing\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3827,7 +3827,7 @@
         "resolves"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n## Operations\n\n### ship\n\nPre: (a)\nPost: a\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n## Operations\n\n### ship\n\nPre: (a)\nPost: a\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3936,7 +3936,7 @@
         "control"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a,\nPost: a,,b\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a,\nPost: a,,b\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -3975,7 +3975,7 @@
         "resolves"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a, x > 1\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: a, x > 1\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -4029,7 +4029,7 @@
         "refusal"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre:\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre:\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -4072,7 +4072,7 @@
         "refusal"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: , ,\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: , ,\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -4115,7 +4115,7 @@
         "refusal"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1\n\n### cancel\n\nPost: missing\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1\n\n### cancel\n\nPost: missing\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -4152,7 +4152,7 @@
         "refusal"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1\n\n### ship\n\nPost: y > 2\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPre: x > 1\n\n### ship\n\nPost: y > 2\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -4189,7 +4189,7 @@
         "resolves"
       ],
       "input": {
-        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```quire\nself.a = 1\n```\n\n### b\n\n```quire\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPost: ))) ===\n",
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Invariants\n\n### a\n\n```filament\nself.a = 1\n```\n\n### b\n\n```filament\nself.b = 1\n```\n\n## Operations\n\n### ship\n\nPost: ))) ===\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-fixture",
@@ -5078,7 +5078,7 @@
         "control"
       ],
       "input": {
-        "markdown": "---\nid: SM-001\ntitle: OrderLifecycle\nobject: state_machine\n---\n# SM-001: OrderLifecycle\n\n## States\n\n| State | Description |\n|---|---|\n| open | |\n| shipped | |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|---|---|---|---|---|\n| open | shipped | ship | captured |  |\n\n## Invariants\n\n### captured\n\n```quire\nself.captured = true\n```\n\n## Operations\n\n### ship\n\nReturns: String[1]\n",
+        "markdown": "---\nid: SM-001\ntitle: OrderLifecycle\nobject: state_machine\n---\n# SM-001: OrderLifecycle\n\n## States\n\n| State | Description |\n|---|---|\n| open | |\n| shipped | |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|---|---|---|---|---|\n| open | shipped | ship | captured |  |\n\n## Invariants\n\n### captured\n\n```filament\nself.captured = true\n```\n\n## Operations\n\n### ship\n\nReturns: String[1]\n",
         "module": {
           "contractVersion": "1.0.0",
           "package": "agent-ix/spec-objects-business",

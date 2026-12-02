@@ -172,13 +172,13 @@ fn advisory(code: &str, line: usize, message: impl Into<String>) -> SemanticDiag
 /// Is `tag` a `ClauseLanguage` of the embedded semantic-core, and is it
 /// the checked language or a carried one?
 ///
-/// `quire` is the only checked language; `ocl`, `sysml`, `fretish`, and
+/// `filament` is the only checked language; `ocl`, `sysml`, `fretish`, and
 /// namespaced languages are always carried.
 pub fn clause_language_class(tag: &str) -> ClauseLanguageClass {
     if tag.is_empty() {
         return ClauseLanguageClass::Missing;
     }
-    if tag == "quire" {
+    if tag == "filament" {
         return ClauseLanguageClass::Checked;
     }
     if matches!(tag, "ocl" | "sysml" | "fretish") {

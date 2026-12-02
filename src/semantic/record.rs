@@ -1651,11 +1651,11 @@ fn model_elements(
             &["guardExpression"],
             |mut v, e| {
                 // A clause-id `Guard` is the semantic-core `ClauseRef`, with
-                // no span; `quire` is the only checked clause language.
+                // no span; `filament` is the only checked clause language.
                 if let (Some(id), Value::Object(map)) = (&e.guard, &mut v) {
                     map.insert(
                         "guard".to_string(),
-                        json!({ "language": "quire", "clauseId": id }),
+                        json!({ "language": "filament", "clauseId": id }),
                     );
                 }
                 v
