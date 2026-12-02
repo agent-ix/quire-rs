@@ -87,13 +87,16 @@ Invariants:
 - If the tag is outside the `ClauseLanguage` pattern of the embedded
   semantic-core, then the engine SHALL emit
   `semantic.clause-language-invalid` at the fence.
-- When the tag is `quire`, the
+- When the tag is `filament`, the
   engine SHALL extract the clause with no advisory.
 - When the tag is `ocl`, `sysml`, `fretish`, or namespaced such as
   `acme:tla`, the engine SHALL extract the clause, emit the advisory
   `semantic.clause-language-unchecked`, and mark the kind lossy.
-- `quire` is the only checked clause language. `tla` is outside the
+- `filament` is the only checked clause language. `tla` is outside the
   `ClauseLanguage` pattern.
+- The engine SHALL refuse the old bare `quire` tag and unapproved bare aliases
+  (`fsl`, `Filament`, `QUIRE`) with `semantic.clause-language-invalid`,
+  including artifacts mixing old and new tags, without a partial clause array.
 - The engine SHALL NOT check clause text in any language (FR-071-CON-1).
 - If a second clause carries an id already declared under `## Invariants`,
   then the engine SHALL emit `semantic.duplicate-clause-id` at the second
@@ -226,19 +229,24 @@ General:
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-071-AC-1 | `operations.md` extracts to the `clauses`, `operations`, and `clauseText` of `operations.expected.json`, and `config-version.table.md` extracts its `immutable` clause with the span recorded in `config-version.expected.json`; every `clauseText` value equals the fence body byte-for-byte. | Test |
-| FR-071-AC-2 | The six `fence-` cases of `operations-cases.json`, `fence-ocl-carried` among them, yield the recorded code, severity, column, message, and fence locus, and the recorded `clauses`, `clauseText`, and clause availability where present; `quire` yields no advisory. | Test |
+| FR-071-AC-2 | The six `fence-` cases of `operations-cases.json`, `fence-ocl-carried` among them, yield the recorded code, severity, column, message, and fence locus, and the recorded `clauses`, `clauseText`, and clause availability where present; `filament` yields no advisory. | Test |
 | FR-071-AC-3 | `duplicate-clause-id` fails at the second heading, `clause-id-not-identifier` at the heading, `inline-and-external` at the second occurrence; an ownerless fence, a bodiless heading, a heading with two fences, an unterminated fence, and an external-only `Clause:` line each yield their named code at the named locus. | Test |
 | FR-071-AC-4 | `dangling-post` fails at the `Post:` line with `semantic.dangling-clause-ref`, `duplicate-operation` at the second heading, a non-`Identifier` operation heading with `semantic.operation-name-not-identifier`; `Pre: a, b` resolves both ids into `pre`; an operation without a table yields `params: []`. | Test |
 | FR-071-AC-5 | Every produced `ClauseRef` and `OperationDecl` validates against the embedded schemas; an artifact without the sections reports both kinds `not_applicable`; a section with one erroring entry reports that kind `unavailable` (`entry-errors`) with no partial array. | Test |
 | FR-071-AC-6 | For generated fence bodies of arbitrary UTF-8 text (backticks, tilde fences, longer closing runs, CRLF, nested shorter fences), `clauseText` equals the body bytes and the span's `startLine`, `endLine`, and `endColumn` match the fence lines. | Test |
 | FR-071-AC-7 | With no caller-supplied `sourceIdentity`, spans carry `ix://local/<scope>/spec` and one `semantic.source-identity-defaulted` advisory per document; with one supplied, spans carry it and no advisory. | Test |
-| FR-071-AC-8 | A `quire` fence under the embedded semantic-core extracts with no diagnostic and the kind available and not lossy; an `ocl` fence under the embedded semantic-core extracts with only the advisory `semantic.clause-language-unchecked` at the fence, its body carried verbatim, and the kind lossy. | Test |
+| FR-071-AC-8 | A `filament` fence under the embedded semantic-core extracts with no diagnostic and the kind available and not lossy; an `ocl` fence under the embedded semantic-core extracts with only the advisory `semantic.clause-language-unchecked` at the fence, its body carried verbatim, and the kind lossy; old-only and mixed `quire` fences and unapproved bare aliases yield `semantic.clause-language-invalid` with the clauses kind unavailable and no partial array. | Test |
 | FR-071-AC-9 | Removed: the criterion covered semantic-core `0.1.0`, which no longer loads; the id is not reused. | Withdrawn |
 | FR-071-AC-10 | `Pre: x > 1 and y(a, b)` yields one `operationExpressions` entry `{ operation, slot: "pre", expression: { kind: "expression", text: "x > 1 and y(a, b)", sourceSpan } }` with the span of the text on its line, `pre` empty, the advisory `semantic.expression-unchecked`, and the `operations` kind lossy; the expression text is not split on its comma. | Test |
 | FR-071-AC-11 | `Pre: a, b` with both clauses declared yields references only and no `operationExpressions`; `Pre: a,` and `Pre: a,,b` stay reference lists with the empty pieces dropped; `Pre: a, x > 1` is one expression, its text unsplit; `Post: missing` where `missing` names no clause yields `semantic.dangling-clause-ref` and no expression; `Pre: (a)` yields an expression whereas `Pre: a` yields a reference, the choice depending on the text alone and not on whether `a` is declared. | Test |
 | FR-071-AC-12 | A `Pre:` or `Post:` line with nothing after the key, or only commas, yields `semantic.empty-expression` at that line and the `operations` kind `unavailable` (`entry-errors`). | Test |
-| FR-071-AC-13 | An expression with invalid Quire syntax (`Pre: ))) ===`) extracts byte-for-byte with only `semantic.expression-unchecked`: no syntax diagnostic is emitted, and `operationExpressions` validates against `semantic-v1.schema.json`. | Test |
+| FR-071-AC-13 | An expression with invalid Filament syntax (`Pre: ))) ===`) extracts byte-for-byte with only `semantic.expression-unchecked`: no syntax diagnostic is emitted, and `operationExpressions` validates against `semantic-v1.schema.json`. | Test |
 | FR-071-AC-14 | With `operations` `unavailable` (an erroring entry) or an operation dropped, no `operationExpressions` entry is emitted for it, and none appears without its operation. | Test |
+
+## Change record
+
+CR QSL-4081: adopt the approved exact `filament` wire and fence language.
+The old bare `quire` token is invalid, with no alias or translation.
 
 ## Dependencies
 

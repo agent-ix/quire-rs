@@ -2879,7 +2879,7 @@
             "to": "closed",
             "trigger": "close",
             "guard": {
-              "language": "quire",
+              "language": "filament",
               "clauseId": "NotCancelled"
             },
             "emits": "ix://acme/shop/order-placed"

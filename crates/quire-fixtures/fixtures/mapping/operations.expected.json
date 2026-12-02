@@ -1,7 +1,7 @@
 {
   "clauses": [
     {
-      "language": "quire",
+      "language": "filament",
       "clauseId": "notArchived",
       "sourceSpan": {
         "sourceIdentity": "ix://agent-ix/config-service/spec",
@@ -13,7 +13,7 @@
       }
     },
     {
-      "language": "quire",
+      "language": "filament",
       "clauseId": "archived",
       "sourceSpan": {
         "sourceIdentity": "ix://agent-ix/config-service/spec",
@@ -83,13 +83,13 @@
       },
       "pre": [
         {
-          "language": "quire",
+          "language": "filament",
           "clauseId": "notArchived"
         }
       ],
       "post": [
         {
-          "language": "quire",
+          "language": "filament",
           "clauseId": "archived"
         }
       ]

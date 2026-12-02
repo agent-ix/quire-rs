@@ -79,7 +79,7 @@ fn golden_operations_and_spans() {
             lines[span.start_line], body,
             "clauseText equals the fence body byte-for-byte"
         );
-        assert!(lines[span.start_line - 1].starts_with("```quire"));
+        assert!(lines[span.start_line - 1].starts_with("```filament"));
         assert_eq!(lines[span.end_line.unwrap() - 1], "```");
         assert_eq!(span.end_column, Some(4));
     }
@@ -270,7 +270,7 @@ fn cases(prefix: &str) -> Vec<Value> {
 }
 
 #[trace("FR-071-AC-2")]
-// the six language cases, `fence-ocl-carried` included; `quire` yields no
+// the six language cases, `fence-ocl-carried` included; `filament` yields no
 // advisory.
 #[test]
 fn language_cases() {
@@ -280,7 +280,7 @@ fn language_cases() {
         assert_case(case);
     }
     let (diagnostics, _, _) = run_case(
-        &json!({ "id": "quire", "invariants": "### immutable\n\n```quire\nx\n```\n" }),
+        &json!({ "id": "quire", "invariants": "### immutable\n\n```filament\nx\n```\n" }),
         &context("case.md"),
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -292,17 +292,17 @@ fn language_cases() {
 }
 
 #[trace("FR-071-AC-8")]
-// `quire` is the only checked language; `ocl` is carried unchecked under
+// `filament` is the only checked language; `ocl` is carried unchecked under
 // the embedded semantic-core.
 #[test]
-fn quire_is_checked_and_ocl_is_carried() {
+fn filament_is_checked_and_ocl_is_carried() {
     let ctx = context("q.md");
-    let md = artifact("### placed\n\n```quire\nx\n```\n", "");
+    let md = artifact("### placed\n\n```filament\nx\n```\n", "");
     let out = extract_clauses(&md, &ctx);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.availability.state, AvailabilityState::Available);
     assert!(!out.availability.lossy);
-    assert_eq!(out.clauses.as_ref().unwrap()[0].language, "quire");
+    assert_eq!(out.clauses.as_ref().unwrap()[0].language, "filament");
 
     let md = artifact("### placed\n\n```ocl\nx\n```\n", "");
     let out = extract_clauses(&md, &ctx);
@@ -326,6 +326,99 @@ fn quire_is_checked_and_ocl_is_carried() {
     let carried = extract_clauses(&md, &context("q.md"));
     assert_eq!(carried.diagnostics, out.diagnostics);
     assert_eq!(carried.availability, out.availability);
+}
+
+#[trace("FR-071-AC-5", "FR-071-AC-8", "FR-072-AC-8")]
+#[test]
+fn clause_language_agrees_with_embedded_and_output_schemas() {
+    let embedded = gate("ClauseRef");
+    let mut output: Value = serde_json::from_str(quire_rs::semantic::SEMANTIC_V1_SCHEMA).unwrap();
+    output["$ref"] = json!("#/$defs/clauseRef");
+    // The envelope's required fields do not apply to this selected definition.
+    output.as_object_mut().unwrap().remove("required");
+    output
+        .as_object_mut()
+        .unwrap()
+        .remove("additionalProperties");
+    let output = compile_module_schema(
+        &output,
+        &|_| None,
+        "https://agent-ix.github.io/quire-rs/schemas/output/",
+    )
+    .unwrap();
+    for (language, accepted) in [
+        ("filament", true),
+        ("ocl", true),
+        ("sysml", true),
+        ("fretish", true),
+        ("acme:Filament_1", true),
+        ("quire", false),
+        ("fsl", false),
+        ("Filament", false),
+        ("QUIRE", false),
+        ("", false),
+        ("tla", false),
+    ] {
+        let reference = json!({"language": language, "clauseId": "ready"});
+        assert_eq!(
+            embedded.is_valid(&reference),
+            accepted,
+            "embedded: {language}"
+        );
+        assert_eq!(output.is_valid(&reference), accepted, "output: {language}");
+    }
+}
+
+#[trace("FR-071-AC-2", "FR-071-AC-5", "FR-071-AC-8")]
+#[test]
+fn old_language_and_aliases_refuse_the_whole_clause_array() {
+    for language in ["quire", "fsl", "Filament", "QUIRE", "tla"] {
+        for mixed in [false, true] {
+            let valid = if mixed {
+                "### ready\n\n```filament\nx\n```\n\n"
+            } else {
+                ""
+            };
+            let md = artifact(&format!("{valid}### old\n\n```{language}\ny\n```\n"), "");
+            let out = extract_clauses(&md, &context("old.md"));
+            assert_eq!(out.availability.state, AvailabilityState::Unavailable);
+            assert!(out.clauses.is_none(), "{language}, mixed={mixed}");
+            assert!(out.clause_text.is_empty());
+            assert_eq!(out.diagnostics.len(), 1, "{:?}", out.diagnostics);
+            assert_eq!(out.diagnostics[0].code, "semantic.clause-language-invalid");
+            assert_eq!(out.diagnostics[0].severity, SemanticSeverity::Error);
+            assert_eq!(
+                out.diagnostics[0].line,
+                Some(case_lines(&md, &format!("```{language}")))
+            );
+        }
+    }
+}
+
+#[trace("FR-071-AC-8", "FR-010-AC-8")]
+#[test]
+fn carried_languages_and_arbitrary_query_tags_keep_their_meaning() {
+    for language in ["ocl", "sysml", "fretish", "acme:Filament_1", "quire:legacy"] {
+        let md = artifact(&format!("### ready\n\n```{language}\nx\n```\n"), "");
+        let out = extract_clauses(&md, &context("carried.md"));
+        assert_eq!(out.availability.state, AvailabilityState::Available);
+        assert!(out.availability.lossy);
+        assert_eq!(out.clauses.unwrap()[0].language, language);
+        assert_eq!(out.clause_text["ready"], "x");
+        assert_eq!(out.diagnostics.len(), 1);
+        assert_eq!(
+            out.diagnostics[0].code,
+            "semantic.clause-language-unchecked"
+        );
+    }
+    let raw = "```quire\nold query\n```\n```filament\nnew query\n```\n";
+    let old = quire_rs::query::diagrams_from_content(raw, Some("quire"));
+    let new = quire_rs::query::diagrams_from_content(raw, Some("filament"));
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].source, "old query");
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0].source, "new query");
+    assert_eq!(quire_rs::query::diagrams_from_content(raw, None).len(), 2);
 }
 
 #[trace("FR-071-AC-3")]
@@ -584,11 +677,12 @@ proptest! {
     #[trace("FR-071-AC-6")]
     // generated bodies round-trip byte-for-byte with spans on the fences.
     #[test]
-    fn fence_bodies_round_trip(body in body_strategy(), tilde in any::<bool>(), extra in 0usize..3) {
+    fn fence_bodies_round_trip(body in body_strategy(), tilde in any::<bool>(), extra in 0usize..3, checked in any::<bool>()) {
         // A body that could close the fence is escaped by using a longer fence.
         let fence_char = if tilde { "~" } else { "`" };
         let fence = fence_char.repeat(3 + extra);
-        let md = format!("---\nid: X\nobject: entity\n---\n## Invariants\n\n### inv\n\n{fence}ocl\n{body}\n{fence}\n");
+        let language = if checked { "filament" } else { "ocl" };
+        let md = format!("---\nid: X\nobject: entity\n---\n## Invariants\n\n### inv\n\n{fence}{language}\n{body}\n{fence}\n");
         let ctx = context("p.md");
         let out = extract_clauses(&md, &ctx);
         // The body may itself contain a closing run; then the fence closes

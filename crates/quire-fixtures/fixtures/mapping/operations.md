@@ -17,13 +17,13 @@ type: FR
 
 ### notArchived
 
-```quire
+```filament
 not (self.summary = "archived")
 ```
 
 ### archived
 
-```quire
+```filament
 result.summary = "archived"
 ```
 
