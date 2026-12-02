@@ -223,7 +223,7 @@ fn spans_agree_with_the_code_block_scanner() {
     for (name, language) in [
         ("config-version.table.md", "ocl"),
         ("config-version.fence.md", "ocl"),
-        ("operations.md", "quire"),
+        ("operations.md", "filament"),
     ] {
         let raw = quire_fixtures::mapping_fixture(name);
         let module = module.clone();
