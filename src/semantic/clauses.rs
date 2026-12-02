@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use ix_trace_rs::implements;
 use jsonschema::Validator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -174,6 +175,7 @@ fn advisory(code: &str, line: usize, message: impl Into<String>) -> SemanticDiag
 ///
 /// `filament` is the only checked language; `ocl`, `sysml`, `fretish`, and
 /// namespaced languages are always carried.
+#[implements("FR-071-AC-2", "FR-071-AC-8")]
 pub fn clause_language_class(tag: &str) -> ClauseLanguageClass {
     if tag.is_empty() {
         return ClauseLanguageClass::Missing;
@@ -261,6 +263,7 @@ fn span(ctx: &SemanticContext, identity: &str, fence: &Fence) -> SourceLocus {
 }
 
 /// FR-071 Invariants.
+#[implements("FR-071-AC-2", "FR-071-AC-5", "FR-071-AC-8")]
 pub fn extract_clauses(raw: &str, ctx: &SemanticContext) -> ClausesOutcome {
     let lines = lines(raw);
     let sections = level2_sections(&lines, "Invariants");

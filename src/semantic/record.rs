@@ -1613,7 +1613,7 @@ impl Copied {
 }
 
 /// The copy of model key `key`, when the model holds it.
-#[implements("FR-075-AC-31")]
+#[implements("FR-075-AC-31", "FR-081-AC-15")]
 fn model_elements(
     raw: &str,
     ctx: &SemanticContext,
