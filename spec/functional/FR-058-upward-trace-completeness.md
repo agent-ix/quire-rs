@@ -276,6 +276,8 @@ FR-058-AC-14. A counterpart whose `field` is absent, null or not a string does n
 counterpart is the document at the other end for every `direction`. `to_where` changes only which edges
 satisfy: the obliged documents, `to` kind-mismatch findings and dangling-reference reporting are
 unchanged, and a relation without `to_where` is unchanged. A malformed `to_where` fails at module
+load naming the relation and `to_where`, and drops that relation only.
+
 A finding from a relation with `to_where` names the `to_where` field and values and each counterpart of an accepted kind that it rejected, with the counterpart's value as authored (`absent` when it has none), so an unmet estimate phase is not read as a missing edge. The FR-084 report row and the FR-068 assurance projection use the same selection as the finding. With `to: []` a dangling edge never satisfies a relation that has `to_where`, so the report does not list it as a link.
 
 ### Severity

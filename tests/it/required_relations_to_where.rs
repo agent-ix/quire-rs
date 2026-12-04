@@ -313,7 +313,7 @@ fn any_target_corpus(tag: &str) -> (PathBuf, PathBuf, Registry) {
     (dir, root, registry)
 }
 
-#[trace("FR-058-AC-52")]
+#[trace("FR-058-AC-52", "FR-084-AC-32")]
 #[test]
 fn tc_the_report_row_honours_to_where() {
     let (dir, root, registry) = any_target_corpus("rep");
@@ -356,6 +356,22 @@ fn tc_the_report_row_honours_to_where() {
         [LinkedEntry::Resolved { .. }]
     ));
     assert!(selected.to_rejected.is_empty());
+
+    // The serialized row carries `to_rejected` only when something was rejected.
+    let json = serde_json::to_value(&report).expect("serialize");
+    let json_rows = json["relations"][0]["rows"].as_array().expect("rows");
+    let json_row = |id: &str| {
+        json_rows
+            .iter()
+            .find(|r| r["document"]["id"] == id)
+            .expect("row")
+    };
+    assert_eq!(
+        json_row("C-1")["to_rejected"],
+        serde_json::json!([{ "id": "R-1", "field": "phase", "value": "pre_control" }])
+    );
+    assert!(json_row("C-2").get("to_rejected").is_none());
+    assert!(json_row("C-3").get("to_rejected").is_none());
     fs::remove_dir_all(&root).ok();
     fs::remove_dir_all(&dir).ok();
 }
@@ -387,6 +403,48 @@ fn tc_the_assurance_projection_honours_to_where() {
             (Some("C-3"), RelationAvailability::Available),
         ]
     );
+    fs::remove_dir_all(&root).ok();
+    fs::remove_dir_all(&dir).ok();
+}
+
+#[trace("FR-084-AC-32", "FR-058-AC-51")]
+#[test]
+fn tc_rejected_counterparts_are_ordered_by_id_not_by_file_path() {
+    let dir = module_with("order", TO_WHERE);
+    let registry = Registry::load_module(&dir).expect("load");
+    let root = tmpdir("order");
+    put(&root, "C-1", "Ctl", &[]);
+    // File-path order (a, b) is the reverse of id order (R-2, R-9).
+    write(
+        &root,
+        "a.md",
+        &req("R-9", Some("pre_control"), &[("satisfies", "C-1")]),
+    );
+    write(
+        &root,
+        "b.md",
+        &req("R-2", Some("pre_control"), &[("satisfies", "C-1")]),
+    );
+    let spec = Spec::from_path(&root);
+    let report = relation_report(
+        &spec,
+        &registry,
+        &[RelationReportMember {
+            root: &root,
+            matrix: &[],
+        }],
+        &[],
+    )
+    .expect("report");
+    let ids: Vec<&str> = report.relations[0].rows[0]
+        .to_rejected
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["R-2", "R-9"]);
+    let found = messages(&root, &registry);
+    let message = &found[0].1;
+    assert!(message.find("'R-2'") < message.find("'R-9'"), "{message}");
     fs::remove_dir_all(&root).ok();
     fs::remove_dir_all(&dir).ok();
 }

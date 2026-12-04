@@ -543,7 +543,7 @@ fn target_is_selected(spec: &Spec, slot: Option<usize>, selector: Option<&WhereS
 }
 
 /// The counterparts of an accepted kind that `to_where` rejects, with their
-/// value of the selector field as authored (`None` when absent), in slot order.
+/// value of the selector field as authored (`None` when absent), by repo then id.
 pub(crate) fn rejected_by_to_where<'a>(
     spec: &'a Spec,
     relation: &RequiredRelation,
@@ -553,12 +553,22 @@ pub(crate) fn rejected_by_to_where<'a>(
         return Vec::new();
     };
     let accepted: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
-    let slots: BTreeSet<usize> = seen
+    let mut slots: Vec<usize> = seen
         .iter()
         .filter_map(|m| m.counterpart)
         .filter(|&slot| target_is_accepted(spec, Some(slot), &accepted))
         .filter(|&slot| !to_where_selects(spec.doc(slot), selector))
         .collect();
+    slots.sort_by(|&a, &b| {
+        let key = |slot: usize| {
+            (
+                spec.member_identity(spec.member_of(slot)),
+                &spec.doc(slot).id,
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    slots.dedup();
     slots
         .into_iter()
         .map(|slot| {
