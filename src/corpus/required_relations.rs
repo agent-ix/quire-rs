@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 use super::declared_tables::ExcludeSet;
 use super::relation_edges::{Match, RelationContext, RelationEdges};
+use ix_trace_rs::implements;
+
 use super::spec::Spec;
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
@@ -482,6 +484,18 @@ fn target_is_accepted(spec: &Spec, slot: Option<usize>, accepted: &BTreeSet<&str
     }
     slot.and_then(|slot| spec.doc(slot).concept_type())
         .is_some_and(|ty| accepted.contains(ty))
+}
+
+/// Whether the document at the other end of an edge is selected by the
+/// relation's `to_where` (FR-058-AC-49). With no `to_where` every counterpart
+/// is selected; a dangling edge has no frontmatter to read and is not.
+#[implements("FR-058-AC-49")]
+fn target_is_selected(spec: &Spec, slot: Option<usize>, selector: Option<&WhereSelector>) -> bool {
+    let Some(selector) = selector else {
+        return true;
+    };
+    slot.and_then(|slot| spec.doc(slot).frontmatter()?.get(selector.field()))
+        .is_some_and(|value| selector.selects(value))
 }
 
 /// Report every cycle reachable over one declared verb.

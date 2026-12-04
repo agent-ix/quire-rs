@@ -899,3 +899,73 @@ fn indexed_record_receivers_resolve_type_only_artifact_kinds() {
         }
     }
 }
+
+#[trace("FR-081-AC-23")]
+#[test]
+fn union_record_key_is_read_from_a_parsed_document() {
+    let schema = json!({
+        "$id": "https://example.test/Decided.json",
+        "type": "object",
+        "properties": { "decision": { "anyOf": [
+            { "type": "object", "required": ["status", "decided_by"], "properties": {
+                "status": { "enum": ["accepted", "not_accepted"] },
+                "decided_by": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.1.0/SemanticId.json" }
+            }, "additionalProperties": false },
+            { "type": "object", "required": ["status"], "properties": {
+                "status": { "enum": ["undecided"] }
+            }, "additionalProperties": false }
+        ] } }
+    });
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let request = |row: &str| {
+        json!({
+            "markdown": format!("---\nid: D-1\nobject: Decided\n---\n\n## Decision\n| Status | Decided By |\n| --- | --- |\n{row}\n"),
+            "module": { "contractVersion": "1.0.0", "package": "acme/work", "exports": [], "mappings": ["record-sections"] },
+            "path": "d.md",
+            "sourceIdentity": "ix://acme/work/D-1",
+            "dataSchema": schema,
+            "schemaDocuments": {},
+            "bundle": { "package": "acme/work", "artifacts": [
+                { "id": "D-1", "object": "Decided", "operations": [] },
+                { "id": "PR-1", "object": "Principal", "operations": [] }
+            ] },
+            "relationVocabulary": { "objectType": "Decided", "edgeTypes": {}, "roles": {}, "allowedLinks": {} },
+            "objectType": "Decided"
+        })
+    };
+    let extract =
+        |row: &str| serde_json::to_value(extract_semantic_json(&request(row)).unwrap()).unwrap();
+
+    let accepted = extract("| accepted | PR-1 |");
+    assert_eq!(
+        accepted["record"]["decision"],
+        json!({ "status": "accepted", "decided_by": "ix://acme/work/PR-1" })
+    );
+    assert!(validator.is_valid(&accepted["record"]));
+    assert_eq!(
+        accepted["availability"]["recordKeys"]["decision"]["state"],
+        "available"
+    );
+
+    let undecided = extract("| undecided | |");
+    assert_eq!(
+        undecided["record"]["decision"],
+        json!({ "status": "undecided" })
+    );
+    assert!(validator.is_valid(&undecided["record"]));
+
+    let missing = extract("| accepted | |");
+    assert_eq!(
+        missing["record"]["decision"],
+        json!({ "status": "accepted" })
+    );
+    assert!(!validator.is_valid(&missing["record"]));
+
+    for out in [&accepted, &undecided, &missing] {
+        assert!(!out["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["reason"] == "schema-unreadable"));
+    }
+}

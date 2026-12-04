@@ -678,6 +678,15 @@ impl Context<'_> {
         let kind_of = |slot: usize| corpus.doc(slot).concept_type().unwrap_or("");
         let accepts =
             |slot: usize| accepted_kinds.is_empty() || accepted_kinds.contains(kind_of(slot));
+        let selected = |slot: usize| {
+            relation.to_selector.as_ref().is_none_or(|selector| {
+                corpus
+                    .doc(slot)
+                    .frontmatter()
+                    .and_then(|fm| fm.get(selector.field()))
+                    .is_some_and(|value| selector.selects(value))
+            })
+        };
 
         let mut resolved: BTreeMap<LinkKey, (usize, BTreeSet<String>)> = BTreeMap::new();
         let mut dangling: BTreeSet<(String, String)> = BTreeSet::new();
@@ -694,7 +703,7 @@ impl Context<'_> {
         for found in edges.matches(relation.direction, slot) {
             let reading = found.reading;
             match found.counterpart {
-                Some(other) if accepts(other) => {
+                Some(other) if accepts(other) && selected(other) => {
                     resolved
                         .entry(key_of(other, &reading.verb))
                         .or_insert_with(|| (other, BTreeSet::new()))
@@ -704,7 +713,7 @@ impl Context<'_> {
                 // Only the obliged document's own outgoing edge names a wrong
                 // kind; under `incoming` a wrong-kind source is not a link and
                 // not a mismatch (FR-085-AC-25).
-                Some(other) if found.outgoing => {
+                Some(other) if found.outgoing && !accepts(other) => {
                     let member = corpus.member_of(other);
                     mismatched.insert(
                         key_of(other, &reading.verb),
