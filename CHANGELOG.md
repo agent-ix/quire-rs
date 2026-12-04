@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Fixed
+
+- `make lint` (`-D warnings`) no longer fails on an unused `std::process::Command` import in the `corpus::spec` tests on non-Linux hosts; the import is now gated like the Linux-only test that uses it.
+
 ## [0.65.0] — 2026-12-04
 
 ### Breaking
