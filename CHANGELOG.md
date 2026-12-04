@@ -7,6 +7,16 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.65.0] — 2026-12-04
+
+### Changed
+
+- Impact findings `unresolved_id`, `unavailable_specification` and
+  `non_binding_marker` carry the changed `symbol` and its `side` (`base` or
+  `head`), and each dependency-move `selected_tests[]` row carries the test
+  runner `filter` (FR-099-AC-7, FR-099-AC-10). The `ImpactFinding` variants gain
+  fields, so code that matches them without `..` must be updated.
+
 ## [0.64.1] — 2026-11-29
 
 ### Fixed
