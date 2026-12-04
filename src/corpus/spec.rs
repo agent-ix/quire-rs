@@ -502,6 +502,7 @@ mod tests {
     use ix_trace_rs::trace;
     use std::fs;
     use std::path::PathBuf;
+    #[cfg(target_os = "linux")]
     use std::process::Command;
 
     fn tmpdir(tag: &str) -> PathBuf {
