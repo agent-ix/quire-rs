@@ -903,20 +903,21 @@ fn indexed_record_receivers_resolve_type_only_artifact_kinds() {
 #[trace("FR-081-AC-23")]
 #[test]
 fn union_record_key_is_read_from_a_parsed_document() {
+    let core = quire_rs::semantic::embedded::embedded_semantic_core_version();
     let schema = json!({
         "$id": "https://example.test/Decided.json",
         "type": "object",
         "properties": { "decision": { "anyOf": [
             { "type": "object", "required": ["status", "decided_by"], "properties": {
                 "status": { "enum": ["accepted", "not_accepted"] },
-                "decided_by": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.1.0/SemanticId.json" }
+                "decided_by": { "$ref": format!("https://schemas.agent-ix.org/semantic-core/{core}/SemanticId.json") }
             }, "additionalProperties": false },
             { "type": "object", "required": ["status"], "properties": {
                 "status": { "enum": ["undecided"] }
             }, "additionalProperties": false }
         ] } }
     });
-    let validator = jsonschema::validator_for(&schema).unwrap();
+    let validator = compile_module_schema(&schema, &|_| None, "https://example.test/").unwrap();
     let request = |row: &str| {
         json!({
             "markdown": format!("---\nid: D-1\nobject: Decided\n---\n\n## Decision\n| Status | Decided By |\n| --- | --- |\n{row}\n"),

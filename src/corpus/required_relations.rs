@@ -445,8 +445,10 @@ pub(crate) fn is_satisfied(
 /// Whether any of the readings seen at a document is an accepted counterpart.
 fn seen_satisfies(spec: &Spec, relation: &RequiredRelation, seen: &[Match<'_>]) -> bool {
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
-    seen.iter()
-        .any(|m| target_is_accepted(spec, m.counterpart, &accepted_targets))
+    seen.iter().any(|m| {
+        target_is_accepted(spec, m.counterpart, &accepted_targets)
+            && target_is_selected(spec, m.counterpart, relation.to_selector.as_ref())
+    })
 }
 
 /// Whether any `when_any` condition holds for the document at `slot`: an edge
