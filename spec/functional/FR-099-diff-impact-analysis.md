@@ -106,6 +106,8 @@ engine.
 - The engine SHALL distinguish an id that fails to resolve in supplied
   specification artifacts, an id whose specification is unavailable, and a
   source marker that does not bind to the symbol.
+- Each such finding SHALL name the qualified name of the changed symbol it
+  belongs to and the revision side (base or head) of that symbol.
 - The engine SHALL report a path-qualified or otherwise non-binding Rust
   attribute containing a requirement id as non-binding.
 - The engine SHALL NOT report a non-binding Rust attribute as a successful link.
@@ -147,6 +149,8 @@ engine.
   tests selected through those local references.
 - When dependency-move analysis selects a test, the engine SHALL include the
   upstream-to-local-to-test reason chain.
+- Each dependency-move reason row SHALL include the Rust test-runner filter
+  for its test.
 - The engine SHALL list unmatched upstream files or items as uncovered.
 - The engine SHALL identify each unavailable upstream revision or source
   snapshot in the report.
@@ -177,10 +181,10 @@ engine.
 | FR-099-AC-4 | For a changed symbol implementing an exact id, the report selects every test verifying that id and lists every other symbol implementing it. A test or symbol with only a different id is not included by this rule. | Test |
 | FR-099-AC-5 | Every selected test and related symbol carries a complete reason chain from a changed path and line range through the relevant symbol and exact relation id; a directly edited test carries its direct-change chain. | Test |
 | FR-099-AC-6 | Requirement-level ids match only the same normalized requirement-level id and do not expand to criterion ids; criterion ids match only the same normalized criterion id; repository-prefixed ids remain distinct from local ids. | Test |
-| FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. | Test |
+| FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. Each such finding names its changed symbol and revision side. | Test |
 | FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. | Test |
 | FR-099-AC-9 | Caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
-| FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. | Test |
+| FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
 
 ## Dependencies
