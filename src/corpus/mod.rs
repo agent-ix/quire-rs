@@ -47,7 +47,7 @@ pub use relation_report::{
     design_join, relation_report, Criteria, DanglingEntry, DroppedRelation, KindMismatchEntry,
     LinkResolution, LinkedEntry, RelationReport, RelationReportError, RelationReportMember,
     RelationRow, RelationSection, RelationSummary, RowDocument, RowSelector, RowState, StateCounts,
-    Verification, VerificationCounts,
+    ToRejectedEntry, Verification, VerificationCounts,
 };
 pub use resolve::{harvest_edges, Edge, Resolution};
 pub use spec::{CorpusError, CorpusMember, Spec};

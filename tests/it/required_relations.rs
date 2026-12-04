@@ -491,6 +491,7 @@ fn tc906_an_unexecutable_relation_is_rejected_at_load() {
         check: check.to_string(),
         exclude: vec![],
         selector: None,
+        to_selector: None,
         when_any: vec![],
         record_keys: None,
     };
@@ -565,6 +566,7 @@ fn tc907_duplicate_relation_names_with_different_bodies_are_dropped() {
         check: "orphan-fr".to_string(),
         exclude: vec![],
         selector: None,
+        to_selector: None,
         when_any: vec![],
         record_keys: None,
     };

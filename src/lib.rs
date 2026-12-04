@@ -145,7 +145,7 @@ pub use corpus::{
     design_join, relation_report, Criteria, DanglingEntry, KindMismatchEntry, LinkResolution,
     LinkedEntry, RelationReport, RelationReportError, RelationReportMember, RelationRow,
     RelationSection, RelationSummary, RowDocument, RowSelector, RowState, StateCounts,
-    Verification, VerificationCounts,
+    ToRejectedEntry, Verification, VerificationCounts,
 };
 pub use corpus::{
     design_matrix, DesignBlock, DesignElement, DesignElementRef, DesignMatrixCriterion,

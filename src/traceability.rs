@@ -616,6 +616,11 @@ pub struct RequiredRelation {
     /// deserialized, so a malformed one never reaches the check.
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
     pub selector: Option<WhereSelector>,
+    /// Optional `to_where: {field, values}` narrowing which documents at the
+    /// far end of an edge satisfy the relation to those whose top-level
+    /// frontmatter `field` holds one of `values` (FR-058-AC-49..50).
+    #[serde(rename = "to_where", skip_serializing_if = "Option::is_none")]
+    pub to_selector: Option<WhereSelector>,
     /// Optional edge conditions narrowing the obligation to `from` documents
     /// that have an edge matching at least one of them (FR-058-AC-30..35).
     /// Empty means no narrowing. Validated once, when the declaration is
@@ -648,6 +653,9 @@ struct RawRequiredRelation {
     /// `where: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, rename = "where", deserialize_with = "deserialize_present")]
     selector: Option<serde_json::Value>,
+    /// `to_where: null` stays `Some(Null)` so it is rejected, not read as absent.
+    #[serde(default, rename = "to_where", deserialize_with = "deserialize_present")]
+    to_selector: Option<serde_json::Value>,
     /// `when_any: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     when_any: Option<serde_json::Value>,
@@ -664,6 +672,13 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             .selector
             .as_ref()
             .map(|value| WhereSelector::parse("required_relations", &raw.name, value))
+            .transpose()?;
+        let to_selector = raw
+            .to_selector
+            .as_ref()
+            .map(|value| {
+                WhereSelector::parse_key("required_relations", &raw.name, "to_where", value)
+            })
             .transpose()?;
         let when_any = match raw.when_any.as_ref() {
             Some(value) => EdgeCondition::parse_list(&raw.name, value)?,
@@ -683,6 +698,7 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             check: raw.check,
             exclude: raw.exclude,
             selector,
+            to_selector,
             when_any,
             record_keys,
         })
@@ -876,8 +892,18 @@ impl WhereSelector {
 
     /// Parse and validate an authored `where`, naming `relation` on failure.
     fn parse(section: &str, relation: &str, raw: &serde_json::Value) -> Result<Self, String> {
+        Self::parse_key(section, relation, "where", raw)
+    }
+
+    /// [`Self::parse`] for a selector authored under `key` (`where` or `to_where`).
+    fn parse_key(
+        section: &str,
+        relation: &str,
+        key: &str,
+        raw: &serde_json::Value,
+    ) -> Result<Self, String> {
         let bad = |why: &str| {
-            format!("traceability: {section} entry '{relation}' has an invalid `where`: {why}")
+            format!("traceability: {section} entry '{relation}' has an invalid `{key}`: {why}")
         };
         let map = raw
             .as_object()

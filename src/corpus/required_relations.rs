@@ -22,9 +22,12 @@ use std::path::{Path, PathBuf};
 
 use super::declared_tables::ExcludeSet;
 use super::relation_edges::{Match, RelationContext, RelationEdges};
+use ix_trace_rs::implements;
+
 use super::spec::Spec;
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
+use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{
@@ -374,6 +377,28 @@ fn check_relation(
                 named.join(", ")
             ));
         }
+        if let Some(selector) = relation.to_selector.as_ref() {
+            let rejected = rejected_by_to_where(spec, relation, &seen);
+            message.push_str(&format!(
+                ", `{}` of the other end must be {} (`to_where`)",
+                selector.field(),
+                selector
+                    .values()
+                    .iter()
+                    .map(|v| format!("'{v}'"))
+                    .collect::<Vec<_>>()
+                    .join("/")
+            ));
+            if !rejected.is_empty() {
+                let named: Vec<String> = rejected
+                    .iter()
+                    .map(|(slot, value)| {
+                        format!("'{}' ({})", spec.doc(*slot).id, display_value(*value))
+                    })
+                    .collect();
+                message.push_str(&format!(", rejected: {}", named.join(", ")));
+            }
+        }
         if let (Some(sel), Some(value)) = (relation.selector.as_ref(), selected_value) {
             message.push_str(&format!(
                 ", selected because `{}` is '{value}'",
@@ -381,6 +406,16 @@ fn check_relation(
             ));
         }
         out.push((doc.path.clone(), doc.id.clone(), check.clone(), message));
+    }
+}
+
+/// A selector-field value for a finding: the string as authored, `absent`, or
+/// the JSON text of a non-string.
+pub(crate) fn display_value(value: Option<&serde_json::Value>) -> String {
+    match value {
+        None => "absent".to_string(),
+        Some(serde_json::Value::String(text)) => format!("'{text}'"),
+        Some(other) => other.to_string(),
     }
 }
 
@@ -443,8 +478,10 @@ pub(crate) fn is_satisfied(
 /// Whether any of the readings seen at a document is an accepted counterpart.
 fn seen_satisfies(spec: &Spec, relation: &RequiredRelation, seen: &[Match<'_>]) -> bool {
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
-    seen.iter()
-        .any(|m| target_is_accepted(spec, m.counterpart, &accepted_targets))
+    seen.iter().any(|m| {
+        target_is_accepted(spec, m.counterpart, &accepted_targets)
+            && target_is_selected(spec, m.counterpart, relation.to_selector.as_ref())
+    })
 }
 
 /// Whether any `when_any` condition holds for the document at `slot`: an edge
@@ -482,6 +519,66 @@ fn target_is_accepted(spec: &Spec, slot: Option<usize>, accepted: &BTreeSet<&str
     }
     slot.and_then(|slot| spec.doc(slot).concept_type())
         .is_some_and(|ty| accepted.contains(ty))
+}
+
+/// Whether `document` is selected by a `to_where` (FR-058-AC-49): its
+/// frontmatter field holds one of the selector's values. The one definition
+/// the finding check, the report and the assurance projection share.
+#[implements("FR-058-AC-49")]
+pub(crate) fn to_where_selects(document: &LoadedDocument, selector: &WhereSelector) -> bool {
+    document
+        .frontmatter()
+        .and_then(|fm| fm.get(selector.field()))
+        .is_some_and(|value| selector.selects(value))
+}
+
+/// Whether the counterpart at `slot` passes the relation's `to_where`. With
+/// no `to_where` every counterpart does; a dangling edge has no frontmatter and
+/// does not.
+fn target_is_selected(spec: &Spec, slot: Option<usize>, selector: Option<&WhereSelector>) -> bool {
+    let Some(selector) = selector else {
+        return true;
+    };
+    slot.is_some_and(|slot| to_where_selects(spec.doc(slot), selector))
+}
+
+/// The counterparts of an accepted kind that `to_where` rejects, with their
+/// value of the selector field as authored (`None` when absent), by repo then id.
+pub(crate) fn rejected_by_to_where<'a>(
+    spec: &'a Spec,
+    relation: &RequiredRelation,
+    seen: &[Match<'_>],
+) -> Vec<(usize, Option<&'a serde_json::Value>)> {
+    let Some(selector) = relation.to_selector.as_ref() else {
+        return Vec::new();
+    };
+    let accepted: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
+    let mut slots: Vec<usize> = seen
+        .iter()
+        .filter_map(|m| m.counterpart)
+        .filter(|&slot| target_is_accepted(spec, Some(slot), &accepted))
+        .filter(|&slot| !to_where_selects(spec.doc(slot), selector))
+        .collect();
+    slots.sort_by(|&a, &b| {
+        let key = |slot: usize| {
+            (
+                spec.member_identity(spec.member_of(slot)),
+                &spec.doc(slot).id,
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    slots.dedup();
+    slots
+        .into_iter()
+        .map(|slot| {
+            let value = spec
+                .doc(slot)
+                .frontmatter()
+                .and_then(|fm| fm.get(selector.field()));
+            (slot, value)
+        })
+        .collect()
 }
 
 /// Report every cycle reachable over one declared verb.

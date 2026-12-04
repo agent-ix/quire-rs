@@ -51,11 +51,12 @@ module's declared `traceability.required_relations`, each entry naming:
 | `exclude` | Scope-relative globs exempt from this relation |
 | `where` | Optional. Narrows the obligation to `from` documents whose frontmatter `field` holds one of the declared `values` |
 | `when_any` | Optional. Narrows the obligation to `from` documents that have an edge matching at least one declared condition: `verb`, `direction`, and `other` kinds |
+| `to_where` | Optional. Narrows which documents at the other end satisfy the relation to those whose frontmatter `field` holds one of the declared `values` |
 | `record_keys` | Optional. A non-empty list of record key names the two-way report ([FR-084](./FR-084-two-way-relation-coverage-report.md)) carries from each document's composed record; absent means no record is carried |
 
-A rule that must read a field at the far end of an edge, or combine several such conditions, is not
-a `required_relations` entry; it is a `flow_rules` declaration ([FR-096](./FR-096-flow-rules.md)),
-which reuses this FR's edge resolution and `trace:<check>` keys and adds no field to `required_relations`.
+A rule that must combine several far-end conditions is not a `required_relations` entry; it is a `flow_rules`
+declaration ([FR-096](./FR-096-flow-rules.md)), which reuses this FR's edge resolution and `trace:<check>` keys.
+A single far-end field condition on the satisfying edge is `to_where`, below.
 
 **Direction is why this is one declaration and not two checks.** "Every FR traces to a need" and
 "every need is implemented" are the same edge read from opposite ends, so they are one type with a
@@ -252,6 +253,33 @@ selects exactly the documents it selected before. A relation naming an `other` k
 declares and no document is reports under `trace:undeclared-relation-vocabulary`, as for `from` and
 `to`. A malformed `when_any` fails at module load naming the relation and `when_any`.
 
+### Narrowing the satisfying edge by its far end
+
+`where` and `when_any` narrow the obliged `from` side. An optional `to_where` narrows the other end: it
+has the shape of `where` (`{field, values}`, validated by the same rules) and is read from the frontmatter
+of the document at the far end of the edge.
+
+```yaml
+required_relations:
+  - name: residual-risk-has-post-control-estimate
+    from: residual_risk
+    edges: [estimates]
+    to: [risk_estimate]
+    to_where: { field: phase, values: [post_control] }
+    direction: outgoing
+    check: residual-without-post-control-estimate
+```
+
+An edge satisfies the relation only when its resolved counterpart is of an accepted `to` kind and its
+frontmatter `field` is a string equal to one of `values` after trimming and ASCII case folding, as in
+FR-058-AC-14. A counterpart whose `field` is absent, null or not a string does not satisfy it. The
+counterpart is the document at the other end for every `direction`. `to_where` changes only which edges
+satisfy: the obliged documents, `to` kind-mismatch findings and dangling-reference reporting are
+unchanged, and a relation without `to_where` is unchanged. A malformed `to_where` fails at module
+load naming the relation and `to_where`, and drops that relation only.
+
+A finding from a relation with `to_where` names the `to_where` field and values and each counterpart of an accepted kind that it rejected, with the counterpart's value as authored (`absent` when it has none), so an unmet estimate phase is not read as a missing edge. The FR-084 report row and the FR-068 assurance projection use the same selection as the finding. With `to: []` a dangling edge never satisfies a relation that has `to_where`, so the report does not list it as a link.
+
 ### Severity
 
 Findings ship **advisory**, tunable per declaration through the FR-057 registry — the `check` token
@@ -447,6 +475,10 @@ case that needs no help.
 | FR-058-AC-46 | A flow rule naming a dropped remediation, an `obligations` source naming a dropped `trace_targets` entry, and a `document_references` entry whose `status_column` depends on a dropped `status` vocabulary, a `design_relations` entry naming a dropped relation, and a rule whose remediation `sets` value its subject's schema does not admit are each dropped with a failure naming the declaration depended on; the remediation stays for the rules it fits. | Test |
 | FR-058-AC-47 | `quire coverage` over a selection with a dropped declaration exits with the distinct non-zero exit of FR-050, names each dropped declaration on stderr and writes no report. | Test |
 | FR-058-AC-48 | With architecture, ISO and process modules loaded without security, each relation whose `record_keys` names a key absent from all loaded endpoint schemas is dropped alone and reported as an error naming its module, relation and missing key. Other relations remain in the merged model and report their own findings, including undeclared-kind findings; `quire validate` and `quire relations` surface the dropped declaration and still report valid relations, instead of returning success or claiming that no required relations are declared. | Test |
+| FR-058-AC-49 | A relation with `to_where: {field: F, values: [V]}` is satisfied by an edge to a counterpart of an accepted kind whose frontmatter `F` is `V` after trimming and ASCII case folding, and is reported when its only accepted-kind counterparts hold another value, no `F`, or a non-string `F`; the same holds for `direction: incoming` and `either`, and `where` still narrows the obliged side. A relation without `to_where` is unchanged. | Test |
+| FR-058-AC-50 | Module load rejects a `to_where` that is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `to_where`, and drops that relation only. | Test |
+| FR-058-AC-51 | A relation with `to_where` whose obliged document has only a rejected counterpart yields a finding naming `to_where`, the field, the accepted values, and each rejected counterpart with its value (`pre_control`, or `absent`), under `incoming` and `either`; a relation without `to_where` is byte-identical. | Test |
+| FR-058-AC-52 | The FR-084 row `linked` and the FR-068 assurance availability honour `to_where` exactly as the finding does, so a row is never `covered` without a link nor `Available` where the finding reports; with `to: []` and `to_where`, an uncovered row lists no dangling link. | Test |
 
 ## Constraints
 

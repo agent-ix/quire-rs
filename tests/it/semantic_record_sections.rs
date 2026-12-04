@@ -899,3 +899,64 @@ fn indexed_record_receivers_resolve_type_only_artifact_kinds() {
         }
     }
 }
+
+#[trace("FR-081-AC-23")]
+#[test]
+fn object_key_with_if_then_rules_is_enforced_on_a_parsed_document() {
+    let schema = json!({
+        "$id": "https://example.test/Decided.json",
+        "type": "object",
+        "properties": { "determination": {
+            "type": "object",
+            "properties": {
+                "decision": { "enum": ["accepted", "not_accepted", "undecided"] },
+                "rationale": { "type": "string" },
+                "decided_by": { "type": "string" }
+            },
+            "required": ["decision", "rationale"],
+            "allOf": [
+                { "if": { "properties": { "decision": { "enum": ["accepted", "not_accepted"] } } },
+                  "then": { "required": ["decided_by"] } },
+                { "if": { "properties": { "decision": { "const": "undecided" } } },
+                  "then": { "not": { "required": ["decided_by"] } } }
+            ]
+        } }
+    });
+    let validator = compile_module_schema(&schema, &|_| None, "https://example.test/").unwrap();
+    let extract = |row: &str| {
+        let request = json!({
+            "markdown": format!("---\nid: D-1\nobject: Decided\n---\n\n## Determination\n| Decision | Rationale | Decided By |\n| --- | --- | --- |\n{row}\n"),
+            "module": { "contractVersion": "1.0.0", "package": "acme/work", "exports": [], "mappings": ["record-sections"] },
+            "path": "d.md",
+            "sourceIdentity": "ix://acme/work/D-1",
+            "dataSchema": schema,
+            "schemaDocuments": {},
+            "bundle": { "package": "acme/work", "artifacts": [
+                { "id": "D-1", "object": "Decided", "operations": [] }
+            ] },
+            "relationVocabulary": { "objectType": "Decided", "edgeTypes": {}, "roles": {}, "allowedLinks": {} },
+            "objectType": "Decided"
+        });
+        serde_json::to_value(extract_semantic_json(&request).unwrap()).unwrap()
+    };
+
+    for (row, valid) in [
+        ("| accepted | ok | A. Person |", true),
+        ("| undecided | ok | |", true),
+        ("| accepted | ok | |", false),
+        ("| undecided | ok | A. Person |", false),
+    ] {
+        let out = extract(row);
+        assert_eq!(out["diagnostics"].as_array().unwrap().len(), 0, "{row}");
+        assert_eq!(validator.is_valid(&out["record"]), valid, "{row}");
+    }
+    let accepted = extract("| accepted | ok | A. Person |");
+    assert_eq!(
+        accepted["record"]["determination"],
+        json!({ "decision": "accepted", "rationale": "ok", "decided_by": "A. Person" })
+    );
+    let undecided = extract("| undecided | ok | |");
+    assert!(undecided["record"]["determination"]
+        .get("decided_by")
+        .is_none());
+}
