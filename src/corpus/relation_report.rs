@@ -19,9 +19,7 @@ use serde::Serialize;
 
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
-use super::required_relations::{
-    is_satisfied, obliged, rejected_by_to_where, to_where_selects,
-};
+use super::required_relations::{is_satisfied, obliged, rejected_by_to_where, to_where_selects};
 use super::spec::Spec;
 use crate::coverage::{CoverageMatrixRequirement, CoverageMatrixStatus};
 use crate::registry::Registry;
@@ -309,6 +307,10 @@ pub struct RelationRow {
     pub dangling: Vec<DanglingEntry>,
     /// Accepted-verb edges whose target is outside `to`.
     pub kind_mismatch: Vec<KindMismatchEntry>,
+    /// Counterparts of an accepted kind that the declaration's `to_where`
+    /// rejects; omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to_rejected: Vec<ToRejectedEntry>,
 }
 
 /// Row counts by state.
@@ -779,19 +781,7 @@ impl Context<'_> {
         // A relation with `to_where` is never satisfied by a dangling edge, so
         // it is not listed as a link either.
         if relation.to.is_empty() && relation.to_selector.is_none() {
-            linked.extend(};
-s{(            kind_mismatch: mismatched.into_values().collect(),
-)}{            to_rejected,
-};
-s{(    pub kind_mismatch: Vec<KindMismatchEntry>,
-}
-)}{    pub kind_mismatch: Vec<KindMismatchEntry>,
-    /// Counterparts of an accepted kind that the declaration's `to_where`
-    /// rejects; omitted when empty.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub to_rejected: Vec<ToRejectedEntry>,
-}
-
+            linked.extend(
                 dangling
                     .iter()
                     .map(|(reference, verb)| LinkedEntry::Dangling {
@@ -841,6 +831,7 @@ s{(    pub kind_mismatch: Vec<KindMismatchEntry>,
                 .map(|(reference, verb)| DanglingEntry { reference, verb })
                 .collect(),
             kind_mismatch: mismatched.into_values().collect(),
+            to_rejected,
         }
     }
 }

@@ -25,9 +25,9 @@ use super::relation_edges::{Match, RelationContext, RelationEdges};
 use ix_trace_rs::implements;
 
 use super::spec::Spec;
-use super::walk::LoadedDocument;
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
+use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{
