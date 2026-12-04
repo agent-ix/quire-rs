@@ -177,14 +177,32 @@ pub enum ImpactFinding {
         languages: Vec<String>,
     },
     /// A mentioned id has no entry in the supplied specifications.
-    UnresolvedId { path: String, trace_id: String },
+    UnresolvedId {
+        path: String,
+        trace_id: String,
+        /// Qualified name of the changed symbol the mention belongs to.
+        symbol: String,
+        /// Revision side of that changed symbol.
+        side: RevisionSide,
+    },
     /// A mentioned id belongs to an unavailable specification.
-    UnavailableSpecification { path: String, trace_id: String },
+    UnavailableSpecification {
+        path: String,
+        trace_id: String,
+        /// Qualified name of the changed symbol the mention belongs to.
+        symbol: String,
+        /// Revision side of that changed symbol.
+        side: RevisionSide,
+    },
     /// An id-bearing marker did not bind to the changed symbol.
     NonBindingMarker {
         path: String,
         trace_id: String,
         line: usize,
+        /// Qualified name of the changed symbol the marker belongs to.
+        symbol: String,
+        /// Revision side of that changed symbol.
+        side: RevisionSide,
     },
     /// Source is outside the Rust-only support boundary.
     UnsupportedSource { path: String },
@@ -317,6 +335,8 @@ pub struct DependencyTestReason {
     pub test_path: String,
     /// Selected test symbol.
     pub test_symbol: String,
+    /// Rust test-runner substring filter for the selected test.
+    pub filter: String,
     /// Local call path from the test to the upstream reference symbol.
     pub call_path: Vec<String>,
 }
@@ -454,6 +474,7 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
                                 local_symbol: symbol.qualified_name.clone(),
                                 test_path: symbol.path.clone(),
                                 test_symbol: symbol.qualified_name.clone(),
+                                filter: symbol.qualified_name.clone(),
                                 call_path: vec![symbol.qualified_name.clone()],
                             });
                         }
@@ -473,6 +494,7 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
                                 local_symbol: symbol.qualified_name.clone(),
                                 test_path: test.path.clone(),
                                 test_symbol: test.qualified_name.clone(),
+                                filter: test.qualified_name.clone(),
                                 call_path: vec![
                                     test.qualified_name.clone(),
                                     symbol.qualified_name.clone(),
@@ -496,6 +518,7 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
                                     local_symbol: symbol.qualified_name.clone(),
                                     test_path: test.path,
                                     test_symbol: test.symbol.clone(),
+                                    filter: test.symbol.clone(),
                                     call_path: vec![test.symbol, symbol.qualified_name.clone()],
                                 });
                             }
@@ -981,16 +1004,22 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                                 .push(ImpactFinding::UnavailableSpecification {
                                     path: mention.path.clone(),
                                     trace_id: mention.trace_id.clone(),
+                                    symbol: symbol.qualified_name.clone(),
+                                    side,
                                 });
                         } else if !available {
                             report.findings.push(ImpactFinding::UnresolvedId {
                                 path: mention.path.clone(),
                                 trace_id: mention.trace_id.clone(),
+                                symbol: symbol.qualified_name.clone(),
+                                side,
                             });
                         } else if has_nonbinding_attr {
                             report.findings.push(ImpactFinding::NonBindingMarker {
                                 path: mention.path.clone(),
                                 trace_id: mention.trace_id.clone(),
+                                symbol: symbol.qualified_name.clone(),
+                                side,
                                 line: mention.line,
                             });
                         }
@@ -1012,11 +1041,15 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             .push(ImpactFinding::UnavailableSpecification {
                                 path: symbol.path.clone(),
                                 trace_id: id.clone(),
+                                symbol: symbol.qualified_name.clone(),
+                                side,
                             });
                     } else if !available {
                         report.findings.push(ImpactFinding::UnresolvedId {
                             path: symbol.path.clone(),
                             trace_id: id.clone(),
+                            symbol: symbol.qualified_name.clone(),
+                            side,
                         });
                     }
                     let matches = match trace_search::search(
@@ -2532,6 +2565,17 @@ mod tests {
         assert!(!report.selection_complete);
     }
 
+    fn assert_finding_place(report: &ImpactReport, kind: &str, symbol: &str, side: &str) {
+        let found = report
+            .findings
+            .iter()
+            .map(|item| serde_json::to_value(item).unwrap())
+            .any(|value| {
+                value["kind"] == kind && value["symbol"] == symbol && value["side"] == side
+            });
+        assert!(found, "no {kind} finding naming {symbol} on {side}");
+    }
+
     #[trace("FR-099-AC-7")]
     #[trace("FR-099-CON-4")]
     #[test]
@@ -2558,6 +2602,7 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(|item| matches!(item, ImpactFinding::UnavailableSpecification { trace_id, .. } if trace_id == "FR-099-AC-4")));
+        assert_finding_place(&report, "unavailable_specification", "changed", "head");
         assert!(!report.selection_complete);
 
         let known = BTreeSet::from(["FR-099-AC-4".to_string()]);
@@ -2576,6 +2621,7 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(|item| matches!(item, ImpactFinding::NonBindingMarker { trace_id, .. } if trace_id == "FR-099-AC-4")));
+        assert_finding_place(&report, "non_binding_marker", "changed", "head");
 
         let report = analyze(ImpactInput {
             base: Some(&base),
@@ -2592,6 +2638,33 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(|item| matches!(item, ImpactFinding::UnresolvedId { trace_id, .. } if trace_id == "FR-099-AC-4")));
+        assert_finding_place(&report, "unresolved_id", "changed", "head");
+    }
+
+    #[trace("FR-099-AC-7")]
+    #[test]
+    fn finding_on_removed_symbol_names_base_side() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = model_with_implements_form(root.path());
+        let model = registry.traceability().unwrap();
+        let source = "#[some::implements(\"FR-099-AC-4\")]\nfn removed() {}\n";
+        let base = snapshot("base", source);
+        let head = snapshot("head", "");
+        let report = analyze(ImpactInput {
+            base: Some(&base),
+            head: Some(&head),
+            changes: &[FileChange {
+                path: "src/lib.rs".into(),
+                base: Some(LineRange { start: 1, end: 2 }),
+                head: None,
+            }],
+            traceability: model,
+            available_spec_ids: &BTreeSet::new(),
+            unavailable_spec_ids: &BTreeSet::new(),
+            caller_search_depth: None,
+        })
+        .unwrap();
+        assert_finding_place(&report, "unresolved_id", "removed", "base");
     }
 
     #[trace("FR-099-AC-8")]
@@ -2777,6 +2850,11 @@ mod tests {
             change.path == "spec/test-cases/TC-374-probability.md"
                 && change.items.contains(&"TC-374".to_owned())
         }));
+        assert!(!report.selected_tests.is_empty());
+        for reason in &report.selected_tests {
+            let value = serde_json::to_value(reason).unwrap();
+            assert_eq!(value["filter"], value["test_symbol"]);
+        }
         assert!(report.selected_tests.iter().any(|reason| {
             reason.test_symbol == "probability_from_source"
                 && reason.upstream_item == "TC-374"
