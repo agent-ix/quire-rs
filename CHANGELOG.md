@@ -9,13 +9,27 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [0.65.0] — 2026-12-04
 
-### Changed
+### Breaking
 
+- The checked semantic clause language is `filament`, not `quire` (#814): a
+  fenced clause with the `quire` language is no longer the checked language, and
+  the `language` pattern in `schemas/output/semantic-v1.schema.json` accepts
+  `filament` instead of `quire`. The `agent-ix-semantic-schema` dependency moves
+  to rev `850129fa` (FR-071, FR-081).
 - Impact findings `unresolved_id`, `unavailable_specification` and
   `non_binding_marker` carry the changed `symbol` and its `side` (`base` or
   `head`), and each dependency-move `selected_tests[]` row carries the test
-  runner `filter` (FR-099-AC-7, FR-099-AC-10). The `ImpactFinding` variants gain
-  fields, so code that matches them without `..` must be updated.
+  runner `filter` (#816, FR-099-AC-7, FR-099-AC-10). The `ImpactFinding`
+  variants and the `DependencyTestReason` struct gain fields, so code that
+  matches the variants without `..` or builds the struct with a literal must be
+  updated.
+
+### Added
+
+- Union record keys (FR-081-AC-23) and a `to_where` target selector on required
+  relations, with the rejected counterparts reported in the relation report
+  (FR-058-AC-49, FR-058-AC-50, FR-084) (#815). The public `RequiredRelation`
+  gains a `to_selector` field.
 
 ## [0.64.1] — 2026-11-29
 
