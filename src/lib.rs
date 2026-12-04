@@ -142,7 +142,7 @@ pub use corpus::walk::{load_repo, load_repo_with, LoadedDocument, RepoLoad, Walk
 pub use corpus::{glossary_terms, glossary_terms_from_path, harvest_edges, Spec};
 // Two-way relation coverage report (FR-084) and design-element join (FR-086).
 pub use corpus::{
-    design_join, relation_report, Criteria, DanglingEntry, KindMismatchEntry, LinkResolution,
+    design_join, relation_report, Criteria, DanglingEntry, KindMismatchEntry, ToRejectedEntry, LinkResolution,
     LinkedEntry, RelationReport, RelationReportError, RelationReportMember, RelationRow,
     RelationSection, RelationSummary, RowDocument, RowSelector, RowState, StateCounts,
     Verification, VerificationCounts,

@@ -66,6 +66,7 @@ A row carries:
 | `linked` | The documents on the other end of an accepted edge, ordered by repo, then id |
 | `dangling` | Accepted-verb edges whose target is absent, each naming the reference as authored |
 | `kind_mismatch` | Accepted-verb edges whose target resolved to an archetype outside `to`, each naming the target and its archetype |
+| `to_rejected` | Present only when a relation's `to_where` rejected a counterpart of an accepted kind: each names the counterpart, the field and its value as authored |
 
 A `linked` entry carries the document's `id`, `path`, `archetype`, `repo` when present, the accepted
 verb, and its own `verification`.
@@ -178,6 +179,7 @@ value exactly as authored. The shapes of the remaining objects are:
 - **`dangling` entry**: `{"reference", "verb"}`, `reference` the target as authored.
 - **`kind_mismatch` entry**: `{"id", "repo", "archetype", "verb", "accepted"}` with `repo` omitted
   when the member has no identity, `archetype` omitted when the target has no `type`, and `accepted` the relation's `to` as declared.
+- **`to_rejected` entry**: `{"id", "repo", "field", "value"}` with `repo` omitted when the member has no identity and `value` omitted when the counterpart has no value for `field`; the key is emitted on a row only when non-empty, after `kind_mismatch`, ordered by repo then id.
 
 Ordering inside a row: `linked` resolved entries by repo then id, followed by dangling
 entries by `reference` then `verb`; `dangling` by `reference` then `verb`; `kind_mismatch` by repo,
@@ -251,6 +253,7 @@ consumer, and the engine writes nothing back to any document.
 | FR-084-AC-29 | The engine source names none of `regulatedCategories`, `health`, `personal` or `financial` as a key, value or special case, and AC-20..AC-22 and AC-24..AC-28 pass with a fixture using none of them. | Inspection |
 | FR-084-AC-30 | A document's carried `record` and `data_schema` come from the archetype named by its concept `type`, never by its `object` field: a `Classification` document stating `object: Connection` carries its selected `cats` from the `Classification` schema, while a `Connection` document (no `data_schema`) stating `object: Classification` carries no `record`. | Test |
 | FR-084-AC-31 | A corpus that also declares `flow_rules` yields a `relations` array byte-identical to the same corpus without them, and a second top-level key `flow` after `relations` whose value is the FR-096 `quire.flow-report/v1` document and holds no `required_relations` row; a corpus declaring no `flow_rules` serializes with no `flow` key, byte-identical to a build without this section. | Test |
+| FR-084-AC-32 | A row of a relation with `to_where` whose obliged document has an accepted-kind counterpart that `to_where` rejects is `uncovered`, does not list it in `linked`, and names it with the field and its value in `to_rejected`; a row with no rejected counterpart has no `to_rejected` key. | Test |
 
 ## Constraints
 

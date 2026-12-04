@@ -19,7 +19,9 @@ use serde::Serialize;
 
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
-use super::required_relations::{is_satisfied, obliged};
+use super::required_relations::{
+    is_satisfied, obliged, rejected_by_to_where, to_where_selects,
+};
 use super::spec::Spec;
 use crate::coverage::{CoverageMatrixRequirement, CoverageMatrixStatus};
 use crate::registry::Registry;
@@ -266,6 +268,21 @@ pub struct KindMismatchEntry {
     pub verb: String,
     /// The relation's `to` as declared.
     pub accepted: Vec<String>,
+}
+
+/// A counterpart of an accepted kind that `to_where` rejects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToRejectedEntry {
+    /// The counterpart's id.
+    pub id: String,
+    /// The counterpart's member identity, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The `to_where` field.
+    pub field: String,
+    /// The counterpart's value for it as authored; absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }
 
 /// One obliged document of one relation.
@@ -679,13 +696,10 @@ impl Context<'_> {
         let accepts =
             |slot: usize| accepted_kinds.is_empty() || accepted_kinds.contains(kind_of(slot));
         let selected = |slot: usize| {
-            relation.to_selector.as_ref().is_none_or(|selector| {
-                corpus
-                    .doc(slot)
-                    .frontmatter()
-                    .and_then(|fm| fm.get(selector.field()))
-                    .is_some_and(|value| selector.selects(value))
-            })
+            relation
+                .to_selector
+                .as_ref()
+                .is_none_or(|selector| to_where_selects(corpus.doc(slot), selector))
         };
 
         let mut resolved: BTreeMap<LinkKey, (usize, BTreeSet<String>)> = BTreeMap::new();
@@ -700,7 +714,23 @@ impl Context<'_> {
             )
         };
 
-        for found in edges.matches(relation.direction, slot) {
+        let seen = edges.matches(relation.direction, slot);
+        let to_rejected: Vec<ToRejectedEntry> = rejected_by_to_where(corpus, relation, &seen)
+            .into_iter()
+            .map(|(other, value)| ToRejectedEntry {
+                id: corpus.doc(other).id.clone(),
+                repo: corpus
+                    .member_identity(corpus.member_of(other))
+                    .map(str::to_string),
+                field: relation
+                    .to_selector
+                    .as_ref()
+                    .map(|selector| selector.field().to_string())
+                    .unwrap_or_default(),
+                value: value.cloned(),
+            })
+            .collect();
+        for found in &seen {
             let reading = found.reading;
             match found.counterpart {
                 Some(other) if accepts(other) && selected(other) => {
@@ -746,8 +776,22 @@ impl Context<'_> {
                     .then(|| ids.into_iter().collect()),
             })
             .collect();
-        if relation.to.is_empty() {
-            linked.extend(
+        // A relation with `to_where` is never satisfied by a dangling edge, so
+        // it is not listed as a link either.
+        if relation.to.is_empty() && relation.to_selector.is_none() {
+            linked.extend(};
+s{(            kind_mismatch: mismatched.into_values().collect(),
+)}{            to_rejected,
+};
+s{(    pub kind_mismatch: Vec<KindMismatchEntry>,
+}
+)}{    pub kind_mismatch: Vec<KindMismatchEntry>,
+    /// Counterparts of an accepted kind that the declaration's `to_where`
+    /// rejects; omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to_rejected: Vec<ToRejectedEntry>,
+}
+
                 dangling
                     .iter()
                     .map(|(reference, verb)| LinkedEntry::Dangling {

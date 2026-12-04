@@ -13,6 +13,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::corpus::declared_tables::ExcludeSet;
+use crate::corpus::required_relations::to_where_selects;
 use crate::corpus::{Resolution, Spec};
 use crate::diagnostic::Diagnostic;
 use crate::registry::Registry;
@@ -786,8 +787,7 @@ fn required_relation_satisfied(
     let selected = |other: &str| {
         relation.to_selector.as_ref().is_none_or(|selector| {
             spec.by_id(other)
-                .and_then(|document| document.frontmatter()?.get(selector.field()))
-                .is_some_and(|value| selector.selects(value))
+                .is_some_and(|document| to_where_selects(document, selector))
         })
     };
     let accepts = |other: &str, resolution: Resolution| {

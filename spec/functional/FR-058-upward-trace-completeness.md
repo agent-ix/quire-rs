@@ -276,7 +276,7 @@ FR-058-AC-14. A counterpart whose `field` is absent, null or not a string does n
 counterpart is the document at the other end for every `direction`. `to_where` changes only which edges
 satisfy: the obliged documents, `to` kind-mismatch findings and dangling-reference reporting are
 unchanged, and a relation without `to_where` is unchanged. A malformed `to_where` fails at module
-load naming the relation and `to_where`, and drops that relation only.
+A finding from a relation with `to_where` names the `to_where` field and values and each counterpart of an accepted kind that it rejected, with the counterpart's value as authored (`absent` when it has none), so an unmet estimate phase is not read as a missing edge. The FR-084 report row and the FR-068 assurance projection use the same selection as the finding. With `to: []` a dangling edge never satisfies a relation that has `to_where`, so the report does not list it as a link.
 
 ### Severity
 
@@ -475,6 +475,8 @@ case that needs no help.
 | FR-058-AC-48 | With architecture, ISO and process modules loaded without security, each relation whose `record_keys` names a key absent from all loaded endpoint schemas is dropped alone and reported as an error naming its module, relation and missing key. Other relations remain in the merged model and report their own findings, including undeclared-kind findings; `quire validate` and `quire relations` surface the dropped declaration and still report valid relations, instead of returning success or claiming that no required relations are declared. | Test |
 | FR-058-AC-49 | A relation with `to_where: {field: F, values: [V]}` is satisfied by an edge to a counterpart of an accepted kind whose frontmatter `F` is `V` after trimming and ASCII case folding, and is reported when its only accepted-kind counterparts hold another value, no `F`, or a non-string `F`; the same holds for `direction: incoming` and `either`, and `where` still narrows the obliged side. A relation without `to_where` is unchanged. | Test |
 | FR-058-AC-50 | Module load rejects a `to_where` that is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `to_where`, and drops that relation only. | Test |
+| FR-058-AC-51 | A relation with `to_where` whose obliged document has only a rejected counterpart yields a finding naming `to_where`, the field, the accepted values, and each rejected counterpart with its value (`pre_control`, or `absent`), under `incoming` and `either`; a relation without `to_where` is byte-identical. | Test |
+| FR-058-AC-52 | The FR-084 row `linked` and the FR-068 assurance availability honour `to_where` exactly as the finding does, so a row is never `covered` without a link nor `Available` where the finding reports; with `to: []` and `to_where`, an uncovered row lists no dangling link. | Test |
 
 ## Constraints
 

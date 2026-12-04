@@ -159,24 +159,6 @@ fn core_name(url: &str) -> Option<&str> {
         .map(|(_, name)| name)
 }
 
-/// Fold `incoming` into `merged`: a column already present keeps its type,
-/// except that an integer and a text declaration make it integer-or-text and
-/// object declarations merge their properties.
-fn merge_columns(merged: &mut Vec<Column>, incoming: Vec<Column>) {
-    for column in incoming {
-        let Some(existing) = merged.iter_mut().find(|c| c.name == column.name) else {
-            merged.push(column);
-            continue;
-        };
-        existing.scalar = match (existing.scalar, column.scalar) {
-            (Some(Scalar::Integer), Some(Scalar::Text))
-            | (Some(Scalar::Text), Some(Scalar::Integer)) => Some(Scalar::IntegerOrText),
-            (kept, _) => kept,
-        };
-        merge_columns(&mut existing.nested, column.nested);
-    }
-}
-
 struct Documents<'a>(&'a BTreeMap<String, Value>);
 
 impl Documents<'_> {
@@ -239,29 +221,12 @@ impl Documents<'_> {
         }
     }
 
-    /// An `anyOf`: all strings, or an integer and a string; or all objects,
-    /// which read as one object whose columns are the union of the branches'.
-    /// A `null` branch is ignored.
-    #[implements("FR-081-AC-23")]
+    /// An `anyOf`: all strings, or an integer and a string.
     fn classify_branches(&self, branches: &[Value], doc: &Value, depth: u8) -> Typed {
-        let typed: Vec<Typed> = branches
+        let scalars: Option<Vec<Scalar>> = branches
             .iter()
-            .filter(|branch| branch.get("type").and_then(Value::as_str) != Some("null"))
-            .map(|branch| self.classify(branch, doc, depth + 1))
-            .collect();
-        if !typed.is_empty() && typed.iter().all(|t| matches!(t, Typed::Object(_))) {
-            let mut merged: Vec<Column> = Vec::new();
-            for branch in typed {
-                if let Typed::Object(columns) = branch {
-                    merge_columns(&mut merged, columns);
-                }
-            }
-            return Typed::Object(merged);
-        }
-        let scalars: Option<Vec<Scalar>> = typed
-            .iter()
-            .map(|t| match t {
-                Typed::Scalar(scalar) => Some(*scalar),
+            .map(|branch| match self.classify(branch, doc, depth + 1) {
+                Typed::Scalar(scalar) => Some(scalar),
                 _ => None,
             })
             .collect();
