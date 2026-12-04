@@ -9,11 +9,11 @@ use ix_trace_rs::trace;
 use quire_rs::assurance::RelationAvailability;
 use quire_rs::corpus::walk::load_repo;
 use quire_rs::corpus::{relation_report, LinkedEntry, RelationReportMember, RowState};
-use quire_rs::symbols::trace::SymbolGraph;
 use quire_rs::symbols::extract_tree;
+use quire_rs::symbols::trace::SymbolGraph;
 use quire_rs::{
-    build_assurance_export, validate_bundle_at, AssuranceInput, BundlePosture, BundleReport, Registry,
-    Spec,
+    build_assurance_export, validate_bundle_at, AssuranceInput, BundlePosture, BundleReport,
+    Registry, Spec,
 };
 
 const KINDS: [&str; 4] = ["Ctl", "Haz", "Est", "Req"];
