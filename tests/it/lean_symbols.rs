@@ -118,7 +118,7 @@ fn declaration_errors_are_local_and_body_errors_keep_the_symbol() {
     write(
         dir.path(),
         "Broken.lean",
-        "namespace A\ntheorem bad (h : ) : True := True.intro\nend A\n",
+        "namespace A\n-- formalizes: FR-001-AC-1\ntheorem bad (h : ) : True := True.intro\nend A\n",
     );
     write(
         dir.path(),
@@ -128,7 +128,7 @@ fn declaration_errors_are_local_and_body_errors_keep_the_symbol() {
     write(
         dir.path(),
         "Healthy.lean",
-        "theorem good : True := True.intro\n",
+        "-- formalizes: FR-001-AC-1\ntheorem good : True := True.intro\n",
     );
     write(
         dir.path(),
@@ -149,13 +149,17 @@ fn declaration_errors_are_local_and_body_errors_keep_the_symbol() {
         .collect();
     assert_eq!(messages.len(), 2);
     assert!(
-        messages[0].0 == "Broken.lean" && messages[0].1.contains("line 2"),
+        messages[0].0 == "Broken.lean" && messages[0].1.contains("line 3"),
         "{messages:?}"
     );
     assert!(
         messages[1].0 == "Scope.lean" && messages[1].1.contains("line 3"),
         "{messages:?}"
     );
+    let graph = bind(&extraction, &model(&registry()));
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].symbol, "good");
+    assert!(graph.formalizes_findings.is_empty());
 }
 
 #[trace("FR-062-AC-28")]
@@ -259,6 +263,15 @@ end Other
     assert!(bind(&extraction, registry.traceability().expect("no form"))
         .formalizes
         .is_empty());
+
+    let between_prefix_and_theorem = extract_file(
+        "Prefix.lean",
+        SourceLanguage::Lean,
+        "@[simp]\n-- formalizes: FR-001-AC-1\ntheorem prefixed : True := True.intro\n",
+    );
+    let graph = bind(&between_prefix_and_theorem, &model(&registry));
+    assert_eq!(graph.formalizes.len(), 1, "{:?}", graph.formalizes_findings);
+    assert_eq!(graph.formalizes[0].symbol, "prefixed");
 }
 
 #[trace("FR-094-AC-21", "FR-094-AC-22")]

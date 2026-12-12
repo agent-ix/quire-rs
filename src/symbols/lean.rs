@@ -64,14 +64,7 @@ pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
             "section" | "public_section" => {
                 open_scope(command, source, ScopeKind::Section, &mut scopes);
             }
-            "end" => {
-                if !close_scope(command, source, &mut scopes) {
-                    return Err(format!(
-                        "line {}: unmatched Lean scope terminator",
-                        command.start_position().row + 1
-                    ));
-                }
-            }
+            "end" => close_scope(command, source, &mut scopes)?,
             _ => {}
         }
         let symbol = theorem(command, source, &scopes, module, leading_line.take());
@@ -80,14 +73,16 @@ pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
             let mut cursor = command.walk();
             // Extras between a declaration's prefixes and its keyword belong
             // to the declaration node. Do not descend into the theorem body.
-            standalone.extend(command.named_children(&mut cursor).filter_map(|node| {
-                (node.kind() == "line_comment" && is_own_line(node, source)).then(|| {
-                    SourceAttribute {
+            standalone.extend(
+                command
+                    .named_children(&mut cursor)
+                    .take_while(|node| node.kind() != "theorem")
+                    .filter(|node| node.kind() == "line_comment" && is_own_line(*node, source))
+                    .map(|node| SourceAttribute {
                         text: text(node, source).to_string(),
                         line: node.start_position().row + 1,
-                    }
-                })
-            }));
+                    }),
+            );
         }
         out.comments
             .extend(standalone.drain(..).map(|comment| LeanComment {
@@ -125,27 +120,36 @@ fn open_scope<'src>(
     }
 }
 
-fn close_scope(command: Node<'_>, source: &str, scopes: &mut Vec<Scope<'_>>) -> bool {
-    let Some(last) = scopes.last() else {
-        return false;
+fn close_scope(command: Node<'_>, source: &str, scopes: &mut Vec<Scope<'_>>) -> Result<(), String> {
+    let unmatched = || {
+        format!(
+            "line {}: unmatched Lean scope terminator",
+            command.start_position().row + 1
+        )
     };
+    let last = scopes.last().ok_or_else(unmatched)?;
     let Some(name) = command.child_by_field_name("name") else {
-        return last.name.is_none() && scopes.pop().is_some();
+        if last.name.is_some() {
+            return Err(unmatched());
+        }
+        scopes.pop();
+        return Ok(());
     };
     let closing: Vec<_> = lean_name_parts(text(name, source)).collect();
-    let Some(start) = scopes.len().checked_sub(closing.len()) else {
-        return false;
-    };
+    let start = scopes
+        .len()
+        .checked_sub(closing.len())
+        .ok_or_else(unmatched)?;
     if !scopes[start..].iter().zip(closing).all(|(scope, name)| {
         scope.kind == last.kind
             && scope
                 .name
                 .is_some_and(|opened| name_component(opened) == name_component(name))
     }) {
-        return false;
+        return Err(unmatched());
     }
     scopes.truncate(start);
-    true
+    Ok(())
 }
 
 fn name_component(part: &str) -> &str {
