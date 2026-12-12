@@ -609,7 +609,11 @@ fn extract_tier1(
             data.insert(key.clone(), value.clone());
         }
     }
-    validate_against_schema(object_type, &Value::Object(data.clone()))?;
+    validate_against_schema(
+        object_type,
+        &Value::Object(data.clone()),
+        frontmatter.get("data").and_then(Value::as_object),
+    )?;
     apply_frontmatter_title_code(&mut data, frontmatter);
     Ok(GraphNode {
         object_type: object_type.snapshot.name.clone(),
@@ -635,7 +639,7 @@ fn extract_tier2(
     let extraction = crate::extract(doc, dsl).map_err(quire_error_message)?;
     let mut nodes = Vec::new();
     for record in &extraction.records {
-        validate_against_schema(object_type, &Value::Object(record.clone()))?;
+        validate_against_schema(object_type, &Value::Object(record.clone()), None)?;
         let mut data = record.clone();
         apply_frontmatter_title_code(&mut data, frontmatter);
         nodes.push(GraphNode {
@@ -676,7 +680,11 @@ fn extract_tier2(
 }
 
 #[implements("FR-045-AC-7", "FR-069-AC-50")]
-fn validate_against_schema(object_type: &CompiledObjectType, data: &Value) -> Result<(), String> {
+fn validate_against_schema(
+    object_type: &CompiledObjectType,
+    data: &Value,
+    explicit: Option<&Map<String, Value>>,
+) -> Result<(), String> {
     // Under a semantic context the data schema describes the declaration
     // record (FR-069), validated by `attach_semantic`; the DSL record is
     // emitted as before.
@@ -691,7 +699,9 @@ fn validate_against_schema(object_type: &CompiledObjectType, data: &Value) -> Re
             let expanded = object_type
                 .body_extraction
                 .is_none()
-                .then(|| crate::concept::closed_record_root(&object_type.schema))
+                .then(|| {
+                    crate::concept::record_root_excluding_payload(&object_type.schema, explicit)
+                })
                 .flatten();
             owned = compile_schema(expanded.as_ref().unwrap_or(&object_type.schema))
                 .map_err(|err| format!("{archetype}: schema compile failed: {err}"))?;

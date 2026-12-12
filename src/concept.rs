@@ -118,25 +118,86 @@ pub(crate) fn profile_errors(
     rename.into_iter().chain(invalid)
 }
 
-/// Admit shared keys before root closure. The independent core check supplies
-/// their constraints once, so local requirements and validators stay intact.
-/// In particular this does not descend into definitions or nested objects.
+/// Admit metadata at the record root without modifying shared definitions.
+/// A referenced record receives a private copy so a nested use of the
+/// original definition still observes its unmodified closure.
 #[implements("FR-069-AC-50")]
 pub(crate) fn closed_record_root(schema: &Value) -> Option<Value> {
-    if schema.get("additionalProperties").is_none() && schema.get("unevaluatedProperties").is_none()
-    {
-        return None;
+    record_root_excluding_payload(schema, None)
+}
+
+pub(crate) fn record_root_excluding_payload(
+    schema: &Value,
+    payload: Option<&Map<String, Value>>,
+) -> Option<Value> {
+    let mut expanded = expand_seal(schema, payload);
+    let mut current = schema;
+    let mut visited = std::collections::BTreeSet::new();
+    let mut chain = Vec::new();
+    while let Some(reference) = current.get("$ref").and_then(Value::as_str) {
+        let Some((base, pointer)) = reference.split_once('#') else {
+            break;
+        };
+        if !base.is_empty() && schema.get("$id").and_then(Value::as_str) != Some(base) {
+            break;
+        }
+        if pointer.is_empty() || !visited.insert(pointer) {
+            break;
+        }
+        let Some(target) = schema.pointer(pointer) else {
+            break;
+        };
+        chain.push(target);
+        current = target;
     }
-    let mut schema = schema.clone();
-    if let Some(root) = schema.as_object_mut() {
-        let properties = root.entry("properties").or_insert_with(|| json!({}));
-        if let Some(properties) = properties.as_object_mut() {
-            for key in core_keys() {
-                properties.entry(key).or_insert_with(|| json!({}));
+
+    // Materialize only the changed suffix of the reference chain. Leave
+    // authored definitions available to nested references and avoid cycles.
+    let mut private = Vec::new();
+    let mut replacement = None;
+    for target in chain.into_iter().rev() {
+        let mut copy = expand_seal(target, payload);
+        if let Some(reference) = replacement.take() {
+            copy.get_or_insert_with(|| target.clone())["$ref"] = reference;
+        }
+        if let Some(copy) = copy {
+            let mut key = format!("x-quire-record-{}", private.len());
+            while schema.get(&key).is_some() {
+                key.push('_');
             }
+            replacement = Some(json!(format!("#/{key}")));
+            private.push((key, copy));
         }
     }
-    Some(schema)
+    if let Some(reference) = replacement {
+        let root = expanded.get_or_insert_with(|| schema.clone());
+        root["$ref"] = reference;
+        root.as_object_mut()?.extend(private);
+    }
+    expanded
+}
+
+/// TypeSpec emits `{"not":{}}` for a closed record. Other schema-valued
+/// catch-alls validate undeclared values and must still see the metadata.
+fn expand_seal(schema: &Value, payload: Option<&Map<String, Value>>) -> Option<Value> {
+    let seal = schema
+        .get("additionalProperties")
+        .or_else(|| schema.get("unevaluatedProperties"))?;
+    if seal != false && seal != &json!({"not":{}}) {
+        return None;
+    }
+    let mut expanded = schema.clone();
+    let properties = expanded
+        .as_object_mut()?
+        .entry("properties")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()?;
+    for key in core_keys() {
+        if !payload.is_some_and(|explicit| explicit.contains_key(key)) {
+            properties.entry(key).or_insert_with(|| json!({}));
+        }
+    }
+    Some(expanded)
 }
 
 #[implements("FR-069-AC-50")]

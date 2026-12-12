@@ -345,3 +345,103 @@ fn artifact_json_with_only_a_closed_data_schema_reserves_the_core_keys() {
     assert!(validate(arch, &json!({"classification":12})).is_err());
     assert!(validate(arch, &json!({"typo":"staff"})).is_err());
 }
+
+fn document_registry(schema: &Value) -> Registry {
+    let registry = Registry::from_inline_parts(
+        b"name: local\nartifact_types:\n- name: Doc\n  frontmatter_schema_ref: doc.json\n",
+        &BTreeMap::from([("doc.json".into(), schema.to_string())]),
+    )
+    .unwrap();
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    registry
+}
+
+#[trace("FR-037-AC-9", "FR-069-AC-50")]
+#[test]
+fn schema_valued_closure_still_constrains_metadata() {
+    for keyword in ["additionalProperties", "unevaluatedProperties"] {
+        let schema = json!({
+            "$schema":"https://json-schema.org/draft/2020-12/schema",
+            "type":"object", (keyword): {"enum":["draft"]}
+        });
+        let registry = document_registry(&schema);
+        let arch = registry.archetype("Doc").unwrap();
+        assert!(validate(arch, &json!({"status":"draft"})).is_ok());
+        assert!(
+            validate(arch, &json!({"status":"closed"})).is_err(),
+            "{keyword}"
+        );
+        assert!(!validate_document(arch, "---\nstatus: closed\n---\n").is_valid);
+    }
+}
+
+#[trace("FR-037-AC-9", "FR-069-AC-50")]
+#[test]
+fn root_reference_admits_metadata_only_at_the_root_instance() {
+    for (seal, reference) in [
+        (json!(false), "#/$defs/Record"),
+        (
+            json!({"not":{}}),
+            "https://example.test/Doc.json#/$defs/Alias",
+        ),
+    ] {
+        let schema = json!({
+            "$schema":"https://json-schema.org/draft/2020-12/schema",
+            "$id":"https://example.test/Doc.json",
+            "$ref":reference,
+            "$defs":{"Alias":{"$ref":"#/$defs/Record"},"Record":{
+                "type":"object",
+                "additionalProperties":seal,
+                "properties":{"child":{"$ref":"#/$defs/Record"},"status":{"const":"draft"}}
+            }}
+        });
+        let registry = document_registry(&schema);
+        let arch = registry.archetype("Doc").unwrap();
+        let good = json!({"id":"N","child":{"status":"draft"}});
+        validate(arch, &good).unwrap();
+        assert!(validate_document(arch, "---\nid: N\n---\n").is_valid);
+        assert!(validate_block(arch, &good).is_err());
+        assert_eq!(registry.schema_for("Doc").unwrap(), &schema);
+        for invalid in [
+            json!({"id":"N","child":{"id":"N"}}),
+            json!({"status":"closed"}),
+            json!({"extra":7}),
+        ] {
+            assert!(validate(arch, &invalid).is_err(), "{invalid}");
+        }
+    }
+}
+
+#[trace("FR-045-AC-7", "FR-069-AC-50")]
+#[test]
+fn tier_one_metadata_cannot_authorize_explicit_payload_keys() {
+    let snapshot = json!([{"name":"Thing","data_schema":{
+        "type":"object","additionalProperties":false,
+        "properties":{"classification":{"const":"restricted"}}
+    }}]);
+    let root = "---\nobject: Thing\nupdated: '2024-02-29'\n";
+    let valid = filament(
+        &format!("{root}data: {{classification: restricted}}\n---\n"),
+        snapshot.clone(),
+    );
+    assert!(valid.errors.is_empty(), "{valid:?}");
+    for (prefix, payload) in [
+        ("---\nobject: Thing\n", "updated: 7"),
+        (root, "updated: 7"),
+        (root, "updated: '2024-02-29'"),
+        (root, "status: draft"),
+        (root, "classification: public"),
+    ] {
+        let invalid = filament(
+            &format!("{prefix}data: {{{payload}}}\n---\n"),
+            snapshot.clone(),
+        );
+        assert!(
+            invalid
+                .errors
+                .iter()
+                .any(|err| err.contains("schema validation failed")),
+            "{payload}: {invalid:?}"
+        );
+    }
+}
