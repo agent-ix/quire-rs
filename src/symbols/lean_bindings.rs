@@ -383,6 +383,7 @@ fn validate_modules(modules: &[LeanModule]) -> Result<(), LeanBindingError> {
     Ok(())
 }
 
+#[implements("FR-094-AC-20")]
 fn valid_source_path(path: &str) -> bool {
     path.ends_with(".lean")
         && !matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
