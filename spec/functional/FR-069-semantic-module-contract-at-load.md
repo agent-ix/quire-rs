@@ -282,7 +282,9 @@ with a rename diagnostic. The engine never converts either key.
 
 Before compiling a document frontmatter or semantic declaration validator,
 expand the core properties into the private root schema so that closure
-accepts shared fields. Enforce local constraints together with the core.
+accepts shared fields, including at a root reached through a schema reference.
+Keep schema-valued restrictions on undeclared properties in force. A nested
+instance using the same definition retains its authored closure.
 For declaration validation only, include the shared values in the instance
 without replacing explicitly owned payload values or reintroducing duplicate
 keys. The exclusions in AC-34 govern public projection. Keep raw schemas,

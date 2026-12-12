@@ -3,6 +3,8 @@ id: FR-045
 title: "Canonical Filament core extraction engine"
 type: FR
 relationships:
+  - target: "ix://agent-ix/quire-rs/spec/functional/FR-069"
+    type: "references"
   - target: "ix://agent-ix/quire-rs/spec/functional/FR-037"
     type: "requires"
   - target: "ix://agent-ix/filament-core-data/spec/functional/FR-150"
@@ -90,6 +92,7 @@ core extraction result compatible with the shared `CoreExtractionResult` contrac
 | FR-045-AC-4 | Frontmatter relationship sugar and body `ix://` links produce deterministic graph edges with source/original-target or original-uri metadata. | Test |
 | FR-045-AC-5 | Repeating extraction with identical input produces byte-identical JSON output ordering and stable record ids. | Test |
 | FR-045-AC-6 | A document with a complete but unparsable frontmatter fence block yields a non-empty `errors` entry (`parse_failed`) and a `frontmatter_unparsable` diagnostic, while a document with no frontmatter block stays clean (`no_frontmatter` diagnostic, empty `errors`). | Test |
+| FR-045-AC-7 | CR-430 (PLAT-2229). Filament extraction reports FR-037 shape failures in `errors`, including with no matching object. Filament also requires an explicit nonempty relationship verb. Snapshots may carry the FR-069 `core_record` pin. The object profile wins over the artifact profile, ambiguous classification sources report both lines and semantic declarations use the same private validation view as document validation. In Tier 1, only root metadata receives the allowance. Explicit `data` keys retain the payload schema constraints. | Test |
 
 > **CR-011 note:** The original behavior ("frontmatter absent **or unparsable** → empty
 > result with a `no_frontmatter` informational diagnostic") conflated two distinct cases
@@ -102,7 +105,6 @@ core extraction result compatible with the shared `CoreExtractionResult` contrac
 > frontmatter `status` — and this engine reads that status rather than re-deriving it, so
 > there is a single source of truth. Parser FR-006 parity (frontmatter/body outputs) is
 > unchanged; the malformed → error decision is Filament-boundary policy.
-| FR-045-AC-7 | CR-430 (PLAT-2229). Filament extraction reports FR-037 shape failures in `errors`, including with no matching object. Filament also requires an explicit nonempty relationship verb. Snapshots may carry the FR-069 `core_record` pin. The object profile wins over the artifact profile, ambiguous classification sources report both lines and semantic declarations use the same private validation view as document validation. | Test |
 
 ## Dependencies
 
