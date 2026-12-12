@@ -65,6 +65,7 @@ pub(crate) fn owns_located_projection(ctx: &SemanticContext, key: &str) -> bool 
 /// The verb whose declaration belongs to the FR-075 `generalization` mapping.
 const SPECIALIZES: &str = "specializes";
 
+#[implements("FR-076-AC-28")]
 fn declares_relationship_table(ctx: &SemanticContext) -> bool {
     let Some(dsl) = &ctx.body_extraction else {
         return false;
@@ -1126,6 +1127,7 @@ fn settle(diagnostics: &[SemanticDiagnostic], otherwise: KindAvailability) -> Ki
 
 /// FR-076 over one document.
 #[implements("FR-076-CON-1", "FR-076-CON-2", "FR-076-AC-25", "FR-076-AC-26")]
+#[implements("FR-076-AC-28")]
 pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOutcome {
     let lines = lines(raw);
     let fm = crate::parser::frontmatter::extract_frontmatter_ref(raw);
