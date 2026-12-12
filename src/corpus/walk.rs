@@ -63,6 +63,14 @@ impl LoadedDocument {
         &self.text
     }
 
+    /// The body slice only, without materialising the lazy body tier.
+    pub(crate) fn raw_body(&self) -> &str {
+        match &self.header {
+            Some(header) => &self.text[crate::parser::body_offset_in(&self.text, header)..],
+            None => crate::parser::frontmatter::extract_frontmatter_ref(&self.text).body,
+        }
+    }
+
     /// The parsed frontmatter mapping (header tier — no body parse).
     /// Every walk-loaded corpus document has one; `None` can occur only
     /// for a [`Self::from_parsed`] document whose text carried no

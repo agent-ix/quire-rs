@@ -867,6 +867,26 @@ impl SemanticExtraction {
         self.declaration_record_omitting(&self.duplicate_record_keys())
     }
 
+    /// A private validation view, distinct from the public semantic projection.
+    /// Preserve explicitly projected payload fields and conflicting omissions.
+    pub(crate) fn validation_record(
+        &self,
+        frontmatter: &serde_json::Map<String, Value>,
+        omitted: &BTreeSet<String>,
+    ) -> Result<Value, DeclarationError> {
+        let mut declaration = self.declaration_record_omitting(omitted)?;
+        if let Some(fields) = declaration.as_object_mut() {
+            for key in crate::concept::core_keys() {
+                if !omitted.contains(key) {
+                    if let Some(value) = frontmatter.get(key) {
+                        fields.entry(key).or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }
+        Ok(declaration)
+    }
+
     /// The declaration record with keys omitted after duplicate source errors.
     pub(crate) fn declaration_record_omitting(
         &self,

@@ -115,12 +115,12 @@ getrandom = { version = "^0.3", features = ["wasm_js"], optional = true }
 # never pulls the other languages' C toolchains — see the crate's own
 # `Cargo.toml` for the full reasoning.
 quire-code-extraction = { path = "crates/quire-code-extraction", optional = true }
-# Embedded semantic-core + module-manifest schema bytes (FR-069 Inputs),
+# Embedded semantic-core, CoreRecord and module manifest bytes (FR-037, FR-069),
 # sourced from filament-core-data's own tree via a plain git dependency —
 # see src/semantic/embedded.rs for why this replaced a build.rs npm fetch.
 # filament-core-data is public, so this needs no registry auth, no npm, no
 # node, anywhere in this crate's build.
-agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "58bee309d8087921d0401c8225c62ac95d794a2d" }
+agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "18ea589c4154d7f9be37e4dfb60bc53e8b58bc20" }
 
 [dev-dependencies]
 # FR-095: embed trace identities in test binaries so ix-trace-run can emit

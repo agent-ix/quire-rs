@@ -1830,3 +1830,39 @@ fn tc2300_a_duplicated_frontmatter_key_follows_the_value_the_parser_keeps() {
     assert_eq!(located[0].value, json!("last"));
     assert_eq!(located[0].line, Some(4));
 }
+
+#[trace("FR-069-AC-34", "FR-069-AC-50")]
+#[test]
+fn core_record_declaration_checks_are_private_and_root_only() {
+    let schema = json!({
+        "$schema":DRAFT, "type":"object",
+        "properties":{"id":{"const":"DOC-001"},"outer":{"type":"object","additionalProperties":false}},
+        "required":["id","title","type","relationships"],
+        "unevaluatedProperties":false
+    });
+    let registry = semantic_record_registry(&schema);
+    let valid = semantic_object_doc(
+        "relationships: []\nclassification: unpinned\nupdated: '2026-12-12'\n",
+        "",
+    );
+    let result = validate(&registry, "Doc", &valid);
+    assert!(result.is_valid, "{result:?}");
+    let request = semantic_record_request(&valid, schema, &["record-sections"]);
+    let public = extract_semantic_json(&request)
+        .unwrap()
+        .declaration_record()
+        .unwrap();
+    assert_eq!(
+        public,
+        json!({"classification":"unpinned","updated":"2026-12-12"})
+    );
+    for invalid in [
+        valid.replace("DOC-001", "DOC-002"),
+        valid.replace("relationships: []", ""),
+        valid.replace("relationships:", "unexpected: true\nrelationships:"),
+        valid.replace("relationships:", "outer: {id: N}\nrelationships:"),
+    ] {
+        let result = validate(&registry, "Doc", &invalid);
+        assert!(!record_invalid(&result).is_empty(), "{invalid} {result:?}");
+    }
+}

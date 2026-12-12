@@ -578,7 +578,7 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
 
         // Data schema (optional): inline, or the FR-069 reference form served
         // from the `schemas` map.
-        let (data_schema, data_validator, data_schema_documents) = match resolve_data_schema(
+        let data = match resolve_data_schema(
             &module_name,
             inline_root.clone(),
             a,
@@ -623,15 +623,20 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
             }
         };
 
-        archetypes.push(Arc::new(finish_compiled(
+        match finish_compiled(
             &module_name,
+            &manifest,
             a,
             frontmatter,
-            data_schema,
-            data_validator,
-            data_schema_documents,
+            data,
             record_validation,
-        )));
+            inline_semantic.as_ref(),
+        ) {
+            Ok(arch) => archetypes.push(Arc::new(arch)),
+            Err(reason) => {
+                failures.push(failure(&module_name, &a.name, inline_root.clone(), reason))
+            }
+        }
     }
 
     if let Some(reason) = duplicate_authority(
@@ -887,7 +892,7 @@ fn load_one_module(
             &module_name,
             module_root,
             at,
-            manifest.section_of(at),
+            &manifest,
             semantic.as_ref(),
             &source,
             diagnostics,
@@ -960,12 +965,13 @@ fn compile_archetype(
     module: &str,
     module_root: &Path,
     a: &Archetype,
-    section: &str,
+    manifest: &Manifest,
     semantic: Option<&crate::semantic::SemanticModule>,
     source: &crate::semantic::SchemaSource<'_>,
     diagnostics: &mut Vec<Diagnostic>,
     import_refs: &mut Vec<ModuleImportRef>,
 ) -> Result<CompiledArchetype, ArchetypeLoadFailure> {
+    let section = manifest.section_of(a);
     // No-compat rule (ADR 0003): retired fields are a hard failure.
     if let Some(field) = a.retired_field() {
         return Err(failure(
@@ -1017,7 +1023,7 @@ fn compile_archetype(
     };
 
     // Data schema (optional): inline JSON Schema, or the FR-069 reference form.
-    let (data_schema, data_validator, data_schema_documents) = resolve_data_schema(
+    let data = resolve_data_schema(
         module,
         module_root.join("manifest.yaml"),
         a,
@@ -1050,15 +1056,16 @@ fn compile_archetype(
         source,
     )?;
 
-    Ok(finish_compiled(
+    finish_compiled(
         module,
+        manifest,
         a,
         frontmatter,
-        data_schema,
-        data_validator,
-        data_schema_documents,
+        data,
         record_validation,
-    ))
+        semantic,
+    )
+    .map_err(|reason| failure(module, &a.name, module_root.join("manifest.yaml"), reason))
 }
 
 /// Read a manifest's `semantic` block under the FR-069 contract. `Ok(None)`
@@ -1248,13 +1255,14 @@ struct CompiledFrontmatterSchema {
 
 fn finish_compiled(
     module: &str,
+    manifest: &Manifest,
     a: &Archetype,
-    frontmatter: CompiledFrontmatterSchema,
-    data_schema: Option<Arc<Value>>,
-    data_validator: Option<Arc<jsonschema::Validator>>,
-    data_schema_documents: Option<Arc<BTreeMap<String, Value>>>,
+    mut frontmatter: CompiledFrontmatterSchema,
+    data: DataSchemaParts,
     record_validation: Option<crate::loader::compile::CompiledRecordValidation>,
-) -> CompiledArchetype {
+    semantic: Option<&crate::semantic::SemanticModule>,
+) -> Result<CompiledArchetype, String> {
+    let (data_schema, mut data_validator, data_schema_documents) = data;
     let (raw_schema, validator) = match (&frontmatter.schema, &frontmatter.validator) {
         (Some(s), Some(v)) => (Arc::clone(s), Arc::clone(v)),
         _ => match (&data_schema, &data_validator) {
@@ -1262,7 +1270,37 @@ fn finish_compiled(
             _ => empty_schema_and_validator(),
         },
     };
-    CompiledArchetype {
+    // The public primary validator still checks blocks against the exact
+    // authored schema. Only record validation needs a second, expanded root.
+    if let (Some(schema), Some(documents)) = (&frontmatter.schema, &frontmatter.documents) {
+        if let Some(expanded) = crate::concept::closed_record_root(schema) {
+            frontmatter.validator = Some(Arc::new(
+                crate::semantic::resolver::compile_frontmatter_documents(&expanded, documents)
+                    .map_err(|e| e.reason())?,
+            ));
+        }
+    }
+    if let (Some(module), Some(schema)) = (semantic, &data_schema) {
+        if let Some(expanded) = crate::concept::closed_record_root(schema) {
+            let compiled = match &data_schema_documents {
+                Some(documents) => {
+                    let imports: Vec<_> = module
+                        .imports
+                        .keys()
+                        .filter(|name| **name != module.package)
+                        .cloned()
+                        .collect();
+                    crate::semantic::resolver::compile_with_imports(&expanded, documents, &imports)
+                        .map_err(|e| e.reason())?
+                }
+                None => compile_schema(&expanded)?,
+            };
+            data_validator = Some(Arc::new(compiled));
+        }
+    }
+    let mut carry_over = a.carry_over();
+    carry_over.core_record = manifest.core_record;
+    Ok(CompiledArchetype {
         name: a.name.clone(),
         module: module.to_string(),
         raw_schema,
@@ -1277,8 +1315,8 @@ fn finish_compiled(
         data_schema_documents,
         body_extraction: a.body_extraction.clone(),
         record_validation,
-        carry_over: a.carry_over(),
-    }
+        carry_over,
+    })
 }
 
 /// An empty (permissive) object schema + its compiled validator, used

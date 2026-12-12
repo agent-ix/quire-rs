@@ -121,7 +121,7 @@ pub fn parse_body(markdown: &str, header: &Header) -> QuireDocument {
 /// boundary of `markdown` the pair cannot be the one the header came from, so
 /// the offset is re-derived from `markdown` itself and the parse describes the
 /// input it was actually given. Correct usage costs one `is_char_boundary`.
-fn body_offset_in(markdown: &str, header: &Header) -> usize {
+pub(crate) fn body_offset_in(markdown: &str, header: &Header) -> usize {
     if markdown.is_char_boundary(header.body_offset) {
         header.body_offset
     } else {
