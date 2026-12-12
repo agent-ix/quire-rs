@@ -21,12 +21,17 @@ use super::model::{
 };
 use super::properties::{extract_fields, FieldsForm};
 use super::record::{copy_model_keys, extract_record, RecordSource};
-use super::relations::{extract_relations, ExtractedRelation, RelationDecl, RelationSource};
+use super::relations::{
+    extract_relations, located_relationships, ExtractedRelation, RelationDecl, RelationRecord,
+    RelationSource,
+};
 use super::systems::{AllocationRecord, ConnectionRecord, PartRecord, PortRecord};
 use super::ResolvedReference;
 use super::{AvailabilityState, KindAvailability, SemanticDiagnostic};
 
 pub const SEMANTIC_FORMAT_VERSION: u64 = 1;
+/// Wire format for modules that select the complete located relationship carrier.
+pub const SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION: u64 = 2;
 pub const SEMANTIC_V1_SCHEMA: &str = include_str!("../../schemas/output/semantic-v1.schema.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,10 +310,30 @@ pub fn extract_semantic(
         record_keys: None,
     };
 
+    let located = located_relationships(ctx);
+    let mut record = record;
     let relation_record = relations
         .relations
-        .map(|rows| ExtractedRelation::split(rows, relations.typed.as_ref()))
-        .unwrap_or_default();
+        .map_or_else(RelationRecord::default, |rows| {
+            if located {
+                let record = record.get_or_insert_with(Default::default);
+                ExtractedRelation::project(&rows, relations.typed.as_ref(), ctx, record);
+                return RelationRecord {
+                    relations: Some(rows.into_iter().map(|row| row.decl).collect()),
+                    ..RelationRecord::default()
+                };
+            }
+            ExtractedRelation::split(rows, relations.typed.as_ref())
+        });
+    for (key, diagnostic) in relations.projection_refusals {
+        let record = record.get_or_insert_with(Default::default);
+        record.record.remove(&key);
+        record.sources.retain(|source| source.key != key);
+        record
+            .availability
+            .insert(key, KindAvailability::unavailable("frontmatter-key"));
+        record.diagnostics.push(diagnostic);
+    }
     // `model` is carried exactly when `availability.model` is available.
     let model = availability
         .model
@@ -321,7 +346,6 @@ pub fn extract_semantic(
             model.operation_frames = (!operations.frames.is_empty()).then_some(operations.frames);
             model
         });
-    let mut record = record;
     if let Some(outcome) = record.as_mut() {
         copy_model_keys(
             raw,
@@ -349,7 +373,11 @@ pub fn extract_semantic(
     let record = record.unwrap_or_default();
     diagnostics.extend(record.diagnostics.iter().cloned());
     let mut extraction = SemanticExtraction {
-        format_version: SEMANTIC_FORMAT_VERSION,
+        format_version: if located {
+            SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION
+        } else {
+            SEMANTIC_FORMAT_VERSION
+        },
         contract_version: ctx.module.contract_version.clone(),
         package: ctx.module.package.clone(),
         field_sources: fields.fields.is_some().then_some(fields.field_sources),
@@ -428,8 +456,19 @@ fn compose_frontmatter_record(
     let mut projected = BTreeMap::new();
     let is_property = |key: &str| ctx.record_schema.as_ref().is_some_and(|s| s.has(key));
     let mapped = ctx.frontmatter_owned.mapped_roots(is_property);
+    let refused = |key: &str| {
+        extraction
+            .availability
+            .record_keys
+            .as_ref()
+            .and_then(|keys| keys.get(key))
+            .is_some_and(|availability| availability.reason.as_deref() == Some("frontmatter-key"))
+    };
     for (key, value) in frontmatter {
-        if RESERVED_FRONTMATTER_KEYS.contains(&key.as_str()) || mapped.contains(key.as_str()) {
+        if refused(&key)
+            || RESERVED_FRONTMATTER_KEYS.contains(&key.as_str())
+            || mapped.contains(key.as_str())
+        {
             continue;
         }
         let line =
@@ -443,6 +482,9 @@ fn compose_frontmatter_record(
     }
 
     for owned in ctx.frontmatter_owned.project(raw, is_property) {
+        if refused(&owned.key) {
+            continue;
+        }
         occurrences.push(RecordOccurrence {
             key: owned.key.clone(),
             kind: "frontmatter",
@@ -553,7 +595,7 @@ fn declaration_occurrences(
             line: line_for(&sources, "Operations"),
         });
     }
-    if extraction.relations.is_some() {
+    if extraction.format_version == SEMANTIC_FORMAT_VERSION && extraction.relations.is_some() {
         let sources: Vec<SourceLocus> = extraction
             .relation_sources
             .as_deref()
@@ -747,7 +789,9 @@ impl SemanticExtraction {
         Ok(DeclarationRecord {
             fields: self.fields.as_deref(),
             clauses: self.clauses.as_deref(),
-            relations: self.relations.as_deref(),
+            relations: (self.format_version == SEMANTIC_FORMAT_VERSION)
+                .then_some(self.relations.as_deref())
+                .flatten(),
             operations: self.operations.as_deref(),
             feature_order: self
                 .model

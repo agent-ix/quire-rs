@@ -1469,6 +1469,7 @@ fn block_line(block: &Block) -> usize {
 
 #[implements("FR-075-AC-31")]
 #[implements("FR-075-AC-21")]
+#[implements("FR-081-AC-24")]
 fn table_features(
     lines: &[&str],
     body_start: usize,
@@ -1505,6 +1506,29 @@ fn table_features(
     for (heading, start, end) in &headings {
         let owners: Vec<&DeclaredTable> = ctx.declared_tables.for_section(heading).collect();
         let blocks = blocks_in(lines, start + 1, *end);
+        if heading == "Members"
+            && ctx.object_type_name().or(out.object.as_deref()) == Some("aggregate_root")
+            && super::relations::located_relationships(ctx)
+        {
+            for block in &blocks {
+                if let Block::Table(table) = block {
+                    let mut diagnostic = not_extractable(
+                        ctx,
+                        lines,
+                        ModelFeature::Members,
+                        Section::Heading(heading),
+                        table.line,
+                    );
+                    diagnostic.reason = Some("aggregate-members-table".into());
+                    diagnostic.message = format!(
+                        "artifact {} declares an aggregate Members table; declare members through composite rows in `## Relationships`",
+                        ctx.path,
+                    );
+                    out.diagnostics.push(diagnostic);
+                }
+            }
+            continue;
+        }
         let Some(first_owner) = owners.first() else {
             for block in &blocks {
                 if let Block::Table(table) = block {

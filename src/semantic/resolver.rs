@@ -10,6 +10,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use ix_trace_rs::implements;
+
 use jsonschema::Validator;
 use serde_json::Value;
 
@@ -462,6 +464,7 @@ struct Walk<'a> {
     imports: &'a [String],
 }
 
+#[implements("FR-076-AC-27")]
 fn walk(
     ctx: &Walk,
     doc: &Value,
@@ -510,6 +513,8 @@ fn walk(
                 },
                 url: url.to_string(),
             });
+        } else if let Some(child) = embedded::located_relation_schema(url) {
+            walk(ctx, &child, url, documents, stack, import_refs)?;
         } else if let Some(rest) = url.strip_prefix(embedded::SEMANTIC_CORE_BASE) {
             // A semantic-core `$ref` resolves to the one embedded bundle by
             // file name; the version segment of the URL is not consulted.

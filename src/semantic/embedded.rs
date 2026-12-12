@@ -62,3 +62,13 @@ pub fn embedded_semantic_core_version() -> &'static str {
 pub fn semantic_core_bundle() -> &'static [(&'static str, &'static str)] {
     agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS
 }
+
+/// A separately embedded relationship schema, selected by its full identity.
+pub(crate) fn located_relation_schema(url: &str) -> Option<serde_json::Value> {
+    let name = url.strip_prefix("https://schemas.agent-ix.org/semantic-core/0.5.0/")?;
+    let (_, text) = agent_ix_semantic_schema::RELATION_CARRIER_SCHEMAS
+        .iter()
+        .find(|(file, _)| *file == name)?;
+    let schema: serde_json::Value = serde_json::from_str(text).expect("embedded schema is JSON");
+    (schema["$id"].as_str() == Some(url)).then_some(schema)
+}

@@ -753,6 +753,288 @@ fn typed_extract(request: &Value) -> Value {
     extract(request, declared_core())
 }
 
+fn located_request(object_type: &str, frontmatter: &str, rows: &str) -> Value {
+    let mut request = typed_request(object_type, frontmatter, rows);
+    request["module"]["mappings"] = json!(["relationships", "located-relationships"]);
+    request
+}
+
+fn located_extract(request: &Value) -> Value {
+    extract(request, "0.5.0")
+}
+
+#[test]
+#[trace("FR-076-AC-25", "FR-076-AC-27")]
+fn located_rows_survive_all_record_projections_and_graph_coexistence() {
+    let rows = "| emits_one | emits | event-001 | 1 |\n| emits_two | emits | event-001 | 0..* |";
+    for (schema, projected_relations, typed) in [
+        (typed_schema(&[], true), Some(2), false),
+        (typed_schema(&["emits"], false), None, true),
+        (typed_schema(&["emits"], true), Some(0), true),
+    ] {
+        let mut request = located_request(
+            "aggregate_root",
+            "relationships:\n  - target: event-001\n    type: emits\n",
+            rows,
+        );
+        request["dataSchema"] = schema;
+        let record = located_extract(&request);
+        assert_eq!(record["formatVersion"], 2);
+        assert!(findings(&record).is_empty(), "{record:#}");
+        assert!(record.get("relationSources").is_none());
+        assert!(record.get("emits").is_none());
+        let [first, second] = record["relations"].as_array().unwrap().as_slice() else {
+            panic!("expected two complete located rows: {record:#}");
+        };
+        assert_eq!(first["name"], "emits_one");
+        assert_eq!(second["name"], "emits_two");
+        assert_eq!(first["category"], "dataflow");
+        assert_eq!(first["composite"], false);
+        assert_eq!(first["target"], second["target"]);
+        assert_eq!(
+            first["sourceSpan"]["endColumn"],
+            rows.lines().next().unwrap().len() + 1
+        );
+        assert_eq!(
+            first["sourceSpan"]["startLine"],
+            first["sourceSpan"]["endLine"]
+        );
+        assert_eq!(first["sourceSpan"]["startColumn"], 1);
+        assert!(
+            first["sourceSpan"]["startLine"].as_u64().unwrap()
+                < second["sourceSpan"]["startLine"].as_u64().unwrap()
+        );
+        assert_eq!(first["sourceSpan"]["path"], "x.md");
+        assert!(!relation_decl_gate(declared_core()).is_valid(first));
+        assert_eq!(
+            record["record"]["relations"].as_array().map(Vec::len),
+            projected_relations
+        );
+        let round_trip: quire_rs::semantic::SemanticExtraction =
+            serde_json::from_value(record.clone()).unwrap();
+        assert_eq!(round_trip.declaration_record().unwrap(), record["record"]);
+        assert_eq!(serde_json::to_value(round_trip).unwrap(), record);
+        if projected_relations == Some(2) {
+            assert_eq!(record["record"]["relations"], record["relations"]);
+        }
+        if typed {
+            assert_eq!(
+                record["record"]["emits"],
+                json!([identity("event-001"), identity("event-001")])
+            );
+        }
+    }
+    let mut typed_only = located_request("process", "", "| notify | emits | event-001 | 1 |");
+    typed_only["module"]["mappings"] = json!(["relationships"]);
+    let old = typed_extract(&typed_only);
+    assert_eq!(old["formatVersion"], 1);
+    assert_eq!(old["relationSources"][0]["name"], "notify");
+    let duplicate = located_extract(&located_request(
+        "process",
+        "emits: [event-001]\n",
+        "| notify | emits | event-001 | 1 |",
+    ));
+    assert_eq!(
+        findings(&duplicate),
+        [(
+            "semantic.duplicate-authority".into(),
+            "frontmatter-key".into()
+        )]
+    );
+    assert_eq!(duplicate["relations"][0]["name"], "notify");
+    assert_eq!(duplicate["availability"]["relations"]["state"], "available");
+    assert_eq!(
+        duplicate["availability"]["recordKeys"]["emits"]["state"],
+        "unavailable"
+    );
+    assert!(duplicate["record"].get("emits").is_none());
+    let mut graph_only = located_request(
+        "aggregate_root",
+        "relationships:\n  - target: event-001\n    type: emits\n",
+        "",
+    );
+    let markdown = graph_only["markdown"].as_str().unwrap();
+    graph_only["markdown"] = json!(markdown.split("## Relationships").next().unwrap());
+    let graph_only = located_extract(&graph_only);
+    assert!(graph_only.get("relations").is_none());
+    assert!(findings(&graph_only).is_empty());
+    let repeated = located_extract(&located_request(
+        "process",
+        "",
+        "| notify | emits | event-001 | 1 |\n| notify | emits | event-001 | 1 |",
+    ));
+    assert_eq!(
+        findings(&repeated),
+        [(
+            "semantic.duplicate-model-entry".into(),
+            "duplicate-name".into()
+        )]
+    );
+    assert!(!relation_decl_gate("0.5.0").is_valid(&json!({
+        "target": identity("event-001"),
+        "verb": "emits",
+        "category": "dataflow",
+        "composite": false,
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false}
+    })));
+}
+
+#[test]
+#[trace("FR-076-AC-26")]
+fn located_bounds_are_independent_and_report_the_first_bad_cell() {
+    let five_columns = |row: &str| {
+        let mut request = located_request("process", "", row);
+        let markdown = request["markdown"].as_str().unwrap().replace(
+            "| Name | Verb | Target | Multiplicity |\n|---|---|---|---|",
+            "| Name | Verb | Target | Multiplicity | Source Multiplicity |\n|---|---|---|---|---|",
+        );
+        request["markdown"] = json!(markdown);
+        request
+    };
+    let unbounded = json!({"lower": 0, "ordered": false, "unique": false});
+    let implicit = located_extract(&located_request(
+        "process",
+        "",
+        "| notify | emits | event-001 | 1 |",
+    ));
+    let blank = located_extract(&five_columns("| notify | emits | event-001 | 1 | |"));
+    assert_eq!(implicit["relations"][0]["sourceMultiplicity"], unbounded);
+    assert_eq!(blank["relations"][0]["sourceMultiplicity"], unbounded);
+    let explicit = located_extract(&five_columns(
+        "| notify | emits | event-001 | 1..* | 2..4 |",
+    ));
+    assert_eq!(explicit["relations"][0]["sourceMultiplicity"]["lower"], 2);
+    assert_eq!(explicit["relations"][0]["sourceMultiplicity"]["upper"], 4);
+    assert_eq!(explicit["relations"][0]["multiplicity"]["lower"], 1);
+    assert!(explicit["relations"][0]["multiplicity"]
+        .get("upper")
+        .is_none());
+    let mut misordered = five_columns("| notify | emits | event-001 | 1 | 2..4 |");
+    let markdown = misordered["markdown"].as_str().unwrap();
+    misordered["markdown"] = json!(markdown.replace(
+        "Multiplicity | Source Multiplicity",
+        "Source Multiplicity | Multiplicity"
+    ));
+    let misordered = located_extract(&misordered);
+    assert_eq!(
+        findings(&misordered),
+        [(
+            "semantic.feature-not-extractable".into(),
+            "relationships".into()
+        )]
+    );
+    for (target, source, reason, column) in [
+        ("5..2", "one", "multiplicity", "Multiplicity"),
+        ("", "0..*", "multiplicity", "Multiplicity"),
+        ("1", "5..2", "source-multiplicity", "Source Multiplicity"),
+        ("1", "one", "source-multiplicity", "Source Multiplicity"),
+        (
+            "1",
+            "2147483648",
+            "source-multiplicity",
+            "Source Multiplicity",
+        ),
+    ] {
+        let request = five_columns(&format!(
+            "| notify | emits | event-001 | {target} | {source} |"
+        ));
+        let record = located_extract(&request);
+        let [diagnostic] = record["diagnostics"].as_array().unwrap().as_slice() else {
+            panic!("expected one diagnostic: {record:#}");
+        };
+        assert_eq!(diagnostic["reason"], reason);
+        assert_eq!(diagnostic["line"], 12);
+        assert!(diagnostic["message"].as_str().unwrap().contains(column));
+        assert!(record.get("relations").is_none());
+    }
+}
+
+#[test]
+#[trace("FR-081-AC-24")]
+fn located_members_follow_composite_rows_and_separate_role_refusals() {
+    let rows = "| contains | contains | entity-001 | 1..* |\n| see | references | aggregate-root-001 | 0..1 |";
+    let mut request = located_request("aggregate_root", "", rows);
+    request["dataSchema"]["properties"]["members"] = json!({
+        "readOnly": true,
+        "type": "array",
+        "items": {"$ref":"https://schemas.agent-ix.org/semantic-core/0.5.0/RelationDecl.json"}
+    });
+    request["relationVocabulary"]["edgeTypes"]["contains"] =
+        json!({"category":"structural", "composite":true});
+    request["relationVocabulary"]["allowedLinks"]["aggregate_root"]["contains"] = json!(["entity"]);
+    request["relationVocabulary"]["roles"]["entity"] = json!(["aggregate-member"]);
+    request["constructReferences"] = json!({"members":["aggregate-member"]});
+
+    let control = located_extract(&request);
+    assert!(findings(&control).is_empty(), "{control:#}");
+    assert_eq!(
+        control["record"]["members"],
+        json!([control["relations"][0]])
+    );
+    assert_eq!(control["relations"].as_array().unwrap().len(), 2);
+
+    let mut obsolete = request.clone();
+    let markdown = obsolete["markdown"].as_str().unwrap();
+    obsolete["markdown"] = json!(format!(
+        "{markdown}\n\n## Members\n\n| Member | Multiplicity |\n|---|---|\n| entity-001 | 1 |"
+    ));
+    let record = located_extract(&obsolete);
+    assert_eq!(
+        findings(&record),
+        [(
+            "semantic.feature-not-extractable".into(),
+            "aggregate-members-table".into()
+        )]
+    );
+    assert_eq!(record["diagnostics"][0]["line"], 17);
+    assert_eq!(record["relations"], control["relations"]);
+    assert_eq!(record["record"]["members"], control["record"]["members"]);
+
+    let mut authored = request.clone();
+    let markdown = authored["markdown"].as_str().unwrap();
+    authored["markdown"] =
+        json!(markdown.replace("title: Example\n", "title: Example\nmembers: []\n"));
+    let record = located_extract(&authored);
+    assert_eq!(
+        findings(&record),
+        [(
+            "semantic.duplicate-authority".into(),
+            "frontmatter-key".into()
+        )]
+    );
+    assert_eq!(record["availability"]["relations"]["state"], "available");
+    assert_eq!(
+        record["availability"]["recordKeys"]["members"]["state"],
+        "unavailable"
+    );
+    assert!(record["record"].get("members").is_none());
+
+    request["relationVocabulary"]["roles"]["entity"] = json!([]);
+    let record = located_extract(&request);
+    assert_eq!(
+        findings(&record),
+        [(
+            "semantic.invalid-model-cell".into(),
+            "aggregate-member-role".into()
+        )]
+    );
+    assert_eq!(
+        record["diagnostics"][0]["sourceSpan"],
+        control["relations"][0]["sourceSpan"]
+    );
+    assert!(record["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("aggregate-member"));
+    assert_eq!(
+        record["availability"]["recordKeys"]["members"]["state"],
+        "unavailable"
+    );
+    assert_eq!(record["availability"]["relations"]["state"], "available");
+    assert_eq!(record["relations"], control["relations"]);
+    assert!(record["record"].get("members").is_none());
+}
+
 fn identity(id: &str) -> String {
     format!("ix://{TYPED_PACKAGE}/{id}")
 }

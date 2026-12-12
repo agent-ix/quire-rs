@@ -168,6 +168,9 @@ impl Documents<'_> {
         if let Some(document) = self.0.get(url) {
             return Some(document.clone());
         }
+        if let Some(document) = super::embedded::located_relation_schema(url) {
+            return Some(document);
+        }
         let name = core_name(url)?;
         let (_, text) = semantic_core_bundle().iter().find(|(n, _)| *n == name)?;
         serde_json::from_str(text).ok()
@@ -324,6 +327,12 @@ impl RecordSchema {
             "clauses" => return Some(KeyOwner::Clauses),
             "operations" => return Some(KeyOwner::Operations),
             "relations" => return Some(KeyOwner::Relations),
+            "members"
+                if ctx.object_type_name() == Some("aggregate_root")
+                    && super::relations::located_relationships(ctx) =>
+            {
+                return Some(KeyOwner::Relations);
+            }
             "featureOrder" => return Some(KeyOwner::FeatureOrder),
             _ => {}
         }
@@ -1821,6 +1830,7 @@ fn copy_members(raw: &str, ctx: &SemanticContext, members: &[MemberDecl]) -> Cop
             composite: entry.composite,
             target: identity,
             multiplicity: member.multiplicity.clone(),
+            located: None,
         };
         out.elements
             .push(serde_json::to_value(decl).unwrap_or(Value::Null));

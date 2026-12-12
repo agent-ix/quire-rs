@@ -96,7 +96,8 @@ so the record a module's data schema validates is the one a document produced.
 ## Behavior
 
 - When the module selects the located carrier under FR-076 and an `aggregate_root` record declares `members` as read-only, the engine SHALL derive `record.members` from admitted composite relationship declarations in row order, retaining each complete declaration. The engine SHALL check each known target against `references.members`. A failed role check SHALL emit `semantic.invalid-model-cell` with reason `aggregate-member-role` at that relationship row and make the members projection unavailable. This finding SHALL leave relationship admission unchanged.
-- When an aggregate root selects the located carrier and contains a table under `## Members`, the engine SHALL emit `semantic.feature-not-extractable` with reason `aggregate-members-table` at the table header and direct the author to `## Relationships`. The table SHALL contribute no declaration, and the typed relationship admission SHALL remain unchanged. Population Members authoring and the legacy aggregate projection retain their existing behavior.
+- When an aggregate root selects the located carrier and contains a table under `## Members`, the engine SHALL emit `semantic.feature-not-extractable` with reason `aggregate-members-table` at the table header and direct the author to `## Relationships`.
+- The obsolete aggregate Members table SHALL contribute no declaration and leave typed relationship admission unchanged. Population Members authoring and the legacy aggregate projection retain their existing behavior.
 
 Token and key resolution:
 

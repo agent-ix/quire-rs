@@ -7,7 +7,7 @@
   "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/semanticId" } },
   "required": ["formatVersion", "contractVersion", "package", "availability", "diagnostics"],
   "properties": {
-    "formatVersion": { "const": 1 },
+    "formatVersion": { "enum": [1, 2] },
     "contractVersion": { "const": "1.0.0" },
     "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$" },
     "fields": { "type": "array", "items": { "$ref": "#/$defs/fieldDecl" } },
@@ -66,6 +66,34 @@
     },
     "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "formatVersion": { "const": 2 } } },
+      "then": {
+        "not": { "required": ["relationSources"] },
+        "properties": {
+          "relations": {
+            "items": { "required": ["name", "sourceMultiplicity", "sourceSpan"] }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "relations": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  { "required": ["name"] },
+                  { "required": ["sourceMultiplicity"] },
+                  { "required": ["sourceSpan"] }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "kindAvailability": {
       "type": "object",
@@ -462,7 +490,13 @@
         "category": { "enum": ["structural", "behavioral", "dataflow", "dependency", "realization", "governance", "traceability"] },
         "composite": { "type": "boolean" },
         "target": { "$ref": "#/$defs/semanticId" },
-        "multiplicity": { "$ref": "#/$defs/multiplicity" }
+        "multiplicity": { "$ref": "#/$defs/multiplicity" },
+        "name": { "$ref": "#/$defs/identifier" },
+        "sourceMultiplicity": { "$ref": "#/$defs/multiplicity" },
+        "sourceSpan": {
+          "$ref": "#/$defs/sourceLocus",
+          "required": ["endLine", "endColumn"]
+        }
       }
     },
     "relationSource": {
