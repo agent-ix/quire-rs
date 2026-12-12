@@ -263,9 +263,10 @@ Typed relation keys:
   empty. Where the schema declares no `relations`, there is no `relations`
   and no `relationSources`; otherwise they are empty as above.
 - In format 2, when the resolved object data schema has no relation projection
-  and the object declares no Relationships table locator, a header-only table
+  and the object declares no Relationships table locator, an authored table
   SHALL emit `semantic.record-invalid` naming `relations` at the table header
-  and make the relation stream unavailable. A typed relation key, a generic
+  with reason `unowned-relationships-table`, whether or not it has rows, and
+  make the relation stream unavailable. A typed relation key, a generic
   relation projection, a derived aggregate member projection, or a
   Relationships table locator admits an empty section. The format 1 and
   schema-free extraction rules continue to apply to their respective surfaces.
@@ -365,7 +366,7 @@ Availability:
 | FR-076-AC-25 | The located carrier retains all relationship rows and full byte spans for generic, typed-only, and mixed record projections. Distinct authored names retain the same allowed verb and target independently, including alongside the same frontmatter graph edge. Legacy extraction retains positional sources. | Test |
 | FR-076-AC-26 | An omitted or blank source bound emits the same unbounded default. A valid explicit source bound is independent of the target bound, and malformed or inverted bounds fail at the row naming the appropriate column. | Test |
 | FR-076-AC-27 | The old and new relationship schemas resolve to their respective wire shapes by identifier, using the existing shared definitions for the selected carrier. | Test |
-| FR-076-AC-28 | A format-2 header-only table on a value object with no locator or relation projection is refused once as `semantic.record-invalid` naming `relations` at the authored header, also through document validation. A declared table locator, generic or typed relation projection, or derived aggregate member projection admits the empty table. Format 1 still emits its positional empty relation stream. | Test |
+| FR-076-AC-28 | A format-2 table on a value object with no locator or relation projection is refused once as `semantic.record-invalid` naming `relations` at the authored header, both with and without rows and also through document validation. A declared table locator, generic or typed relation projection, or derived aggregate member projection admits the empty table. Format 1 still emits its positional empty relation stream. | Test |
 
 ## Dependencies
 
