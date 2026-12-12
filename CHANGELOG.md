@@ -9,6 +9,7 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Added
 
+- `quire validate` reports a document whose `id` or `uuid` another document already declares (`bundle:duplicate-id`, `bundle:duplicate-uuid`), at warning in both postures (PLAT-2183, FR-038-AC-13).
 - Lean 4 theorem links come from revision-matched `ix-trace-lean` exports.
   The source walk inventories Lean paths without parsing theorem commands
   or binding comments. Imported declarations retain their structured names

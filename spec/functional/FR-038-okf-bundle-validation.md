@@ -92,6 +92,17 @@ indexes need not. A missing sibling (reason `index-incomplete`) or a missing
 root `okf_version` (reason `index-okf-version`) is an error under Strict and a
 warning under Okf.
 
+### Duplicate identity
+
+A document whose `id` another document of the same bundle already declares
+yields a `duplicate-id` finding (pack `bundle`), and one whose frontmatter `uuid`
+another already declares yields `duplicate-uuid`. Documents are taken in the
+walk's path order: the first holder is the one by-id lookup returns
+([FR-025](./FR-025-spec-corpus-model.md)-AC-3), and each later holder gets one
+finding, at its own path, naming the first. Both are warnings in both postures
+unless [FR-057](./FR-057-corpus-check-severity.md) configures
+`bundle:duplicate-id` or `bundle:duplicate-uuid`.
+
 > **CR-418 note:** a reference whose target is an acceptance-criterion id minted from exactly one
 > document of the target's member (FR-058 CR-417) is not `dangling-reference`. A design element
 > realizes a criterion by an edge to the criterion's own id, and without this the authoring pattern
@@ -114,6 +125,14 @@ warning under Okf.
 | FR-038-AC-10 | The authority-versus-package comparison of AC-9 folds ASCII case on both sides (GitHub org and repo names are case-insensitive); `Spec::with_bundle_package` stores the package as given and only the comparison folds. With declared package `acme/widgets`: absent `ix://Acme/widgets/X` is `dangling-reference` and absent `ix://Other/Repo/X` is skipped. With declared package `Acme/Widgets`: absent `ix://acme/WIDGETS/X` is `dangling-reference`. A target spelled as an own-repo `ix://` link (compared case-insensitively) and also as a foreign link is one edge that stays `dangling-reference` whatever the case or byte order of the foreign spelling, exactly as a bare-id spelling does: with package `acme/widgets`, own-repo `ix://acme/widgets/X` plus each of `ix://zz/o/X`, `ix://Zz/o/X` and `ix://aaa/b/X` is dangling. | Test |
 | FR-038-AC-11 | A `dangling-reference` finding carries the **source document's loaded path** (the root-joined `doc.path`, as every other bundle finding does) in `BundleFinding.path`, and a message that names the edge type and the missing target as harvested (a bare or `ix://` id for those sources; for a dangling relative-path link, which has no target id per FR-026, the raw destination string). Its tier is the posture's default — error under `Strict`, warning under `Okf` — unless FR-057 promotes, demotes or suppresses `refs:dangling-reference`, in which case the FR-057 tier applies and the path and message are unchanged. When two documents share a source id (FR-025-AC-3, first occurrence wins) edges are deduplicated by (source, target, type), so a broken edge declared in both is reported once, at the first document's path. Fixture: document `a.md` with a `mitigates` relationship to absent id `HZ-9`, in an otherwise conformant bundle, yields exactly one `dangling-reference` finding whose path ends in `a.md` and whose message contains `mitigates` and `HZ-9`. | Test |
 | FR-038-AC-12 | A relationship whose target is an id minted from one document of the bundle by a trace target named by an `obligations:` source raises no `dangling-reference`; one naming an id minted by no document, or by two, or by a trace target no `obligations:` source names, still does; with no `obligations:` source the first still does ([FR-058](./FR-058-upward-trace-completeness.md)-AC-27, AC-28). | Test |
+| FR-038-AC-13 | A bundle in which two documents share an `id` yields exactly one `duplicate-id` finding at the later document's path whose message names the id and the first document's path; two documents sharing a `uuid` likewise yield one `duplicate-uuid` finding naming the uuid and the first path. Both are warnings under `Strict` and `Okf` when unconfigured, and FR-057 can promote either. A bundle whose ids and uuids are distinct yields neither. | Test |
+
+> **PLAT-2183 note:** AC-13 is new. FR-025-AC-3 records a shared id as
+> `Diagnostic::DuplicateArtifactId` on the corpus, but nothing bridged it into
+> the bundle report, so `quire validate` passed a bundle whose records shared an
+> id while every reference to that id resolved to whichever sorted first. A shared
+> `uuid` was not detected at all. The check ships at warning (advisory-first);
+> promoting it to error is a separate decision.
 
 > **PLAT-1056 note:** AC-9 is new. `quire validate --okf` reported every correct
 > cross-repo `ix://` target as dangling, because this corpus cannot see a

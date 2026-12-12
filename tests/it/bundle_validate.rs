@@ -929,3 +929,98 @@ fn dangling_edge_is_located_at_source_document_path() {
 
     fs::remove_dir_all(&root).ok();
 }
+
+/// PLAT-2183: two documents sharing an `id` or a `uuid` validated clean. The
+/// corpus recorded the shared id as a diagnostic (FR-025-AC-3) that no
+/// `quire validate` output ever showed, and a shared uuid was not detected.
+/// Each later holder now gets one `bundle:` finding naming the first holder,
+/// at warning in both postures; the control bundle with distinct identities
+/// raises neither.
+#[trace("FR-038-AC-13")]
+#[test]
+fn duplicate_id_and_uuid_are_reported_once_per_later_holder() {
+    const UUID: &str = "0193a0a0-0000-7000-8000-000000000001";
+    let with_uuid = |id: &str, uuid: &str| {
+        format!("---\nid: {id}\nuuid: {uuid}\ntype: note\n---\n# {id}\nbody\n")
+    };
+    for posture in [BundlePosture::Strict, BundlePosture::Okf] {
+        let root = tmpdir("dup_identity");
+        write(&root, "a/NOTE-001.md", &note("NOTE-001", "first"));
+        write(&root, "b/NOTE-001.md", &note("NOTE-001", "second"));
+        write(&root, "c/NOTE-002.md", &with_uuid("NOTE-002", UUID));
+        write(&root, "d/NOTE-003.md", &with_uuid("NOTE-003", UUID));
+
+        let report = validate_bundle_at(&root, &bundle_registry(), posture);
+
+        assert_eq!(count(&report.errors, "duplicate-id"), 0, "{posture:?}");
+        assert_eq!(count(&report.errors, "duplicate-uuid"), 0, "{posture:?}");
+        let ids: Vec<_> = report
+            .warnings
+            .iter()
+            .filter(|f| f.reason == "duplicate-id")
+            .collect();
+        assert_eq!(ids.len(), 1, "{posture:?}: {:?}", report.warnings);
+        assert_eq!(ids[0].pack, Some(pack::BUNDLE));
+        assert!(ids[0].path.ends_with("b/NOTE-001.md"), "{:?}", ids[0].path);
+        assert!(ids[0].message.contains("NOTE-001"), "{}", ids[0].message);
+        assert!(
+            ids[0].message.contains("a/NOTE-001.md"),
+            "{}",
+            ids[0].message
+        );
+
+        let uuids: Vec<_> = report
+            .warnings
+            .iter()
+            .filter(|f| f.reason == "duplicate-uuid")
+            .collect();
+        assert_eq!(uuids.len(), 1, "{posture:?}: {:?}", report.warnings);
+        assert!(
+            uuids[0].path.ends_with("d/NOTE-003.md"),
+            "{:?}",
+            uuids[0].path
+        );
+        assert!(uuids[0].message.contains(UUID), "{}", uuids[0].message);
+        assert!(
+            uuids[0].message.contains("c/NOTE-002.md"),
+            "{}",
+            uuids[0].message
+        );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    // Control: distinct ids and uuids raise neither.
+    let root = tmpdir("dup_identity_control");
+    write(&root, "a/NOTE-001.md", &note("NOTE-001", "first"));
+    write(&root, "b/NOTE-002.md", &note("NOTE-002", "second"));
+    write(&root, "c/NOTE-003.md", &with_uuid("NOTE-003", UUID));
+    let report = validate_bundle_at(&root, &bundle_registry(), BundlePosture::Strict);
+    assert_eq!(
+        count(&report.warnings, "duplicate-id"),
+        0,
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(
+        count(&report.warnings, "duplicate-uuid"),
+        0,
+        "{:?}",
+        report.warnings
+    );
+    fs::remove_dir_all(&root).ok();
+
+    // FR-057 promotes the tier without changing the finding.
+    let root = tmpdir("dup_identity_promoted");
+    write(&root, "a/NOTE-001.md", &note("NOTE-001", "first"));
+    write(&root, "b/NOTE-001.md", &note("NOTE-001", "second"));
+    let registry = severity_registry(&[("bundle:duplicate-id", GrammarSeverityLevel::Error)]);
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Okf);
+    assert_eq!(
+        count(&report.errors, "duplicate-id"),
+        1,
+        "{:?}",
+        report.errors
+    );
+    assert!(!report.is_valid());
+    fs::remove_dir_all(&root).ok();
+}
