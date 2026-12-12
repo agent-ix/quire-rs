@@ -300,6 +300,13 @@ fn named_origins<'a>(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
+    /// Optional exact core record and domain profile selection (FR-069).
+    #[serde(
+        default,
+        deserialize_with = "crate::concept::read_pin",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub core_record: Option<crate::concept::RecordPin>,
     /// Manifest schema version; owned by the Filament module tooling
     /// (`filament-core-data`), opaque to this engine.
     #[serde(default)]
@@ -564,6 +571,7 @@ impl Archetype {
     }
 
     /// Extract the carry-over fields from `extras` (FR-031-AC-3).
+    #[implements("FR-031-AC-3")]
     pub fn carry_over(&self) -> crate::loader::compile::ArchetypeCarryOver {
         let id_pattern = self
             .extras
@@ -598,6 +606,7 @@ impl Archetype {
         // `construct` — kept raw; filament-core-data owns its meaning.
         let construct = self.extras.get("construct").cloned();
         crate::loader::compile::ArchetypeCarryOver {
+            core_record: None,
             id_pattern,
             allowed_links,
             roles,

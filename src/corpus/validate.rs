@@ -797,6 +797,7 @@ fn validate_edge_targets(
 
 /// Per-document checks: base concept contract + (Strict only) full
 /// archetype validation against a known type.
+#[implements("FR-038-AC-14")]
 fn validate_concept(
     doc: &LoadedDocument,
     registry: &Registry,
@@ -806,38 +807,30 @@ fn validate_concept(
     semantic_index: &crate::semantic::BundleIndex,
     report: &mut BundleReport,
 ) {
-    let fm = doc.frontmatter().cloned().unwrap_or_default();
-
-    // `type` is required + non-empty in BOTH postures — this is the
-    // "untyped corpus doc is an error, not a warning" fix.
-    match doc.concept_type() {
-        None | Some("") => {
+    let ty = doc.concept_type().filter(|name| !name.is_empty());
+    let artifact = ty.and_then(|name| registry.archetype(name));
+    // Strict validation of a known type performs the same checks in the
+    // registry document path. Report each violation once.
+    if posture == BundlePosture::Okf || artifact.is_none() {
+        let empty = serde_json::Map::new();
+        let fm = doc.frontmatter().unwrap_or(&empty);
+        let object = fm
+            .get("object")
+            .and_then(|v| v.as_str())
+            .and_then(|name| registry.archetype(name));
+        let pin = crate::concept::selected_pin(artifact, object);
+        for err in crate::concept::validate_routed_record(fm, pin) {
             report.bridged(
                 GrammarSeverity::Error,
-                BundleFinding::bridged(
-                    "frontmatter",
-                    doc.path.clone(),
-                    "frontmatter is missing the required, non-empty 'type'".to_string(),
-                ),
+                BundleFinding::bridged(err.reason.as_str(), doc.path.clone(), err.message)
+                    .at_line(err.line),
             );
-            return;
         }
-        Some(_) => {}
     }
-
+    let Some(ty) = ty else { return };
     match posture {
         BundlePosture::Strict => {
-            // Full base concept contract (typing of description/tags too).
-            for err in crate::concept::validate_base_concept(&fm) {
-                report.bridged(
-                    GrammarSeverity::Error,
-                    BundleFinding::bridged(err.reason.as_str(), doc.path.clone(), err.message)
-                        .at_line(err.line),
-                );
-            }
-
-            let ty = doc.concept_type().unwrap_or_default();
-            match registry.archetype(ty) {
+            match artifact {
                 Some(archetype) => {
                     // Composed type+object validation (FR-032-AC-11..13):
                     // the bundle has the registry, so resolve the
@@ -896,8 +889,7 @@ fn validate_concept(
         BundlePosture::Okf => {
             // Permissive: unknown types are tolerated as a warning; the
             // archetype body contract is not enforced for foreign bundles.
-            let ty = doc.concept_type().unwrap_or_default();
-            if registry.archetype(ty).is_none() {
+            if artifact.is_none() {
                 report.bridged(
                     GrammarSeverity::Warning,
                     BundleFinding::bridged(

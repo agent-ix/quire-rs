@@ -5,6 +5,7 @@
 //! JSON records. It does not load registries, perform I/O, or reach into any
 //! Filament runtime service.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -52,6 +53,14 @@ pub struct FilamentExtractionInput {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FilamentObjectType {
+    /// Exact module pin, resolved against the same profiles as the registry.
+    #[serde(
+        default,
+        alias = "coreRecord",
+        deserialize_with = "crate::concept::read_pin",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub core_record: Option<crate::concept::RecordPin>,
     pub name: String,
     #[serde(default)]
     pub schema: Option<Value>,
@@ -222,34 +231,40 @@ struct GraphEdge {
 }
 
 /// Implements: FR-046
+#[implements("FR-045-AC-7")]
 pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionResult {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
 
-    let doc = crate::parse_document(&input.markdown);
-    let Some(frontmatter) = doc.frontmatter.clone() else {
-        // Frontmatter is absent. Ask the parser authority *why* — a document
-        // with no frontmatter block is a clean skip, but a complete fence
-        // block that failed to parse is a malformed document that must reach
-        // Filament's index_errors via CoreExtractionResult.errors (issue #127,
-        // CR-011). This re-parse only runs on the no-frontmatter branch, so
-        // the happy path is unaffected.
-        return match crate::extract_frontmatter(&input.markdown).status {
+    let (header, status) = crate::parser::parse_header_status(&input.markdown);
+    let Some(header) = header else {
+        return match status {
             FrontmatterStatus::Malformed => malformed_frontmatter_result(input),
-            // Absent (or the unreachable Present, which would have yielded
-            // Some above): a genuinely non-Filament document, skipped cleanly.
             FrontmatterStatus::Absent | FrontmatterStatus::Present => {
                 absent_frontmatter_result(input)
             }
         };
     };
-
+    let doc = crate::parse_body(&input.markdown, &header);
+    let body = &input.markdown[crate::parser::body_offset_in(&input.markdown, &header)..];
+    let frontmatter = header.frontmatter;
     let (compiled, refused) = compile_object_type_snapshots(&input.object_types, &mut diagnostics);
     let object_type_records = object_type_records(&input.project_id, &input.object_types);
     let object_name = frontmatter
         .get("object")
         .and_then(Value::as_str)
         .map(str::to_string);
+
+    let pin_for = |key: &str| {
+        let name = frontmatter.get(key)?.as_str()?;
+        compiled.get(name)?.snapshot.core_record
+    };
+    let pin = crate::concept::select_profile(pin_for("type"), pin_for("object"));
+    errors.extend(
+        crate::concept::validate_filament_record(&frontmatter, pin)
+            .into_iter()
+            .map(|err| err.message),
+    );
 
     let mut nodes = Vec::new();
     let mut tier_edges = Vec::new();
@@ -288,7 +303,8 @@ pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionRe
                         Err(err) => errors.push(format!("tier2 extraction failed: {err}")),
                     }
                 } else {
-                    match extract_tier1(&frontmatter, object_type, &input.rel_path) {
+                    match extract_tier1(&frontmatter, object_type, &input.rel_path, &input.markdown)
+                    {
                         Ok(node) => nodes.push(node),
                         Err(err) => errors.push(format!("tier1 extraction failed: {err}")),
                     }
@@ -309,6 +325,7 @@ pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionRe
             if let Some(snapshot) = &object_type.snapshot.semantic {
                 attach_semantic(
                     &input,
+                    &frontmatter,
                     object_name,
                     object_type,
                     snapshot,
@@ -340,11 +357,7 @@ pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionRe
         Ok(mut edges) => raw_edges.append(&mut edges),
         Err(err) => errors.push(err),
     }
-    raw_edges.append(&mut body_ix_edges(
-        &input.markdown,
-        &primary_ref,
-        &mut diagnostics,
-    ));
+    raw_edges.append(&mut body_ix_edges(body, &primary_ref, &mut diagnostics));
     raw_edges.append(&mut tier_edges);
 
     let raw_edges = dedupe_edges(raw_edges, &input.org, &input.repo_name, &mut diagnostics);
@@ -406,6 +419,7 @@ fn malformed_frontmatter_result(input: FilamentExtractionInput) -> CoreExtractio
     }
 }
 
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
 fn compile_object_type_snapshots(
     object_types: &[FilamentObjectType],
     diagnostics: &mut Vec<CoreExtractionDiagnostic>,
@@ -460,8 +474,10 @@ fn compile_object_type_snapshots(
                 crate::semantic::embedded::MODULE_SCHEMA_BASE,
                 semantic.package
             );
+            let schema = snapshot.data_schema();
+            let expanded = crate::concept::closed_record_root(&schema);
             match crate::semantic::compile_module_schema(
-                &snapshot.data_schema(),
+                expanded.as_ref().unwrap_or(&schema),
                 &|_| None,
                 &module_base,
             ) {
@@ -554,10 +570,12 @@ fn object_type_records(
         .collect()
 }
 
+#[implements("FR-045-AC-7", "FR-069-AC-51")]
 fn extract_tier1(
     frontmatter: &Map<String, Value>,
     object_type: &CompiledObjectType,
     rel_path: &str,
+    markdown: &str,
 ) -> Result<GraphNode, String> {
     let name = frontmatter
         .get("name")
@@ -576,11 +594,26 @@ fn extract_tier1(
         let Some(map) = explicit.as_object() else {
             return Err("frontmatter `data` must be a mapping".to_string());
         };
+        if map.contains_key("classification") && frontmatter.contains_key("classification") {
+            let metadata =
+                crate::extract::frontmatter_key_line(markdown, &["classification".into()])
+                    .unwrap_or(1);
+            let payload = crate::extract::frontmatter_key_line(
+                markdown,
+                &["data".into(), "classification".into()],
+            )
+            .unwrap_or(1);
+            return Err(format!("semantic.duplicate-record-key: classification supplied by metadata at line {metadata} and data at line {payload}"));
+        }
         for (key, value) in map {
             data.insert(key.clone(), value.clone());
         }
     }
-    validate_against_schema(object_type, &Value::Object(data.clone()))?;
+    validate_against_schema(
+        object_type,
+        &Value::Object(data.clone()),
+        frontmatter.get("data").and_then(Value::as_object),
+    )?;
     apply_frontmatter_title_code(&mut data, frontmatter);
     Ok(GraphNode {
         object_type: object_type.snapshot.name.clone(),
@@ -596,6 +629,7 @@ type Tier2Extraction = (
     Vec<CoreExtractionDiagnostic>,
 );
 
+#[implements("FR-045-AC-2", "FR-069-AC-50")]
 fn extract_tier2(
     doc: &crate::QuireDocument,
     frontmatter: &Map<String, Value>,
@@ -606,7 +640,7 @@ fn extract_tier2(
     let extraction = crate::extract(doc, dsl).map_err(quire_error_message)?;
     let mut nodes = Vec::new();
     for record in &extraction.records {
-        validate_against_schema(object_type, &Value::Object(record.clone()))?;
+        validate_against_schema(object_type, &Value::Object(record.clone()), None)?;
         let mut data = record.clone();
         apply_frontmatter_title_code(&mut data, frontmatter);
         nodes.push(GraphNode {
@@ -646,7 +680,12 @@ fn extract_tier2(
     Ok((nodes, edges, diagnostics))
 }
 
-fn validate_against_schema(object_type: &CompiledObjectType, data: &Value) -> Result<(), String> {
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
+fn validate_against_schema(
+    object_type: &CompiledObjectType,
+    data: &Value,
+    explicit: Option<&Map<String, Value>>,
+) -> Result<(), String> {
     // Under a semantic context the data schema describes the declaration
     // record (FR-069), validated by `attach_semantic`; the DSL record is
     // emitted as before.
@@ -658,7 +697,14 @@ fn validate_against_schema(object_type: &CompiledObjectType, data: &Value) -> Re
     let validator: &jsonschema::Validator = match &object_type.validator {
         Some(v) => v,
         None => {
-            owned = compile_schema(&object_type.schema)
+            let expanded = object_type
+                .body_extraction
+                .is_none()
+                .then(|| {
+                    crate::concept::record_root_excluding_payload(&object_type.schema, explicit)
+                })
+                .flatten();
+            owned = compile_schema(expanded.as_ref().unwrap_or(&object_type.schema))
                 .map_err(|err| format!("{archetype}: schema compile failed: {err}"))?;
             &owned
         }
@@ -1124,8 +1170,10 @@ fn stable_id(parts: &[&str]) -> String {
 /// Build the FR-072 record for one document and put it on every node of
 /// `object_name` under `dataJson.semantic`; mirror its diagnostics into the
 /// core result with a locus and the existing severity set.
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
 fn attach_semantic(
     input: &FilamentExtractionInput,
+    frontmatter: &Map<String, Value>,
     object_name: &str,
     object_type: &CompiledObjectType,
     snapshot: &SemanticSnapshot,
@@ -1169,21 +1217,22 @@ fn attach_semantic(
     let record = crate::semantic::extract_semantic(&input.markdown, &ctx, &required);
     // The resolved data schema validates the declaration record (FR-069-AC-1).
     if let Some(validator) = &object_type.validator {
-        let first: Option<String> = match record.declaration_record() {
-            Err(err @ crate::semantic::DeclarationError::MultipleSystemsRecords) => Some(format!(
-                "{object_name}: {err}; FR-075 admits at most one per artifact"
-            )),
-            Err(err @ crate::semantic::DeclarationError::Serialize(_)) => {
-                Some(format!("{object_name}: {err}"))
-            }
-            Ok(declaration) => validator.iter_errors(&declaration).next().map(|err| {
-                let detail = crate::validate::schema_validation_detail(&err);
-                format!(
+        let first: Option<String> =
+            match record.validation_record(frontmatter, &record.duplicate_record_keys()) {
+                Err(err @ crate::semantic::DeclarationError::MultipleSystemsRecords) => Some(
+                    format!("{object_name}: {err}; FR-075 admits at most one per artifact"),
+                ),
+                Err(err @ crate::semantic::DeclarationError::Serialize(_)) => {
+                    Some(format!("{object_name}: {err}"))
+                }
+                Ok(declaration) => validator.iter_errors(&declaration).next().map(|err| {
+                    let detail = crate::validate::schema_validation_detail(&err);
+                    format!(
                     "{object_name}: declaration record fails the resolved data schema at {}: {}",
                     detail.path, detail.message
                 )
-            }),
-        };
+                }),
+            };
         if let Some(message) = first {
             diagnostics.push(diagnostic(
                 "semantic.record-invalid",
@@ -1231,6 +1280,7 @@ mod tests {
             repo_name: "example".to_string(),
             org: "agent-ix".to_string(),
             object_types: vec![FilamentObjectType {
+                core_record: None,
                 name: "capability".to_string(),
                 schema: Some(json!({"type": "object", "additionalProperties": true})),
                 data_schema: None,
@@ -1299,6 +1349,7 @@ mod tests {
             "---\nid: API-001\ntitle: Payments API\nobject: endpoint\n---\n## Endpoint\nGET /payments\n",
         );
         input.object_types[0] = FilamentObjectType {
+            core_record: None,
             name: "endpoint".to_string(),
             schema: Some(json!({
                 "type": "object",

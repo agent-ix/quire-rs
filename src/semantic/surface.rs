@@ -431,7 +431,7 @@ struct RecordOccurrence {
     line: usize,
 }
 
-#[implements("FR-076-AC-25", "FR-081-AC-24")]
+#[implements("FR-076-AC-25", "FR-081-AC-24", "FR-069-AC-51")]
 fn compose_frontmatter_record(
     raw: &str,
     ctx: &SemanticContext,
@@ -865,6 +865,27 @@ impl SemanticExtraction {
     /// As [`Self::declaration`], or the record does not serialize.
     pub fn declaration_record(&self) -> Result<Value, DeclarationError> {
         self.declaration_record_omitting(&self.duplicate_record_keys())
+    }
+
+    /// A private validation view, distinct from the public semantic projection.
+    /// Preserve explicitly projected payload fields and conflicting omissions.
+    #[implements("FR-069-AC-50", "FR-069-AC-51")]
+    pub(crate) fn validation_record(
+        &self,
+        frontmatter: &serde_json::Map<String, Value>,
+        omitted: &BTreeSet<String>,
+    ) -> Result<Value, DeclarationError> {
+        let mut declaration = self.declaration_record_omitting(omitted)?;
+        if let Some(fields) = declaration.as_object_mut() {
+            for key in crate::concept::core_keys() {
+                if !omitted.contains(key) {
+                    if let Some(value) = frontmatter.get(key) {
+                        fields.entry(key).or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        }
+        Ok(declaration)
     }
 
     /// The declaration record with keys omitted after duplicate source errors.

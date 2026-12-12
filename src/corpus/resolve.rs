@@ -9,6 +9,7 @@
 //! lookup per stub — and never reaches outside the loaded set
 //! (StR-006-AC-4).
 
+use ix_trace_rs::implements;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
@@ -334,6 +335,7 @@ pub fn harvest_edges(doc: &LoadedDocument) -> Vec<(String, String)> {
 /// `(target, edge_type)` pairs from the document's frontmatter
 /// `relationships` array. Entries missing a `target` are skipped;
 /// entries missing a `type` default to `references`.
+#[implements("FR-037-AC-8", "FR-026-AC-1")]
 fn harvest_frontmatter(doc: &LoadedDocument) -> Vec<(String, String)> {
     // Header tier only (CR-047): resolution stays eager with zero body parses.
     let Some(fm) = doc.frontmatter() else {
@@ -343,14 +345,8 @@ fn harvest_frontmatter(doc: &LoadedDocument) -> Vec<(String, String)> {
         return Vec::new();
     };
     rels.iter()
-        .filter_map(|entry| {
-            let target = entry.get("target").and_then(|v| v.as_str())?;
-            let edge_type = entry
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("references");
-            Some((target.to_string(), edge_type.to_string()))
-        })
+        .filter_map(crate::concept::relationship)
+        .map(|(target, verb)| (target.to_string(), verb.to_string()))
         .collect()
 }
 
@@ -362,8 +358,9 @@ fn harvest_frontmatter(doc: &LoadedDocument) -> Vec<(String, String)> {
 /// the next segment failed the grammar, so the URI is truncated rather than
 /// complete — `ix://org/repo/...` would otherwise match its first two segments
 /// and mint an edge to `repo`, which is not what the author wrote (CR-067).
+#[implements("FR-037-AC-8", "FR-026-AC-2")]
 fn harvest_body_links(doc: &LoadedDocument, re: &Regex) -> Vec<String> {
-    let raw = doc.raw();
+    let raw = doc.raw_body();
     re.find_iter(raw)
         .filter(|m| raw.as_bytes().get(m.end()) != Some(&b'/'))
         .map(|m| m.as_str().to_string())
@@ -375,13 +372,14 @@ fn harvest_body_links(doc: &LoadedDocument, re: &Regex) -> Vec<String> {
 /// normalized destination matches a loaded document yields that document's
 /// id; one that matches nothing yields the raw destination string, so it
 /// resolves to `Dangling` downstream like an absent `ix://` target.
+#[implements("FR-026-AC-9")]
 fn harvest_body_relative_links(
     doc: &LoadedDocument,
     re: &Regex,
     by_path: &HashMap<PathBuf, ArtifactId>,
 ) -> Vec<String> {
     let base = doc.path.parent().unwrap_or_else(|| Path::new(""));
-    re.captures_iter(doc.raw())
+    re.captures_iter(doc.raw_body())
         .filter_map(|c| c.get(1).map(|m| m.as_str()))
         .filter_map(|dest| {
             let path_part = dest.split('#').next().unwrap_or(dest);

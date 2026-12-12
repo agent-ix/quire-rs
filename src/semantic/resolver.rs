@@ -398,7 +398,8 @@ pub(crate) fn compile_frontmatter_documents(
 
 /// [`compile_documents`] where a `$ref` under the schema base of a package in
 /// `imports` accepts any value.
-fn compile_with_imports(
+#[implements("FR-069-AC-1")]
+pub(crate) fn compile_with_imports(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
     imports: &[String],

@@ -24,6 +24,8 @@ use crate::extract::dsl::ExtractionDsl;
 /// empty/absent so an archetype that declares none reads as `None`/`[]`.
 #[derive(Clone, Default, PartialEq)]
 pub struct ArchetypeCarryOver {
+    /// Profile pinned by the declaring module, if migrated.
+    pub core_record: Option<crate::concept::RecordPin>,
     /// `defaults.id_pattern` — ID-allocation hint.
     pub id_pattern: Option<String>,
     /// `allowed_links` — relationship edge vocabulary this archetype

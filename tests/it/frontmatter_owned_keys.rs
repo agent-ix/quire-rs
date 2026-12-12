@@ -548,3 +548,35 @@ fn tc_without_the_token_the_section_is_prose() {
     assert!(reasons(&out).is_empty(), "{out}");
     assert!(out.get("record").is_none_or(Value::is_null), "{out}");
 }
+
+#[trace("FR-069-AC-51")]
+#[test]
+fn core_record_conflicting_classifications_report_both_sources() {
+    let schema = json!({"$schema":DRAFT,"type":"object","properties":{"classification":{"enum":["public","restricted"]}},"additionalProperties":false});
+    let registry = registry(
+        &locator("[payload, level]", "").replace("cats:", "classification:"),
+        &schema,
+        "",
+    );
+    let text = doc("payload:\n  level: restricted\n", "");
+    assert!(validate(&registry, &text).is_valid);
+    assert!(!invalid(&validate(&registry, &text.replace("restricted", "staff"))).is_empty());
+    let both = doc(
+        "classification: public\npayload:\n  level: restricted\n",
+        "",
+    );
+    let result = validate(&registry, &both);
+    let duplicate = result
+        .errors
+        .iter()
+        .find(|e| e.message.contains("semantic.duplicate-record-key"))
+        .expect("metadata and explicit locator both claim classification");
+    assert!(
+        duplicate.message.contains("classification")
+            && duplicate.message.contains("line 6")
+            && duplicate.message.contains("line 8"),
+        "{duplicate:?}"
+    );
+    assert_eq!(duplicate.line, Some(8));
+    assert!(invalid(&result).is_empty(), "{result:?}");
+}

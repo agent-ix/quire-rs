@@ -159,17 +159,18 @@ impl ValidationResult {
 /// document with valid frontmatter but a missing/placeholder required
 /// section, a failed assert, or a duplicate heading is invalid. The
 /// returned [`ValidationResult`] carries no warnings on this path.
+#[implements("FR-037-AC-7", "FR-069-AC-49")]
 pub fn validate_document(archetype: &CompiledArchetype, doc_text: &str) -> ValidationResult {
     let doc = crate::parse_document(doc_text);
     let line_offset = body_line_offset(doc_text);
     let mut errors: Vec<ValidationError> = Vec::new();
 
-    // OKF concept shape: `description`/`tags` (when present) must be typed.
-    // `type`-required is enforced at the routing/corpus layer, not here —
-    // a `--archetype` override may legitimately validate a typeless doc
-    // (FR-004-AC-5).
-    let fm = doc.frontmatter.clone().unwrap_or_default();
-    errors.extend(crate::concept::validate_concept_shape(&fm));
+    if let Some(fields) = &doc.frontmatter {
+        errors.extend(crate::concept::validate_record(
+            fields,
+            archetype.carry_over.core_record,
+        ));
+    }
 
     validate_frontmatter(archetype, &doc, &mut errors);
     if let Some(dsl) = archetype.body_extraction() {
@@ -413,18 +414,19 @@ pub fn validate_document_in_indexed_bundle(
 /// checked against the registry's own vocabulary (FR-076): its `edge_types`
 /// and inverse index, and the `roles` and `allowed_links` of its active
 /// archetypes, and qualify under the caller's `bundle_package`.
-#[implements("NFR-002-AC-4")]
+#[implements("NFR-002-AC-4", "FR-069-AC-50", "FR-069-AC-51")]
 fn semantic_findings(
     registry: &crate::Registry,
     arch: &CompiledArchetype,
     module: &crate::semantic::SemanticModule,
-    doc_text: &str,
+    doc: &QuireDocument,
     bundle_package: Option<&str>,
     bundle_index: Option<&crate::semantic::BundleIndex>,
     errors: &mut Vec<ValidationError>,
     warnings: &mut Vec<ValidationWarning>,
 ) {
     use crate::semantic::SemanticSeverity;
+    let doc_text = doc.raw.as_str();
     let built;
     let cached = if bundle_package.is_none() && bundle_index.is_none() {
         registry.semantic_validation_context(&arch.name)
@@ -464,7 +466,9 @@ fn semantic_findings(
         if record.any_kind_unavailable_except(&omitted) {
             return;
         }
-        let findings: Vec<(String, usize)> = match record.declaration_record_omitting(&omitted) {
+        let findings: Vec<(String, usize)> = match record
+            .validation_record(doc.frontmatter.as_ref().unwrap_or(&Map::new()), &omitted)
+        {
             Err(err @ crate::semantic::DeclarationError::MultipleSystemsRecords) => vec![(
                 format!("semantic.record-invalid: {err}; FR-075 admits at most one per artifact"),
                 FRONTMATTER_LINE,
@@ -652,6 +656,7 @@ impl DocumentRecord {
 /// `None` when that archetype has no resolved `data_schema` or semantic
 /// module, or when the record fails validation (a `semantic.record-invalid` or
 /// `semantic.duplicate-record-key` error).
+#[implements("FR-069-AC-50")]
 pub(crate) fn document_record(
     registry: &crate::Registry,
     doc_text: &str,
@@ -666,11 +671,21 @@ pub(crate) fn document_record(
     if !extraction.duplicate_record_keys().is_empty() {
         return None;
     }
-    let declaration = extraction.declaration_record().ok()?;
+    let fields = doc.frontmatter.as_ref()?;
+    let pin = crate::concept::selected_pin(
+        Some(arch),
+        frontmatter_object(&doc).and_then(|name| registry.archetype(name)),
+    );
+    if !crate::concept::validate_record(fields, pin).is_empty() {
+        return None;
+    }
+    let declaration = extraction
+        .validation_record(fields, &BTreeSet::new())
+        .ok()?;
     if !validator.is_valid(&declaration) {
         return None;
     }
-    let Value::Object(values) = declaration else {
+    let Value::Object(values) = extraction.declaration_record().ok()? else {
         return None;
     };
     Some(DocumentRecord {
@@ -795,6 +810,7 @@ fn record_key_line(
 /// Shared body of the registry-backed validation entry points: they differ
 /// in the `GrammarLexicon` the grammar check consumes and in whether the
 /// caller knows the document's bundle package.
+#[implements("FR-037-AC-7", "FR-069-AC-49")]
 fn validate_in_registry_core(
     registry: &crate::Registry,
     archetype: &CompiledArchetype,
@@ -809,8 +825,12 @@ fn validate_in_registry_core(
     let mut warnings: Vec<ValidationWarning> = Vec::new();
 
     // ── `type` archetype layer (always hard errors) ──
-    let fm = doc.frontmatter.clone().unwrap_or_default();
-    errors.extend(crate::concept::validate_concept_shape(&fm));
+    let object_name = frontmatter_object(&doc);
+    let object_archetype = object_name.and_then(|name| registry.archetype(name));
+    if let Some(fields) = &doc.frontmatter {
+        let pin = crate::concept::selected_pin(Some(archetype), object_archetype);
+        errors.extend(crate::concept::validate_record(fields, pin));
+    }
     validate_frontmatter(archetype, &doc, &mut errors);
     let type_locator_keys = match archetype.body_extraction() {
         Some(dsl) => validate_body(archetype, &doc, dsl, line_offset, &mut errors),
@@ -819,16 +839,14 @@ fn validate_in_registry_core(
     check_heading_uniqueness(&doc, line_offset, &mut errors);
 
     // ── `object:` archetype layer (composed; FR-032-AC-11..13) ──
-    let mut object_archetype: Option<&CompiledArchetype> = None;
-    if let Some(object_name) = frontmatter_object(&doc) {
-        match registry.archetype(object_name) {
+    if let Some(object_name) = object_name {
+        match object_archetype {
             // Resolved: run its body_extraction asserts as hard errors,
             // merged into the same list. The frontmatter schema of the
             // object archetype is intentionally NOT re-validated here —
             // the document's frontmatter is contracted by its `type`
             // archetype; the object layer only asserts body structure.
             Some(arch) => {
-                object_archetype = Some(arch);
                 // When `object:` names the document's own `type` archetype the
                 // body was just validated: running its locators again would
                 // report every failure twice.
@@ -877,7 +895,7 @@ fn validate_in_registry_core(
             registry,
             arch,
             module,
-            doc_text,
+            &doc,
             bundle_package,
             bundle_index,
             &mut errors,
@@ -945,6 +963,7 @@ fn validate_in_registry_core(
 /// `relationships` array, mirroring the corpus harvester
 /// ([`crate::corpus::resolve::harvest_edges`]): entries missing `target`
 /// are skipped; entries missing `type` default to `references`.
+#[implements("FR-037-AC-8")]
 fn harvest_frontmatter_relationships(doc: &QuireDocument) -> Vec<(String, String)> {
     let Some(fm) = doc.frontmatter.as_ref() else {
         return Vec::new();
@@ -953,14 +972,8 @@ fn harvest_frontmatter_relationships(doc: &QuireDocument) -> Vec<(String, String
         return Vec::new();
     };
     rels.iter()
-        .filter_map(|entry| {
-            let target = entry.get("target").and_then(|v| v.as_str())?;
-            let edge_type = entry
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("references");
-            Some((edge_type.to_string(), target.to_string()))
-        })
+        .filter_map(crate::concept::relationship)
+        .map(|(target, verb)| (verb.to_string(), target.to_string()))
         .collect()
 }
 

@@ -7,6 +7,10 @@ evidence:
   - kind: test_case
     ref: tests/it/semantic_contract.rs
 relationships:
+  - target: "ix://agent-ix/filament-core-data/spec/functional/FR-150"
+    type: "requires"
+  - target: "ix://agent-ix/quire-rs/spec/functional/FR-037"
+    type: "requires"
   - target: "ix://agent-ix/quire-rs/spec/usecase/US-019"
     type: "implements"
     cardinality: "1:1"
@@ -259,6 +263,33 @@ Filament extraction API:
   unsupported, then the engine SHALL refuse the snapshot with the code above
   before any node is produced.
 
+### CR-430 (PLAT-2229) Core record and profile selection
+
+The optional top-level manifest field `core_record` pins the supported
+CoreRecord version and an exact domain profile. The engine resolves both
+from the same pinned offline dependency in inline and directory modules.
+
+```yaml
+core_record:
+  version: 1.0.0
+  profile: {owner: agent-ix/spec-objects-enterprise, id: enterprise, version: 1.0.0}
+```
+
+The object's profile takes precedence, then the artifact's. Without either,
+embedded v1 applies with local constraints. A resolved profile narrows the
+classification string to its domain values and rejects metadata `audience`
+with a rename diagnostic. The engine never converts either key.
+
+Before compiling a document frontmatter or semantic declaration validator,
+expand the core properties into the private root schema so that closure
+accepts shared fields, including at a root reached through a schema reference.
+Keep schema-valued restrictions on undeclared properties in force. A nested
+instance using the same definition retains its authored closure.
+For declaration validation only, include the shared values in the instance
+without replacing explicitly owned payload values or reintroducing duplicate
+keys. The exclusions in AC-34 govern public projection. Keep raw schemas,
+nested schemas, FR-011 yields and the semantic extraction envelope intact.
+
 ### Frontmatter-owned record keys (PLAT-1441)
 
 An archetype MAY declare, in `yield_pattern.match`, a locator keyed `K` with
@@ -495,6 +526,10 @@ stricter of the two.
 | FR-069-AC-45 | For an AC-39 archetype with `P` different from `K`, a document authoring both `P: [a]` and `K: [a]` yields `semantic.duplicate-record-key` at the later line naming `K` and the source kind `frontmatter` twice, the record has no `K`, and document validation is invalid; where `P` equals `K` one authored key yields no such finding. A top-level `owner` excluded by AC-34 is metadata, not a generic record source, and does not cause a duplicate-record-key finding when an explicit locator projects a nested value to typed `owner`. | Test |
 | FR-069-AC-46 | The engine source names none of `regulatedCategories`, `health`, `personal` or `financial` as a key, value or special case, and AC-39..AC-45 pass with a fixture using none of them. | Inspection |
 | FR-069-AC-47 | For an archetype whose `data_schema` declares a typed `owner` property and whose explicit `frontmatter_field` locator maps the nested path `[ownership, owner]` to `owner`, a document with scalar top-level `owner: team-a` and `ownership: { owner: team-b }` retains `team-a` as note-level metadata, records typed `owner: team-b`, has no duplicate-record-key finding, and validates; when the mapped leaf is an invalid typed value, `semantic.record-invalid` names `owner` and locates the finding at the nested `ownership.owner` leaf line. | Test |
+| FR-069-AC-48 | Inline and filesystem loaders reject a present null, incomplete, malformed or unsupported pin including an unknown profile owner, ID or version. Omitting the pin preserves local `audience` and classification rules. | Test |
+| FR-069-AC-49 | A selected profile enforces its classification list, reports `audience` with a direction to rename to `classification`, and never rewrites the input. The object's profile wins, then the artifact's, then local string constraints. | Test |
+| FR-069-AC-50 | Closed document and declaration schemas accept core metadata while retaining local requirements, enums, nested closure and unknown-root-key errors. Declaration checks see shared values excluded from AC-34 public projection. Yield records and raw schemas are unchanged. | Test |
+| FR-069-AC-51 | A declared payload classification retains its local constraints and source. When a distinct metadata and payload source each supply classification, validation reports both lines and leaves the ambiguous value out of the composed declaration. | Test |
 
 ## Dependencies
 

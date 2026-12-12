@@ -5,6 +5,7 @@
 //! patch wiping a required field). The pre-compiled validator from
 //! the loader (Task 005) catches the merged result.
 
+use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub struct SchemaValidationDetail {
 /// Merge `patch` onto `current`, validate the merged value against
 /// the archetype's compiled JSON Schema, and return either the
 /// validated merged value or the first `SchemaViolation`.
+#[implements("FR-037-AC-9")]
 pub fn apply_patch(
     archetype: &CompiledArchetype,
     current: &Value,
@@ -37,33 +39,69 @@ pub fn apply_patch(
 /// Validate a fully-merged `data` value against the archetype's
 /// compiled schema. Returns the *first* violation; consumers wanting
 /// the full list can use [`validate_all`].
+#[implements("FR-037-AC-9")]
 pub fn validate(archetype: &CompiledArchetype, data: &Value) -> Result<(), QuireError> {
     if let Some(violation) = number_range_violation(&archetype.name, data) {
         return Err(violation);
     }
-    match archetype.validator.iter_errors(data).next() {
-        Some(first) => Err(to_schema_violation(&archetype.name, &first)),
+    match artifact_errors(archetype, data).next() {
+        Some(error) => Err(error),
         None => Ok(()),
     }
 }
 
+#[implements("FR-037-AC-9", "FR-069-AC-49")]
+fn artifact_errors<'a>(
+    archetype: &'a CompiledArchetype,
+    data: &'a Value,
+) -> impl Iterator<Item = QuireError> + 'a {
+    let validator = archetype
+        .frontmatter_validator()
+        .or_else(|| archetype.data_validator())
+        .unwrap_or(&archetype.validator);
+    let profile = data
+        .as_object()
+        .into_iter()
+        .flat_map(move |fields| {
+            crate::concept::profile_errors(archetype.carry_over.core_record, fields)
+        })
+        .map(|(key, message)| QuireError::SchemaViolation {
+            archetype: archetype.name.clone(),
+            field_path: key.to_owned(),
+            expected: message,
+            observed: preview_value(&data[key]),
+        });
+    // A migrated closed schema may also reject audience as unknown.
+    // The migration diagnostic must reach first-error callers.
+    profile.chain(
+        crate::concept::CORE_SHAPE
+            .iter_errors(data)
+            .chain(validator.iter_errors(data))
+            .map(|e| to_schema_violation(&archetype.name, &e)),
+    )
+}
+
 /// Validate `data` against a block-type's schema (INPUT.md block
 /// model). v0.2: block_type maps 1:1 to archetype.
+#[implements("FR-037-AC-9")]
 pub fn validate_block(block_type: &CompiledArchetype, data: &Value) -> Result<(), QuireError> {
-    validate(block_type, data)
+    if let Some(violation) = number_range_violation(&block_type.name, data) {
+        return Err(violation);
+    }
+    block_type
+        .validator
+        .validate(data)
+        .map_err(|err| to_schema_violation(&block_type.name, &err))
 }
 
 /// Validate `data` and collect every violation as a `Vec<QuireError>`.
 /// Returns `Ok(())` when valid; `Err(Vec<QuireError>)` otherwise.
+#[implements("FR-037-AC-9")]
 pub fn validate_all(archetype: &CompiledArchetype, data: &Value) -> Result<(), Vec<QuireError>> {
     if let Some(violation) = number_range_violation(&archetype.name, data) {
         return Err(vec![violation]);
     }
-    let v: Vec<QuireError> = archetype
-        .validator
-        .iter_errors(data)
-        .map(|e| to_schema_violation(&archetype.name, &e))
-        .collect();
+    let v: Vec<QuireError> = artifact_errors(archetype, data).collect();
     if v.is_empty() {
         Ok(())
     } else {
