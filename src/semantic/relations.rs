@@ -24,6 +24,7 @@ use super::properties::{map_multiplicity, strip_ticks};
 use super::scan::{blocks_in, level2_headings, lines, Block, Table};
 use super::target::{is_id_segment, resolve_target, OwnArtifact, Target};
 use super::{KindAvailability, SemanticDiagnostic};
+use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::ix_ref::IxRef;
 use crate::loader::compile::CompiledArchetype;
 use crate::registry::Registry;
@@ -63,6 +64,27 @@ pub(crate) fn owns_located_projection(ctx: &SemanticContext, key: &str) -> bool 
 
 /// The verb whose declaration belongs to the FR-075 `generalization` mapping.
 const SPECIALIZES: &str = "specializes";
+
+fn declares_relationship_table(ctx: &SemanticContext) -> bool {
+    let Some(dsl) = &ctx.body_extraction else {
+        return false;
+    };
+    let names_section = |primitive: &LocatorPrimitive| {
+        matches!(
+            primitive,
+            LocatorPrimitive::TableRow { under_section: Some(section), .. } if section == SECTION
+        )
+    };
+    dsl.yield_pattern
+        .r#match
+        .iter()
+        .chain(&dsl.yield_pattern.per_match)
+        .filter_map(|locators| locators.get(RELATIONSHIPS_TOKEN))
+        .any(|locator| match locator {
+            Locator::Primitive(primitive) => names_section(primitive),
+            Locator::Fallback(chain) => chain.iter().any(names_section),
+        })
+}
 
 /// One verb of the merged `edge_types` registry as relationships
 /// extraction reads it (FR-040): its category, optional inverse label, and
@@ -567,6 +589,7 @@ pub(crate) struct RelationsOutcome {
 enum Finding {
     /// A relationship table or block the manifest or grammar does not admit.
     NotExtractable,
+    UnownedHeader,
     SecondTable,
     SecondSection,
     NameNotIdentifier,
@@ -617,6 +640,7 @@ impl Finding {
     fn code(&self) -> &'static str {
         match self {
             Self::NotExtractable => "semantic.feature-not-extractable",
+            Self::UnownedHeader => "semantic.record-invalid",
             Self::SecondTable | Self::SecondSection => "semantic.duplicate-section",
             Self::DuplicateName | Self::DeclaredInFrontmatter | Self::DeclaredInMembers => {
                 "semantic.duplicate-model-entry"
@@ -647,6 +671,7 @@ impl Finding {
                 SemanticSeverity::Advisory
             }
             Self::NotExtractable
+            | Self::UnownedHeader
             | Self::SecondTable
             | Self::SecondSection
             | Self::NameNotIdentifier
@@ -670,6 +695,7 @@ impl Finding {
     fn reason(&self) -> &'static str {
         match self {
             Self::NotExtractable => RELATIONSHIPS_TOKEN,
+            Self::UnownedHeader => "unowned-relationships-table",
             Self::SecondTable => "second-table",
             Self::SecondSection => "second-section",
             Self::NameNotIdentifier => "name-not-identifier",
@@ -703,6 +729,9 @@ impl Finding {
             .and_then(|v| v.object_type.as_deref())
             .unwrap_or("<none>");
         match self {
+            Self::UnownedHeader => format!(
+                "unexpected `relations` for object type {object_type}: no relation projection or Relationships table locator is declared"
+            ),
             Self::NotExtractable => {
                 if ctx.module.mappings.iter().any(|m| m == RELATIONSHIPS_TOKEN) {
                     format!(
@@ -1199,6 +1228,20 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         out.availability = Some(entry_errors(&out.diagnostics));
         return out;
     };
+    if located
+        && !has_errors
+        && table.rows.is_empty()
+        && ctx.relation_schema.is_some()
+        && !owns_located_projection(ctx, "relations")
+        && !owns_located_projection(ctx, "members")
+        && out.typed.is_none()
+        && !declares_relationship_table(ctx)
+    {
+        out.diagnostics
+            .push(Finding::UnownedHeader.diagnostic(ctx, &lines, section, table.line, None));
+        out.availability = Some(entry_errors(&out.diagnostics));
+        return out;
+    }
     let Some(vocabulary) = ctx.relation_vocabulary.as_ref() else {
         // A shape error wins over the missing vocabulary (FR-104).
         out.availability = Some(if has_errors {

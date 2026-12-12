@@ -4,7 +4,7 @@
 //! The extraction context is built from each fixture's recorded `context`,
 //! never from `module-ok`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::trace;
 use jsonschema::Validator;
@@ -697,6 +697,7 @@ fn schema_of(object_type: &str) -> Value {
         "process" => typed_schema(&["emits"], false),
         "repository" => typed_schema(&["persists"], false),
         "aggregate_root" => typed_schema(&["emits"], true),
+        "value_object" => typed_schema(&[], false),
         other => panic!("no schema for {other}"),
     }
 }
@@ -761,6 +762,87 @@ fn located_request(object_type: &str, frontmatter: &str, rows: &str) -> Value {
 
 fn located_extract(request: &Value) -> Value {
     extract(request, "0.5.0")
+}
+
+#[test]
+#[trace("FR-076-AC-28")]
+fn located_header_only_relationships_require_an_owner() {
+    let case: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/corpus_cases/quire-825-header-only-relationships.json"
+    ))
+    .expect("regression fixture");
+    let input = &case["input"];
+    let expected = &case["expect"];
+    let document = input["document"].as_str().expect("document");
+    let line = expected["line"].as_u64().expect("header line");
+    assert!(locus_holds(document, line, "header"));
+
+    let manifest = input["manifest"].as_str().expect("manifest");
+    let schemas = BTreeMap::from([(
+        "schemas/ValueObject.json".to_string(),
+        input["schema"].to_string(),
+    )]);
+    let registry = quire_rs::Registry::from_inline_parts(manifest.as_bytes(), &schemas)
+        .expect("fixtures load");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    let archetype = registry.archetype("value_object").expect("value object");
+    let validation =
+        quire_rs::validate_document_in_bundle(&registry, archetype, document, TYPED_PACKAGE, None);
+    assert_eq!(validation.errors.len(), 1, "{validation:#?}");
+    let error = &validation.errors[0];
+    assert_eq!(error.line, Some(line as usize));
+    assert!(error
+        .message
+        .starts_with(expected["diagnostic"].as_str().unwrap()));
+    assert!(
+        error.message.contains("unexpected `relations`"),
+        "{error:#?}"
+    );
+
+    let mut request = located_request("value_object", "", "");
+    request["markdown"] = input["document"].clone();
+    request["dataSchema"] = input["schema"].clone();
+    let refused = located_extract(&request);
+    let diagnostics = refused["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{refused:#}");
+    assert_eq!(diagnostics[0]["code"], expected["diagnostic"]);
+    assert_eq!(diagnostics[0]["reason"], expected["reason"]);
+    assert_eq!(diagnostics[0]["sourceSpan"]["startLine"], line);
+    assert_eq!(diagnostics[0]["sourceSpan"]["endLine"], line);
+    assert_eq!(refused["availability"]["relations"]["state"], "unavailable");
+    assert!(refused.get("relations").is_none(), "{refused:#}");
+
+    request["bodyExtraction"] = input["locator"].clone();
+    let owned = located_extract(&request);
+    assert!(findings(&owned).is_empty(), "{owned:#}");
+    assert_eq!(owned["availability"]["relations"]["state"], "available");
+    assert_eq!(owned["relations"], json!([]));
+
+    for (object, projection) in [
+        ("process", "emits"),
+        ("repository", "persists"),
+        ("aggregate_root", "relations"),
+    ] {
+        let owned = located_extract(&located_request(object, "", ""));
+        assert!(findings(&owned).is_empty(), "{owned:#}");
+        assert_eq!(owned["availability"]["relations"]["state"], "available");
+        assert_eq!(owned["relations"], json!([]));
+        assert_eq!(owned["record"][projection], json!([]));
+    }
+    let mut aggregate = located_request("aggregate_root", "", "");
+    aggregate["dataSchema"] = json!({
+        "type": "object",
+        "properties": { "members": { "type": "array", "readOnly": true } }
+    });
+    let owned = located_extract(&aggregate);
+    assert!(findings(&owned).is_empty(), "{owned:#}");
+    assert_eq!(owned["record"]["members"], json!([]));
+
+    let legacy = typed_extract(&typed_request("value_object", "", ""));
+    assert!(findings(&legacy).is_empty(), "{legacy:#}");
+    assert_eq!(legacy["availability"]["relations"]["state"], "available");
+    assert_eq!(legacy["relations"], json!([]));
+    assert_eq!(legacy["relationSources"], json!([]));
 }
 
 #[test]
