@@ -1009,6 +1009,33 @@ fn duplicate_id_and_uuid_are_reported_once_per_later_holder() {
     );
     fs::remove_dir_all(&root).ok();
 
+    // An id-less document is keyed by its uuid; a shared uuid there is one
+    // `duplicate-uuid` finding, not also a `duplicate-id`.
+    const UUID_B: &str = "0193a0a0-0000-7000-8000-000000000002";
+    let id_less = |uuid: &str| format!("---\nuuid: {uuid}\ntype: note\n---\n# untitled\nbody\n");
+    let root = tmpdir("dup_identity_id_less");
+    write(&root, "e/first.md", &id_less(UUID_B));
+    write(&root, "f/second.md", &id_less(UUID_B));
+    let report = validate_bundle_at(&root, &bundle_registry(), BundlePosture::Okf);
+    assert_eq!(
+        count(&report.warnings, "duplicate-id"),
+        0,
+        "{:?}",
+        report.warnings
+    );
+    let uuids: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|f| f.reason == "duplicate-uuid")
+        .collect();
+    assert_eq!(uuids.len(), 1, "{:?}", report.warnings);
+    assert!(
+        uuids[0].path.ends_with("f/second.md"),
+        "{:?}",
+        uuids[0].path
+    );
+    fs::remove_dir_all(&root).ok();
+
     // FR-057 promotes the tier without changing the finding.
     let root = tmpdir("dup_identity_promoted");
     write(&root, "a/NOTE-001.md", &note("NOTE-001", "first"));

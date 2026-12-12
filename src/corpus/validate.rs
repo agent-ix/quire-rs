@@ -386,21 +386,27 @@ fn validate_view(
 /// whichever sorted first. A shared `uuid` was not detected at all, though it
 /// is the durable catalog identity.
 ///
-/// Documents are visited in the walk's path order, so the first holder is the
-/// one by-id lookup returns and each later holder gets one finding naming it.
-/// The unconfigured tier is a warning in both postures (advisory-first);
-/// FR-057 can promote `bundle:duplicate-id` or `bundle:duplicate-uuid`.
+/// Which document holds an `id` is the corpus's own first-wins decision, so a
+/// later holder is any document whose id `Spec::by_id` answers with another
+/// document; this check asks the corpus rather than keeping a second index.
+/// Nothing indexes `uuid`, so shared uuids are found here, in path order. An
+/// id-less document is keyed by its uuid, and is reported once, as
+/// `duplicate-uuid`. The unconfigured tier is a warning in both postures
+/// (advisory-first); FR-057 can promote `bundle:duplicate-id` or
+/// `bundle:duplicate-uuid`.
 #[implements("FR-038-AC-13")]
 fn report_duplicate_identities(
     spec: &Spec,
     severity: &GrammarSeverityMap,
     report: &mut BundleReport,
 ) {
-    let mut ids: BTreeMap<&str, &LoadedDocument> = BTreeMap::new();
     let mut uuids: BTreeMap<uuid::Uuid, &LoadedDocument> = BTreeMap::new();
     for doc in spec.documents() {
         if !doc.id.is_empty() {
-            if let Some(first) = ids.get(doc.id.as_str()) {
+            let first = spec
+                .by_id(&doc.id)
+                .filter(|first| !std::ptr::eq(*first, doc));
+            if let Some(first) = first {
                 report.route(
                     severity,
                     GrammarSeverity::Warning,
@@ -416,8 +422,6 @@ fn report_duplicate_identities(
                         ),
                     ),
                 );
-            } else {
-                ids.insert(doc.id.as_str(), doc);
             }
         }
         if let Some(uuid) = doc.uuid {
