@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
 
 use super::{
-    trace::{formalizes_id_pattern, FormalizesRelation, SymbolGraph},
+    trace::{FormalizesRelation, SymbolGraph},
     SymbolExtraction,
 };
 
@@ -356,7 +356,7 @@ fn validate_modules(modules: &[LeanModule]) -> Result<(), LeanBindingError> {
             let theorem = binding.theorem.as_slice();
             if theorem.is_empty()
                 || !theorem.iter().all(LeanNameComponent::valid)
-                || !formalizes_id_pattern().is_match(&binding.criterion_id)
+                || !valid_criterion_id(&binding.criterion_id)
             {
                 return Err(LeanBindingError::Binding {
                     module: module.module.clone(),
@@ -389,4 +389,40 @@ fn valid_source_path(path: &str) -> bool {
             .chars()
             .any(|c| c.is_control() || matches!(c, '\\' | ':'))
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// Check the attribute's lexical contract separately from corpus resolution.
+fn valid_criterion_id(id: &str) -> bool {
+    let bare = if let Some(qualified) = id.strip_prefix("ix://") {
+        let Some((owner, remainder)) = qualified.split_once('/') else {
+            return false;
+        };
+        let Some((repo, bare)) = remainder.split_once('/') else {
+            return false;
+        };
+        if !valid_authority_part(owner) || !valid_authority_part(repo) {
+            return false;
+        }
+        bare
+    } else {
+        id
+    };
+
+    let mut parts = bare.split(['-', '_']);
+    let first = parts.next().unwrap_or_default();
+    let Some(last) = parts.next_back() else {
+        return false;
+    };
+    first.bytes().any(|c| c.is_ascii_alphabetic())
+        && first.bytes().all(|c| c.is_ascii_alphanumeric())
+        && parts.all(|part| !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric()))
+        && !last.is_empty()
+        && last.bytes().all(|c| c.is_ascii_digit())
+}
+
+fn valid_authority_part(part: &str) -> bool {
+    !matches!(part, "" | "." | "..")
+        && part
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }

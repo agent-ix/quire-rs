@@ -1715,7 +1715,7 @@ fn bind_implements(
 
 /// The id grammar of a `formalizes` entry: a requirement or criterion id,
 /// optionally qualified as `ix://<org>/<repo>/<id>` (FR-094).
-pub(super) fn formalizes_id_pattern() -> &'static Regex {
+fn formalizes_id_pattern() -> &'static Regex {
     static ID: OnceLock<Regex> = OnceLock::new();
     ID.get_or_init(|| {
         Regex::new(r"^(?:ix://[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)?[A-Za-z]{2,}-[0-9]+(?:-[A-Za-z]+-[0-9]+)*$")

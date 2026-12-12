@@ -351,7 +351,8 @@ fn scoped_criterion_collisions_and_missing_ids_do_not_change_coverage() {
             compiler_binding(&["b"], "ix://example/b/FR-001-AC-1"),
             compiler_binding(&["ambiguous"], "FR-001-AC-1"),
             compiler_binding(&["wrongAuthority"], "ix://example/nope/FR-001-AC-1"),
-            compiler_binding(&["unknown"], "FR-404-AC-1"),
+            compiler_binding(&["unknown"], "F1_Case_19"),
+            compiler_binding(&["normalized"], "ix://example/a/FR_001_AC_1"),
             compiler_binding(&["notACriterion"], "FR-001"),
         ]),
         REVISION,
@@ -375,7 +376,11 @@ fn scoped_criterion_collisions_and_missing_ids_do_not_change_coverage() {
             .resolved_lean_formalizations()
             .map(|(r, c)| (r.symbol.as_str(), c.document.as_str()))
             .collect::<Vec<_>>(),
-        [("a", "a/spec/FR-001.md"), ("b", "b/spec/FR-001.md")]
+        [
+            ("a", "a/spec/FR-001.md"),
+            ("b", "b/spec/FR-001.md"),
+            ("normalized", "a/spec/FR-001.md")
+        ]
     );
     assert!(
         search(&graph, &extraction, &Query::Id("FR-001-AC-1".into()))
