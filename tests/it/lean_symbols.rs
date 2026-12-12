@@ -229,7 +229,7 @@ fn elaborated_names_keep_structure_and_authored_ids_across_queries() {
 
 #[trace("FR-094-AC-20")]
 #[test]
-fn validated_export_roundtrips_without_inventing_a_line() {
+fn native_compiler_export_roundtrips_with_its_declaration_line() {
     let bytes = include_bytes!("../fixtures/traceability/lean-bindings-v1.json");
     let artifact: Value = serde_json::from_slice(bytes).expect("compiler-exported JSON");
     let revision = artifact["revision"].as_str().expect("fixture revision");
@@ -248,7 +248,7 @@ fn validated_export_roundtrips_without_inventing_a_line() {
         .expect("scoped import");
     assert_eq!(graph.formalizes.len(), 1);
     assert_eq!(graph.formalizes[0].symbol, "Demo.reverse_empty");
-    assert_eq!(graph.formalizes[0].line, None);
+    assert_eq!(graph.formalizes[0].line, Some(6));
     assert!(quire_rs::symbols::lean_bindings::is_lean_module_name(
         "Proof.α₂"
     ));
