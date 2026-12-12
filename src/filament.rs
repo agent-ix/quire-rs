@@ -629,6 +629,7 @@ type Tier2Extraction = (
     Vec<CoreExtractionDiagnostic>,
 );
 
+#[implements("FR-045-AC-2", "FR-069-AC-50")]
 fn extract_tier2(
     doc: &crate::QuireDocument,
     frontmatter: &Map<String, Value>,

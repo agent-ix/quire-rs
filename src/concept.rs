@@ -121,11 +121,12 @@ pub(crate) fn profile_errors(
 /// Admit metadata at the record root without modifying shared definitions.
 /// A referenced record receives a private copy so a nested use of the
 /// original definition still observes its unmodified closure.
-#[implements("FR-069-AC-50")]
+#[implements("FR-037-AC-9", "FR-069-AC-50")]
 pub(crate) fn closed_record_root(schema: &Value) -> Option<Value> {
     record_root_excluding_payload(schema, None)
 }
 
+#[implements("FR-037-AC-9", "FR-045-AC-7", "FR-069-AC-50")]
 pub(crate) fn record_root_excluding_payload(
     schema: &Value,
     payload: Option<&Map<String, Value>>,
@@ -179,6 +180,7 @@ pub(crate) fn record_root_excluding_payload(
 
 /// TypeSpec emits `{"not":{}}` for a closed record. Other schema-valued
 /// catch-alls validate undeclared values and must still see the metadata.
+#[implements("FR-037-AC-9", "FR-045-AC-7", "FR-069-AC-50")]
 fn expand_seal(schema: &Value, payload: Option<&Map<String, Value>>) -> Option<Value> {
     let seal = schema
         .get("additionalProperties")
