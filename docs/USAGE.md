@@ -509,18 +509,20 @@ For manifest and bundle examples, see [Extract a unit model from Markdown](how-t
 
 #### Install the Python binding
 
-No `quire` wheel is published. The `quire` package on PyPI is an unrelated project, so do not run `pip install quire`. Build the wheel from a release tag. You need Git, a Rust toolchain and Python 3.9 or newer.
+Agent IX publishes its `quire` wheel to its internal package index. The public
+PyPI package named `quire` is a separate project. To install from source, build
+the wheel from a release tag with Git, Rust, and Python 3.9 or newer.
 
 ```bash
-git clone --branch v0.65.0 --depth 1 --recurse-submodules --shallow-submodules \
+git clone --branch v0.67.1 --depth 1 --recurse-submodules --shallow-submodules \
   https://github.com/agent-ix/quire-rs.git
 cd quire-rs
 python3 -m venv .venv
 . .venv/bin/activate
 pip install 'maturin>=1.7,<2'
-maturin build --release
+maturin build --locked --release
 pip install target/wheels/quire-*.whl
-python -c "import quire"
+python -c 'import quire; from importlib.metadata import version; print(version("quire"))'
 ```
 
 Module-level functions: `parse_document(text)`, `load_repo(root)`,
