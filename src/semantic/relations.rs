@@ -37,6 +37,29 @@ const SECTION: &str = "Relationships";
 
 /// The one table header, in order.
 const COLUMNS: [&str; 4] = ["Name", "Verb", "Target", "Multiplicity"];
+const SOURCE_MULTIPLICITY: &str = "Source Multiplicity";
+/// Opt in to the complete semantic-core 0.5.0 relationship carrier.
+pub const LOCATED_RELATIONSHIPS_TOKEN: &str = "located-relationships";
+
+pub(crate) fn located_relationships(ctx: &SemanticContext) -> bool {
+    let has = |token| ctx.module.mappings.iter().any(|mapping| mapping == token);
+    has(RELATIONSHIPS_TOKEN) && has(LOCATED_RELATIONSHIPS_TOKEN)
+}
+
+pub(crate) fn owns_located_projection(ctx: &SemanticContext, key: &str) -> bool {
+    let Some(schema) = ctx.relation_schema.as_ref() else {
+        return false;
+    };
+    match key {
+        "relations" => schema.declares_relations,
+        "members" if ctx.object_type_name() == Some("aggregate_root") => schema.read_only_members,
+        _ => ctx
+            .relation_vocabulary
+            .as_ref()
+            .and_then(RelationVocabulary::own_allowed_links)
+            .is_some_and(|links| schema.typed_keys(links).any(|typed| typed == key)),
+    }
+}
 
 /// The verb whose declaration belongs to the FR-075 `generalization` mapping.
 const SPECIALIZES: &str = "specializes";
@@ -214,6 +237,7 @@ impl RelationVocabulary {
 pub(crate) struct RelationSchema {
     semantic_id_arrays: Vec<String>,
     declares_relations: bool,
+    read_only_members: bool,
 }
 
 impl RelationSchema {
@@ -227,6 +251,11 @@ impl RelationSchema {
                 .map(|(key, _)| key.clone())
                 .collect(),
             declares_relations: properties.is_some_and(|p| p.contains_key("relations")),
+            read_only_members: properties
+                .and_then(|p| p.get("members"))
+                .and_then(|m| m.get("readOnly"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
@@ -293,6 +322,18 @@ pub struct RelationDecl {
     pub composite: bool,
     pub target: String,
     pub multiplicity: Multiplicity,
+    /// The complete row facts supplied by the located carrier.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub located: Option<LocatedRelation>,
+}
+
+/// The additional required fields of a located relationship.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocatedRelation {
+    pub name: String,
+    pub source_multiplicity: Multiplicity,
+    pub source_span: SourceLocus,
 }
 
 /// The `name` and `sourceSpan` of one `relations` element, at its index:
@@ -323,6 +364,8 @@ pub(crate) struct ExtractedRelation {
     pub(crate) source_span: SourceLocus,
     target_cell: String,
     multiplicity_cell: String,
+    target_object: Option<String>,
+    target_checked: bool,
 }
 
 /// The record-boundary shape of the extracted rows.
@@ -335,6 +378,43 @@ pub(crate) struct RelationRecord {
 }
 
 impl ExtractedRelation {
+    /// Project the same located rows into the keys the data schema owns.
+    #[implements("FR-076-AC-25", "FR-081-AC-24")]
+    pub(crate) fn project(
+        rows: &[Self],
+        typed: Option<&TypedShape>,
+        ctx: &SemanticContext,
+        record: &mut super::record::RecordOutcome,
+    ) {
+        let typed_key = |row: &Self| typed.is_some_and(|shape| shape.is_key(&row.decl.verb));
+        if ctx
+            .relation_schema
+            .as_ref()
+            .is_some_and(|schema| schema.declares_relations)
+        {
+            let generic = rows.iter().filter(|row| !typed_key(row));
+            project_rows(record, "relations", generic, |row| {
+                serde_json::to_value(&row.decl).expect("relationship declaration serializes")
+            });
+        }
+        for key in typed.into_iter().flat_map(|shape| &shape.keys) {
+            project_rows(
+                record,
+                key,
+                rows.iter().filter(|row| row.decl.verb == *key),
+                |row| Value::String(row.decl.target.clone()),
+            );
+        }
+        if ctx.object_type_name() == Some("aggregate_root")
+            && ctx
+                .relation_schema
+                .as_ref()
+                .is_some_and(|schema| schema.read_only_members)
+        {
+            project_members(record, ctx, rows);
+        }
+    }
+
     fn source(&self) -> RelationSource {
         RelationSource {
             name: self.name.clone(),
@@ -390,6 +470,81 @@ impl ExtractedRelation {
     }
 }
 
+fn project_rows<'a>(
+    record: &mut super::record::RecordOutcome,
+    key: &str,
+    rows: impl Iterator<Item = &'a ExtractedRelation>,
+    value: impl Fn(&ExtractedRelation) -> Value,
+) {
+    let mut rows = rows.peekable();
+    if let Some(first) = rows.peek() {
+        record.sources.push(super::record::RecordSource {
+            key: key.to_string(),
+            source_span: first.source_span.clone(),
+        });
+    }
+    record
+        .record
+        .insert(key.to_string(), Value::Array(rows.map(value).collect()));
+    record
+        .availability
+        .insert(key.to_string(), KindAvailability::available(false));
+}
+
+#[implements("FR-081-AC-24")]
+fn project_members(
+    record: &mut super::record::RecordOutcome,
+    ctx: &SemanticContext,
+    rows: &[ExtractedRelation],
+) {
+    let rows = || rows.iter().filter(|row| row.decl.composite);
+    let roles = ctx
+        .construct_references
+        .as_ref()
+        .and_then(|refs| refs.roles("members"));
+    let mut diagnostics = Vec::new();
+    if let (Some(roles), Some(vocabulary)) = (roles, ctx.relation_vocabulary.as_ref()) {
+        for row in rows().filter(|row| row.target_checked) {
+            if row.target_object.as_deref().is_some_and(|object| {
+                roles
+                    .iter()
+                    .any(|role| vocabulary.roles_of(object).contains(role))
+            }) {
+                continue;
+            }
+            let mut diagnostic = SemanticDiagnostic::new(
+                "semantic.invalid-model-cell",
+                SemanticSeverity::Error,
+                row.source_span.start_line,
+                format!(
+                    "artifact {} declares relationships in Relationships: aggregate member {} must carry one of the roles {}",
+                    ctx.path,
+                    row.decl.target,
+                    roles.join(", ")
+                ),
+            ).with_reason("aggregate-member-role");
+            diagnostic.section = Some(SECTION.to_string());
+            diagnostic.source_span = Some(row.source_span.clone());
+            diagnostics.push(diagnostic);
+        }
+    }
+    if !diagnostics.is_empty() {
+        record
+            .availability
+            .insert("members".into(), entry_errors(&diagnostics));
+        record.diagnostics.extend(diagnostics);
+    } else if roles.is_some() && rows().any(|row| !row.target_checked) {
+        record.availability.insert(
+            "members".into(),
+            KindAvailability::unavailable("no-bundle-index"),
+        );
+    } else {
+        project_rows(record, "members", rows(), |row| {
+            serde_json::to_value(&row.decl).expect("relationship declaration serializes")
+        });
+    }
+}
+
 /// What relationships extraction produced for one artifact.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct RelationsOutcome {
@@ -435,6 +590,9 @@ enum Finding {
     Multiplicity {
         why: String,
     },
+    SourceMultiplicity {
+        why: String,
+    },
     DeclaredInFrontmatter,
     /// A composite verb the `## Members` table of the object type derives
     /// (quoin FR-123).
@@ -472,7 +630,8 @@ impl Finding {
             | Self::VerbNotTypedKey
             | Self::TargetNotId
             | Self::TargetNotAllowed { .. }
-            | Self::Multiplicity { .. } => "semantic.invalid-model-cell",
+            | Self::Multiplicity { .. }
+            | Self::SourceMultiplicity { .. } => "semantic.invalid-model-cell",
             Self::TargetKindMismatch { .. } => "semantic.reference-kind-mismatch",
             Self::NoBlock => "semantic.relationships-no-block",
             Self::NoVocabulary => "semantic.relationships-no-vocabulary",
@@ -501,6 +660,7 @@ impl Finding {
             | Self::TargetNotAllowed { .. }
             | Self::TargetKindMismatch { .. }
             | Self::Multiplicity { .. }
+            | Self::SourceMultiplicity { .. }
             | Self::DeclaredInFrontmatter
             | Self::DeclaredInMembers
             | Self::TypedKeyInFrontmatter { .. } => SemanticSeverity::Error,
@@ -523,6 +683,7 @@ impl Finding {
             Self::TargetNotAllowed { .. } => "target-not-allowed",
             Self::TargetKindMismatch { .. } => "wrong-kind",
             Self::Multiplicity { .. } => "multiplicity",
+            Self::SourceMultiplicity { .. } => "source-multiplicity",
             Self::DeclaredInFrontmatter => "declared-in-frontmatter",
             Self::DeclaredInMembers => "declared-in-members",
             Self::TypedKeyInFrontmatter { .. } => "frontmatter-key",
@@ -587,6 +748,7 @@ impl Finding {
                 object.as_deref().unwrap_or("<none>")
             ),
             Self::Multiplicity { why } => format!("row {name}: {why}"),
+            Self::SourceMultiplicity { why } => format!("row {name}: {SOURCE_MULTIPLICITY}: {why}"),
             Self::DeclaredInFrontmatter => format!(
                 "`{verb}` {target} is also declared in frontmatter `relationships`; declare it once"
             ),
@@ -667,10 +829,11 @@ struct Row<'a> {
     verb: &'a str,
     target: &'a str,
     multiplicity: &'a str,
+    source_multiplicity: &'a str,
 }
 
 impl<'a> Row<'a> {
-    fn new(line: usize, cells: &'a [String]) -> Self {
+    fn new(line: usize, cells: &'a [String], source_column: bool) -> Self {
         let cell = |i: usize| cells.get(i).map_or("", |c| strip_ticks(c));
         Self {
             line,
@@ -678,6 +841,7 @@ impl<'a> Row<'a> {
             verb: cell(1),
             target: cell(2),
             multiplicity: cell(3),
+            source_multiplicity: if source_column { cell(4) } else { "" },
         }
     }
 }
@@ -766,12 +930,14 @@ impl RowCheck<'_> {
         let Some(allowed) = vocabulary.allowed_targets(row.verb) else {
             return Err(Finding::VerbNotAllowed);
         };
-        if entry.composite && self.ctx.declared_tables.declares(ModelFeature::Members) {
+        let located = located_relationships(self.ctx);
+        if !located && entry.composite && self.ctx.declared_tables.declares(ModelFeature::Members) {
             return Err(Finding::DeclaredInMembers);
         }
-        if self
-            .typed
-            .is_some_and(|shape| !shape.declares_relations && !shape.is_key(row.verb))
+        if !located
+            && self
+                .typed
+                .is_some_and(|shape| !shape.declares_relations && !shape.is_key(row.verb))
         {
             return Err(Finding::VerbNotTypedKey);
         }
@@ -804,16 +970,39 @@ impl RowCheck<'_> {
                 });
             }
         }
-        let multiplicity = parse_multiplicity(row)?;
+        let multiplicity =
+            parse_multiplicity(row.multiplicity, row.line, located).map_err(|why| {
+                Finding::Multiplicity {
+                    why: if located {
+                        format!("Multiplicity: {why}")
+                    } else {
+                        why
+                    },
+                }
+            })?;
+        let source_multiplicity = if !located || row.source_multiplicity.is_empty() {
+            Multiplicity::default()
+        } else {
+            parse_multiplicity(row.source_multiplicity, row.line, true)
+                .map_err(|why| Finding::SourceMultiplicity { why })?
+        };
         let identity = target.identity();
-        if self
-            .frontmatter
-            .iter()
-            .any(|(verb, fm_target)| verb == row.verb && fm_target == identity)
+        if !located
+            && self
+                .frontmatter
+                .iter()
+                .any(|(verb, fm_target)| verb == row.verb && fm_target == identity)
         {
             return Err(Finding::DeclaredInFrontmatter);
         }
         let source_span = line_span(self.ctx, lines, row.line);
+        let (target_object, target_checked) = match &target {
+            Target::Bundle { object, .. } => (*object, true),
+            Target::Imported {
+                object, indexed, ..
+            } => (*object, *indexed),
+            Target::Unchecked { .. } => (None, false),
+        };
         let resolved_reference = match &target {
             Target::Imported {
                 indexed: true,
@@ -835,10 +1024,17 @@ impl RowCheck<'_> {
                     composite: entry.composite,
                     target: identity.to_string(),
                     multiplicity,
+                    located: located.then(|| LocatedRelation {
+                        name: row.name.to_string(),
+                        source_multiplicity,
+                        source_span: source_span.clone(),
+                    }),
                 },
                 source_span,
                 target_cell: row.target.to_string(),
                 multiplicity_cell: row.multiplicity.to_string(),
+                target_object: target_object.map(str::to_string),
+                target_checked,
             },
             unchecked: matches!(target, Target::Unchecked { .. }),
             resolved_reference,
@@ -847,30 +1043,41 @@ impl RowCheck<'_> {
 }
 
 /// A required FR-070 multiplicity cell.
-fn parse_multiplicity(row: &Row<'_>) -> Result<Multiplicity, Finding> {
-    if row.multiplicity.is_empty() {
-        return Err(Finding::Multiplicity {
-            why: "the Multiplicity cell is empty".to_string(),
-        });
+fn parse_multiplicity(cell: &str, line: usize, located: bool) -> Result<Multiplicity, String> {
+    if cell.is_empty() {
+        return Err("the Multiplicity cell is empty".to_string());
     }
     let mut found = Vec::new();
-    map_multiplicity(row.multiplicity, row.line, &mut found).ok_or_else(|| Finding::Multiplicity {
-        why: found
+    let bound = map_multiplicity(cell, line, &mut found).ok_or_else(|| {
+        found
             .into_iter()
             .next()
-            .map_or_else(|| "malformed multiplicity".to_string(), |d| d.message),
-    })
+            .map_or_else(|| "malformed multiplicity".to_string(), |d| d.message)
+    })?;
+    if located
+        && (i32::try_from(bound.lower).is_err()
+            || bound.upper.is_some_and(|n| i32::try_from(n).is_err()))
+    {
+        return Err("bound exceeds the semantic-core int32 range".to_owned());
+    }
+    Ok(bound)
 }
 
-fn is_relationship_header(headers: &[String]) -> bool {
+fn is_relationship_header(headers: &[String], located: bool) -> bool {
     headers
         .first()
         .is_some_and(|h| strip_ticks(h) == COLUMNS[0])
-        && headers.iter().all(|h| COLUMNS.contains(&strip_ticks(h)))
+        && headers.iter().all(|h| {
+            let cell = strip_ticks(h);
+            COLUMNS.contains(&cell) || (located && cell == SOURCE_MULTIPLICITY)
+        })
 }
 
-fn is_exact_header(table: &Table) -> bool {
-    table.headers.len() == COLUMNS.len()
+fn is_exact_header(table: &Table, located: bool) -> bool {
+    (table.headers.len() == COLUMNS.len()
+        || (located
+            && table.headers.len() == COLUMNS.len() + 1
+            && strip_ticks(&table.headers[COLUMNS.len()]) == SOURCE_MULTIPLICITY))
         && table
             .headers
             .iter()
@@ -889,7 +1096,7 @@ fn settle(diagnostics: &[SemanticDiagnostic], otherwise: KindAvailability) -> Ki
 }
 
 /// FR-076 over one document.
-#[implements("FR-076-CON-1", "FR-076-CON-2")]
+#[implements("FR-076-CON-1", "FR-076-CON-2", "FR-076-AC-25", "FR-076-AC-26")]
 pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOutcome {
     let lines = lines(raw);
     let fm = crate::parser::frontmatter::extract_frontmatter_ref(raw);
@@ -899,6 +1106,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         .max(1);
     let headings = level2_headings(&lines);
     let declared = ctx.module.mappings.iter().any(|m| m == RELATIONSHIPS_TOKEN);
+    let located = located_relationships(ctx);
     let mut out = RelationsOutcome::default();
 
     // FR-075 refusal rule: a relationship-shaped table anywhere the feature
@@ -913,7 +1121,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
     for (region, from, to) in regions {
         for block in blocks_in(&lines, from, to) {
             if let Block::Table(table) = block {
-                if is_relationship_header(&table.headers) {
+                if is_relationship_header(&table.headers, located) {
                     out.diagnostics.push(
                         Finding::NotExtractable.diagnostic(ctx, &lines, region, table.line, None),
                     );
@@ -930,21 +1138,23 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         .as_ref()
         .zip(ctx.relation_schema.as_ref())
         .and_then(|(vocabulary, schema)| schema.shape(vocabulary));
-    if let (Some(shape), Some(frontmatter)) = (&out.typed, fm.frontmatter.as_ref()) {
-        for key in shape
-            .keys
-            .iter()
-            .filter(|k| frontmatter.contains_key(k.as_str()))
-        {
-            out.diagnostics.push(
-                Finding::TypedKeyInFrontmatter { key: key.clone() }.diagnostic(
-                    ctx,
-                    &lines,
-                    Section::Frontmatter,
-                    1,
-                    None,
-                ),
-            );
+    if !located {
+        if let (Some(shape), Some(frontmatter)) = (&out.typed, fm.frontmatter.as_ref()) {
+            for key in shape
+                .keys
+                .iter()
+                .filter(|key| frontmatter.contains_key(key.as_str()))
+            {
+                out.diagnostics.push(
+                    Finding::TypedKeyInFrontmatter { key: key.clone() }.diagnostic(
+                        ctx,
+                        &lines,
+                        Section::Frontmatter,
+                        1,
+                        None,
+                    ),
+                );
+            }
         }
     }
 
@@ -972,7 +1182,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
             Block::Table(table) if seen_table => (Finding::SecondTable, table.line),
             Block::Table(table) => {
                 seen_table = true;
-                if is_exact_header(table) {
+                if is_exact_header(table, located) {
                     read = Some(table);
                     continue;
                 }
@@ -1033,7 +1243,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
     // `no-bundle-index` advisories land only when no row errs (FR-104).
     let mut unresolved = Vec::new();
     for (line, cells) in &table.rows {
-        let row = Row::new(*line, cells);
+        let row = Row::new(*line, cells, located && table.headers.len() > COLUMNS.len());
         match check.check(&row, &lines) {
             Ok(lowered) => {
                 if lowered.unchecked {

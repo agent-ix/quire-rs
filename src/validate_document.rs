@@ -720,6 +720,34 @@ fn record_key_line(
     let index = segments
         .next()
         .and_then(|s| s.trim_end_matches(']').parse::<usize>().ok());
+    if record.format_version == crate::semantic::SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION {
+        if let Some(rows) = record
+            .record
+            .as_ref()
+            .and_then(|projection| projection.get(key))
+            .and_then(Value::as_array)
+        {
+            if let Some(line) = rows
+                .get(index.unwrap_or(0))
+                .and_then(|row| row.pointer("/sourceSpan/startLine"))
+                .and_then(Value::as_u64)
+                .and_then(|line| usize::try_from(line).ok())
+            {
+                return line;
+            }
+            if let Some(row) = record
+                .relations
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter(|row| row.verb == key)
+                .nth(index.unwrap_or(0))
+                .and_then(|row| row.located.as_ref())
+            {
+                return row.source_span.start_line;
+            }
+        }
+    }
     if key == "relations" {
         if let Some(sources) = &record.relation_sources {
             let source = index

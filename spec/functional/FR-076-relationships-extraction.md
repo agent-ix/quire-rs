@@ -121,6 +121,16 @@ label is refused in favour of its forward verb
 
 ## Behavior
 
+### Selectable located carrier
+
+- When a module names both `relationships` and `located-relationships` in `semantic.mappings`, the engine SHALL emit `formatVersion: 2` and select the embedded semantic-core 0.5.0 relationship carrier. Selection is explicit because a record with only typed identity-array projections can contain no relationship schema reference.
+- Without the new token, the engine SHALL retain `formatVersion: 1`, the existing 0.4.4 table grammar, relationship output and positional source metadata described below.
+- In the located carrier, the engine SHALL accept the existing four-column header or the same header followed by `Source Multiplicity`. It SHALL require the target `Multiplicity` cell and normalize an absent or blank source cell to lower zero, no upper bound and false collection flags. It SHALL validate each bound independently, report the first failing cell at the row, and use reason `source-multiplicity` for a failing source cell.
+- In the located carrier, the engine SHALL emit all admitted rows as `relations` in authored order. Each row SHALL carry its exact name, both normalized bounds and its complete source span. Distinct names may share a target and verb. The engine SHALL omit the positional `relationSources` for this carrier and preserve the separate `recordRelations` output.
+- In the located carrier, the engine SHALL project the schema-declared relationship keys under `record` without removing rows from the typed extraction. A same-pair frontmatter graph edge SHALL leave typed admission unchanged.
+- A frontmatter key that claims a typed projection SHALL be refused with `semantic.duplicate-authority` and reason `frontmatter-key`. The conflict SHALL make only that record projection unavailable.
+- A reference to a separately embedded 0.5.0 relationship schema SHALL resolve by full schema identifier. Existing semantic-core references SHALL retain the legacy resolution rule.
+
 Gating and table shape:
 
 - The engine SHALL read `## Relationships` as a relationship declaration
@@ -345,6 +355,9 @@ Availability:
 | FR-076-AC-22 | In `relationships-cases.json` and `operations-cases.json`, no `availability` states an `entry-errors` reason as a string: every kind unavailable through entry errors states `reasonLoci`, including a case with two erroring rows (`row`, `second-row`); the harness fails when the engine's reason lines differ from the resolved loci. | Test |
 | FR-076-AC-23 | The own-package check on a `## Relationships` `ix://<org>/<repo>/<id>` target compares the target's package with the bundle package under ASCII case folding on both sides, and a matching target lowers to the identity `ix://<declared bundle package>/<id>` in the declared package's spelling, not the cell's: with bundle package `acme/widgets`, the cells `X` and `ix://Acme/Widgets/X` both lower `ix://acme/widgets/X`, and with bundle package `Acme/Widgets` the cell `ix://acme/widgets/X` lowers `ix://Acme/Widgets/X`, and a frontmatter `relationships` entry `ix://Acme/Widgets/X` under bundle package `acme/widgets` compares as `ix://acme/widgets/X`, so a row declaring the same verb and target is `declared-in-frontmatter`. A target under another package without an import is still refused with `semantic.invalid-model-cell` and reason `target-not-id`. | Test |
 | FR-076-AC-24 | An imported target present in an explicit imported-artifact inventory is checked against `allowed_links`: an allowed target with an indexed declaration source span emits one `resolvedReferences` entry carrying its identity, the authored relationship row span, and target declaration span; a wrong-kind target yields `semantic.reference-kind-mismatch` with reason `wrong-kind` at the row and includes the target span when present; an absent ID in an indexed imported package yields `semantic.invalid-model-cell` with reason `target-not-id` at the row. When the imported package has no artifact inventory, the imported identity is retained verbatim as a relation, with no diagnostic or `resolvedReferences` entry. | Test |
+| FR-076-AC-25 | The located carrier retains all relationship rows and full byte spans for generic, typed-only, and mixed record projections. Distinct authored names retain the same allowed verb and target independently, including alongside the same frontmatter graph edge. Legacy extraction retains positional sources. | Test |
+| FR-076-AC-26 | An omitted or blank source bound emits the same unbounded default. A valid explicit source bound is independent of the target bound, and malformed or inverted bounds fail at the row naming the appropriate column. | Test |
+| FR-076-AC-27 | The old and new relationship schemas resolve to their respective wire shapes by identifier, using the existing shared definitions for the selected carrier. | Test |
 
 ## Dependencies
 

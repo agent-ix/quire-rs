@@ -55,14 +55,16 @@ pub use model::{
 pub use properties::{extract_fields, FieldsForm, FieldsOutcome};
 pub use record::{record_key_owners, KeyOwner, RecordSource, RECORD_SECTIONS_TOKEN};
 pub use relations::{
-    EdgeVerb, RelationDecl, RelationSource, RelationVocabulary, RELATIONSHIPS_TOKEN,
+    EdgeVerb, LocatedRelation, RelationDecl, RelationSource, RelationVocabulary,
+    LOCATED_RELATIONSHIPS_TOKEN, RELATIONSHIPS_TOKEN,
 };
 pub use resolver::{
     compile_documents, compile_module_schema, module_schema_documents, ResolvedSchema, SchemaSource,
 };
 pub use surface::{
     extract_semantic, Availability, DeclarationError, DeclarationRecord, RequiredSections,
-    SemanticExtraction, SystemsRecord, SEMANTIC_FORMAT_VERSION, SEMANTIC_V1_SCHEMA,
+    SemanticExtraction, SystemsRecord, SEMANTIC_FORMAT_VERSION,
+    SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION, SEMANTIC_V1_SCHEMA,
 };
 pub use systems::{
     AllocationRecord, ConnectionDirection, ConnectionEnd, ConnectionRecord, PartRecord,

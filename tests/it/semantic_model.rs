@@ -734,6 +734,26 @@ fn population_members_with_one_extent() {
     assert_span(&members[1], POPULATION, line_of(POPULATION, "| Customer |"));
 }
 
+#[test]
+#[trace("FR-081-AC-24")]
+fn located_relationships_leave_population_members_independent() {
+    let legacy = extract(POPULATION, &[], tables());
+    let located = extract(
+        POPULATION,
+        &["relationships", "located-relationships"],
+        tables(),
+    );
+    assert_eq!(
+        located["model"]["population"],
+        legacy["model"]["population"]
+    );
+    assert!(
+        located["diagnostics"].as_array().unwrap().is_empty(),
+        "{located:#}"
+    );
+    assert!(located.get("relations").is_none());
+}
+
 #[trace("FR-075-AC-4")]
 #[test]
 fn population_extent_open_and_required() {

@@ -7,7 +7,7 @@
   "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/semanticId" } },
   "required": ["formatVersion", "contractVersion", "package", "availability", "diagnostics"],
   "properties": {
-    "formatVersion": { "const": 1 },
+    "formatVersion": { "enum": [1, 2] },
     "contractVersion": { "const": "1.0.0" },
     "package": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$" },
     "fields": { "type": "array", "items": { "$ref": "#/$defs/fieldDecl" } },
@@ -17,7 +17,7 @@
     "operations": { "type": "array", "items": { "$ref": "#/$defs/operationDecl" } },
     "model": { "$ref": "#/$defs/model" },
     "resolvedReferences": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/resolvedReference" } },
-    "relations": { "type": "array", "items": { "$ref": "#/$defs/relationDecl" } },
+    "relations": { "type": "array" },
     "fieldSources": { "type": "array", "items": { "$ref": "#/$defs/sourceLocus" } },
     "operationSources": { "type": "array", "items": { "$ref": "#/$defs/operationSource" } },
     "operationExpressions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/operationExpression" } },
@@ -66,6 +66,24 @@
     },
     "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/diagnostic" } }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "formatVersion": { "const": 2 } } },
+      "then": {
+        "not": { "required": ["relationSources"] },
+        "properties": {
+          "relations": {
+            "items": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.5.0/RelationDecl.json" }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "relations": { "items": { "$ref": "#/$defs/relationDecl" } }
+        }
+      }
+    }
+  ],
   "$defs": {
     "kindAvailability": {
       "type": "object",

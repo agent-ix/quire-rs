@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -21,12 +22,17 @@ use super::model::{
 };
 use super::properties::{extract_fields, FieldsForm};
 use super::record::{copy_model_keys, extract_record, RecordSource};
-use super::relations::{extract_relations, ExtractedRelation, RelationDecl, RelationSource};
+use super::relations::{
+    extract_relations, located_relationships, owns_located_projection, ExtractedRelation,
+    RelationDecl, RelationRecord, RelationSource,
+};
 use super::systems::{AllocationRecord, ConnectionRecord, PartRecord, PortRecord};
 use super::ResolvedReference;
 use super::{AvailabilityState, KindAvailability, SemanticDiagnostic};
 
 pub const SEMANTIC_FORMAT_VERSION: u64 = 1;
+/// Wire format for modules that select the complete located relationship carrier.
+pub const SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION: u64 = 2;
 pub const SEMANTIC_V1_SCHEMA: &str = include_str!("../../schemas/output/semantic-v1.schema.json");
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -305,10 +311,21 @@ pub fn extract_semantic(
         record_keys: None,
     };
 
+    let located = located_relationships(ctx);
+    let mut record = record;
     let relation_record = relations
         .relations
-        .map(|rows| ExtractedRelation::split(rows, relations.typed.as_ref()))
-        .unwrap_or_default();
+        .map_or_else(RelationRecord::default, |rows| {
+            if located {
+                let record = record.get_or_insert_with(Default::default);
+                ExtractedRelation::project(&rows, relations.typed.as_ref(), ctx, record);
+                return RelationRecord {
+                    relations: Some(rows.into_iter().map(|row| row.decl).collect()),
+                    ..RelationRecord::default()
+                };
+            }
+            ExtractedRelation::split(rows, relations.typed.as_ref())
+        });
     // `model` is carried exactly when `availability.model` is available.
     let model = availability
         .model
@@ -321,7 +338,6 @@ pub fn extract_semantic(
             model.operation_frames = (!operations.frames.is_empty()).then_some(operations.frames);
             model
         });
-    let mut record = record;
     if let Some(outcome) = record.as_mut() {
         copy_model_keys(
             raw,
@@ -349,7 +365,11 @@ pub fn extract_semantic(
     let record = record.unwrap_or_default();
     diagnostics.extend(record.diagnostics.iter().cloned());
     let mut extraction = SemanticExtraction {
-        format_version: SEMANTIC_FORMAT_VERSION,
+        format_version: if located {
+            SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION
+        } else {
+            SEMANTIC_FORMAT_VERSION
+        },
         contract_version: ctx.module.contract_version.clone(),
         package: ctx.module.package.clone(),
         field_sources: fields.fields.is_some().then_some(fields.field_sources),
@@ -411,12 +431,14 @@ struct RecordOccurrence {
     line: usize,
 }
 
+#[implements("FR-076-AC-25", "FR-081-AC-24")]
 fn compose_frontmatter_record(
     raw: &str,
     ctx: &SemanticContext,
     extraction: &mut SemanticExtraction,
 ) {
-    if ctx.record_schema.is_none() {
+    let located = extraction.format_version == SEMANTIC_LOCATED_RELATIONS_FORMAT_VERSION;
+    if !located && ctx.record_schema.is_none() {
         return;
     }
     let Some(frontmatter) = crate::parser::frontmatter::extract_frontmatter_ref(raw).frontmatter
@@ -424,16 +446,43 @@ fn compose_frontmatter_record(
         return;
     };
 
+    let is_property = |key: &str| ctx.record_schema.as_ref().is_some_and(|s| s.has(key));
+    let owns_projection = |key: &str| located && owns_located_projection(ctx, key);
+    let owned = ctx
+        .frontmatter_owned
+        .project(raw, |key| is_property(key) || owns_projection(key));
+    let authored_line = |key: &String| {
+        crate::extract::frontmatter_key_line(raw, std::slice::from_ref(key)).unwrap_or(1)
+    };
+    let conflicts = frontmatter
+        .keys()
+        .filter(|key| owns_projection(key))
+        .map(|key| (key.as_str(), authored_line(key)))
+        .chain(
+            owned
+                .iter()
+                .filter(|entry| owns_projection(&entry.key))
+                .map(|entry| (entry.key.as_str(), entry.line)),
+        )
+        .collect::<BTreeSet<_>>();
+    if !conflicts.is_empty() {
+        refuse_authored_projections(raw, ctx, extraction, conflicts);
+    }
+    if ctx.record_schema.is_none() {
+        return;
+    }
+
     let mut occurrences = declaration_occurrences(raw, ctx, extraction);
     let mut projected = BTreeMap::new();
-    let is_property = |key: &str| ctx.record_schema.as_ref().is_some_and(|s| s.has(key));
     let mapped = ctx.frontmatter_owned.mapped_roots(is_property);
     for (key, value) in frontmatter {
-        if RESERVED_FRONTMATTER_KEYS.contains(&key.as_str()) || mapped.contains(key.as_str()) {
+        if owns_projection(&key)
+            || RESERVED_FRONTMATTER_KEYS.contains(&key.as_str())
+            || mapped.contains(key.as_str())
+        {
             continue;
         }
-        let line =
-            crate::extract::frontmatter_key_line(raw, std::slice::from_ref(&key)).unwrap_or(1);
+        let line = authored_line(&key);
         projected.insert(key.clone(), value);
         occurrences.push(RecordOccurrence {
             key,
@@ -442,7 +491,10 @@ fn compose_frontmatter_record(
         });
     }
 
-    for owned in ctx.frontmatter_owned.project(raw, is_property) {
+    for owned in owned {
+        if owns_projection(&owned.key) {
+            continue;
+        }
         occurrences.push(RecordOccurrence {
             key: owned.key.clone(),
             kind: "frontmatter",
@@ -503,6 +555,50 @@ fn compose_frontmatter_record(
     }
 }
 
+fn refuse_authored_projections(
+    raw: &str,
+    ctx: &SemanticContext,
+    extraction: &mut SemanticExtraction,
+    conflicts: BTreeSet<(&str, usize)>,
+) {
+    let lines = super::scan::lines(raw);
+    for (key, line) in conflicts {
+        if let Some(record) = extraction.record.as_mut() {
+            record.remove(key);
+        }
+        if let Some(sources) = extraction.record_sources.as_mut() {
+            sources.retain(|source| source.key != key);
+        }
+        extraction
+            .availability
+            .record_keys
+            .get_or_insert_with(BTreeMap::new)
+            .insert(
+                key.to_string(),
+                KindAvailability::unavailable("frontmatter-key"),
+            );
+        let mut diagnostic = SemanticDiagnostic::new(
+            "semantic.duplicate-authority",
+            super::SemanticSeverity::Error,
+            line,
+            format!("artifact {} supplies record key `{key}` from frontmatter; it is projected from `## Relationships`", ctx.path),
+        ).with_reason("frontmatter-key");
+        diagnostic.section = Some("frontmatter".to_string());
+        diagnostic.source_span = Some(super::model::line_span(ctx, &lines, line));
+        extraction.diagnostics.push(diagnostic);
+    }
+    if extraction.record.as_ref().is_some_and(BTreeMap::is_empty) {
+        extraction.record = None;
+    }
+    if extraction
+        .record_sources
+        .as_ref()
+        .is_some_and(Vec::is_empty)
+    {
+        extraction.record_sources = None;
+    }
+}
+
 fn declaration_occurrences(
     raw: &str,
     ctx: &SemanticContext,
@@ -553,7 +649,7 @@ fn declaration_occurrences(
             line: line_for(&sources, "Operations"),
         });
     }
-    if extraction.relations.is_some() {
+    if extraction.format_version == SEMANTIC_FORMAT_VERSION && extraction.relations.is_some() {
         let sources: Vec<SourceLocus> = extraction
             .relation_sources
             .as_deref()
@@ -747,7 +843,9 @@ impl SemanticExtraction {
         Ok(DeclarationRecord {
             fields: self.fields.as_deref(),
             clauses: self.clauses.as_deref(),
-            relations: self.relations.as_deref(),
+            relations: (self.format_version == SEMANTIC_FORMAT_VERSION)
+                .then_some(self.relations.as_deref())
+                .flatten(),
             operations: self.operations.as_deref(),
             feature_order: self
                 .model
