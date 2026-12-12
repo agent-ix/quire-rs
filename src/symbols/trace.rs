@@ -1739,8 +1739,22 @@ fn bind_formalizes(
     if model.trace_tags.formalizes.is_empty() {
         return;
     }
-    bind_qsl_formalizes(extraction, model, patterns, graph);
-    bind_lean_formalizes(extraction, model, patterns, graph);
+    if model
+        .trace_tags
+        .formalizes
+        .iter()
+        .any(|form| form.language == SourceLanguage::Qsl)
+    {
+        bind_qsl_formalizes(extraction, model, patterns, graph);
+    }
+    if model
+        .trace_tags
+        .formalizes
+        .iter()
+        .any(|form| form.language == SourceLanguage::Lean)
+    {
+        bind_lean_formalizes(extraction, model, patterns, graph);
+    }
     // Stable: ids stay in marker order within a declaration (FR-094-AC-3).
     graph
         .formalizes
@@ -1803,8 +1817,7 @@ fn bind_qsl_formalizes(
                 line,
                 form,
                 args,
-                target,
-                target.map(|symbol| minted.entry(symbol.line).or_default()),
+                target.map(|symbol| (symbol, minted.entry(symbol.line).or_default())),
             );
         }
     }
@@ -1841,8 +1854,12 @@ fn bind_lean_formalizes(
                 comment.line,
                 form,
                 args,
-                target,
-                target.map(|symbol| minted.entry((symbol.line, symbol.column)).or_default()),
+                target.map(|symbol| {
+                    (
+                        symbol,
+                        minted.entry((symbol.line, symbol.column)).or_default(),
+                    )
+                }),
             );
         }
     }
@@ -1875,8 +1892,7 @@ fn bind_formalizes_entries<'source>(
     line: usize,
     form: &TraceMarkerForm,
     args: &'source str,
-    target: Option<&Symbol>,
-    minted: Option<&mut BTreeSet<&'source str>>,
+    target: Option<(&Symbol, &mut BTreeSet<&'source str>)>,
 ) {
     let finding = |kind, id: &str| FormalizesFinding {
         kind,
@@ -1884,7 +1900,7 @@ fn bind_formalizes_entries<'source>(
         line,
         id: id.to_string(),
     };
-    let (Some(declaration), Some(minted)) = (target, minted) else {
+    let Some((declaration, minted)) = target else {
         graph
             .formalizes_findings
             .push(finding(FormalizesFindingKind::Unbound, ""));

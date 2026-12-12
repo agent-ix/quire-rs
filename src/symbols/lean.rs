@@ -46,7 +46,7 @@ pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
     };
     for command in root.named_children(&mut cursor) {
         match command.kind() {
-            "line_comment" | "block_comment" => {
+            "line_comment" | "block_comment" | "doc_comment" => {
                 if is_own_line(command, source) {
                     let line = command.start_position().row + 1;
                     leading_line.get_or_insert(line);
@@ -76,6 +76,19 @@ pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
         }
         let symbol = theorem(command, source, &scopes, module, leading_line.take());
         let target = symbol.as_ref().map(|symbol| (symbol.line, symbol.column));
+        if command.kind() == "declaration" {
+            let mut cursor = command.walk();
+            // Extras between a declaration's prefixes and its keyword belong
+            // to the declaration node. Do not descend into the theorem body.
+            standalone.extend(command.named_children(&mut cursor).filter_map(|node| {
+                (node.kind() == "line_comment" && is_own_line(node, source)).then(|| {
+                    SourceAttribute {
+                        text: text(node, source).to_string(),
+                        line: node.start_position().row + 1,
+                    }
+                })
+            }));
+        }
         out.comments
             .extend(standalone.drain(..).map(|comment| LeanComment {
                 comment,
