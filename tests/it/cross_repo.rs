@@ -509,18 +509,19 @@ fn one_corpus_yields_each_of_the_three_outcomes_and_no_other() {
     assert_eq!(
         summary,
         vec![
-            // the dangling edge: the reference itself (one per spelling of
-            // the edge: the `relationships` entry and the `ix://` link
-            // the frontmatter text also carries), and the relation
+            // One typed frontmatter edge and its unsatisfied relation.
+            // The URI in the frontmatter is outside the Markdown body.
             ("dangling-reference".to_string(), "HAZ-404".to_string()),
-            ("dangling-reference".to_string(), "HAZ-404".to_string()),
-            // the wrong-kind edge
             ("req-no-haz".to_string(), "REQ-002".to_string()),
+            // The wrong-kind edge cannot satisfy the relation either.
             ("req-no-haz".to_string(), "REQ-003".to_string()),
             ("target-kind-mismatch".to_string(), "REQ-003".to_string()),
             // the satisfied edge produces nothing: no REQ-001 or HAZ-001 row
         ]
     );
+    let dangling = found(&report, "dangling-reference");
+    assert_eq!(dangling[0].path, a.path().join("spec/REQ-002.md"));
+    assert!(dangling[0].message.contains("edge 'mitigates'"));
 }
 
 #[trace("FR-085-AC-13")]
