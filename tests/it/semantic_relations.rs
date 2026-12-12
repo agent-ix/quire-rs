@@ -764,6 +764,90 @@ fn located_extract(request: &Value) -> Value {
 }
 
 #[test]
+#[trace("FR-076-AC-25", "FR-081-AC-24")]
+fn located_projection_refuses_effective_frontmatter_keys_at_their_nested_loci() {
+    for key in ["members", "relations", "emits"] {
+        for (rows, state) in [(Some(""), "available"), (None, "not_applicable")] {
+            let mut request = located_request(
+                "aggregate_root",
+                "authored:\n  replacement: []\n  note: retained\n",
+                rows.unwrap_or_default(),
+            );
+            if rows.is_none() {
+                let markdown = request["markdown"].as_str().unwrap();
+                request["markdown"] = json!(markdown.split("## Relationships").next().unwrap());
+            }
+            request["dataSchema"]["properties"]["members"] =
+                json!({"type": "array", "readOnly": true});
+            request["dataSchema"]["properties"]["note"] = json!({"type": "string"});
+            request["bodyExtraction"] = json!({"yield_pattern": {"match": {
+                (key): {"from": "frontmatter_field", "path": ["authored", "replacement"]},
+                "note": {"from": "frontmatter_field", "path": ["authored", "note"]}
+            }}});
+            let record = located_extract(&request);
+            assert_eq!(
+                findings(&record),
+                [(
+                    "semantic.duplicate-authority".into(),
+                    "frontmatter-key".into()
+                )]
+            );
+            assert_eq!(record["diagnostics"][0]["line"], 6, "{record:#}");
+            assert_eq!(record["diagnostics"][0]["sourceSpan"]["startLine"], 6);
+            assert_eq!(record["diagnostics"][0]["sourceSpan"]["path"], "x.md");
+            assert_eq!(record["availability"]["relations"]["state"], state);
+            assert_eq!(
+                record["relations"].as_array().map(Vec::len),
+                rows.map(|_| 0)
+            );
+            assert_eq!(
+                record["availability"]["recordKeys"][key]["state"],
+                "unavailable"
+            );
+            assert!(record["record"].get(key).is_none());
+            assert_eq!(record["record"]["note"], "retained");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-076-AC-27")]
+fn located_publication_uses_the_exact_provider_bound_schema() {
+    let extracted = located_extract(&located_request(
+        "process",
+        "",
+        "| notify | emits | event-001 | 1 |",
+    ));
+    let publication = semantic_v1();
+    let provider = relation_decl_gate("0.5.0");
+    assert!(publication.is_valid(&extracted));
+    for key in ["sourceMultiplicity", "multiplicity"] {
+        for invalid in [
+            json!({"lower": 2147483648_u64, "ordered": false, "unique": false}),
+            json!({"lower": 0, "upper": 2147483648_u64, "ordered": false, "unique": false}),
+            json!({"lower": 0, "ordered": false}),
+            json!({"lower": 0, "unique": false}),
+        ] {
+            let mut corrupted = extracted.clone();
+            corrupted["relations"][0][key] = invalid;
+            assert!(
+                !provider.is_valid(&corrupted["relations"][0]),
+                "{corrupted:#}"
+            );
+            assert!(!publication.is_valid(&corrupted), "{corrupted:#}");
+        }
+    }
+    let mut legacy = extracted.clone();
+    legacy["formatVersion"] = json!(1);
+    let row = legacy["relations"][0].as_object_mut().unwrap();
+    for key in ["name", "sourceMultiplicity", "sourceSpan"] {
+        row.remove(key);
+    }
+    row.insert("multiplicity".into(), json!({"lower": 2147483648_u64}));
+    assert!(publication.is_valid(&legacy), "{legacy:#}");
+}
+
+#[test]
 #[trace("FR-076-AC-25", "FR-076-AC-27")]
 fn located_rows_survive_all_record_projections_and_graph_coexistence() {
     let rows = "| emits_one | emits | event-001 | 1 |\n| emits_two | emits | event-001 | 0..* |";

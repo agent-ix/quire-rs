@@ -17,7 +17,7 @@
     "operations": { "type": "array", "items": { "$ref": "#/$defs/operationDecl" } },
     "model": { "$ref": "#/$defs/model" },
     "resolvedReferences": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/resolvedReference" } },
-    "relations": { "type": "array", "items": { "$ref": "#/$defs/relationDecl" } },
+    "relations": { "type": "array" },
     "fieldSources": { "type": "array", "items": { "$ref": "#/$defs/sourceLocus" } },
     "operationSources": { "type": "array", "items": { "$ref": "#/$defs/operationSource" } },
     "operationExpressions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/operationExpression" } },
@@ -73,23 +73,13 @@
         "not": { "required": ["relationSources"] },
         "properties": {
           "relations": {
-            "items": { "required": ["name", "sourceMultiplicity", "sourceSpan"] }
+            "items": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.5.0/RelationDecl.json" }
           }
         }
       },
       "else": {
         "properties": {
-          "relations": {
-            "items": {
-              "not": {
-                "anyOf": [
-                  { "required": ["name"] },
-                  { "required": ["sourceMultiplicity"] },
-                  { "required": ["sourceSpan"] }
-                ]
-              }
-            }
-          }
+          "relations": { "items": { "$ref": "#/$defs/relationDecl" } }
         }
       }
     }
@@ -490,13 +480,7 @@
         "category": { "enum": ["structural", "behavioral", "dataflow", "dependency", "realization", "governance", "traceability"] },
         "composite": { "type": "boolean" },
         "target": { "$ref": "#/$defs/semanticId" },
-        "multiplicity": { "$ref": "#/$defs/multiplicity" },
-        "name": { "$ref": "#/$defs/identifier" },
-        "sourceMultiplicity": { "$ref": "#/$defs/multiplicity" },
-        "sourceSpan": {
-          "$ref": "#/$defs/sourceLocus",
-          "required": ["endLine", "endColumn"]
-        }
+        "multiplicity": { "$ref": "#/$defs/multiplicity" }
       }
     },
     "relationSource": {

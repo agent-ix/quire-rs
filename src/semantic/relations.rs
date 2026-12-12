@@ -46,6 +46,21 @@ pub(crate) fn located_relationships(ctx: &SemanticContext) -> bool {
     has(RELATIONSHIPS_TOKEN) && has(LOCATED_RELATIONSHIPS_TOKEN)
 }
 
+pub(crate) fn owns_located_projection(ctx: &SemanticContext, key: &str) -> bool {
+    let Some(schema) = ctx.relation_schema.as_ref() else {
+        return false;
+    };
+    match key {
+        "relations" => schema.declares_relations,
+        "members" if ctx.object_type_name() == Some("aggregate_root") => schema.read_only_members,
+        _ => ctx
+            .relation_vocabulary
+            .as_ref()
+            .and_then(RelationVocabulary::own_allowed_links)
+            .is_some_and(|links| schema.typed_keys(links).any(|typed| typed == key)),
+    }
+}
+
 /// The verb whose declaration belongs to the FR-075 `generalization` mapping.
 const SPECIALIZES: &str = "specializes";
 
@@ -542,8 +557,6 @@ pub(crate) struct RelationsOutcome {
     /// relationship-shaped table.
     pub(crate) availability: Option<KindAvailability>,
     pub(crate) diagnostics: Vec<SemanticDiagnostic>,
-    /// Refused record projections do not reject authoritative located rows.
-    pub(crate) projection_refusals: Vec<(String, SemanticDiagnostic)>,
     /// Indexed targets resolved by relationship rows, with both source loci.
     pub(crate) resolved_references: Vec<super::ResolvedReference>,
 }
@@ -741,10 +754,6 @@ impl Finding {
             ),
             Self::DeclaredInMembers => format!(
                 "`{verb}` is derived from the `## Members` table of object type {object_type}; declare the member there"
-            ),
-            Self::TypedKeyInFrontmatter { key } if key == "members"
-                && located_relationships(ctx) => format!(
-                "frontmatter key `members` of object type {object_type} is derived from composite `## {SECTION}` rows"
             ),
             Self::TypedKeyInFrontmatter { key } => format!(
                 "frontmatter key `{key}` is a typed relation key of object type {object_type}; it is declared only by `## {SECTION}` rows"
@@ -1129,28 +1138,22 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         .as_ref()
         .zip(ctx.relation_schema.as_ref())
         .and_then(|(vocabulary, schema)| schema.shape(vocabulary));
-    if let Some(frontmatter) = fm.frontmatter.as_ref() {
-        let typed_keys = out
-            .typed
-            .iter()
-            .flat_map(|shape| shape.keys.iter().map(String::as_str));
-        let schema = ctx.relation_schema.as_ref();
-        let generic = located && schema.is_some_and(|schema| schema.declares_relations);
-        let members = located
-            && ctx.object_type_name() == Some("aggregate_root")
-            && schema.is_some_and(|schema| schema.read_only_members);
-        let projection_keys = typed_keys
-            .chain(generic.then_some("relations"))
-            .chain(members.then_some("members"));
-        for key in projection_keys.filter(|key| frontmatter.contains_key(*key)) {
-            let diagnostic = Finding::TypedKeyInFrontmatter {
-                key: key.to_string(),
-            }
-            .diagnostic(ctx, &lines, Section::Frontmatter, 1, None);
-            if located {
-                out.projection_refusals.push((key.to_string(), diagnostic));
-            } else {
-                out.diagnostics.push(diagnostic);
+    if !located {
+        if let (Some(shape), Some(frontmatter)) = (&out.typed, fm.frontmatter.as_ref()) {
+            for key in shape
+                .keys
+                .iter()
+                .filter(|key| frontmatter.contains_key(key.as_str()))
+            {
+                out.diagnostics.push(
+                    Finding::TypedKeyInFrontmatter { key: key.clone() }.diagnostic(
+                        ctx,
+                        &lines,
+                        Section::Frontmatter,
+                        1,
+                        None,
+                    ),
+                );
             }
         }
     }
