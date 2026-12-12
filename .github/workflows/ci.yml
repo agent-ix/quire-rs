@@ -198,6 +198,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Checkout corpus
         run: git submodule update --init --recursive --depth 1
+      - name: Checkout process schema provider
+        uses: actions/checkout@v4
+        with:
+          repository: agent-ix/spec-artifacts-process
+          fetch-depth: 0
+          path: .ci/spec-artifacts-process
+      - name: Checkout ISO schema provider
+        uses: actions/checkout@v4
+        with:
+          repository: agent-ix/spec-artifacts-iso
+          fetch-depth: 0
+          path: .ci/spec-artifacts-iso
       - name: Install Rust toolchain
         shell: bash
         run: rustup show active-toolchain || rustup toolchain install
@@ -220,6 +232,10 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
       - name: cargo mutants
+        env:
+          # Cargo Mutants runs tests from scratch copies of this checkout.
+          VALIDATION_PROCESS_ROOT: ${{ github.workspace }}/.ci/spec-artifacts-process
+          VALIDATION_ISO_ROOT: ${{ github.workspace }}/.ci/spec-artifacts-iso
         run: >-
           cargo mutants -p quire-rs --file 'src/parser/**'
           --file 'src/extract/**' --file src/corpus/resolve.rs
