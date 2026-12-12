@@ -1356,9 +1356,9 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
 #[implements("FR-062-AC-28")]
 fn check_formalizes(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.formalizes", &marker.name)?;
-    if !matches!(marker.language, SourceLanguage::Qsl | SourceLanguage::Lean) {
+    if marker.language != SourceLanguage::Qsl {
         return Err(format!(
-            "traceability: trace_tags.formalizes form '{}' must declare language `qsl` or `lean`, not {}",
+            "traceability: trace_tags.formalizes form '{}' must declare language `qsl`, not {}",
             marker.name,
             marker.language.as_str()
         ));

@@ -61,7 +61,6 @@ rust = ["quire-code-parse/rust"]
 python = ["quire-code-parse/python"]
 typescript = ["quire-code-parse/typescript"]
 bash = ["quire-code-parse/bash"]
-lean = ["quire-code-parse/lean"]
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -19,6 +19,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::lean_bindings::LeanDeclaration;
 use super::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
 use crate::filament::{CoreGraphEdgeRef, CoreGraphNodeRef};
 use crate::traceability::{SourceLanguage, TraceMarkerForm, TraceabilityModel};
@@ -90,12 +91,12 @@ pub struct FormalizesRelation {
     pub trace_id: String,
     /// Name of the declared form that bound it.
     pub form: String,
-    /// 1-based line of the marker that named the id.
-    pub line: usize,
+    /// Source location when present. A native Lean declaration can lack a line.
+    pub line: Option<usize>,
 }
 
 impl FormalizesRelation {
-    pub(crate) fn is_lean(&self) -> bool {
+    pub fn is_lean(&self) -> bool {
         self.symbol_id.starts_with("lean:")
     }
 }
@@ -448,6 +449,10 @@ pub struct SymbolGraph {
     /// Resolved Lean criterion identities and their unambiguous selectors.
     #[doc(hidden)]
     pub lean_formalizations: LeanFormalizationIndex,
+    /// Elaborated declarations keyed by their exact artifact identity.
+    pub lean_declarations: BTreeMap<String, LeanDeclaration>,
+    /// Whether a Lean export was imported, even when its selected modules had no bindings.
+    pub lean_bindings_imported: bool,
     /// Markers that bound nothing or named something unreadable (FR-094).
     pub formalizes_findings: Vec<FormalizesFinding>,
     /// Textual Rust `implements` uses, for the FR-050-AC-62 coverage warning.
@@ -1151,7 +1156,7 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
         .formalizes
         .iter()
         .chain(graph.formalizes_unknown.iter())
-        .map(|r| (r.path.as_str(), r.line))
+        .filter_map(|r| Some((r.path.as_str(), r.line?)))
         .chain(
             graph
                 .formalizes_findings
@@ -1710,7 +1715,7 @@ fn bind_implements(
 
 /// The id grammar of a `formalizes` entry: a requirement or criterion id,
 /// optionally qualified as `ix://<org>/<repo>/<id>` (FR-094).
-fn formalizes_id_pattern() -> &'static Regex {
+pub(super) fn formalizes_id_pattern() -> &'static Regex {
     static ID: OnceLock<Regex> = OnceLock::new();
     ID.get_or_init(|| {
         Regex::new(r"^(?:ix://[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/)?[A-Za-z]{2,}-[0-9]+(?:-[A-Za-z]+-[0-9]+)*$")
@@ -1718,8 +1723,7 @@ fn formalizes_id_pattern() -> &'static Regex {
     })
 }
 
-/// Bind source markers to declarations using each language's attachment rules.
-#[implements("FR-094-AC-19", "FR-094-AC-20", "FR-094-AC-22")]
+/// Bind QSL source markers to declarations.
 fn bind_formalizes(
     extraction: &SymbolExtraction,
     model: &TraceabilityModel,
@@ -1736,14 +1740,6 @@ fn bind_formalizes(
         .any(|form| form.language == SourceLanguage::Qsl)
     {
         bind_qsl_formalizes(extraction, model, patterns, graph);
-    }
-    if model
-        .trace_tags
-        .formalizes
-        .iter()
-        .any(|form| form.language == SourceLanguage::Lean)
-    {
-        bind_lean_formalizes(extraction, model, patterns, graph);
     }
     // Stable: ids stay in marker order within a declaration (FR-094-AC-3).
     graph
@@ -1808,48 +1804,6 @@ fn bind_qsl_formalizes(
                 form,
                 args,
                 target.map(|symbol| (symbol, minted.entry(symbol.line).or_default())),
-            );
-        }
-    }
-}
-
-fn bind_lean_formalizes(
-    extraction: &SymbolExtraction,
-    model: &TraceabilityModel,
-    patterns: &CompiledTracePatterns,
-    graph: &mut SymbolGraph,
-) {
-    let mut declarations = BTreeMap::new();
-    for symbol in extraction
-        .symbols
-        .iter()
-        .filter(|s| s.language == SourceLanguage::Lean)
-    {
-        declarations.insert((symbol.path.as_str(), (symbol.line, symbol.column)), symbol);
-    }
-    for file in &extraction.files {
-        let mut minted = BTreeMap::<_, BTreeSet<_>>::new();
-        for candidate in &file.lean_comments {
-            let comment = &candidate.comment;
-            let Some((form, args)) = formalizes_form(model, patterns, file.language, &comment.text)
-            else {
-                continue;
-            };
-            let target = candidate
-                .theorem
-                .and_then(|at| declarations.get(&(file.path.as_str(), at)).copied());
-            bind_formalizes_entries(
-                graph,
-                file,
-                comment.line,
-                form,
-                args,
-                target.map(|symbol| {
-                    (
-                        symbol,
-                        minted.entry((symbol.line, symbol.column)).or_default(),
-                    )
-                }),
             );
         }
     }
@@ -1923,7 +1877,7 @@ fn bind_formalizes_entries<'source>(
                 path: file.path.clone(),
                 trace_id: entry.to_string(),
                 form: form.name.clone(),
-                line,
+                line: Some(line),
             });
         }
     }

@@ -9,9 +9,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Added
 
-- Native builds extract named public Lean 4 theorems and resolve module-declared
-  `formalizes` comments to full criterion identities (FR-051, FR-062, FR-094).
-  The public `SourceLanguage` enum gains a `Lean` variant.
+- Lean 4 theorem links come from revision-matched `ix-trace-lean` exports.
+  The source walk inventories Lean paths without parsing theorem commands
+  or binding comments. Imported declarations retain their structured names
+  and may have no source line (FR-051, FR-062, FR-094).
 
 ### Fixed
 

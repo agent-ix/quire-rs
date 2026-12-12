@@ -1781,7 +1781,7 @@ pub enum TraceMarkerSyntax {
     /// The callee call of a wrapper chain initializing a TypeScript `const`,
     /// `let` or `var` declarator (FR-062).
     TypescriptWrapper,
-    /// A standalone comment in a shell script, QSL file, or Lean file.
+    /// A standalone comment in a shell script or QSL file.
     Comment,
 }
 
@@ -1818,10 +1818,7 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
             None => None,
             Some(value)
                 if value.as_str() == Some("comment")
-                    && matches!(
-                        wire.language,
-                        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean
-                    ) =>
+                    && matches!(wire.language, SourceLanguage::Shell | SourceLanguage::Qsl) =>
             {
                 Some(TraceMarkerSyntax::Comment)
             }
@@ -1958,13 +1955,18 @@ fn bound_target_error(targets: &[TraceTarget], source: &str, target: &str) -> Re
     Ok(())
 }
 
-/// FR-062-AC-28: QSL and Lean forms belong to `trace_tags.formalizes` alone.
+/// FR-062-AC-28: QSL forms belong to `trace_tags.formalizes` alone.
 #[implements("FR-062-AC-28")]
 fn check_not_formalizes_language(section: &str, marker: &TraceMarkerForm) -> Result<(), String> {
-    if matches!(marker.language, SourceLanguage::Qsl | SourceLanguage::Lean) {
-        let language = marker.language.as_str();
+    if marker.language == SourceLanguage::Lean {
         return Err(format!(
-            "traceability: {section} form '{}' declares `language: {language}`; this language \
+            "traceability: {section} form '{}' declares `language: lean`; use an ix-trace-lean export",
+            marker.name
+        ));
+    }
+    if marker.language == SourceLanguage::Qsl {
+        return Err(format!(
+            "traceability: {section} form '{}' declares `language: qsl`; this language \
              belongs under trace_tags.formalizes",
             marker.name
         ));

@@ -274,16 +274,17 @@ pub(super) fn formalizes_diagnostics(
     graph: &SymbolGraph,
     is_known: impl Fn(&crate::symbols::trace::FormalizesRelation) -> bool,
 ) -> Vec<CoverageDiagnostic> {
-    let diagnostic =
-        |reason: &str, id: &str, path: &str, line: usize, message: String| CoverageDiagnostic {
+    let diagnostic = |reason: &str, id: &str, path: &str, line: Option<usize>, message: String| {
+        CoverageDiagnostic {
             declaration: "traceability.trace_tags.formalizes".to_string(),
             reason: reason.to_string(),
             message,
             path: Some(path.to_string()),
-            line: Some(line),
+            line,
             value: Some(id.to_string()),
             guidance: None,
-        };
+        }
+    };
     let mut out: Vec<CoverageDiagnostic> = Vec::new();
     for finding in &graph.formalizes_findings {
         let (path, line, id) = (finding.path.as_str(), finding.line, finding.id.as_str());
@@ -292,21 +293,21 @@ pub(super) fn formalizes_diagnostics(
                 "formalizes-unbound",
                 id,
                 path,
-                line,
+                Some(line),
                 format!("the formalizes marker at {path}:{line} has no declaration directly below it"),
             ),
             FormalizesFindingKind::NotAnId => diagnostic(
                 "formalizes-unknown-id",
                 id,
                 path,
-                line,
+                Some(line),
                 format!("the formalizes marker at {path}:{line} names `{id}`, which is not a requirement or criterion id"),
             ),
             FormalizesFindingKind::Duplicate => diagnostic(
                 "duplicate-formalizes-claim",
                 id,
                 path,
-                line,
+                Some(line),
                 format!("`{id}` is named more than once on the declaration at {path}:{line}"),
             ),
         });
@@ -321,6 +322,10 @@ pub(super) fn formalizes_diagnostics(
                     .filter(|relation| !is_known(relation)),
             )
             .map(|relation| {
+                let location = match relation.line {
+                    Some(line) => format!("{}:{line}", relation.path),
+                    None => relation.path.clone(),
+                };
                 diagnostic(
                     "formalizes-unknown-id",
                     &relation.trace_id,
@@ -328,13 +333,13 @@ pub(super) fn formalizes_diagnostics(
                     relation.line,
                     if relation.is_lean() {
                         format!(
-                            "`{}` at {}:{} names no unique criterion in the loaded corpus",
-                            relation.trace_id, relation.path, relation.line
+                            "`{}` at {location} names no unique criterion in the loaded corpus",
+                            relation.trace_id
                         )
                     } else {
                         format!(
-                            "`{}` at {}:{} names no requirement or criterion in the loaded corpus",
-                            relation.trace_id, relation.path, relation.line
+                            "`{}` at {location} names no requirement or criterion in the loaded corpus",
+                            relation.trace_id
                         )
                     },
                 )

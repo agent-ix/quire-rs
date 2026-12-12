@@ -337,6 +337,18 @@ fn search_symbol_name(
         .filter(|s| s.bare_name() == name)
         .map(|s| (s.path.as_str(), s.qualified_name.as_str()))
         .collect();
+    candidates.extend(
+        graph
+            .lean_declarations
+            .values()
+            .filter(|declaration| declaration.matches_bare_name(&name))
+            .map(|declaration| {
+                (
+                    declaration.path.as_str(),
+                    declaration.qualified_name.as_str(),
+                )
+            }),
+    );
     candidates.sort();
     candidates.dedup();
 
