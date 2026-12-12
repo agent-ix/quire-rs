@@ -19,9 +19,9 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{stable_id, Symbol, SymbolExtraction, SymbolKind};
+use super::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
 use crate::filament::{CoreGraphEdgeRef, CoreGraphNodeRef};
-use crate::traceability::{SourceLanguage, TraceabilityModel};
+use crate::traceability::{SourceLanguage, TraceMarkerForm, TraceabilityModel};
 
 /// One `verifies` relation: a test symbol verifies a spec trace id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,8 +74,7 @@ pub struct ImplementsRelation {
     pub form: String,
 }
 
-/// One `formalizes` relation: a QSL declaration is the formal statement of a
-/// requirement or criterion (FR-094).
+/// One authored `formalizes` relation from a QSL declaration or Lean theorem.
 ///
 /// A third type beside [`VerifiesRelation`] and [`ImplementsRelation`], never
 /// either with a flag (FR-094-CON-4): it is neither evidence nor scope, and it
@@ -93,6 +92,82 @@ pub struct FormalizesRelation {
     pub form: String,
     /// 1-based line of the marker that named the id.
     pub line: usize,
+}
+
+impl FormalizesRelation {
+    pub(crate) fn is_lean(&self) -> bool {
+        self.symbol_id.starts_with("lean:")
+    }
+}
+
+/// The full identity of the authoritative Quire criterion row a Lean theorem links to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeanCriterionIdentity {
+    /// The obligation declaration that produced the criterion row.
+    pub source: String,
+    /// The scope-relative document that contains the criterion.
+    pub document: String,
+    /// The criterion's exact emitted id.
+    pub id: String,
+}
+
+/// Corpus-resolved selector index for Lean claims. Kept outside the authored relations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct LeanFormalizationIndex {
+    by_selector: BTreeMap<(Option<String>, String), Option<LeanCriterionIdentity>>,
+    anonymous_member: bool,
+}
+
+impl LeanFormalizationIndex {
+    pub(crate) fn new(anonymous_member: bool) -> Self {
+        Self {
+            anonymous_member,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn insert(&mut self, criterion: LeanCriterionIdentity, authority: Option<&str>) {
+        let id = normalized_trace_id(&criterion.id);
+        if let Some(authority) = authority {
+            self.insert_selector(
+                (Some(authority.to_ascii_lowercase()), id.clone()),
+                criterion.clone(),
+            );
+        }
+        self.insert_selector((None, id), criterion);
+    }
+
+    fn insert_selector(
+        &mut self,
+        selector: (Option<String>, String),
+        criterion: LeanCriterionIdentity,
+    ) {
+        self.by_selector
+            .entry(selector)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(criterion));
+    }
+
+    #[implements("FR-094-AC-21")]
+    pub(crate) fn resolve(&self, selector: &str) -> Option<&LeanCriterionIdentity> {
+        let (authority, id) = match selector.strip_prefix("ix://") {
+            Some(qualified) => {
+                let authority = crate::corpus::resolve::ix_authority(selector)?;
+                let id = crate::corpus::resolve::extract_target_id(selector);
+                if qualified.matches('/').count() != 2 || id.is_empty() {
+                    return None;
+                }
+                (
+                    (!self.anonymous_member).then(|| authority.to_ascii_lowercase()),
+                    id,
+                )
+            }
+            None => (None, selector),
+        };
+        let id = normalized_trace_id(id);
+        self.by_selector.get(&(authority, id))?.as_ref()
+    }
 }
 
 /// Why a `formalizes` marker minted nothing, or less than it named (FR-094).
@@ -381,6 +456,9 @@ pub struct SymbolGraph {
     /// Whether [`Self::retain_known_formalizes`] has run, so [`Self::formalizes`]
     /// already holds only ids the corpus resolves and nothing re-derives that.
     pub formalizes_resolved: bool,
+    /// Resolved Lean criterion identities and their unambiguous selectors.
+    #[doc(hidden)]
+    pub lean_formalizations: LeanFormalizationIndex,
     /// Markers that bound nothing or named something unreadable (FR-094).
     pub formalizes_findings: Vec<FormalizesFinding>,
     /// Textual Rust `implements` uses, for the FR-050-AC-62 coverage warning.
@@ -600,6 +678,30 @@ fn id_kind(id: &str) -> Option<String> {
 }
 
 impl SymbolGraph {
+    /// Join each resolved Lean theorem claim to the authoritative Quire criterion.
+    /// Call `coverage::resolve_formalizes` first to resolve against a corpus.
+    pub fn resolved_lean_formalizations(
+        &self,
+    ) -> impl Iterator<Item = (&FormalizesRelation, &LeanCriterionIdentity)> {
+        self.formalizes
+            .iter()
+            .filter(|relation| relation.is_lean())
+            .filter_map(|relation| {
+                let criterion = self.lean_formalizations.resolve(&relation.trace_id)?;
+                Some((relation, criterion))
+            })
+    }
+
+    pub(crate) fn visible_formalizes(&self) -> impl Iterator<Item = &FormalizesRelation> {
+        self.formalizes.iter().filter(|relation| {
+            !relation.is_lean()
+                || self
+                    .lean_formalizations
+                    .resolve(&relation.trace_id)
+                    .is_some()
+        })
+    }
+
     /// Drop every generic id-shaped record (`unmatched_tags`, `mentions`,
     /// `outside_marker`) whose kind the corpus does not mint (CR-215). Bound
     /// relations are untouched: a marker binds whatever it names.
@@ -629,12 +731,28 @@ impl SymbolGraph {
     /// diagnostic. [`crate::coverage::resolve_formalizes`] is the corpus-aware
     /// caller.
     pub fn retain_known_formalizes(&mut self, is_known: impl Fn(&str) -> bool) {
+        self.retain_resolved_formalizes(LeanFormalizationIndex::default(), is_known);
+    }
+
+    pub(crate) fn retain_resolved_formalizes(
+        &mut self,
+        lean: LeanFormalizationIndex,
+        is_known: impl Fn(&str) -> bool,
+    ) {
         self.formalizes_resolved = true;
-        let (known, unknown) = std::mem::take(&mut self.formalizes)
-            .into_iter()
-            .partition(|relation| is_known(&relation.trace_id));
+        let (known, unknown) =
+            std::mem::take(&mut self.formalizes)
+                .into_iter()
+                .partition(|relation| {
+                    if relation.is_lean() {
+                        lean.resolve(&relation.trace_id).is_some()
+                    } else {
+                        is_known(&relation.trace_id)
+                    }
+                });
         self.formalizes = known;
         self.formalizes_unknown.extend(unknown);
+        self.lean_formalizations = lean;
     }
 
     /// Trace ids backed by at least one symbol.
@@ -1610,13 +1728,8 @@ fn formalizes_id_pattern() -> &'static Regex {
     })
 }
 
-/// Bind each declared `formalizes` marker in a QSL file to the declaration
-/// below it (FR-094).
-///
-/// A marker is a `//` line the declared form matches. It binds to the first
-/// declaration after it when only blank or further `//` lines lie between;
-/// otherwise it is reported unbound. A file whose braces do not balance
-/// yields no symbol and is skipped (FR-094-AC-16).
+/// Bind source markers to declarations using each language's attachment rules.
+#[implements("FR-094-AC-19", "FR-094-AC-20", "FR-094-AC-22")]
 fn bind_formalizes(
     extraction: &SymbolExtraction,
     model: &TraceabilityModel,
@@ -1626,7 +1739,23 @@ fn bind_formalizes(
     if model.trace_tags.formalizes.is_empty() {
         return;
     }
-    let id_grammar = formalizes_id_pattern();
+    bind_qsl_formalizes(extraction, model, patterns, graph);
+    bind_lean_formalizes(extraction, model, patterns, graph);
+    // Stable: ids stay in marker order within a declaration (FR-094-AC-3).
+    graph
+        .formalizes
+        .sort_by(|a, b| (&a.path, &a.symbol).cmp(&(&b.path, &b.symbol)));
+    graph
+        .formalizes_findings
+        .sort_by(|a, b| (&a.path, a.line, &a.id, a.kind).cmp(&(&b.path, b.line, &b.id, b.kind)));
+}
+
+fn bind_qsl_formalizes(
+    extraction: &SymbolExtraction,
+    model: &TraceabilityModel,
+    patterns: &CompiledTracePatterns,
+    graph: &mut SymbolGraph,
+) {
     // Indexed once, not per file: declaration heads by path, then by line.
     let mut declarations_by_path: BTreeMap<&str, BTreeMap<usize, &Symbol>> = BTreeMap::new();
     for symbol in extraction
@@ -1656,82 +1785,141 @@ fn bind_formalizes(
             if !comment.starts_with("//") {
                 continue;
             }
-            // One marker per line: the first declared form that matches reads
-            // it, so a second matching form cannot claim the same ids again.
-            {
-                let Some((form, args)) = model.trace_tags.formalizes.iter().find_map(|form| {
-                    let re = patterns.formalizes(&form.pattern)?;
-                    let args = re.captures(comment)?.get(1)?;
-                    Some((form, args))
-                }) else {
-                    continue;
-                };
-                let target = lines[index + 1..]
-                    .iter()
-                    .position(|next| {
-                        let next = next.trim_start();
-                        !(next.is_empty() || next.starts_with("//"))
-                    })
-                    .map(|offset| line + 1 + offset)
-                    .and_then(|at| declarations.get(&at).copied());
-                let Some(declaration) = target else {
-                    graph.formalizes_findings.push(FormalizesFinding {
-                        kind: FormalizesFindingKind::Unbound,
-                        path: file.path.clone(),
-                        line,
-                        id: String::new(),
-                    });
-                    continue;
-                };
-                let entries: Vec<&str> = args
-                    .as_str()
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|entry| !entry.is_empty())
-                    .collect();
-                if entries.is_empty() {
-                    graph.formalizes_findings.push(FormalizesFinding {
-                        kind: FormalizesFindingKind::NotAnId,
-                        path: file.path.clone(),
-                        line,
-                        id: String::new(),
-                    });
-                }
-                for entry in entries {
-                    let kind = if !id_grammar.is_match(entry) {
-                        Some(FormalizesFindingKind::NotAnId)
-                    } else if !minted.entry(declaration.line).or_default().insert(entry) {
-                        Some(FormalizesFindingKind::Duplicate)
-                    } else {
-                        None
-                    };
-                    match kind {
-                        Some(kind) => graph.formalizes_findings.push(FormalizesFinding {
-                            kind,
-                            path: file.path.clone(),
-                            line,
-                            id: entry.to_string(),
-                        }),
-                        None => graph.formalizes.push(FormalizesRelation {
-                            symbol_id: declaration.id.clone(),
-                            symbol: declaration.qualified_name.clone(),
-                            path: file.path.clone(),
-                            trace_id: entry.to_string(),
-                            form: form.name.clone(),
-                            line,
-                        }),
-                    }
-                }
-            }
+            let Some((form, args)) = formalizes_form(model, patterns, file.language, comment)
+            else {
+                continue;
+            };
+            let target = lines[index + 1..]
+                .iter()
+                .position(|next| {
+                    let next = next.trim_start();
+                    !(next.is_empty() || next.starts_with("//"))
+                })
+                .map(|offset| line + 1 + offset)
+                .and_then(|at| declarations.get(&at).copied());
+            bind_formalizes_entries(
+                graph,
+                file,
+                line,
+                form,
+                args,
+                target,
+                target.map(|symbol| minted.entry(symbol.line).or_default()),
+            );
         }
     }
-    // Stable: ids stay in marker order within a declaration (FR-094-AC-3).
-    graph
+}
+
+fn bind_lean_formalizes(
+    extraction: &SymbolExtraction,
+    model: &TraceabilityModel,
+    patterns: &CompiledTracePatterns,
+    graph: &mut SymbolGraph,
+) {
+    let mut declarations = BTreeMap::new();
+    for symbol in extraction
+        .symbols
+        .iter()
+        .filter(|s| s.language == SourceLanguage::Lean)
+    {
+        declarations.insert((symbol.path.as_str(), (symbol.line, symbol.column)), symbol);
+    }
+    for file in &extraction.files {
+        let mut minted = BTreeMap::<_, BTreeSet<_>>::new();
+        for candidate in &file.lean_comments {
+            let comment = &candidate.comment;
+            let Some((form, args)) = formalizes_form(model, patterns, file.language, &comment.text)
+            else {
+                continue;
+            };
+            let target = candidate
+                .theorem
+                .and_then(|at| declarations.get(&(file.path.as_str(), at)).copied());
+            bind_formalizes_entries(
+                graph,
+                file,
+                comment.line,
+                form,
+                args,
+                target,
+                target.map(|symbol| minted.entry((symbol.line, symbol.column)).or_default()),
+            );
+        }
+    }
+}
+
+/// The first matching form for a language reads a comment.
+fn formalizes_form<'model, 'source>(
+    model: &'model TraceabilityModel,
+    patterns: &CompiledTracePatterns,
+    language: SourceLanguage,
+    comment: &'source str,
+) -> Option<(&'model TraceMarkerForm, &'source str)> {
+    model
+        .trace_tags
         .formalizes
-        .sort_by(|a, b| (&a.path, &a.symbol).cmp(&(&b.path, &b.symbol)));
-    graph
-        .formalizes_findings
-        .sort_by(|a, b| (&a.path, a.line, &a.id, a.kind).cmp(&(&b.path, b.line, &b.id, b.kind)));
+        .iter()
+        .filter(|form| form.language == language)
+        .find_map(|form| {
+            let args = patterns
+                .formalizes(&form.pattern)?
+                .captures(comment)?
+                .get(1)?;
+            Some((form, args.as_str()))
+        })
+}
+
+fn bind_formalizes_entries<'source>(
+    graph: &mut SymbolGraph,
+    file: &SourceFile,
+    line: usize,
+    form: &TraceMarkerForm,
+    args: &'source str,
+    target: Option<&Symbol>,
+    minted: Option<&mut BTreeSet<&'source str>>,
+) {
+    let finding = |kind, id: &str| FormalizesFinding {
+        kind,
+        path: file.path.clone(),
+        line,
+        id: id.to_string(),
+    };
+    let (Some(declaration), Some(minted)) = (target, minted) else {
+        graph
+            .formalizes_findings
+            .push(finding(FormalizesFindingKind::Unbound, ""));
+        return;
+    };
+    let mut entries = args
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .peekable();
+    if entries.peek().is_none() {
+        graph
+            .formalizes_findings
+            .push(finding(FormalizesFindingKind::NotAnId, ""));
+    }
+    for entry in entries {
+        if !formalizes_id_pattern().is_match(entry) {
+            graph
+                .formalizes_findings
+                .push(finding(FormalizesFindingKind::NotAnId, entry));
+        } else if !minted.insert(entry) {
+            graph
+                .formalizes_findings
+                .push(finding(FormalizesFindingKind::Duplicate, entry));
+        } else {
+            graph.formalizes.push(FormalizesRelation {
+                symbol_id: declaration.id.clone(),
+                symbol: declaration.qualified_name.clone(),
+                path: file.path.clone(),
+                trace_id: entry.to_string(),
+                form: form.name.clone(),
+                line,
+            });
+        }
+    }
 }
 
 /// Report each curried call a declared `typescript_wrapper` form names in full
@@ -2108,7 +2296,7 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         SourceLanguage::Typescript | SourceLanguage::Python => {
             Some(mask_script_string_contents(source, language, true, false))
         }
-        SourceLanguage::Shell | SourceLanguage::Qsl => None,
+        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => None,
     }
 }
 
@@ -2121,7 +2309,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         SourceLanguage::Typescript | SourceLanguage::Python => {
             mask_script_string_contents(span, language, false, true)
         }
-        SourceLanguage::Shell | SourceLanguage::Qsl => span.to_string(),
+        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => span.to_string(),
     }
 }
 

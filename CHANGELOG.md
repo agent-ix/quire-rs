@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Added
+
+- Native builds extract named public Lean 4 theorems and resolve module-declared
+  `formalizes` comments to full criterion identities (FR-051, FR-062, FR-094).
+  The public `SourceLanguage` enum gains a `Lean` variant.
+
 ### Fixed
 
 - `make lint` (`-D warnings`) no longer fails on an unused `std::process::Command` import in the `corpus::spec` tests on non-Linux hosts; the import is now gated like the Linux-only test that uses it.

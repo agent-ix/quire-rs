@@ -39,6 +39,8 @@ mod implements_relation;
 mod implements_structural;
 mod integration;
 mod inverse_edges;
+#[cfg(feature = "lean-symbols")]
+mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;
 mod located_findings;

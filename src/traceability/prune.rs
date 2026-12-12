@@ -14,10 +14,10 @@ use super::field_rules::{
 use super::flow_rules::{check_flow_rule, check_remediation};
 use super::{
     bound_target_error, check_capturing_pattern, check_excludes, check_field,
-    check_kind_declaration, check_named, check_not_qsl, check_sections, DocumentReference,
-    EdgeCondition, ObligationSource, RequiredRelation, SourceLanguage, StatusVocabulary,
-    TraceIdQualifier, TraceMarkerForm, TraceMarkerSyntax, TraceTarget, TraceTargetSource,
-    TraceabilityModel, VocabularyCoverage,
+    check_kind_declaration, check_named, check_not_formalizes_language, check_sections,
+    DocumentReference, EdgeCondition, ObligationSource, RequiredRelation, SourceLanguage,
+    StatusVocabulary, TraceIdQualifier, TraceMarkerForm, TraceMarkerSyntax, TraceTarget,
+    TraceTargetSource, TraceabilityModel, VocabularyCoverage,
 };
 use ix_trace_rs::implements;
 
@@ -1279,7 +1279,7 @@ fn check_vocabulary_coverage(coverage: &VocabularyCoverage) -> Result<(), String
 
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
-    check_not_qsl("trace_tags.markers", marker)?;
+    check_not_formalizes_language("trace_tags.markers", marker)?;
     if let Some(
         syntax @ (TraceMarkerSyntax::RustAttribute
         | TraceMarkerSyntax::PythonDecorator
@@ -1323,7 +1323,7 @@ fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
 
 fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.implements", &marker.name)?;
-    check_not_qsl("trace_tags.implements", marker)?;
+    check_not_formalizes_language("trace_tags.implements", marker)?;
     check_capturing_pattern("trace_tags.implements", &marker.name, &marker.pattern)?;
     if marker.entry_paths.is_some() {
         return Err(format!(
@@ -1355,9 +1355,9 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
 
 fn check_formalizes(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.formalizes", &marker.name)?;
-    if marker.language != SourceLanguage::Qsl {
+    if !matches!(marker.language, SourceLanguage::Qsl | SourceLanguage::Lean) {
         return Err(format!(
-            "traceability: trace_tags.formalizes form '{}' must declare `language: qsl`, not {}",
+            "traceability: trace_tags.formalizes form '{}' must declare language `qsl` or `lean`, not {}",
             marker.name,
             marker.language.as_str()
         ));
