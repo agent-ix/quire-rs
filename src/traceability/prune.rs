@@ -1353,6 +1353,7 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
     Ok(())
 }
 
+#[implements("FR-062-AC-28")]
 fn check_formalizes(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.formalizes", &marker.name)?;
     if !matches!(marker.language, SourceLanguage::Qsl | SourceLanguage::Lean) {

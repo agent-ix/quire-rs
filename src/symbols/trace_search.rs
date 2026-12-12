@@ -113,6 +113,7 @@ impl Confidence {
 /// duplicated onto every reused claim/citation type, so the mapping cannot
 /// drift between record kinds or go stale when a language's extractor
 /// changes without this function changing too.
+#[implements("FR-077-AC-5")]
 pub fn language_confidence(language: &str) -> Confidence {
     match language {
         "rust" | "lean" => Confidence::Structural,

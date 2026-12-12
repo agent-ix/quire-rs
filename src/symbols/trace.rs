@@ -734,6 +734,7 @@ impl SymbolGraph {
         self.retain_resolved_formalizes(LeanFormalizationIndex::default(), is_known);
     }
 
+    #[implements("FR-094-AC-5", "FR-094-AC-21")]
     pub(crate) fn retain_resolved_formalizes(
         &mut self,
         lean: LeanFormalizationIndex,
@@ -1886,6 +1887,7 @@ fn formalizes_form<'model, 'source>(
         })
 }
 
+#[implements("FR-094-AC-10", "FR-094-AC-15", "FR-094-AC-21")]
 fn bind_formalizes_entries<'source>(
     graph: &mut SymbolGraph,
     file: &SourceFile,

@@ -120,6 +120,7 @@ fn lean_formalization_index(
 /// Resolve the graph's `formalizes` relations against the corpus (FR-094-AC-5):
 /// an id that no minted target, obligation or document carries is moved to
 /// [`SymbolGraph::formalizes_unknown`].
+#[implements("FR-094-AC-5", "FR-094-AC-21")]
 pub(super) fn resolve_formalizes(
     graph: &mut SymbolGraph,
     spec: &Spec,
