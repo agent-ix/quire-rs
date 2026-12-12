@@ -547,6 +547,11 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "ix-trace-rs"
 version = "0.1.2"
+source = "git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2#e29cc07f70394ff018884d12406c1e150bded5f4"
+
+[[package]]
+name = "ix-trace-rs"
+version = "0.1.2"
 source = "git+https://github.com/agent-ix/ix-trace-rs?branch=main#3cd3285055e32e4c08fb124d76e489b9dd412b6b"
 
 [[package]]
@@ -1005,7 +1010,7 @@ checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 name = "quire-bench"
 version = "0.1.0"
 dependencies = [
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "serde",
  "serde_json",
  "tempfile",
@@ -1024,12 +1029,14 @@ dependencies = [
 
 [[package]]
 name = "quire-code-parse"
-version = "0.2.3"
-source = "git+https://github.com/agent-ix/quire-code-rs?tag=v0.2.3#d3bd07dde49e02d13262c523c2f8c506dbbb6dac"
+version = "0.2.4"
+source = "git+https://github.com/agent-ix/quire-code-rs?tag=v0.2.4#7fcd25576d1b090dc039a7bceb092a9e73b3c373"
 dependencies = [
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "thiserror",
  "tree-sitter",
  "tree-sitter-bash",
+ "tree-sitter-lean",
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
@@ -1045,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "quire-rs"
-version = "0.65.0"
+version = "0.66.0"
 dependencies = [
  "agent-ix-semantic-schema",
  "criterion",
@@ -1053,7 +1060,7 @@ dependencies = [
  "globset",
  "ignore",
  "indexmap",
- "ix-trace-rs",
+ "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?branch=main)",
  "jsonschema",
  "loom",
  "num-bigint",
@@ -1605,6 +1612,15 @@ name = "tree-sitter-language"
 version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca0d1bf6fdd806e43ae5198f82f527056d359def39e54e67a0f478ac09dac081"
+
+[[package]]
+name = "tree-sitter-lean"
+version = "0.2.0"
+source = "git+https://github.com/Julian/tree-sitter-lean?rev=eb87b4b1387e7962652075f5d1506119a8dfdea4#eb87b4b1387e7962652075f5d1506119a8dfdea4"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "tree-sitter-python"

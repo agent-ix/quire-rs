@@ -9,7 +9,10 @@ use crate::corpus::declared_tables;
 use crate::corpus::spec::Spec;
 use crate::evidence::RowLocus;
 use crate::registry::Registry;
-use crate::symbols::trace::{IdKinds, OutsideMarkerId, SymbolGraph, VerifiesRelation};
+use crate::symbols::trace::{
+    FormalizesRelation, IdKinds, LeanCriterionIdentity, LeanFormalizationIndex, OutsideMarkerId,
+    SymbolGraph, VerifiesRelation,
+};
 use crate::traceability::{ObligationSource, StatusClass, TraceTargetEvidence, TraceabilityModel};
 
 use super::binding_diagnostics::{
@@ -87,9 +90,36 @@ fn corpus_obligations(
     }
 }
 
+#[implements("FR-094-AC-21")]
+fn lean_formalization_index(
+    spec: &Spec,
+    root: &Path,
+    obligations: &[crate::obligation::Obligation],
+) -> LeanFormalizationIndex {
+    let authorities: BTreeMap<_, _> = (0..spec.member_count())
+        .filter_map(|member| Some((spec.member_identity(member)?, spec.member_slots(member))))
+        .flat_map(|(authority, slots)| {
+            slots.map(move |slot| (relative(root, &spec.doc(slot).path), authority))
+        })
+        .collect();
+    let mut index = LeanFormalizationIndex::default();
+    for row in obligations {
+        index.insert(
+            LeanCriterionIdentity {
+                source: row.source.clone(),
+                document: row.document.clone(),
+                id: row.id.clone(),
+            },
+            authorities.get(&row.document).copied(),
+        );
+    }
+    index
+}
+
 /// Resolve the graph's `formalizes` relations against the corpus (FR-094-AC-5):
 /// an id that no minted target, obligation or document carries is moved to
 /// [`SymbolGraph::formalizes_unknown`].
+#[implements("FR-094-AC-5", "FR-094-AC-21")]
 pub(super) fn resolve_formalizes(
     graph: &mut SymbolGraph,
     spec: &Spec,
@@ -115,8 +145,13 @@ pub(super) fn resolve_formalizes(
         );
     }
     let (obligations, _) = corpus_obligations(spec, root, model, evidence);
+    let lean = if graph.formalizes.iter().any(FormalizesRelation::is_lean) {
+        lean_formalization_index(spec, root, &obligations)
+    } else {
+        LeanFormalizationIndex::default()
+    };
     minted.extend(obligations.into_iter().map(|obligation| obligation.id));
-    graph.retain_known_formalizes(|id| {
+    graph.retain_resolved_formalizes(lean, |id| {
         formalizes_id_is_known(spec, id, |bare| minted.contains(bare))
     });
 }
@@ -692,11 +727,21 @@ pub(super) fn reconcile(
     // A graph `resolve_formalizes` already ran over holds only known ids; its
     // dropped ones are diagnosed from `formalizes_unknown`. Otherwise this
     // run's own id sets decide, the same ones a resolve would have used.
-    diagnostics.extend(formalizes_diagnostics(graph, |id| {
-        graph.formalizes_resolved
-            || formalizes_id_is_known(spec, id, |bare| {
+    let lean = (!graph.formalizes_resolved
+        && graph.formalizes.iter().any(FormalizesRelation::is_lean))
+    .then(|| lean_formalization_index(spec, root, &obligations));
+    diagnostics.extend(formalizes_diagnostics(graph, |relation| {
+        if graph.formalizes_resolved {
+            true
+        } else if relation.is_lean() {
+            lean.as_ref()
+                .and_then(|index| index.resolve(&relation.trace_id))
+                .is_some()
+        } else {
+            formalizes_id_is_known(spec, &relation.trace_id, |bare| {
                 declared_ids.contains(bare) || obligation_ids.contains(bare)
             })
+        }
     }));
 
     // #307: the two halves of one mistake, already in the payload, joined at

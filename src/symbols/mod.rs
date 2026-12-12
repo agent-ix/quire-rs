@@ -21,6 +21,8 @@
 //! every id unchanged (FR-051-AC-2). The current line is carried as a
 //! non-identity attribute, alongside the span the trace-tag binder reads.
 
+#[cfg(feature = "lean-symbols")]
+mod lean;
 pub(crate) mod qsl;
 // Gated by `python-symbols` (on by default; off under `wasm` — see that
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
@@ -80,7 +82,7 @@ pub enum SymbolKind {
     /// target, and binds ids only where the binding stage finds its path under
     /// a declared `entry_paths` glob (AC-38).
     EntryPoint,
-    /// A QSL declaration head (FR-094). Neither evidence nor production code:
+    /// A QSL declaration head or Lean theorem (FR-094). Neither evidence nor production code:
     /// it carries only `formalizes`, so it is a census candidate for nothing.
     Declaration,
 }
@@ -201,13 +203,18 @@ pub struct Symbol {
 impl Symbol {
     /// The identity: language, path, qualified name, kind. Excludes
     /// every positional and formatting attribute (FR-051-AC-2).
+    #[implements("FR-051-AC-58")]
     fn compute_id(
         language: SourceLanguage,
         path: &str,
         qualified_name: &str,
         kind: SymbolKind,
     ) -> String {
-        stable_id(&[language.as_str(), path, qualified_name, kind.as_str()])
+        if language == SourceLanguage::Lean {
+            format!("lean:{path}::{qualified_name}")
+        } else {
+            stable_id(&[language.as_str(), path, qualified_name, kind.as_str()])
+        }
     }
 
     /// The source text attached to this symbol: its annotation block, its
@@ -243,12 +250,34 @@ impl Symbol {
             SourceLanguage::Shell => return self.qualified_name.as_str(),
             // A QSL declaration is named by its label alone (FR-094).
             SourceLanguage::Qsl => return self.qualified_name.as_str(),
+            SourceLanguage::Lean => {
+                return lean_name_parts(&self.qualified_name)
+                    .last()
+                    .unwrap_or(&self.qualified_name);
+            }
         };
         match self.qualified_name.rsplit_once(separator) {
             Some((_, tail)) => tail,
             None => self.qualified_name.as_str(),
         }
     }
+}
+
+/// Split Lean names without treating dots inside a quoted component as separators.
+fn lean_name_parts(name: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    name.split(move |character| match character {
+        '«' => {
+            quoted = true;
+            false
+        }
+        '»' => {
+            quoted = false;
+            false
+        }
+        '.' => !quoted,
+        _ => false,
+    })
 }
 
 /// One source file the extractor read, retained so downstream trace binding
@@ -273,6 +302,16 @@ pub struct SourceFile {
     /// A `.native` file whose braces do not balance (FR-094-AC-16): it mints no
     /// symbol and binds no `formalizes` marker. `false` for other languages.
     pub unbalanced_braces: bool,
+    /// Standalone Lean comments and the declaration positions they attach to.
+    #[doc(hidden)]
+    pub lean_comments: Vec<LeanComment>,
+}
+
+/// A parsed standalone Lean comment and its optional theorem position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeanComment {
+    comment: SourceAttribute,
+    theorem: Option<(usize, usize)>,
 }
 
 /// A per-file problem. Extraction degrades per file: one unreadable or
@@ -303,7 +342,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `shell-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `shell-symbols` / `lean-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -367,7 +406,7 @@ pub(crate) struct RawSymbol {
 /// The language an extension binds to, or `None` for a file the extractor
 /// ignores. QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
 /// plain JavaScript is out of scope (FR-051 names Rust, Python, and TypeScript).
-#[implements("FR-051-AC-52")]
+#[implements("FR-051-AC-52", "FR-051-AC-58")]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("rs") => Some(SourceLanguage::Rust),
@@ -377,6 +416,7 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         // file with a `#!` line.
         Some("sh") => Some(SourceLanguage::Shell),
         Some("native" | "qsl") => Some(SourceLanguage::Qsl),
+        Some("lean") => Some(SourceLanguage::Lean),
         _ => None,
     }
 }
@@ -665,7 +705,8 @@ impl SymbolExtraction {
         not(feature = "rust-symbols"),
         not(feature = "python-symbols"),
         not(feature = "typescript-symbols"),
-        not(feature = "shell-symbols")
+        not(feature = "shell-symbols"),
+        not(feature = "lean-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -674,6 +715,7 @@ impl SymbolExtraction {
         }
     }
 
+    #[implements("FR-051-AC-59")]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so
@@ -691,6 +733,8 @@ impl SymbolExtraction {
         let mut file_comments: Vec<SourceAttribute> = Vec::new();
         #[cfg_attr(not(feature = "typescript-symbols"), allow(unused_mut))]
         let mut unattached_calls: Vec<SourceAttribute> = Vec::new();
+        #[cfg_attr(not(feature = "lean-symbols"), allow(unused_mut))]
+        let mut lean_comments = Vec::new();
         let mut unbalanced_braces = false;
         let parsed: Option<Result<Vec<RawSymbol>, String>> = match language {
             SourceLanguage::Qsl => {
@@ -744,6 +788,16 @@ impl SymbolExtraction {
                 self.record_unavailable(language);
                 None
             }
+            #[cfg(feature = "lean-symbols")]
+            SourceLanguage::Lean => Some(lean::parse(path, &source).map(|parsed| {
+                lean_comments = parsed.comments;
+                parsed.symbols
+            })),
+            #[cfg(not(feature = "lean-symbols"))]
+            SourceLanguage::Lean => {
+                self.record_unavailable(language);
+                None
+            }
         };
         let Some(parsed) = parsed else { return };
         let raw = match parsed {
@@ -789,6 +843,7 @@ impl SymbolExtraction {
             comments: file_comments,
             unattached_calls,
             unbalanced_braces,
+            lean_comments,
         });
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
     }
@@ -1063,6 +1118,25 @@ mod tests {
         }
         // A tree with no file in an unavailable language is unaffected.
         assert!(SymbolExtraction::default().require_available().is_ok());
+    }
+
+    #[trace("FR-051-AC-59")]
+    #[test]
+    fn tc206_lean_feature_preserves_unavailable_language_contract() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = "theorem t : True := True.intro\n";
+        std::fs::write(dir.path().join("A.lean"), source).expect("Lean file");
+        std::fs::write(dir.path().join("B.lean"), source).expect("second Lean file");
+        let extraction = extract_tree(dir.path());
+        assert!(extraction.diagnostics.is_empty());
+        if cfg!(feature = "lean-symbols") {
+            assert_eq!(extraction.symbols.len(), 2);
+            assert!(extraction.unavailable_languages.is_empty());
+        } else {
+            assert!(extraction.symbols.is_empty());
+            assert_eq!(extraction.unavailable_languages, [SourceLanguage::Lean]);
+            assert!(extraction.require_available().is_err());
+        }
     }
 
     // FR-051-AC-31: same-id declarations are reported, naming both, and the

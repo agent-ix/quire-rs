@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 mod field_rules;
@@ -49,6 +50,8 @@ pub enum SourceLanguage {
     /// A QSL `.native` or `.qsl` source (FR-094): declaration heads read line
     /// by line.
     Qsl,
+    /// Lean 4 `.lean` source.
+    Lean,
 }
 
 impl SourceLanguage {
@@ -60,6 +63,7 @@ impl SourceLanguage {
             Self::Typescript => "typescript",
             Self::Shell => "shell",
             Self::Qsl => "qsl",
+            Self::Lean => "lean",
         }
     }
 }
@@ -1729,7 +1733,7 @@ pub struct TraceTagGrammar {
     /// they may attach to.
     #[serde(default)]
     pub implements: Vec<TraceMarkerForm>,
-    /// Marker forms binding a QSL declaration to the requirement it formalizes
+    /// Forms binding a QSL declaration or Lean theorem to a formalized target
     /// (FR-094). A third list for the same reason `implements` is a second:
     /// the relation means *"this declaration is the formal statement"*, which
     /// is neither evidence nor scope, and it must never back a criterion.
@@ -1777,7 +1781,7 @@ pub enum TraceMarkerSyntax {
     /// The callee call of a wrapper chain initializing a TypeScript `const`,
     /// `let` or `var` declarator (FR-062).
     TypescriptWrapper,
-    /// A `#` comment node of a shell script (FR-051-AC-42).
+    /// A standalone comment in a shell script, QSL file, or Lean file.
     Comment,
 }
 
@@ -1814,7 +1818,10 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
             None => None,
             Some(value)
                 if value.as_str() == Some("comment")
-                    && matches!(wire.language, SourceLanguage::Shell | SourceLanguage::Qsl) =>
+                    && matches!(
+                        wire.language,
+                        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean
+                    ) =>
             {
                 Some(TraceMarkerSyntax::Comment)
             }
@@ -1951,12 +1958,14 @@ fn bound_target_error(targets: &[TraceTarget], source: &str, target: &str) -> Re
     Ok(())
 }
 
-/// FR-062-AC-28: a QSL form belongs to `trace_tags.formalizes` alone.
-fn check_not_qsl(section: &str, marker: &TraceMarkerForm) -> Result<(), String> {
-    if marker.language == SourceLanguage::Qsl {
+/// FR-062-AC-28: QSL and Lean forms belong to `trace_tags.formalizes` alone.
+#[implements("FR-062-AC-28")]
+fn check_not_formalizes_language(section: &str, marker: &TraceMarkerForm) -> Result<(), String> {
+    if matches!(marker.language, SourceLanguage::Qsl | SourceLanguage::Lean) {
+        let language = marker.language.as_str();
         return Err(format!(
-            "traceability: {section} form '{}' declares `language: qsl`; a QSL form belongs \
-             under trace_tags.formalizes",
+            "traceability: {section} form '{}' declares `language: {language}`; this language \
+             belongs under trace_tags.formalizes",
             marker.name
         ));
     }

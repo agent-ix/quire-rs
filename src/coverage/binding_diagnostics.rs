@@ -272,7 +272,7 @@ pub(super) fn outside_marker_diagnostics(
 /// Diagnostic only: no relation is counted anywhere in the rollup.
 pub(super) fn formalizes_diagnostics(
     graph: &SymbolGraph,
-    is_known: impl Fn(&str) -> bool,
+    is_known: impl Fn(&crate::symbols::trace::FormalizesRelation) -> bool,
 ) -> Vec<CoverageDiagnostic> {
     let diagnostic =
         |reason: &str, id: &str, path: &str, line: usize, message: String| CoverageDiagnostic {
@@ -314,17 +314,29 @@ pub(super) fn formalizes_diagnostics(
     let dropped = graph.formalizes_unknown.iter();
     out.extend(
         dropped
-            .chain(graph.unknown_formalizes(is_known))
+            .chain(
+                graph
+                    .formalizes
+                    .iter()
+                    .filter(|relation| !is_known(relation)),
+            )
             .map(|relation| {
                 diagnostic(
                     "formalizes-unknown-id",
                     &relation.trace_id,
                     &relation.path,
                     relation.line,
-                    format!(
-                        "`{}` at {}:{} names no requirement or criterion in the loaded corpus",
-                        relation.trace_id, relation.path, relation.line
-                    ),
+                    if relation.is_lean() {
+                        format!(
+                            "`{}` at {}:{} names no unique criterion in the loaded corpus",
+                            relation.trace_id, relation.path, relation.line
+                        )
+                    } else {
+                        format!(
+                            "`{}` at {}:{} names no requirement or criterion in the loaded corpus",
+                            relation.trace_id, relation.path, relation.line
+                        )
+                    },
                 )
             }),
     );

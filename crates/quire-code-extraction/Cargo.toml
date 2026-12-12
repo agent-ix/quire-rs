@@ -46,7 +46,7 @@ path = "src/lib.rs"
 # contradicting FR-013-CON-3's own stated principle: a consumer that wants one
 # grammar must not link the other two.
 [dependencies]
-quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", tag = "v0.2.3", default-features = false }
+quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", tag = "v0.2.4", default-features = false }
 
 [dev-dependencies]
 serde_json = "^1"
@@ -61,6 +61,7 @@ rust = ["quire-code-parse/rust"]
 python = ["quire-code-parse/python"]
 typescript = ["quire-code-parse/typescript"]
 bash = ["quire-code-parse/bash"]
+lean = ["quire-code-parse/lean"]
 
 [lints.rust]
 unsafe_code = "forbid"

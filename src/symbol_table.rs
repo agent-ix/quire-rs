@@ -192,7 +192,7 @@ pub fn build(extraction: &SymbolExtraction, graph: Option<&SymbolGraph>) -> Symb
                 .or_default()
                 .push(relation.trace_id.clone());
         }
-        for relation in &graph.formalizes {
+        for relation in graph.visible_formalizes() {
             formalizes
                 .entry(relation.symbol_id.as_str())
                 .or_default()

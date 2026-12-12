@@ -23,6 +23,8 @@
 //! caller wanting the wider family is a `quire-cli` `--prefix` concern, not
 //! this module's.
 
+use ix_trace_rs::implements;
+
 use super::trace::{
     normalized_trace_id, FormalizesRelation, ImplementsRelation, Mention, SymbolGraph,
     VerifiesRelation,
@@ -111,9 +113,10 @@ impl Confidence {
 /// duplicated onto every reused claim/citation type, so the mapping cannot
 /// drift between record kinds or go stale when a language's extractor
 /// changes without this function changing too.
+#[implements("FR-077-AC-5")]
 pub fn language_confidence(language: &str) -> Confidence {
     match language {
-        "rust" => Confidence::Structural,
+        "rust" | "lean" => Confidence::Structural,
         _ => Confidence::LineHeuristic,
     }
 }
@@ -202,6 +205,7 @@ fn finish(
     }
 }
 
+#[implements("FR-094-AC-19", "FR-094-AC-21")]
 fn search_id(graph: &SymbolGraph, id: String) -> SearchResult {
     let target = normalized_trace_id(&id);
     let verifies: Vec<VerifiesRelation> = graph
@@ -216,10 +220,18 @@ fn search_id(graph: &SymbolGraph, id: String) -> SearchResult {
         .filter(|i| normalized_trace_id(&i.trace_id) == target)
         .cloned()
         .collect();
+    let lean_target = graph.lean_formalizations.resolve(&id);
     let formalizes: Vec<FormalizesRelation> = graph
-        .formalizes
-        .iter()
-        .filter(|f| normalized_trace_id(&f.trace_id) == target)
+        .visible_formalizes()
+        .filter(|claim| {
+            if claim.is_lean() {
+                lean_target.is_some_and(|criterion| {
+                    graph.lean_formalizations.resolve(&claim.trace_id) == Some(criterion)
+                })
+            } else {
+                normalized_trace_id(&claim.trace_id) == target
+            }
+        })
         .cloned()
         .collect();
     let citations: Vec<Mention> = graph
@@ -257,8 +269,7 @@ fn search_symbol(
         .cloned()
         .collect();
     let formalizes: Vec<FormalizesRelation> = graph
-        .formalizes
-        .iter()
+        .visible_formalizes()
         .filter(|f| f.path == path && f.symbol == qualified_name)
         .cloned()
         .collect();
@@ -292,8 +303,7 @@ fn search_file(graph: &SymbolGraph, query: Query, path: &str) -> SearchResult {
         .cloned()
         .collect();
     let formalizes: Vec<FormalizesRelation> = graph
-        .formalizes
-        .iter()
+        .visible_formalizes()
         .filter(|f| f.path == path)
         .cloned()
         .collect();
