@@ -154,9 +154,18 @@ The relation retains the authored id and the theorem's stable symbol
 identity. A consumer matches the resolved criterion using the Quire
 obligation row's full identity (`source`, `document`, `id`).
 
-Forward lookup by criterion id and inverse lookup by file and
-qualified theorem name SHALL report the same claim in the existing
-`formalizes` output. A theorem is outside the coverage census.
+Forward lookup SHALL resolve the query against the same criterion inventory
+and compare the full resolved criterion identity. A bare or qualified query
+that resolves uniquely SHALL return all Lean claims on that criterion,
+regardless of the spelling used in the marker. An ambiguous or unresolved
+query SHALL return no Lean claim. The qualifier participates in identity
+resolution before the terminal id comparison. Forward lookup and inverse
+lookup by file and qualified theorem name SHALL report the original marker
+spelling in the existing `formalizes` output. A theorem is outside the
+coverage census.
+This comparison refines FR-077-AC-6 for Lean claims. The search continues
+to use exact, non-hierarchical matching for the other relations and
+citations.
 An ordinary id-shaped token in a Lean comment may appear as a mention under
 FR-077. A Lean theorem and its links leave `verifies`, `implements`, coverage
 totals, and the existing QSL result population unchanged.
@@ -172,8 +181,11 @@ The Quire link is an authored statement of intent. The Quoin implementation
 in PLAT-2160 owns the proof report format, storage, and presentation.
 The report producer runs in trusted consumer CI against an identified,
 clean repository revision with a pinned Lean 4 toolchain and resolved
-dependencies. It checks the declaration in the exact module that defines
-the traced theorem. The report names the full source revision, observed
+dependencies. It builds the exact defining module and its project and
+package dependency closure from those source snapshots in a fresh isolated
+build directory. It reads proof artifacts produced by that build and the
+pinned toolchain. Existing project or package build outputs are excluded
+from its search paths. The report names the full source revision, observed
 toolchain identity, the traced theorem's symbol identity, the full resolved
 criterion identity, and the outcome. It retains the transitive axiom set
 when inspection succeeds and a reason for a rejected or unavailable check.
@@ -193,16 +205,32 @@ console output or Lean's imported axiom cache.
 The evidence suite must exercise an accepted theorem, an invalid proof,
 direct and imported `sorry`, a custom axiom, an axiom used through an imported
 inductive declaration, an unrelated built module, and missing check tooling.
+It must also retain a valid old `.olean` while checking a changed revision
+where the same theorem has an invalid proof. The old artifact cannot
+produce a checked result for the changed revision.
 [Lean proof validation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/)
 
 Quoin validates the complete report and verifies provenance against a
-configured trust root for the CI producer before recording it. It reconciles
-the reported revision, theorem identity, exact defining module, and full
-criterion identity against the selected repository and Quire trace data.
+configured trust root for the CI producer before recording it. Intake
+requires the report's full revision to equal the selected checkout's HEAD.
+Quoin derives the trace and criterion inventory from that committed
+snapshot and reconciles the theorem identity, exact defining module, and
+full criterion identity against it. Intake refuses when additions,
+deletions, or edits in the index or worktree change a reviewed input.
+Reviewed inputs include the selected source and spec files and the
+configuration that determines selection, trace resolution, toolchain,
+or dependencies. Untracked files that would participate in these inputs
+also cause refusal. Quoin treats its own evidence output as separate from
+those inputs, so writing the store or replaying an existing receipt does
+not make the reviewed snapshot dirty. If the repository uses a store
+file as a reviewed input, the reviewed-input rule applies to that file.
 An unknown version, forged or untrusted report, duplicate or ambiguous
 selection, mismatching source, and stale revision fail intake without
 partial writes. Quoin retains the verified report and provenance by
 revision and digest. Repeated intake of the same report is idempotent.
+The intake suite covers a stale report, an edited tracked input, an
+untracked input that changes resolution, an untrusted report, and an
+identical replay after writing evidence.
 The evidence view presents a verified current-revision checked result
 under its criterion and surfaces rejected or unavailable results as
 diagnostics. This route grants zero obligation credit. Contract IR remains
@@ -220,7 +248,7 @@ separate input contract.
 | FR-094-AC-5 | A marker naming `FR-999`, absent from the loaded corpus, yields `formalizes-unknown-id` naming the id, file and line; the relation is not minted. | Test |
 | FR-094-AC-6 | Renaming the label `P1` to `Pre1` with the marker left in place yields a relation from `::Pre1` and no diagnostic. Renaming the requirement `FR-001` to `FR-050` without updating the marker yields `formalizes-unknown-id` for `FR-001`. | Test |
 | FR-094-AC-7 | A `formalizes` relation never appears in `verifies` or `implements` output and never moves an acceptance criterion from unbacked to backed; `backed`, `totals`, the census `candidates` and `untracked_symbols` are identical for a tree with `.native` declarations and markers and the same tree without them. | Test |
-| FR-094-AC-8 | A corpus with no `.native` file yields the same output as before this requirement under any module, except that the diagnostic reason registry lists `formalizes-unbound`, `formalizes-unknown-id` and `duplicate-formalizes-claim`. For a corpus with `.native` files under a module that declares no `trace_tags.formalizes`, the output restricted to records that do not originate from a `.native` file is byte-identical to the same corpus with those files removed, and no `formalizes` relation and no `formalizes-*` diagnostic is emitted. | Test |
+| FR-094-AC-8 | A corpus with neither QSL (`.native` or `.qsl`) nor Lean (`.lean`) source yields the same output as before this requirement under any module, except that the diagnostic reason registry lists `formalizes-unbound`, `formalizes-unknown-id` and `duplicate-formalizes-claim`. For a corpus with QSL sources under a module that declares no QSL `trace_tags.formalizes` form, the output restricted to records that do not originate from those QSL files is byte-identical to the same corpus with those files removed. The QSL files emit no `formalizes` relation or marker diagnostic. Lean claims remain eligible in either corpus. | Test |
 | FR-094-AC-9 | A line inside a `{…}` body, an indented line, and lines whose first token is `language`, `profile` or `model` are never symbols; a `{` or `}` inside a `//` comment or string literal does not change brace depth. | Test |
 | FR-094-AC-10 | The same id twice on one marker yields one relation and one `duplicate-formalizes-claim` warning; two markers on one declaration naming the same id yield one relation and one warning. | Test |
 | FR-094-AC-11 | Two declarations with the same label in one `.native` file yield the existing `symbol-id-collision` warning; a `.native` file with markers but no declaration yields `formalizes-unbound` for each marker and no symbol. | Test |
@@ -231,9 +259,9 @@ separate input contract.
 | FR-094-AC-18 | An id-shaped token in a `.native` comment outside a marker is a `Mention` and raises no `trace-id-outside-marker` finding and no `unmatched_tags` record; `qsl` maps to confidence `line_heuristic`. | Test |
 | FR-094-AC-13 | Two runs over identical input emit identical relation and diagnostic order. | Test |
 | FR-094-AC-14 | The QSL adapter adds no dependency to `Cargo.toml` and reads each file once. | Inspection |
-| FR-094-AC-19 | An active Lean comment form binds its criterion ids to the immediately following supported theorem and reports the same claim in forward and inverse search. A theorem without an active form yields no claim. A QSL form alone yields no Lean claim. | Test |
+| FR-094-AC-19 | In a corpus with Lean source and no QSL source, an active Lean form binds a qualified criterion id to the immediately following supported theorem. Forward queries by bare and qualified id and an inverse query on the theorem return the same claim with its qualified authored id. A theorem without an active form yields no claim. A QSL form alone yields no Lean claim. | Test |
 | FR-094-AC-20 | Lean marker fixtures cover a theorem carrying attributes or a doc comment, a scope boundary, an intervening command, end of scope, a non-theorem declaration, trailing comments, block comments, strings, and theorem bodies. Only a standalone marker attached to an eligible theorem yields a claim. An unattached standalone marker reports its file and line. | Test |
-| FR-094-AC-21 | For a Lean theorem marker, an unknown, ambiguous, or non-criterion id yields a diagnostic and no relation for that id. A repeated valid criterion id yields one claim and one duplicate-claim diagnostic. Both unqualified and qualified ids resolve to the intended unique criterion when it exists. | Test |
+| FR-094-AC-21 | For a Lean theorem marker, an unknown, ambiguous, or non-criterion id yields a diagnostic and no relation for that id. A repeated valid criterion id yields one claim and one duplicate-claim diagnostic. An unqualified forward query and a qualified forward query resolving to the same unique criterion return the same Lean claims and preserve the authored marker strings. A fixture with two criteria sharing the terminal id yields no Lean claim for the ambiguous bare query and only claims on the selected criterion for its unambiguous qualified query. | Test |
 | FR-094-AC-22 | A Lean theorem with a valid marker adds a `formalizes` claim while the `verifies`, `implements`, backed, totals, census and untracked-symbol results match the control tree. Existing QSL claims are identical with and without the Lean form enabled. | Test |
 
 ## Constraints
