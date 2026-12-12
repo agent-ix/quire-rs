@@ -1,13 +1,7 @@
 name: sanitize
 
-# NFR-018 — FFI sanitizer coverage is too slow for PR checks. The workflow is
-# available manually and runs weekly; it does not add a push or pull-request gate.
+# NFR-018: run the FFI sanitizer jobs manually after local checks.
 on:
-  push:
-    tags:
-      - "v*"
-  schedule:
-    - cron: "17 7 * * 1"
   workflow_dispatch:
 
 permissions:

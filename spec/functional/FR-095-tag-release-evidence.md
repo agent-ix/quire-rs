@@ -54,7 +54,8 @@ tag-release workflow through `workflow_call`, with a documented example.
 
 ## Behavior
 
-- For each pushed `v*` tag, the Quire-rs tag-attestation workflow SHALL check
+- On a manual dispatch or reusable call at a `v*` tag ref, the Quire-rs
+  tag-attestation workflow SHALL check
   out the exact tag commit with recursive submodules and the pinned Process
   (`c29697dd2c083e08defdec73d31efa3f41141a80`) and ISO
   (`f3e556c423eee451ac833eb1c0a950006c137bc6`) validation providers, set
