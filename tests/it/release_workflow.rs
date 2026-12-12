@@ -73,16 +73,22 @@ fn tc_2260_publish_job_is_manual_only() {
 
 #[trace("FR-093-AC-4")]
 #[test]
-fn tc_2261_tag_attestation_triggers_only_on_version_tags() {
+fn tc_2261_tag_attestation_requires_manual_dispatch_or_a_tagged_reusable_call() {
     let tag_attestation = workflow("tag-attestation.yml");
     let tag_events = events(&tag_attestation);
     assert_eq!(
         tag_events.len(),
         2,
-        "direct tag push remains available while exposing reusable workflow_call"
+        "the only entries are manual dispatch and reusable calls"
     );
-    assert_eq!(event(tag_events, "push")["tags"][0].as_str(), Some("v*"));
+    assert!(tag_events.contains_key(Value::String("workflow_dispatch".to_owned())));
     assert!(tag_events.contains_key(Value::String("workflow_call".to_owned())));
+    for job in ["build", "release-artifacts", "release-evidence", "attest"] {
+        assert!(tag_attestation["jobs"][job]["if"]
+            .as_str()
+            .expect("release job guard")
+            .contains("startsWith(github.ref, 'refs/tags/v')"));
+    }
 }
 
 #[trace("FR-093-AC-5")]
@@ -1324,6 +1330,7 @@ fn tc_2246_reusable_release_workflow_has_tag_guards_and_typed_inputs() {
             .as_str()
             .expect("wheel job tag and reuse guard");
         assert!(guard.contains("inputs.run_wheels"));
+        assert!(guard.contains("github.event_name == 'workflow_dispatch'"));
         assert!(guard.contains("github.repository == 'agent-ix/quire-rs'"));
         assert!(guard.contains("github.workflow_ref"));
         assert!(guard.contains("startsWith(github.ref, 'refs/tags/v')"));
@@ -1409,20 +1416,8 @@ fn tc_2360_gap_census_is_manual_or_scheduled_and_bounded_to_explicit_inputs() {
 fn tc_2361_tsan_lane_runs_the_python_load_repo_harness() {
     let sanitizer = workflow("sanitize.yml");
     let sanitizer_events = events(&sanitizer);
-    assert!(
-        sanitizer_events.contains_key(Value::String("schedule".to_owned()))
-            && sanitizer_events.contains_key(Value::String("workflow_dispatch".to_owned()))
-            && sanitizer_events.contains_key(Value::String("push".to_owned())),
-        "sanitizer must run on schedule, manual dispatch, and release tags"
-    );
-    assert_eq!(
-        event(sanitizer_events, "push")["tags"][0].as_str(),
-        Some("v*")
-    );
-    assert!(
-        !sanitizer_events.contains_key(Value::String("pull_request".to_owned())),
-        "sanitizer lanes must not run as per-PR checks"
-    );
+    assert_eq!(sanitizer_events.len(), 1, "sanitizer is manual-only");
+    assert!(sanitizer_events.contains_key(Value::String("workflow_dispatch".to_owned())));
     let makefile = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Makefile"))
         .expect("read Makefile sanitizer reproduction");
     assert!(makefile.contains("target/sanitize-tsan"));
@@ -1452,16 +1447,8 @@ fn tc_2361_tsan_lane_runs_the_python_load_repo_harness() {
 fn tc_2362_asan_lane_checks_leaks_before_python_shutdown() {
     let sanitizer = workflow("sanitize.yml");
     let sanitizer_events = events(&sanitizer);
-    assert!(
-        sanitizer_events.contains_key(Value::String("schedule".to_owned()))
-            && sanitizer_events.contains_key(Value::String("workflow_dispatch".to_owned()))
-            && sanitizer_events.contains_key(Value::String("push".to_owned()))
-    );
-    assert_eq!(
-        event(sanitizer_events, "push")["tags"][0].as_str(),
-        Some("v*")
-    );
-    assert!(!sanitizer_events.contains_key(Value::String("pull_request".to_owned())));
+    assert_eq!(sanitizer_events.len(), 1, "sanitizer is manual-only");
+    assert!(sanitizer_events.contains_key(Value::String("workflow_dispatch".to_owned())));
 
     let job = &sanitizer["jobs"]["asan-python"];
     let steps = job["steps"].as_sequence().expect("ASAN Python steps");
