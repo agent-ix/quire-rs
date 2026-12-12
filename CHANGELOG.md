@@ -7,6 +7,37 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.67.1] — 2026-12-12
+
+### Added
+
+- Modules that opt in to `located-relationships` alongside `relationships`
+  get format 2 declarations with a name, row span, and separate source and
+  target multiplicities. The optional `Source Multiplicity` column defaults to
+  `0..*`, and modules using the format 1 carrier retain their existing output
+  (#824, FR-076).
+- Format 2 aggregate roots derive read-only `members` from admitted composite
+  relationship rows. The engine reports a disallowed member role on its row
+  and directs authors of aggregate `Members` tables to `Relationships`.
+  Population `Members` tables keep their existing behavior (#824, FR-081).
+
+### Fixed
+
+- Format 2 rejects both empty and populated `Relationships` tables at the
+  header when the object has no table locator or schema projection for
+  relationships or derived members (#826, FR-076).
+- Hosted audit and mutation checks use the pinned lock and schema providers.
+  Release checkout refusal tests work without relying on the source
+  checkout's Git metadata (#830, #831, #832).
+
+### Changed
+
+- Sanitizer runs and tagged release attestation now require manual dispatch.
+  The shared release attestation workflow can still call the tagged workflow
+  (#833, FR-095, NFR-018).
+
+## [0.67.0] — 2026-12-11
+
 ### Added
 
 - Lean 4 theorem links come from revision-matched `ix-trace-lean` exports.
@@ -14,10 +45,21 @@ bumps; once 1.0 ships, semver is strict.
   or binding comments. Imported declarations retain their structured names
   and may have no source line (FR-051, FR-062, FR-094).
 
+## [0.66.1] — 2026-12-11
+
 ### Fixed
 
 - Repository-qualified QSL `formalizes` markers resolve criteria minted by
   the named corpus member (FR-094-AC-12).
+
+## [0.66.0] — 2026-12-11
+
+### Added
+
+- Lean theorem extraction and criterion trace binding (#820).
+
+### Fixed
+
 - `make lint` (`-D warnings`) no longer fails on an unused `std::process::Command` import in the `corpus::spec` tests on non-Linux hosts; the import is now gated like the Linux-only test that uses it.
 
 ## [0.65.0] — 2026-12-04
