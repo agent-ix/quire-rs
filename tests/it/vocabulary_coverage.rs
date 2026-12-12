@@ -363,6 +363,46 @@ fn tc918_an_empty_projection_is_one_finding() {
     fs::remove_dir_all(&root).ok();
 }
 
+#[trace("FR-059-AC-11")]
+// an empty projection still honours the bundle's justified absences.
+//
+// A bundle with no NFR at all (a governance-only corpus, say) could not answer
+// the empty-projection finding: the not-applicable record covered a value only
+// once some NFR existed, so the only way to silence it was a boilerplate
+// requirement file (PLAT-2185).
+#[test]
+fn an_empty_projection_counts_only_unanswered_values() {
+    let root = tmpdir("empty_excused");
+    write(
+        &root,
+        "spec.md",
+        "---\nid: SPEC-001\ntype: Spec\ntitle: The product\n\
+         quality_attributes_not_applicable:\n  - safety\n  - security\n---\n\n\
+         ## Description\n\nx\n",
+    );
+    let hits_report = validate(&root, None);
+    let hits = findings(&hits_report, "unowned-quality-characteristic");
+    assert_eq!(hits.len(), 1, "still one fact: {hits:?}");
+    assert!(
+        hits[0].message.contains("2 of the vocabulary's 4 values"),
+        "counts only the values nothing answers for: {}",
+        hits[0].message
+    );
+
+    write(
+        &root,
+        "spec.md",
+        "---\nid: SPEC-001\ntype: Spec\ntitle: The product\n\
+         quality_attributes_not_applicable:\n  - safety\n  - security\n  - reliability\n\
+         \x20 - usability\n---\n\n## Description\n\nx\n",
+    );
+    assert!(
+        findings(&validate(&root, None), "unowned-quality-characteristic").is_empty(),
+        "a bundle that answers for every value has nothing to report"
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
 // ─── CR-091 (#179): the coverage payload classifies every declared value ───
 //
 // The warnings above report only the RESIDUE — the unowned set. A consumer

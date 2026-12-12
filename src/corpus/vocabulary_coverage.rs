@@ -170,6 +170,27 @@ struct Classification {
     excused: BTreeMap<String, BTreeSet<String>>,
 }
 
+impl Classification {
+    /// The one decision of a value's state that the warning stream and the
+    /// coverage records both read: claimed wins over excused, and a value
+    /// neither claimed nor excused is unowned. The deciding documents come
+    /// with it (none for an unowned value).
+    fn state_of(&self, value: &str) -> (VocabularyValueState, Option<&BTreeSet<String>>) {
+        if let Some(docs) = self.owned.get(value) {
+            (VocabularyValueState::Owned, Some(docs))
+        } else if let Some(docs) = self.excused.get(value) {
+            (VocabularyValueState::Excused, Some(docs))
+        } else {
+            (VocabularyValueState::Unowned, None)
+        }
+    }
+
+    /// Whether `value` is unowned: neither claimed nor excused.
+    fn is_unowned(&self, value: &str) -> bool {
+        matches!(self.state_of(value).0, VocabularyValueState::Unowned)
+    }
+}
+
 /// The dead-declaration message, shared verbatim by the bundle warning and the
 /// coverage diagnostic so the two surfaces cannot disagree about the fault.
 fn dead_declaration_message(coverage: &VocabularyCoverage) -> String {
@@ -278,22 +299,40 @@ fn check_coverage(
     // can, and twelve restatements of one fact are less actionable than the
     // fact.
     if classification.projected_empty {
+        // A value the bundle records as not applicable is covered here too
+        // (FR-059-AC-3): an empty projection does not void the bundle's own
+        // answer. Only the unanswered residue is the fact worth stating, and a
+        // bundle that answers for every value has nothing to report (PLAT-2185).
+        let unanswered = classification
+            .values
+            .iter()
+            .filter(|value| classification.is_unowned(value))
+            .count();
+        if unanswered == 0 {
+            return;
+        }
         out.push((
             root.to_path_buf(),
             check.clone(),
             format!(
-                "no '{}' document projects onto '{}' — declared by '{}'; the vocabulary's {}                  values are unowned because nothing claims any of them",
+                "no '{}' document projects onto '{}' — declared by '{}'; {} of the \
+                 vocabulary's {} values are unowned because nothing claims them{}",
                 coverage.from,
                 coverage.field,
                 coverage.name,
-                classification.values.len()
+                unanswered,
+                classification.values.len(),
+                match &coverage.justified_absence_field {
+                    Some(f) => format!(" and nothing records them under '{f}'"),
+                    None => String::new(),
+                }
             ),
         ));
         return;
     }
 
     for value in &classification.values {
-        if classification.owned.contains_key(value) || classification.excused.contains_key(value) {
+        if !classification.is_unowned(value) {
             continue;
         }
         out.push((
@@ -361,16 +400,8 @@ pub(crate) fn coverage_records(
             // A value both claimed and excused reads as OWNED: a requirement
             // exists, and the stale justified-absence record is the consumer's
             // (quoin FR-037's) finding to make from the same records.
-            let (state, documents) = if let Some(docs) = classification.owned.get(value) {
-                (VocabularyValueState::Owned, docs.iter().cloned().collect())
-            } else if let Some(docs) = classification.excused.get(value) {
-                (
-                    VocabularyValueState::Excused,
-                    docs.iter().cloned().collect(),
-                )
-            } else {
-                (VocabularyValueState::Unowned, Vec::new())
-            };
+            let (state, docs) = classification.state_of(value);
+            let documents = docs.into_iter().flatten().cloned().collect();
             records.push(VocabularyValueRecord {
                 vocabulary: coverage.name.clone(),
                 archetype: coverage.from.clone(),
