@@ -699,7 +699,7 @@ Functional requirements SHALL be verified using one or more of:
 - **Controlled-corpus cases** — a seeded defect and its minimally-repaired control, read in place from `agent-ix/qa-corpus`, graded on the L1/L2/L3 detection ladder ([FR-065](./functional/FR-065-controlled-corpus-contract.md))
 - **Criterion benchmarks** — for NFR latency targets
 - **Python binding tests (`pytest`)** — the `python`-feature wheel is verified from Python via a `pytest` harness (built with `maturin develop`): parse/validate/extract parity vs the Rust API, exception-mapping, GIL-release concurrency, and abi3 cross-version import ([FR-023](./functional/FR-023-python-binding-surface.md) / [NFR-016](./non-functional/NFR-016-binding-overhead.md)). The Rust test suite cannot exercise the FFI boundary; pytest is the verification method for the binding layer.
-- **Concurrency + FFI hardening** — scheduled `TSAN`/`ASAN` lanes on the built extension ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)) cover the concurrency and FFI surfaces. (First-party `unsafe`/UB is compile-impossible via `forbid(unsafe_code)`, [NFR-003](./non-functional/NFR-003-zero-unsafe.md); the Miri job was retired — ADR 0006.)
+- **Concurrency + FFI hardening** — manually dispatched `TSAN`/`ASAN` lanes on the built extension ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)) cover the concurrency and FFI surfaces. (First-party `unsafe`/UB is compile-impossible via `forbid(unsafe_code)`, [NFR-003](./non-functional/NFR-003-zero-unsafe.md); the Miri job was retired — ADR 0006.)
 
 Verification evidence SHALL reference test cases in `test_cases/`.
 
@@ -843,8 +843,8 @@ The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parall
 
 - Fuzzing ([NFR-011](./non-functional/NFR-011-fuzz-testing.md)) runs before each release (`make fuzz`) — NOT per-PR.
 - Mutation testing ([NFR-013](./non-functional/NFR-013-mutation-testing.md)) is explicitly invoked before release — NOT per-PR.
-- **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run on weekly schedule + workflow_dispatch + tag push — NOT per-PR. Per-PR jobs are the cookiecutter floor (fmt/clippy/test/deny/audit-static) plus `cargo-audit`. Heavy hardening lanes are scheduled to keep PR latency low.
-- `make ci` runs the per-PR set locally. `make hardening` runs the scheduled set locally for pre-tag verification (now incl. `make sanitize`).
+- **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run through manual dispatch after local checks.
+- `make ci` runs the standard checks locally. `make hardening` runs the hardening checks locally for pre-tag verification, including `make sanitize`.
 - **Miri retired (ADR 0006):** first-party `unsafe` is compile-impossible via `#![forbid(unsafe_code)]` ([NFR-003-AC-5](./non-functional/NFR-003-zero-unsafe.md)), so there is no first-party UB surface; dependency advisories are covered by `cargo-audit` ([NFR-014](./non-functional/NFR-014-advisory-checking.md)). The `python`-feature binding layer is covered by the pytest harness ([FR-023](./functional/FR-023-python-binding-surface.md)) + the sanitizer lanes ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)).
 - Discovered crashes / UB / advisory hits are P0 — fix or contain before next release.
 
