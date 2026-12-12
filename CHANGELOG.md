@@ -32,9 +32,7 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Changed
 
-- Sanitizer runs and tagged release attestation now require manual dispatch.
-  Other release workflows can still call Quire’s tag-attestation workflow.
-  (#833, FR-095, NFR-018).
+- Sanitizer runs now require manual dispatch (#833, NFR-018).
 
 ## [0.67.0] — 2026-12-11
 
