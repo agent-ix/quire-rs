@@ -54,6 +54,12 @@ untyped corpus document was previously surfaced only as a non-fatal
 indexer still records its warning diagnostic for coverage audits; the new strict
 bundle validator is the layer that rejects the document.
 
+### CR-430 (PLAT-2229) Record validation in both postures
+
+Both postures enforce FR-037 on intact frontmatter and apply the FR-069
+profile even for documents without an archetype frontmatter schema.
+Strict validation of known types reuses the document findings once.
+
 ### Strict posture
 
 `Strict` answers "is this one of *our* archetype-conformant specs?" For every
@@ -139,6 +145,7 @@ unless [FR-057](./FR-057-corpus-check-severity.md) configures
 > foreign repository. Skipping needs the bundle's own package declared; with
 > none, nothing separates a foreign target from a broken local one, so it stays
 > dangling.
+| FR-038-AC-14 | Under both Strict and Okf, invalid shared fields, malformed relationships and violations of a resolved profile are errors. Unknown types still receive the shared checks. A known type incurs one shared finding for one invalid field. | Test |
 
 ## Dependencies
 

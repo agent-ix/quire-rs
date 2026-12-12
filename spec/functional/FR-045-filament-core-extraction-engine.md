@@ -3,6 +3,10 @@ id: FR-045
 title: "Canonical Filament core extraction engine"
 type: FR
 relationships:
+  - target: "ix://agent-ix/quire-rs/spec/functional/FR-037"
+    type: "requires"
+  - target: "ix://agent-ix/filament-core-data/spec/functional/FR-150"
+    type: "requires"
   - target: "ix://agent-ix/quire-rs/spec/usecase/US-016"
     type: "implements"
   - target: "ix://agent-ix/quire-rs/spec/functional/FR-011"
@@ -98,6 +102,7 @@ core extraction result compatible with the shared `CoreExtractionResult` contrac
 > frontmatter `status` — and this engine reads that status rather than re-deriving it, so
 > there is a single source of truth. Parser FR-006 parity (frontmatter/body outputs) is
 > unchanged; the malformed → error decision is Filament-boundary policy.
+| FR-045-AC-7 | CR-430 (PLAT-2229). Filament extraction reports FR-037 shape failures in `errors`, including with no matching object. Filament also requires an explicit nonempty relationship verb. Snapshots may carry the FR-069 `core_record` pin. The object profile wins over the artifact profile, ambiguous classification sources report both lines and semantic declarations use the same private validation view as document validation. | Test |
 
 ## Dependencies
 
