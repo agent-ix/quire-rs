@@ -48,7 +48,7 @@ fn requirement(id: &str) -> String {
     )
 }
 
-#[trace("FR-051-AC-58")]
+#[trace("FR-051-AC-58", "FR-077-AC-5")]
 #[test]
 fn theorem_identity_uses_explicit_namespaces_and_module_visibility() {
     let path = "different/SourceFile.lean";
@@ -256,8 +256,11 @@ end Other
         },
     ] {
         assert_eq!(
-            search(&graph, &extraction, &query).unwrap().formalizes,
-            [claim.clone()]
+            search(&graph, &extraction, &query)
+                .unwrap()
+                .formalizes
+                .as_slice(),
+            std::slice::from_ref(claim)
         );
     }
     assert!(bind(&extraction, registry.traceability().expect("no form"))
