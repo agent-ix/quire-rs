@@ -512,8 +512,9 @@ fn validate_view_findings(
             .filter_map(|doc| Some((doc.frontmatter()?, doc.raw()))),
         registry.semantic_modules().map(|(_, module)| module),
     );
-    // Each member keeps its own object/type namespace. Foreign artifact
-    // identities still need an explicit inventory for typed reference checks.
+    // Each member keeps its own object/type namespace. Every other member is
+    // listed with its artifact inventory, so a typed `ix://` reference into it
+    // is checked against what that member holds (FR-085).
     for member in 0..spec.member_count() {
         let Some(package) = spec.member_identity(member) else {
             continue;
@@ -521,6 +522,7 @@ fn validate_view_findings(
         if Some(package) == spec.view_identity() {
             continue;
         }
+        semantic_index.corpus_members.push(package.to_string());
         for doc in spec.member_view(member).documents() {
             let Some(frontmatter) = doc.frontmatter() else {
                 continue;

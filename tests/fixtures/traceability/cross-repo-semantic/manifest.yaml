@@ -1,0 +1,23 @@
+# FR-085 fixture: `## Relationships` rows whose targets live in another
+# corpus member. The kinds and verbs are authored here; the engine knows none
+# of them. The module imports no package: corpus members are reachable because
+# they were loaded together, not because a module names them.
+name: cross-repo-semantic
+manifest_version: 1.0.0
+version: 0.1.0
+description: Typed relationship rows read over a multi-repository corpus (quire-rs FR-085)
+semantic:
+  contract_version: 1.0.0
+  package: acme/cross-repo-semantic
+  exports: [unit, person]
+  targets: [json-schema, markdown]
+  mappings: [relationships]
+edge_types:
+  parent_unit:
+    description: The unit this unit sits inside.
+    category: structural
+artifact_types:
+- name: unit
+  allowed_links:
+    parent_unit: [unit]
+- name: person

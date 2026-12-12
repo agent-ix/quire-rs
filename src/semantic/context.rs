@@ -109,6 +109,16 @@ pub struct BundleIndex {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub imported_artifacts: Vec<ImportedArtifact>,
+    /// The identities of the other members of a multi-member corpus
+    /// (FR-085). Their artifacts are listed in `imported_artifacts`, and an
+    /// `ix://` reference into one is checked against that inventory as an
+    /// imported package is, with no module import naming it.
+    #[serde(
+        default,
+        rename = "corpusMembers",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub corpus_members: Vec<String>,
 }
 
 impl BundleIndex {
@@ -117,6 +127,15 @@ impl BundleIndex {
             && self.enumerations.is_empty()
             && self.imports.is_empty()
             && self.imported_artifacts.is_empty()
+            && self.corpus_members.is_empty()
+    }
+
+    /// Whether `package` names another member of the loaded corpus. Member
+    /// identities compare ASCII case-insensitively (FR-085-AC-18).
+    pub(crate) fn is_corpus_member(&self, package: &str) -> bool {
+        self.corpus_members
+            .iter()
+            .any(|member| member.eq_ignore_ascii_case(package))
     }
 
     /// Build the corpus-mode index from loaded documents (FR-070 Inputs):

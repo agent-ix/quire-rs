@@ -75,7 +75,8 @@ impl Target<'_> {
 pub(crate) enum Unresolved {
     /// Neither an id of the alphabet nor an `ix://<org>/<repo>/<id>`.
     Malformed,
-    /// An `ix://` identity in a package the module does not import.
+    /// An `ix://` identity in a package the module does not import and that
+    /// is no other member of the corpus (FR-085).
     UnimportedPackage,
     /// An own-package id no bundle artifact carries.
     UnknownId,
@@ -100,7 +101,8 @@ fn semantic_identity(cell: &str, alphabet: fn(&str) -> bool) -> Option<IxRef<'_>
 
 /// Resolve `cell` under `package`: a bare id of `alphabet` qualifies under
 /// `package`; an `ix://` identity in `package` resolves by its id, and one in
-/// an explicitly indexed imported package resolves by its id. An own-package id resolves to the
+/// an explicitly indexed imported package or another corpus member (FR-085)
+/// resolves by its id. An own-package id resolves to the
 /// artifact itself or a bundle artifact; with no bundle artifacts it lowers
 /// unchecked.
 pub(crate) fn resolve_target<'a>(
@@ -113,12 +115,15 @@ pub(crate) fn resolve_target<'a>(
     let (id, identity) = if cell.starts_with("ix://") {
         let parsed = semantic_identity(cell, alphabet).ok_or(Unresolved::Malformed)?;
         if !parsed.package().eq_ignore_ascii_case(package) {
-            return if ctx.module.imports.contains_key(parsed.package()) {
-                let package_indexed = ctx
-                    .bundle
-                    .imported_artifacts
-                    .iter()
-                    .any(|artifact| artifact.package.eq_ignore_ascii_case(parsed.package()));
+            let member = ctx.bundle.is_corpus_member(parsed.package());
+            return if member || ctx.module.imports.contains_key(parsed.package()) {
+                // A corpus member's inventory is complete even when it holds
+                // no artifact, so it is always authoritative.
+                let package_indexed =
+                    member
+                        || ctx.bundle.imported_artifacts.iter().any(|artifact| {
+                            artifact.package.eq_ignore_ascii_case(parsed.package())
+                        });
                 if package_indexed {
                     match ctx.bundle.imported_artifacts.iter().find(|artifact| {
                         artifact.package.eq_ignore_ascii_case(parsed.package())
@@ -424,7 +429,11 @@ pub(crate) fn resolve_reference(
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::{is_id_segment, is_object_id};
+    use std::collections::BTreeMap;
+
+    use super::{is_id_segment, is_object_id, resolve_target, OwnArtifact, Target, Unresolved};
+    use crate::semantic::context::{BundleIndex, ImportedArtifact, SemanticContext};
+    use crate::semantic::contract::SemanticModule;
 
     #[trace("FR-075-AC-12")]
     #[test]
@@ -436,5 +445,71 @@ mod tests {
         assert!(!is_object_id("_codec"));
         assert!(!is_object_id(""));
         assert!(is_id_segment("quant-codec"));
+    }
+
+    /// A context for package `o/a` whose corpus also loaded `o/b`, which
+    /// holds `top` (a `unit`), and `o/empty`, which holds nothing.
+    fn member_context() -> SemanticContext {
+        let module = SemanticModule {
+            contract_version: String::new(),
+            package: "o/a".to_string(),
+            exports: Vec::new(),
+            imports: BTreeMap::new(),
+            import_types: BTreeMap::new(),
+            targets: Vec::new(),
+            compatibility_posture: String::new(),
+            legacy_forms: String::new(),
+            mappings: Vec::new(),
+        };
+        let bundle = BundleIndex {
+            imported_artifacts: vec![ImportedArtifact {
+                package: "o/b".to_string(),
+                id: "top".to_string(),
+                names: Vec::new(),
+                object: Some("unit".to_string()),
+                source_span: None,
+            }],
+            corpus_members: vec!["o/b".to_string(), "o/empty".to_string()],
+            ..BundleIndex::default()
+        };
+        SemanticContext::new(module, "a.md", bundle)
+    }
+
+    #[trace("FR-085-AC-28")]
+    #[test]
+    fn a_corpus_member_is_reached_without_an_import_and_its_inventory_is_authoritative() {
+        let ctx = member_context();
+        let own = OwnArtifact {
+            id: None,
+            object: None,
+            operations: &[],
+        };
+        let resolve = |cell| resolve_target(&ctx, "o/a", &own, cell, is_id_segment);
+        match resolve("ix://O/B/top") {
+            Ok(Target::Imported {
+                identity,
+                object,
+                indexed,
+                ..
+            }) => {
+                assert_eq!(identity, "ix://O/B/top");
+                assert_eq!(object, Some("unit"));
+                assert!(indexed);
+            }
+            _ => panic!("ix://O/B/top must resolve to o/b's artifact"),
+        }
+        assert_eq!(
+            resolve("ix://o/b/nowhere").err(),
+            Some(Unresolved::UnknownImportedId)
+        );
+        // A member holding no artifact is still checked, never unchecked.
+        assert_eq!(
+            resolve("ix://o/empty/top").err(),
+            Some(Unresolved::UnknownImportedId)
+        );
+        assert_eq!(
+            resolve("ix://o/c/top").err(),
+            Some(Unresolved::UnimportedPackage)
+        );
     }
 }

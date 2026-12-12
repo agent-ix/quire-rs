@@ -46,7 +46,7 @@ tokens from the engine's verdict and never from the token's spelling.
 - A `SemanticContext`: the module's `SemanticModule` record
   ([FR-069](./FR-069-semantic-module-contract-at-load.md)), the corpus-relative
   `path` of the document, and a `BundleIndex`
-  `{ objects: [{ id, names[] }], enumerations: [{ id, names[] }], imports: { <package>: exports[] }, importedArtifacts?: [{ package, id, names[], object }] }`.
+  `{ objects: [{ id, names[] }], enumerations: [{ id, names[] }], imports: { <package>: exports[] }, importedArtifacts?: [{ package, id, names[], object }], corpusMembers?: [<package>] }`.
   Every surface supplies the index explicitly: corpus extraction
   ([FR-025](./FR-025-spec-corpus-model.md)) builds it from the loaded corpus,
   where an object's `names` are its `id`, its `title`, and its frontmatter
@@ -54,7 +54,10 @@ tokens from the engine's verdict and never from the token's spelling.
   `importedArtifacts` lists the artifacts of every package an `imports` entry
   names and a loaded corpus provides, each with that artifact's `package`
   (`<org>/<repo>`), `id`, `names` (as for `objects`) and frontmatter `object`
-  type, and is empty or absent when the corpus loads none;
+  type, and is empty or absent when the corpus loads none; over a
+  multi-member corpus ([FR-085](./FR-085-cross-repository-edge-resolution.md))
+  `corpusMembers` names every other member's identity, and that member's
+  artifacts are listed in `importedArtifacts` under it;
   the Filament API takes it as the optional `semanticBundle` input; a caller
   that has none passes an empty index, which is an explicit state, not a
   default.
