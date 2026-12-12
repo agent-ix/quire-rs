@@ -64,6 +64,7 @@ impl LoadedDocument {
     }
 
     /// The body slice only, without materialising the lazy body tier.
+    #[implements("FR-037-AC-8")]
     pub(crate) fn raw_body(&self) -> &str {
         match &self.header {
             Some(header) => &self.text[crate::parser::body_offset_in(&self.text, header)..],

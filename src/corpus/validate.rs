@@ -785,6 +785,7 @@ fn validate_edge_targets(
 
 /// Per-document checks: base concept contract + (Strict only) full
 /// archetype validation against a known type.
+#[implements("FR-038-AC-14")]
 fn validate_concept(
     doc: &LoadedDocument,
     registry: &Registry,

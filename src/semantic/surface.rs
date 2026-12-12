@@ -431,7 +431,7 @@ struct RecordOccurrence {
     line: usize,
 }
 
-#[implements("FR-076-AC-25", "FR-081-AC-24")]
+#[implements("FR-076-AC-25", "FR-081-AC-24", "FR-069-AC-51")]
 fn compose_frontmatter_record(
     raw: &str,
     ctx: &SemanticContext,
@@ -869,6 +869,7 @@ impl SemanticExtraction {
 
     /// A private validation view, distinct from the public semantic projection.
     /// Preserve explicitly projected payload fields and conflicting omissions.
+    #[implements("FR-069-AC-50", "FR-069-AC-51")]
     pub(crate) fn validation_record(
         &self,
         frontmatter: &serde_json::Map<String, Value>,

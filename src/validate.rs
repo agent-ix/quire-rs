@@ -5,6 +5,7 @@
 //! patch wiping a required field). The pre-compiled validator from
 //! the loader (Task 005) catches the merged result.
 
+use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub struct SchemaValidationDetail {
 /// Merge `patch` onto `current`, validate the merged value against
 /// the archetype's compiled JSON Schema, and return either the
 /// validated merged value or the first `SchemaViolation`.
+#[implements("FR-037-AC-9")]
 pub fn apply_patch(
     archetype: &CompiledArchetype,
     current: &Value,
@@ -37,6 +39,7 @@ pub fn apply_patch(
 /// Validate a fully-merged `data` value against the archetype's
 /// compiled schema. Returns the *first* violation; consumers wanting
 /// the full list can use [`validate_all`].
+#[implements("FR-037-AC-9")]
 pub fn validate(archetype: &CompiledArchetype, data: &Value) -> Result<(), QuireError> {
     if let Some(violation) = number_range_violation(&archetype.name, data) {
         return Err(violation);
@@ -47,6 +50,7 @@ pub fn validate(archetype: &CompiledArchetype, data: &Value) -> Result<(), Quire
     }
 }
 
+#[implements("FR-037-AC-9", "FR-069-AC-49")]
 fn artifact_errors<'a>(
     archetype: &'a CompiledArchetype,
     data: &'a Value,
@@ -79,6 +83,7 @@ fn artifact_errors<'a>(
 
 /// Validate `data` against a block-type's schema (INPUT.md block
 /// model). v0.2: block_type maps 1:1 to archetype.
+#[implements("FR-037-AC-9")]
 pub fn validate_block(block_type: &CompiledArchetype, data: &Value) -> Result<(), QuireError> {
     if let Some(violation) = number_range_violation(&block_type.name, data) {
         return Err(violation);
@@ -91,6 +96,7 @@ pub fn validate_block(block_type: &CompiledArchetype, data: &Value) -> Result<()
 
 /// Validate `data` and collect every violation as a `Vec<QuireError>`.
 /// Returns `Ok(())` when valid; `Err(Vec<QuireError>)` otherwise.
+#[implements("FR-037-AC-9")]
 pub fn validate_all(archetype: &CompiledArchetype, data: &Value) -> Result<(), Vec<QuireError>> {
     if let Some(violation) = number_range_violation(&archetype.name, data) {
         return Err(vec![violation]);

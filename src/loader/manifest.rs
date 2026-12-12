@@ -571,6 +571,7 @@ impl Archetype {
     }
 
     /// Extract the carry-over fields from `extras` (FR-031-AC-3).
+    #[implements("FR-031-AC-3")]
     pub fn carry_over(&self) -> crate::loader::compile::ArchetypeCarryOver {
         let id_pattern = self
             .extras

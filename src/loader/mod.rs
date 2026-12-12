@@ -386,6 +386,7 @@ pub fn load_module_set(module_roots: &[&Path]) -> LoadOutcome {
 /// name is taken from the manifest; if absent it falls back to the
 /// sentinel `"<inline>"` and emits a `ManifestMissingName` diagnostic
 /// (mirroring FR-014-AC-7's path-derived behavior).
+#[implements("FR-069-AC-48", "FR-069-AC-50")]
 pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, String>) -> LoadOutcome {
     use crate::loader::compile::{failure, CompiledArchetype};
     use crate::loader::manifest::{parse_manifest, ManifestOrigins};
@@ -793,6 +794,7 @@ fn canonical_has_manifest(path: &Path) -> bool {
 /// declared archetype. Per-archetype failures don't abort the module —
 /// they're returned alongside the partial module so the loader can
 /// aggregate them.
+#[implements("FR-069-AC-48")]
 fn load_one_module(
     module_root: &Path,
     diagnostics: &mut Vec<Diagnostic>,
@@ -961,6 +963,7 @@ fn load_one_module(
 /// DSL and `assert` facets, and rejects the retired
 /// `required_sections`/`variants`/`template_ref` fields (no
 /// backward-compat layer, render removed).
+#[implements("FR-069-AC-50")]
 fn compile_archetype(
     module: &str,
     module_root: &Path,
@@ -1253,6 +1256,7 @@ struct CompiledFrontmatterSchema {
     ref_error: Option<String>,
 }
 
+#[implements("FR-069-AC-48", "FR-069-AC-50")]
 fn finish_compiled(
     module: &str,
     manifest: &Manifest,

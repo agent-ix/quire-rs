@@ -159,6 +159,7 @@ impl ValidationResult {
 /// document with valid frontmatter but a missing/placeholder required
 /// section, a failed assert, or a duplicate heading is invalid. The
 /// returned [`ValidationResult`] carries no warnings on this path.
+#[implements("FR-037-AC-7", "FR-069-AC-49")]
 pub fn validate_document(archetype: &CompiledArchetype, doc_text: &str) -> ValidationResult {
     let doc = crate::parse_document(doc_text);
     let line_offset = body_line_offset(doc_text);
@@ -413,7 +414,7 @@ pub fn validate_document_in_indexed_bundle(
 /// checked against the registry's own vocabulary (FR-076): its `edge_types`
 /// and inverse index, and the `roles` and `allowed_links` of its active
 /// archetypes, and qualify under the caller's `bundle_package`.
-#[implements("NFR-002-AC-4")]
+#[implements("NFR-002-AC-4", "FR-069-AC-50", "FR-069-AC-51")]
 fn semantic_findings(
     registry: &crate::Registry,
     arch: &CompiledArchetype,
@@ -655,6 +656,7 @@ impl DocumentRecord {
 /// `None` when that archetype has no resolved `data_schema` or semantic
 /// module, or when the record fails validation (a `semantic.record-invalid` or
 /// `semantic.duplicate-record-key` error).
+#[implements("FR-069-AC-50")]
 pub(crate) fn document_record(
     registry: &crate::Registry,
     doc_text: &str,
@@ -808,6 +810,7 @@ fn record_key_line(
 /// Shared body of the registry-backed validation entry points: they differ
 /// in the `GrammarLexicon` the grammar check consumes and in whether the
 /// caller knows the document's bundle package.
+#[implements("FR-037-AC-7", "FR-069-AC-49")]
 fn validate_in_registry_core(
     registry: &crate::Registry,
     archetype: &CompiledArchetype,
@@ -962,6 +965,7 @@ fn validate_in_registry_core(
 /// `relationships` array, mirroring the corpus harvester
 /// ([`crate::corpus::resolve::harvest_edges`]): entries missing `target`
 /// are skipped; entries missing `type` default to `references`.
+#[implements("FR-037-AC-8")]
 fn harvest_frontmatter_relationships(doc: &QuireDocument) -> Vec<(String, String)> {
     let Some(fm) = doc.frontmatter.as_ref() else {
         return Vec::new();

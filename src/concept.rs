@@ -1,6 +1,7 @@
 //! The embedded, open CoreRecord and the OKF concept fields (FR-037).
 //! Validate the complete input once, independently of local schema closure.
 
+use ix_trace_rs::implements;
 use std::sync::LazyLock;
 
 use jsonschema::Validator;
@@ -20,6 +21,7 @@ struct Profile {
 }
 
 impl Profile {
+    #[implements("FR-069-AC-48")]
     fn embedded(text: &str) -> Self {
         let mut identity: Value = serde_json::from_str(text).expect("embedded profile JSON");
         let classification = identity
@@ -55,6 +57,7 @@ impl serde::Serialize for RecordPin {
 }
 
 /// A missing key uses the unpinned default. Explicit null is an invalid pin.
+#[implements("FR-069-AC-48")]
 pub(crate) fn read_pin<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> Result<Option<RecordPin>, D::Error> {
@@ -66,6 +69,7 @@ pub(crate) fn read_pin<'de, D: serde::Deserializer<'de>>(
         .ok_or_else(|| serde::de::Error::custom("unsupported core_record version or profile"))
 }
 
+#[implements("FR-069-AC-49")]
 pub(crate) fn selected_pin(
     artifact: Option<&CompiledArchetype>,
     object: Option<&CompiledArchetype>,
@@ -76,6 +80,7 @@ pub(crate) fn selected_pin(
     )
 }
 
+#[implements("FR-069-AC-49")]
 pub(crate) fn select_profile(
     artifact: Option<RecordPin>,
     object: Option<RecordPin>,
@@ -83,6 +88,7 @@ pub(crate) fn select_profile(
     object.or(artifact)
 }
 
+#[implements("FR-069-AC-49")]
 pub(crate) fn profile_errors(
     pin: Option<RecordPin>,
     fields: &Map<String, Value>,
@@ -115,6 +121,7 @@ pub(crate) fn profile_errors(
 /// Admit shared keys before root closure. The independent core check supplies
 /// their constraints once, so local requirements and validators stay intact.
 /// In particular this does not descend into definitions or nested objects.
+#[implements("FR-069-AC-50")]
 pub(crate) fn closed_record_root(schema: &Value) -> Option<Value> {
     if schema.get("additionalProperties").is_none() && schema.get("unevaluatedProperties").is_none()
     {
@@ -132,6 +139,7 @@ pub(crate) fn closed_record_root(schema: &Value) -> Option<Value> {
     Some(schema)
 }
 
+#[implements("FR-069-AC-50")]
 pub(crate) fn core_keys() -> impl Iterator<Item = &'static String> {
     CORE["properties"]
         .as_object()
@@ -140,6 +148,7 @@ pub(crate) fn core_keys() -> impl Iterator<Item = &'static String> {
 }
 
 /// The OKF concept schema requires a nonempty `type` for routing.
+#[implements("FR-037-AC-7", "FR-037-AC-8")]
 pub fn base_concept_schema() -> Value {
     let mut schema = CORE.clone();
     schema["properties"]["description"] = json!({"type":"string"});
@@ -147,6 +156,7 @@ pub fn base_concept_schema() -> Value {
     schema
 }
 
+#[implements("FR-037-AC-7")]
 fn concept_validator(mut schema: Value, require_type: bool) -> Validator {
     if !require_type {
         schema["required"] = json!([]);
@@ -164,6 +174,7 @@ pub(crate) static CORE_SHAPE: LazyLock<Validator> =
     LazyLock::new(|| concept_validator(CORE.clone(), false));
 
 /// Only omission permits the document reader's default verb.
+#[implements("FR-037-AC-8")]
 pub(crate) fn relationship(entry: &Value) -> Option<(&str, &str)> {
     let target = entry.get("target")?.as_str().filter(|s| !s.is_empty())?;
     let verb = match entry.get("type") {
@@ -173,6 +184,7 @@ pub(crate) fn relationship(entry: &Value) -> Option<(&str, &str)> {
     Some((target, verb))
 }
 
+#[implements("FR-037-AC-7", "FR-069-AC-49")]
 pub(crate) fn validate_record(
     frontmatter: &Map<String, Value>,
     pin: Option<RecordPin>,
@@ -181,6 +193,7 @@ pub(crate) fn validate_record(
 }
 
 /// Routing requires the discriminator even for foreign bundles.
+#[implements("FR-038-AC-14")]
 pub(crate) fn validate_routed_record(
     frontmatter: &Map<String, Value>,
     pin: Option<RecordPin>,
@@ -189,6 +202,7 @@ pub(crate) fn validate_routed_record(
 }
 
 /// Filament payloads may use description and tags outside the OKF concept.
+#[implements("FR-045-AC-7")]
 pub(crate) fn validate_filament_record(
     frontmatter: &Map<String, Value>,
     pin: Option<RecordPin>,
@@ -196,6 +210,7 @@ pub(crate) fn validate_filament_record(
     validate_with_profile(run(&CORE_SHAPE, frontmatter), frontmatter, pin)
 }
 
+#[implements("FR-069-AC-49")]
 fn validate_with_profile(
     mut errors: Vec<ValidationError>,
     frontmatter: &Map<String, Value>,
@@ -211,6 +226,7 @@ fn validate_with_profile(
     errors
 }
 
+#[implements("FR-037-AC-7")]
 fn run(validator: &'static Validator, frontmatter: &Map<String, Value>) -> Vec<ValidationError> {
     let value = Value::Object(frontmatter.clone());
     validator
@@ -230,6 +246,7 @@ fn run(validator: &'static Validator, frontmatter: &Map<String, Value>) -> Vec<V
 ///
 /// Returns one [`ValidationError`] per violation (missing/empty `type`,
 /// mistyped `description`/`tags`). Used where routing depends on `type`.
+#[implements("FR-037-AC-7", "FR-037-AC-8")]
 pub fn validate_base_concept(frontmatter: &Map<String, Value>) -> Vec<ValidationError> {
     run(&BASE, frontmatter)
 }
@@ -238,6 +255,7 @@ pub fn validate_base_concept(frontmatter: &Map<String, Value>) -> Vec<Validation
 /// `type` not required). Used on the per-document validation path so a
 /// `--archetype`-overridden typeless document still has its `description`/
 /// `tags` typed correctly.
+#[implements("FR-037-AC-7", "FR-037-AC-8")]
 pub fn validate_concept_shape(frontmatter: &Map<String, Value>) -> Vec<ValidationError> {
     run(&SHAPE, frontmatter)
 }

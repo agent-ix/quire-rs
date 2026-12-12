@@ -5,6 +5,7 @@
 //! JSON records. It does not load registries, perform I/O, or reach into any
 //! Filament runtime service.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -230,6 +231,7 @@ struct GraphEdge {
 }
 
 /// Implements: FR-046
+#[implements("FR-045-AC-7")]
 pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionResult {
     let mut diagnostics = Vec::new();
     let mut errors = Vec::new();
@@ -417,6 +419,7 @@ fn malformed_frontmatter_result(input: FilamentExtractionInput) -> CoreExtractio
     }
 }
 
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
 fn compile_object_type_snapshots(
     object_types: &[FilamentObjectType],
     diagnostics: &mut Vec<CoreExtractionDiagnostic>,
@@ -567,6 +570,7 @@ fn object_type_records(
         .collect()
 }
 
+#[implements("FR-045-AC-7", "FR-069-AC-51")]
 fn extract_tier1(
     frontmatter: &Map<String, Value>,
     object_type: &CompiledObjectType,
@@ -671,6 +675,7 @@ fn extract_tier2(
     Ok((nodes, edges, diagnostics))
 }
 
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
 fn validate_against_schema(object_type: &CompiledObjectType, data: &Value) -> Result<(), String> {
     // Under a semantic context the data schema describes the declaration
     // record (FR-069), validated by `attach_semantic`; the DSL record is
@@ -1154,6 +1159,7 @@ fn stable_id(parts: &[&str]) -> String {
 /// Build the FR-072 record for one document and put it on every node of
 /// `object_name` under `dataJson.semantic`; mirror its diagnostics into the
 /// core result with a locus and the existing severity set.
+#[implements("FR-045-AC-7", "FR-069-AC-50")]
 fn attach_semantic(
     input: &FilamentExtractionInput,
     frontmatter: &Map<String, Value>,
