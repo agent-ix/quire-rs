@@ -6,8 +6,9 @@ use std::path::Path;
 use ix_trace_rs::implements;
 
 use crate::corpus::declared_tables;
-use crate::corpus::spec::Spec;
+use crate::corpus::spec::{fold_identity, Spec};
 use crate::evidence::RowLocus;
+use crate::obligation::Obligation;
 use crate::registry::Registry;
 use crate::symbols::trace::{
     FormalizesRelation, IdKinds, LeanCriterionIdentity, LeanFormalizationIndex, OutsideMarkerId,
@@ -50,15 +51,67 @@ fn is_strict_exempt_status(status: &str) -> bool {
 /// Whether a `formalizes` id names something in the loaded corpus (FR-094-AC-5,
 /// AC-12): a minted id or a document id, either bare or qualified as
 /// `ix://<org>/<repo>/<id>` and resolved the way the corpus resolves it.
-fn formalizes_id_is_known(spec: &Spec, id: &str, minted: impl Fn(&str) -> bool) -> bool {
+#[implements("FR-094-AC-12")]
+fn formalizes_id_is_known(
+    spec: &Spec,
+    id: &str,
+    minted: impl Fn(&str) -> bool,
+    named_ids: &BTreeMap<String, BTreeSet<&str>>,
+) -> bool {
     let known = |bare: &str| minted(bare) || spec.by_id(bare).is_some();
     let Some(authority) = crate::corpus::resolve::ix_authority(id) else {
         return known(id);
     };
     let bare = crate::corpus::resolve::extract_target_id(id);
     spec.by_qualified_id(&authority, bare).is_some()
+        || named_ids
+            .get(&fold_identity(&authority))
+            .is_some_and(|ids| ids.contains(bare))
         || ((0..spec.member_count()).all(|member| spec.member_identity(member).is_none())
             && known(bare))
+}
+
+/// Index exact minted ids by the member that owns each source document.
+#[implements("FR-094-AC-12")]
+fn named_qsl_formalization_ids<'a>(
+    graph: &SymbolGraph,
+    spec: &Spec,
+    root: &Path,
+    minted: impl Iterator<Item = &'a declared_tables::MintedId>,
+    obligations: &'a [Obligation],
+) -> BTreeMap<String, BTreeSet<&'a str>> {
+    if !graph.formalizes.iter().any(|claim| {
+        !claim.is_lean() && crate::corpus::resolve::ix_authority(&claim.trace_id).is_some()
+    }) || (0..spec.member_count()).all(|member| spec.member_identity(member).is_none())
+    {
+        return BTreeMap::new();
+    }
+
+    let mut by_document: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for record in minted {
+        by_document
+            .entry(relative(root, &record.path))
+            .or_default()
+            .insert(&record.id);
+    }
+    for row in obligations {
+        by_document
+            .entry(row.document.clone())
+            .or_default()
+            .insert(&row.id);
+    }
+    (0..spec.member_count())
+        .filter_map(|member| {
+            let authority = spec.member_identity(member)?;
+            let ids = spec
+                .member_slots(member)
+                .filter_map(|slot| by_document.get(&relative(root, &spec.doc(slot).path)))
+                .flatten()
+                .copied()
+                .collect();
+            Some((fold_identity(authority), ids))
+        })
+        .collect()
 }
 
 /// The obligations a run reconciles against: the evidence inventory's native
@@ -119,7 +172,7 @@ fn lean_formalization_index(
 /// Resolve the graph's `formalizes` relations against the corpus (FR-094-AC-5):
 /// an id that no minted target, obligation or document carries is moved to
 /// [`SymbolGraph::formalizes_unknown`].
-#[implements("FR-094-AC-5", "FR-094-AC-21")]
+#[implements("FR-094-AC-5", "FR-094-AC-12", "FR-094-AC-21")]
 pub(super) fn resolve_formalizes(
     graph: &mut SymbolGraph,
     spec: &Spec,
@@ -135,14 +188,16 @@ pub(super) fn resolve_formalizes(
         return;
     }
     let model_exclude = declared_tables::ExcludeSet::compile_validated(&model.exclude);
-    let mut minted: BTreeSet<String> = BTreeSet::new();
+    let mut minted = Vec::new();
     for target in &model.trace_targets {
         let mut ctx = declared_tables::ScanContext::default();
-        minted.extend(
-            declared_tables::mint(spec, root, target, &model_exclude, &mut ctx)
-                .into_iter()
-                .map(|minted_id| minted_id.id),
-        );
+        minted.extend(declared_tables::mint(
+            spec,
+            root,
+            target,
+            &model_exclude,
+            &mut ctx,
+        ));
     }
     let (obligations, _) = corpus_obligations(spec, root, model, evidence);
     let lean = if graph.formalizes.iter().any(FormalizesRelation::is_lean) {
@@ -150,9 +205,14 @@ pub(super) fn resolve_formalizes(
     } else {
         LeanFormalizationIndex::default()
     };
-    minted.extend(obligations.into_iter().map(|obligation| obligation.id));
+    let named_ids = named_qsl_formalization_ids(graph, spec, root, minted.iter(), &obligations);
+    let bare_ids: BTreeSet<_> = minted
+        .iter()
+        .map(|record| record.id.as_str())
+        .chain(obligations.iter().map(|row| row.id.as_str()))
+        .collect();
     graph.retain_resolved_formalizes(lean, |id| {
-        formalizes_id_is_known(spec, id, |bare| minted.contains(bare))
+        formalizes_id_is_known(spec, id, |bare| bare_ids.contains(bare), &named_ids)
     });
 }
 
@@ -730,6 +790,17 @@ pub(super) fn reconcile(
     let lean = (!graph.formalizes_resolved
         && graph.formalizes.iter().any(FormalizesRelation::is_lean))
     .then(|| lean_formalization_index(spec, root, &obligations));
+    let named_ids = if graph.formalizes_resolved {
+        BTreeMap::new()
+    } else {
+        named_qsl_formalization_ids(
+            graph,
+            spec,
+            root,
+            all_minted_by_target.values().flatten(),
+            &obligations,
+        )
+    };
     diagnostics.extend(formalizes_diagnostics(graph, |relation| {
         if graph.formalizes_resolved {
             true
@@ -738,9 +809,12 @@ pub(super) fn reconcile(
                 .and_then(|index| index.resolve(&relation.trace_id))
                 .is_some()
         } else {
-            formalizes_id_is_known(spec, &relation.trace_id, |bare| {
-                declared_ids.contains(bare) || obligation_ids.contains(bare)
-            })
+            formalizes_id_is_known(
+                spec,
+                &relation.trace_id,
+                |bare| declared_ids.contains(bare) || obligation_ids.contains(bare),
+                &named_ids,
+            )
         }
     }));
 
