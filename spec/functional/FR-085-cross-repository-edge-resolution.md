@@ -90,6 +90,31 @@ behind `quire validate --okf --repo` (quire-cli FR-030):
 - Every finding, including FR-058 relation findings and `trace:target-kind-mismatch`, names the
   member identity of its **source document** in a `repo` field, omitted for a member with no identity.
 
+### Typed references across members
+
+The rule above covers frontmatter edges. A typed reference cell, such as a `## Relationships` row
+target or a record reference read by the semantic layer ([FR-076](./FR-076-relationships-extraction.md),
+[FR-081](./FR-081-record-sections-extraction.md)), resolves the same way: an `ix://<org>/<repo>/<ID>` cell
+naming another member of the corpus resolves against the artifacts that member holds, with no
+module `imports` entry naming that member. The members were loaded together by the caller, which
+is what makes them reachable; a module still names the packages it imports from outside the corpus.
+Type and unit tokens ([FR-070](./FR-070-typed-properties-extraction.md)) are unchanged: they look
+only in imported packages, because a module's `imports` choose which vocabularies its bare names
+draw from, while an `ix://` cell names its target in full.
+
+- When the named member holds `<ID>`, the cell resolves and the target's object type is checked
+  against the verb's `allowed_links` like any other target: a target of another kind is a kind
+  mismatch.
+- When the named member does not hold `<ID>`, the cell is refused at its row with the same
+  `target-not-id` finding as any other unresolved target. A member that holds no artifact at all
+  is checked the same way: its empty inventory is complete, so no cell into it passes unchecked.
+- An `ix://` cell whose authority no member declares and no module imports is refused as before.
+- Member identities compare ASCII case-insensitively, as for frontmatter edges.
+
+Which repository may link to which is the corpus's policy, not the engine's: resolution is
+symmetric, and a rule such as "leadership records may cite staff records but not the reverse" is
+checked by the corpus that holds it.
+
 ### Kind of a resolved target
 
 When a document has an edge whose verb is accepted by a relation but whose resolved target's
@@ -142,6 +167,9 @@ loaded without the id ([FR-058-AC-4](./FR-058-upward-trace-completeness.md)).
 | FR-085-AC-23 | `Spec::member_count` and `Spec::member_identity(i)` report the member count and each member's declared identity as given, `None` for a member with none or an index past the last. | Test |
 | FR-085-AC-24 | In a two-member corpus whose roots are spelled differently from the loaded paths, a markdown file without frontmatter in each member yields a `no-frontmatter` warning from `validate_corpus` carrying that member's `repo`, once. | Test |
 | FR-085-AC-25 | Under an `incoming` relation, a source of a kind outside the relation's non-empty `to` leaves the relation unsatisfied and yields no `trace:target-kind-mismatch` finding. | Test |
+| FR-085-AC-26 | Under the strict posture, a `## Relationships` row in member `o/a` whose target is `ix://o/b/<ID>` resolves when loaded member `o/b` holds `<ID>`, though no module imports `o/b`, and yields no semantic finding; the same row with `o/b` not loaded is refused as before. | Test |
+| FR-085-AC-27 | Such a row whose target id is absent from loaded member `o/b` is refused at the row with the `target-not-id` finding; a target held by `o/b` whose object type is outside the verb's `allowed_links` is a kind mismatch naming the target; an upper-case spelling of the member's identity resolves as the lower-case one. | Test |
+| FR-085-AC-28 | Target resolution in package `o/a`, whose index lists corpus members `o/b` (holding `top` of object type `unit`) and `o/empty` (holding nothing) and whose module imports neither: `ix://O/B/top` resolves to `o/b`'s `top` with object type `unit`, checked against the inventory; `ix://o/b/nowhere` and `ix://o/empty/top` are unknown ids of a checked inventory; `ix://o/c/top`, naming neither a member nor an import, is an unimported package. | Test |
 
 ## Dependencies
 
