@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use ix_trace_rs::trace;
+use quire_rs::corpus::{walk::load_repo, CorpusMember};
 use quire_rs::coverage::{compute, resolve_formalizes, CoverageReport};
 use quire_rs::symbol_table;
 use quire_rs::symbols::trace::{bind, FormalizesFindingKind, SymbolGraph};
@@ -537,6 +538,72 @@ fn a_qualified_id_resolves_through_the_corpus_and_an_unresolvable_one_is_reporte
     );
 }
 
+#[trace("FR-094-AC-12")]
+#[test]
+fn named_qsl_formalization_matches_criterion_owner_and_terminal_id() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(root, "rules/spec/FR-001.md", REQUIREMENT);
+    write(root, "other/spec/FR-001.md", REQUIREMENT);
+    write(
+        root,
+        "other/spec/FR-002.md",
+        &REQUIREMENT.replace("FR-001", "FR-002"),
+    );
+    let members = ["rules", "other"].map(|name| CorpusMember {
+        identity: Some(format!("example/{name}")),
+        load: load_repo(&root.join(name).join("spec")),
+    });
+    let spec = Spec::from_members(Vec::from(members)).expect("named corpus");
+    let cases = [
+        ("ix://example/rules/FR-001-AC-1", true),
+        ("ix://EXAMPLE/OTHER/FR-001-AC-1", true),
+        ("ix://example/other/FR-002-AC-1", true),
+        ("ix://example/rules/FR-002-AC-1", false),
+        ("ix://outside/rules/FR-001-AC-1", false),
+        ("ix://example/rules/FR-001", true),
+    ];
+    let source: String = cases
+        .iter()
+        .enumerate()
+        .map(|(index, (id, _))| {
+            format!("// formalizes: {id}\npre P{index} using v on M::S::op {{ }}\n")
+        })
+        .collect();
+    write(root, "src/Rules.qsl", &source);
+    let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso");
+    let registry = Registry::load_module(&module).expect("target-only module");
+    let mut model = registry.traceability().cloned().expect("model");
+    model.trace_tags.formalizes.push(formalizes_form());
+    let extraction = extract_tree(&root.join("src"));
+    let mut graph = bind(&extraction, &model);
+    let direct = compute(&spec, &registry, &graph, root).expect("direct coverage");
+    resolve_formalizes(&mut graph, &spec, &registry, root);
+    let resolved = compute(&spec, &registry, &graph, root).expect("resolved coverage");
+    assert_eq!(reasons(&direct), reasons(&resolved));
+    let expected_diagnostics: Vec<_> = cases
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, known))| !known)
+        .map(|(index, (id, _))| ("formalizes-unknown-id", *id, Some(index * 2 + 1)))
+        .collect();
+    assert_eq!(reasons(&resolved), expected_diagnostics);
+    for (index, (id, known)) in cases.into_iter().enumerate() {
+        let forward = search(&graph, &extraction, &Query::Id(id.into())).expect("forward");
+        let inverse = search(
+            &graph,
+            &extraction,
+            &Query::Symbol {
+                path: "Rules.qsl".into(),
+                qualified_name: format!("P{index}"),
+            },
+        )
+        .expect("inverse");
+        assert_eq!(forward.formalizes, inverse.formalizes, "{id}");
+        assert_eq!(forward.formalizes.len(), usize::from(known), "{id}");
+    }
+}
+
 fn report_for_missing_qualified() -> (CoverageReport, SymbolGraph) {
     report(
         REQUIREMENT,
@@ -864,4 +931,33 @@ fn an_obligation_only_id_is_known_only_where_the_run_carries_the_obligation() {
         reasons(&report),
         [("formalizes-unknown-id", "NFR-006-M-1", Some(1))]
     );
+}
+
+#[trace("FR-094-AC-12")]
+#[test]
+fn named_qsl_formalization_resolves_an_obligation_without_a_trace_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(root, "spec/NFR-006-determinism.md", NFR_SPEC);
+    let spec = Spec::from_members(vec![CorpusMember {
+        identity: Some("example/rules".into()),
+        load: load_repo(&root.join("spec")),
+    }])
+    .expect("named corpus");
+    let target = "ix://example/rules/NFR-006-M-1";
+    write(
+        root,
+        "src/Rules.qsl",
+        &format!("// formalizes: {target}\n{DECL}"),
+    );
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/obligations-nfr");
+    let registry = Registry::load_module(&module).expect("module");
+    let mut model = registry.traceability().cloned().expect("model");
+    model.trace_tags.formalizes.push(formalizes_form());
+    let mut graph = bind(&extract_tree(&root.join("src")), &model);
+    let direct = compute(&spec, &registry, &graph, root).expect("coverage");
+    assert!(reasons(&direct).is_empty());
+    resolve_formalizes(&mut graph, &spec, &registry, root);
+    assert_eq!(relations(&graph), [("Rules.qsl", "P1", target)]);
 }
