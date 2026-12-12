@@ -230,12 +230,25 @@ fn elaborated_names_keep_structure_and_authored_ids_across_queries() {
 #[trace("FR-094-AC-20")]
 #[test]
 fn validated_export_roundtrips_without_inventing_a_line() {
-    let artifact = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
-    let manifest = parse(&artifact, REVISION).expect("export");
+    let bytes = include_bytes!("../fixtures/traceability/lean-bindings-v1.json");
+    let artifact: Value = serde_json::from_slice(bytes).expect("compiler-exported JSON");
+    let revision = artifact["revision"].as_str().expect("fixture revision");
+    let manifest = LeanManifest::parse(bytes, revision).expect("export");
     assert_eq!(
         serde_json::to_value(&manifest).expect("serialized export"),
         artifact
     );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "Proof.lean", "Opaque to the importer");
+    let extraction = extract_tree(dir.path());
+    let mut graph = bind(&extraction, &TraceabilityModel::default());
+    manifest
+        .import(&extraction, &mut graph)
+        .expect("scoped import");
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].symbol, "Demo.reverse_empty");
+    assert_eq!(graph.formalizes[0].line, None);
     assert!(quire_rs::symbols::lean_bindings::is_lean_module_name(
         "Proof.α₂"
     ));
