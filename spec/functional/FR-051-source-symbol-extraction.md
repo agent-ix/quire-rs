@@ -87,8 +87,8 @@ aggregate (AC-55); what rule 4 removes is reported per path.
 > Authority: [Python unittest loading](https://docs.python.org/3/library/unittest.html#unittest.TestLoader.loadTestsFromTestCase).
 
 The extractor SHALL ship per-language adapters for Rust, Python,
-TypeScript, and shell, each behind its own Cargo feature (`rust-symbols`,
-`python-symbols`, `typescript-symbols`, `shell-symbols`); a build without a feature SHALL record that language as
+TypeScript, shell, and Lean, each behind its own Cargo feature (`rust-symbols`,
+`python-symbols`, `typescript-symbols`, `shell-symbols`, `lean-symbols`); a build without a feature SHALL record that language as
 unavailable when the tree holds source in it, and every consumer of the
 extraction SHALL refuse rather than report on a tree it only partly read
 (AC-29, AC-30). Each adapter SHALL parse its file to a syntax tree with that
@@ -292,6 +292,8 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-55 | A source file removed by rule 3 yields no symbols and no trace bindings, identically with and without a `.git` directory; un-ignoring the file yields its symbols. The extraction counts the supported-extension, non-hidden entries removed by rule 3 (those under an ignored directory included) and FR-050-AC-69 states how the report carries that count; a `.gitignore` line that removes a test directory is therefore visible in the report. A file matched only by a user-global ignore file, by `.git/info/exclude` or by an ignore file above the code root is extracted. With code root `packages/x`, a repo-root `.gitignore` entry `packages/x/node_modules/` does not apply, so those files are extracted: a committed ignore file above a deliberately scoped subdirectory is not consulted. A tree unpacked beneath an unrelated directory that is itself a git repository whose `.gitignore` is `*` (a home-directory dotfiles repository) extracts byte-identically to the same tree elsewhere. Hidden controls: a hidden-named directory holding a `.rs` file and a hidden-named source file (`.gen.rs`) each yield no symbols, and their non-hidden twins yield theirs. Extraction of one fixture tree is byte-identical under any `HOME` and `XDG_CONFIG_HOME` (CR-423, PLAT-1793). | Test |
 | FR-051-AC-56 | When AC-31 reports colliding symbol ids, the symbol-table report (AC-23) attributes each declaration's own ids: a symbol record's `trace_ids` and `implements` hold exactly the relations bound on that declaration, so a second `#[cfg]` variant carrying a marker lists its ids on its own record rather than an empty list and the first variant never lists both. The set of relations in the graph is identical under any order the colliding declarations are discovered in; a coverage criterion backed only by the second variant is backed; and an inverse query by the shared `path#qualified_name` ref (FR-077-AC-4) returns the claims of all colliding declarations. A control file with no collision attributes exactly as before (CR-423, PLAT-1793). | Test |
 | FR-051-AC-57 | Symbol **identity** (id, kind, qualified name, language, path), the relations and mentions each symbol carries and the counts are unchanged by an edit that touches no part of that symbol, and by presenting the same tree in a different file-discovery order: for every file not edited the extraction is byte-identical, and in the edited file every symbol the edit does not touch keeps its identity and relations. Position attributes (`line`, `end_line`, leading line, `column`) are non-identity (Symbols section) and are asserted separately: they are unchanged in files not edited and for symbols above an edit, and a symbol below an insertion in the same file keeps its identity while its lines shift by the inserted line count. A marker naming an id that no declared target mints still binds its `verifies` relation, because the id is matched exactly with no hierarchy expansion (FR-077-AC-6) and is returned by a forward query (FR-077-AC-1); it is reported in `untracked_symbols` (FR-050-AC-5). FR-050-AC-39 does not apply to it: that record is for generic id-shaped tokens no declared form bound. Correcting or removing the stale marker changes only that symbol's relations and its `untracked_symbols` entry (CR-423, PLAT-1793). | Test |
+| FR-051-AC-58 | A valid `.lean` file with named public theorem commands in root, nested namespace, and section scopes yields `lean` declaration symbols with the specified qualified names, identities, and source positions. Reformatting a declaration preserves its identity. A private theorem, an anonymous example, a definition, an axiom, and declaration-shaped text in a string or comment yield no symbol. | Test |
+| FR-051-AC-59 | An unparseable `.lean` file reports the file and error line and yields no declaration or claim. A healthy source file in the same tree still yields its symbols and claims. A build without `lean-symbols` reports Lean as unavailable when the walked source contains a `.lean` file, per AC-29. A tree without Lean source retains its existing extraction results. | Test |
 
 > **CR-426 note (PLAT-1914):** QSL source dispatch accepts `.qsl` in addition
 > to `.native`. The `.native` extension remains supported for existing trees;
@@ -1127,6 +1129,38 @@ report it as language `qsl`. It mints one `declaration` symbol per declaration h
 [FR-094](./FR-094-formalizes-relation.md) defines, and nothing else: no function, container or
 entry point. A declaration symbol binds no `verifies` and no `implements`; the only relation it
 carries is `formalizes`. The adapter uses no syntax-tree library and adds no dependency.
+
+### Lean adapter (PLAT-2158)
+
+The source walk SHALL dispatch a file with extension `.lean` as language
+`lean`. The language serializes as `lean`, with `structural` trace confidence.
+The adapter SHALL parse Lean 4 source via the grammar boundary defined above.
+It SHALL extract direct, named public `theorem` commands in the file and in
+explicit namespace and section scopes. A namespace contributes its components
+to the qualified name. A section does not. An explicitly dot-qualified name
+adds its components to the active namespace, and an explicit `_root_.`
+prefix uses the root namespace. A quoted name component is atomic even if
+it contains a dot. An `end` must close a matching scope or suffix of scopes
+with the same kind. An invalid close is a declaration-structure error.
+Open scopes may end at end-of-file. Under a `module` header, a theorem
+requires the `public` modifier or an enclosing public section.
+Lean command expansion and theorems wrapped by commands such as
+`set_option … in` are outside this surface, as are private names, anonymous
+examples, definitions, and axioms.
+[Lean namespaces and sections](https://lean-lang.org/doc/reference/latest/Namespaces-and-Sections/)
+[Lean modules and visibility](https://lean-lang.org/doc/reference/latest/Source-Files-and-Modules/#modules-and-visibility)
+
+The symbol SHALL use kind `declaration` and id
+`lean:<repo-relative path>::<qualified Lean name>`. The declaration's
+start location and end line use the existing symbol coordinates. Its
+attachment span uses the command's parsed leading trivia and prefixes.
+The symbol carries `formalizes` under [FR-094](./FR-094-formalizes-relation.md).
+A declaration-structure parse error SHALL skip the file and report the file
+and error line using the existing per-file failure surface.
+
+> **Change record (PLAT-2158).** Lean uses the grammar-driven extraction and
+> unavailable-language rules so trace queries can run without a Lean toolchain.
+> Proof checks run separately in consumer CI.
 
 > **CR-423 note (2026-11-22, PLAT-1793):** Spec-only; no code or corpus changed here. The
 > extractor's walk (`src/symbols/mod.rs`, `extract_tree_scoped`) uses the `ignore` crate with

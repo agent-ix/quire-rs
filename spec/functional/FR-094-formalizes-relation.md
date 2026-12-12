@@ -19,7 +19,8 @@ A requirement written in Markdown has no machine-checked link to the QSL rule th
 formally. [FR-051](./FR-051-source-symbol-extraction.md) mints `verifies` (a test is evidence for a
 criterion) and [FR-062](./FR-062-implements-relation.md) mints `implements` (production code is the
 scope of a requirement). This requirement adds a third relation, `formalizes`: a QSL declaration is
-the formal statement of a requirement or criterion (VER-74).
+the formal statement of a requirement or criterion (VER-74). A named Lean theorem can formalize a
+criterion using the same relation (PLAT-2158).
 
 The link is written in the QSL source, as a `//` line-comment marker directly above the declaration
 it belongs to. The requirement Markdown is not edited. QSL comments are trivia, so a marker changes
@@ -129,11 +130,84 @@ to `line_heuristic`. An id-shaped token in a `.native` comment that is not part 
 marker is recorded as a `Mention` (FR-077-AC-2); it raises no `trace-id-outside-marker` advisory and
 no `unmatched_tags` record.
 
-### Out of scope
+### Lean theorem links (PLAT-2158)
 
-This requirement defines no draft or approved state, no formalization coverage count, no matrix
-column and no evidence record; those belong to later tickets under the same program. It cites VER-74
-as its origin.
+The active traceability module SHALL opt in with a `trace_tags.formalizes`
+comment form for language `lean`. The process module's form is
+`-- formalizes: <criterion-id>`. Quire SHALL apply only forms for the file's
+language and SHALL leave the form's capture pattern in module data.
+A matching standalone line comment in a Lean command scope SHALL bind to the
+immediately following supported theorem in the same scope. Whitespace,
+intervening standalone comments, and the theorem's own parsed doc comment
+and declaration prefixes allow attachment. An intervening command,
+scope boundary, or end of scope ends attachment. A trailing comment or
+marker-shaped text within a theorem body, block comment, or string makes
+no claim. A matching standalone comment with no eligible theorem yields
+`formalizes-unbound` with its original file and line.
+
+The capture follows the existing comma-separated id rules. The engine SHALL
+resolve each non-empty id exactly to a criterion in the selected corpus,
+honoring supported qualified ids. When resolution yields no unique
+criterion, the engine SHALL report the original id and location as
+`formalizes-unknown-id`. It SHALL reuse the existing duplicate-claim rule.
+The relation retains the authored id and the theorem's stable symbol
+identity. A consumer matches the resolved criterion using the Quire
+obligation row's full identity (`source`, `document`, `id`).
+
+Forward lookup by criterion id and inverse lookup by file and
+qualified theorem name SHALL report the same claim in the existing
+`formalizes` output. A theorem is outside the coverage census.
+An ordinary id-shaped token in a Lean comment may appear as a mention under
+FR-077. A Lean theorem and its links leave `verifies`, `implements`, coverage
+totals, and the existing QSL result population unchanged.
+
+> **Change record (PLAT-2158).** Lean shares the relation and diagnostics
+> with QSL. The Lean adapter uses Lean's parsed declaration structure and
+> resolves markers to criterion rows. Each language uses its own declared
+> forms.
+
+### Handoff to Lean proof evidence
+
+The Quire link is an authored statement of intent. The Quoin implementation
+in PLAT-2160 owns the proof report format, storage, and presentation.
+The report producer runs in trusted consumer CI against an identified,
+clean repository revision with a pinned Lean 4 toolchain and resolved
+dependencies. It checks the declaration in the exact module that defines
+the traced theorem. The report names the full source revision, observed
+toolchain identity, the traced theorem's symbol identity, the full resolved
+criterion identity, and the outcome. It retains the transitive axiom set
+when inspection succeeds and a reason for a rejected or unavailable check.
+An overall project build result cannot establish any individual theorem's
+outcome.
+
+A checked result requires a successful theorem check and a complete
+transitive axiom inspection. The only permitted axioms are `propext`,
+`Classical.choice`, and `Quot.sound`. The pinned checker must detect axioms
+in imported dependencies, including an inductive declaration constructor's
+type. Use fresh kernel replay of the defining module and an independent
+axiom traversal over the full imported environment, including its private
+scope. `leanchecker --fresh` and `Lake.Check.checkAxioms` on the exported
+environment passed the PLAT-2158 proof probe. The report must derive its
+result from the checked declaration and traversal, with no inference from
+console output or Lean's imported axiom cache.
+The evidence suite must exercise an accepted theorem, an invalid proof,
+direct and imported `sorry`, a custom axiom, an axiom used through an imported
+inductive declaration, an unrelated built module, and missing check tooling.
+[Lean proof validation](https://lean-lang.org/doc/reference/latest/ValidatingProofs/)
+
+Quoin validates the complete report and verifies provenance against a
+configured trust root for the CI producer before recording it. It reconciles
+the reported revision, theorem identity, exact defining module, and full
+criterion identity against the selected repository and Quire trace data.
+An unknown version, forged or untrusted report, duplicate or ambiguous
+selection, mismatching source, and stale revision fail intake without
+partial writes. Quoin retains the verified report and provenance by
+revision and digest. Repeated intake of the same report is idempotent.
+The evidence view presents a verified current-revision checked result
+under its criterion and surfaces rejected or unavailable results as
+diagnostics. This route grants zero obligation credit. Contract IR remains
+the producer of its FR-071 records. The Lean route preserves Quoin FR-205's
+separate input contract.
 
 ## Acceptance Criteria
 
@@ -156,7 +230,11 @@ as its origin.
 | FR-094-AC-17 | A string literal `"a\"{"` containing an escaped quote followed by `{` leaves brace depth unchanged, so the declaration on the next line at column 0 is still a symbol; an unterminated string ends at its line and does not suppress later lines. | Test |
 | FR-094-AC-18 | An id-shaped token in a `.native` comment outside a marker is a `Mention` and raises no `trace-id-outside-marker` finding and no `unmatched_tags` record; `qsl` maps to confidence `line_heuristic`. | Test |
 | FR-094-AC-13 | Two runs over identical input emit identical relation and diagnostic order. | Test |
-| FR-094-AC-14 | This feature adds no dependency to `Cargo.toml`, and the QSL adapter reads each file once. | Inspection |
+| FR-094-AC-14 | The QSL adapter adds no dependency to `Cargo.toml` and reads each file once. | Inspection |
+| FR-094-AC-19 | An active Lean comment form binds its criterion ids to the immediately following supported theorem and reports the same claim in forward and inverse search. A theorem without an active form yields no claim. A QSL form alone yields no Lean claim. | Test |
+| FR-094-AC-20 | Lean marker fixtures cover a theorem carrying attributes or a doc comment, a scope boundary, an intervening command, end of scope, a non-theorem declaration, trailing comments, block comments, strings, and theorem bodies. Only a standalone marker attached to an eligible theorem yields a claim. An unattached standalone marker reports its file and line. | Test |
+| FR-094-AC-21 | For a Lean theorem marker, an unknown, ambiguous, or non-criterion id yields a diagnostic and no relation for that id. A repeated valid criterion id yields one claim and one duplicate-claim diagnostic. Both unqualified and qualified ids resolve to the intended unique criterion when it exists. | Test |
+| FR-094-AC-22 | A Lean theorem with a valid marker adds a `formalizes` claim while the `verifies`, `implements`, backed, totals, census and untracked-symbol results match the control tree. Existing QSL claims are identical with and without the Lean form enabled. | Test |
 
 ## Constraints
 
