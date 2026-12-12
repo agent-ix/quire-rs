@@ -72,6 +72,15 @@ transitively refines itself states nothing, and no per-document check can see it
 is a property of the graph. Each cycle SHALL be reported **once**, keyed on its smallest member, so
 a three-node cycle is one finding rather than three.
 
+The graph the check walks is every edge over the verb, however it is authored. Frontmatter edges
+and the `## Relationships` rows a semantic archetype reads (FR-076) are one graph: a hierarchy
+authored as typed rows, such as units naming their parent unit, SHALL be checked as a hierarchy
+authored in frontmatter is. A row counts as an edge once it resolves exactly as document validation
+resolves it, including a target in another corpus member (FR-085); a row that does not resolve
+leaves the corpus and closes no cycle. Rows are read in every posture, as frontmatter edges are, so
+the check does not depend on `--strict`. A cycle through two repositories is reported once, its
+path naming each node by repository.
+
 ### Narrowing the obligation by a field value
 
 `from` selects by kind, and some obligations belong to only part of a kind. The reverse rule "every
@@ -479,6 +488,7 @@ case that needs no help.
 | FR-058-AC-50 | Module load rejects a `to_where` that is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `to_where`, and drops that relation only. | Test |
 | FR-058-AC-51 | A relation with `to_where` whose obliged document has only a rejected counterpart yields a finding naming `to_where`, the field, the accepted values, and each rejected counterpart with its value (`pre_control`, or `absent`), under `incoming` and `either`; a relation without `to_where` is byte-identical. | Test |
 | FR-058-AC-52 | The FR-084 row `linked` and the FR-068 assurance availability honour `to_where` exactly as the finding does, so a row is never `covered` without a link nor `Available` where the finding reports; with `to: []` and `to_where`, an uncovered row lists no dangling link. | Test |
+| FR-058-AC-53 | A loop of `## Relationships` rows over a verb in `acyclic_edges`, inside one repository or through two, is reported once as `cyclic-<verb>` with its path; the loop is reported under the OKF posture as under strict; the same rows as a tree, or a loop broken by a row that does not resolve, report nothing. | Test |
 
 ## Constraints
 

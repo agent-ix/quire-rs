@@ -446,6 +446,63 @@ fn report_duplicate_identities(
     }
 }
 
+/// The semantic bundle index of one view (FR-070 Inputs): the view's own
+/// artifacts, plus every other member's identity and artifact inventory so a
+/// typed `ix://` reference into a sibling member resolves (FR-085). The one
+/// place that index is built, read by document validation and by the
+/// relationship rows the acyclic check walks (FR-058).
+pub(crate) fn semantic_index_of(spec: &Spec, registry: &Registry) -> crate::semantic::BundleIndex {
+    let mut index = crate::semantic::BundleIndex::from_documents(
+        spec.bundle_package().unwrap_or_default(),
+        spec.documents()
+            .iter()
+            .filter_map(|doc| Some((doc.frontmatter()?, doc.raw()))),
+        registry.semantic_modules().map(|(_, module)| module),
+    );
+    // Each member keeps its own object/type namespace. Every other member is
+    // listed with its artifact inventory, so a typed `ix://` reference into it
+    // is checked against what that member holds (FR-085).
+    for member in 0..spec.member_count() {
+        let Some(package) = spec.member_identity(member) else {
+            continue;
+        };
+        if Some(package) == spec.view_identity() {
+            continue;
+        }
+        index.corpus_members.push(package.to_string());
+        for doc in spec.member_view(member).documents() {
+            let Some(frontmatter) = doc.frontmatter() else {
+                continue;
+            };
+            let Some(id) = frontmatter.get("id").and_then(serde_json::Value::as_str) else {
+                continue;
+            };
+            index
+                .imported_artifacts
+                .push(crate::semantic::ImportedArtifact {
+                    package: package.to_string(),
+                    id: id.to_string(),
+                    names: ["id", "title", "name"]
+                        .into_iter()
+                        .filter_map(|key| {
+                            frontmatter
+                                .get(key)
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_string)
+                        })
+                        .collect(),
+                    object: frontmatter
+                        .get("object")
+                        .or_else(|| frontmatter.get("type"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    source_span: None,
+                });
+        }
+    }
+    index
+}
+
 #[implements("FR-070-AC-4", "FR-081-AC-22")]
 fn validate_view_findings(
     spec: &Spec,
@@ -505,52 +562,7 @@ fn validate_view_findings(
     // consumes for every document in the bundle.
     let project_terms = crate::corpus::glossary_terms(spec);
     let lexicon = registry.lexicon_with(&project_terms);
-    let mut semantic_index = crate::semantic::BundleIndex::from_documents(
-        spec.bundle_package().unwrap_or_default(),
-        spec.documents()
-            .iter()
-            .filter_map(|doc| Some((doc.frontmatter()?, doc.raw()))),
-        registry.semantic_modules().map(|(_, module)| module),
-    );
-    // Each member keeps its own object/type namespace. Foreign artifact
-    // identities still need an explicit inventory for typed reference checks.
-    for member in 0..spec.member_count() {
-        let Some(package) = spec.member_identity(member) else {
-            continue;
-        };
-        if Some(package) == spec.view_identity() {
-            continue;
-        }
-        for doc in spec.member_view(member).documents() {
-            let Some(frontmatter) = doc.frontmatter() else {
-                continue;
-            };
-            let Some(id) = frontmatter.get("id").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            semantic_index
-                .imported_artifacts
-                .push(crate::semantic::ImportedArtifact {
-                    package: package.to_string(),
-                    id: id.to_string(),
-                    names: ["id", "title", "name"]
-                        .into_iter()
-                        .filter_map(|key| {
-                            frontmatter
-                                .get(key)
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_string)
-                        })
-                        .collect(),
-                    object: frontmatter
-                        .get("object")
-                        .or_else(|| frontmatter.get("type"))
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string),
-                    source_span: None,
-                });
-        }
-    }
+    let semantic_index = semantic_index_of(spec, registry);
 
     for doc in spec.documents() {
         validate_concept(

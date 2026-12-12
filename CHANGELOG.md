@@ -17,6 +17,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Fixed
 
+- In a multi-member `validate --okf --strict --repo` run, an `ix://<org>/<repo>/<id>` target in a `## Relationships` row or record reference cell that names another loaded member resolves against that member's artifacts with no module `imports` entry, and is checked against the verb's `allowed_links`; an id the member does not hold is refused (FR-085-AC-26..28, PLAT-2199).
+- `traceability.acyclic_edges` reads `## Relationships` rows as well as frontmatter edges, so a loop of typed parent rows (for example `parent_unit` between units) is reported as `cyclic-<verb>`, inside one repository or through two members (FR-058-AC-53, PLAT-2184).
 - An empty `vocabulary_coverage` projection honours the bundle's
   justified-absence records: the single finding counts only unanswered
   values, and none is reported when every value is answered

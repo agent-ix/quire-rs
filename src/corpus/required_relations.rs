@@ -25,15 +25,17 @@ use super::relation_edges::{Match, RelationContext, RelationEdges};
 use ix_trace_rs::implements;
 
 use super::spec::Spec;
-use super::validate::{pack, BundleFinding, BundleReport};
+use super::validate::{pack, semantic_index_of, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
+use crate::ix_ref::IxRef;
 use crate::registry::Registry;
 use crate::traceability::{
     fold_selector_value, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation,
     WhereSelector,
 };
+use crate::validate_document::relationship_rows;
 
 /// The `trace:` check token of a resolved edge whose target kind is outside a
 /// relation's `to` (FR-085).
@@ -95,7 +97,7 @@ pub(crate) fn validate_required_relations(
         }
     }
     for verb in &model.acyclic_edges {
-        check_acyclic(spec, verb, &mut findings);
+        check_acyclic(spec, registry, verb, &mut findings);
     }
 
     findings.sort();
@@ -587,11 +589,19 @@ pub(crate) fn rejected_by_to_where<'a>(
 /// per-document check can see it — the defect is a property of the graph. Each
 /// cycle is reported **once**, keyed on its lexicographically smallest member,
 /// so a three-node cycle is one finding rather than three.
-fn check_acyclic(spec: &Spec, verb: &str, out: &mut Vec<(PathBuf, String, String, String)>) {
+#[implements("FR-058-AC-53")]
+fn check_acyclic(
+    spec: &Spec,
+    registry: &Registry,
+    verb: &str,
+    out: &mut Vec<(PathBuf, String, String, String)>,
+) {
     let check = format!("cyclic-{verb}");
 
     // Adjacency over the declared verb only, resolved edges only — a dangling
-    // edge leaves the corpus and cannot close a cycle inside it. Nodes are
+    // edge leaves the corpus and cannot close a cycle inside it. Frontmatter
+    // edges and `## Relationships` rows over the verb are one graph, so a
+    // hierarchy authored in either form, or in both, is checked. Nodes are
     // labelled by id, qualified by repository once a corpus has several
     // members, and the cycle search reads the corpus-wide edge set so a cycle
     // through two repositories is found.
@@ -604,12 +614,13 @@ fn check_acyclic(spec: &Spec, verb: &str, out: &mut Vec<(PathBuf, String, String
     };
     let mut slots: BTreeMap<String, usize> = BTreeMap::new();
     let mut pairs: Vec<(String, String)> = Vec::new();
-    for edge in spec.corpus_edges() {
-        let (Some(target), true) = (edge.target_slot, edge.edge_type == verb) else {
-            continue;
-        };
-        let (from, to) = (label(edge.source_slot), label(target));
-        slots.insert(from.clone(), edge.source_slot);
+    let frontmatter = spec.corpus_edges().iter().filter_map(|edge| {
+        let target = edge.target_slot.filter(|_| edge.edge_type == verb)?;
+        Some((edge.source_slot, target))
+    });
+    for (source, target) in frontmatter.chain(row_edges(spec, registry, verb)) {
+        let (from, to) = (label(source), label(target));
+        slots.insert(from.clone(), source);
         slots.insert(to.clone(), target);
         pairs.push((from, to));
     }
@@ -655,6 +666,49 @@ fn check_acyclic(spec: &Spec, verb: &str, out: &mut Vec<(PathBuf, String, String
             ),
         ));
     }
+}
+
+/// The `## Relationships` rows over `verb` across the whole corpus that
+/// resolve to a loaded document, as `(source slot, target slot)`.
+///
+/// Each row is read by the semantic layer exactly as document validation reads
+/// it (FR-076), under its member's identity and that member's bundle index, and
+/// its target identity is located with the lookup frontmatter edges use
+/// (`Spec::reference_member`). A member that declares no identity has no rows
+/// to read, as in validation (`no-bundle-package`). A row whose target names no
+/// loaded document leaves the corpus and cannot close a cycle.
+fn row_edges(spec: &Spec, registry: &Registry, verb: &str) -> Vec<(usize, usize)> {
+    let mut edges = Vec::new();
+    for member in 0..spec.member_count() {
+        let Some(package) = spec.member_identity(member) else {
+            continue;
+        };
+        let view = spec.member_view(member);
+        let mut index = None;
+        for slot in spec.member_slots(member) {
+            let raw = spec.doc(slot).raw();
+            // Only a document that spells the verb can hold a row over it.
+            if !raw.contains(verb) {
+                continue;
+            }
+            let index = index.get_or_insert_with(|| semantic_index_of(&view, registry));
+            for (row_verb, target) in relationship_rows(registry, raw, package, index) {
+                if row_verb != verb {
+                    continue;
+                }
+                let Some(id) = IxRef::parse(&target).map(|parsed| parsed.path().to_string()) else {
+                    continue;
+                };
+                let target_slot = spec
+                    .reference_member(member, &target)
+                    .and_then(|owner| spec.member_view(owner).slot_of(&id));
+                if let Some(target_slot) = target_slot {
+                    edges.push((slot, target_slot));
+                }
+            }
+        }
+    }
+    edges
 }
 
 /// The shortest cycle containing `start`, as ids in traversal order, or `None`.

@@ -937,3 +937,216 @@ fn an_id_shared_by_two_members_is_still_checked_in_each() {
     );
     assert_eq!(found(&report, "req-no-haz").len(), 2);
 }
+
+/// A document whose `## Relationships` table holds `(name, verb, target)`
+/// rows, read by the semantic layer rather than as a frontmatter edge.
+fn typed(id: &str, object: &str, rows: &[(&str, &str, &str)]) -> String {
+    let mut text = format!(
+        "---\nid: {id}\ntype: {object}\nobject: {object}\ntitle: {id}\n---\n\n# {id}\n\n\
+         ## Relationships\n\n| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n"
+    );
+    for (name, verb, target) in rows {
+        text.push_str(&format!("| {name} | {verb} | {target} | 0..1 |\n"));
+    }
+    text
+}
+
+fn semantic_registry() -> Registry {
+    let registry = Registry::load_module(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/traceability/cross-repo-semantic"),
+    )
+    .expect("fixture module loads");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    registry
+}
+
+fn semantic_findings(report: &BundleReport) -> Vec<String> {
+    report
+        .errors
+        .iter()
+        .chain(&report.warnings)
+        .map(|f| f.message.clone())
+        .filter(|m| m.contains("semantic"))
+        .collect()
+}
+
+/// Typed rows are read only under the strict posture, as `validate --okf
+/// --strict` runs it.
+fn validate_strict(corpus: &Spec, registry: &Registry, dirs: &[&TempDir]) -> BundleReport {
+    let pairs = roots(dirs);
+    let refs: Vec<(&Path, &Path)> = pairs
+        .iter()
+        .map(|(d, r)| (d.as_path(), r.as_path()))
+        .collect();
+    validate_corpus(corpus, registry, BundlePosture::Strict, &refs).expect("validates")
+}
+
+/// The staff repository `o/b` holds the top unit and a person; the
+/// leadership repository `o/a` holds a unit whose parent row is `target`.
+fn semantic_pair(target: &str) -> (TempDir, TempDir) {
+    let a = repo(&[(
+        "child.md",
+        typed("child", "unit", &[("parent", "parent_unit", target)]),
+    )]);
+    let b = repo(&[
+        ("top.md", typed("top", "unit", &[])),
+        ("pat.md", typed("pat", "person", &[])),
+    ]);
+    (a, b)
+}
+
+#[trace("FR-085-AC-26")]
+#[test]
+fn a_relationship_row_into_another_member_resolves_without_a_module_import() {
+    let registry = semantic_registry();
+    let (a, b) = semantic_pair("ix://o/b/top");
+    let both = corpus(&[(&a, "o/a"), (&b, "o/b")]);
+    let report = validate_strict(&both, &registry, &[&a, &b]);
+    assert_eq!(semantic_findings(&report), Vec::<String>::new());
+
+    // The same row with the member absent names no loaded repository, so it
+    // is still refused as before.
+    let alone = corpus(&[(&a, "o/a")]);
+    let report = validate_strict(&alone, &registry, &[&a]);
+    let findings = semantic_findings(&report);
+    assert!(
+        findings
+            .iter()
+            .any(|m| m.contains("target-not-id") || m.contains("is not a bundle artifact id")),
+        "{findings:?}"
+    );
+}
+
+#[trace("FR-085-AC-27")]
+#[test]
+fn a_relationship_row_into_another_member_is_checked_against_what_it_holds() {
+    let registry = semantic_registry();
+
+    // An id the member does not hold is refused at the row.
+    let (a, b) = semantic_pair("ix://o/b/nowhere");
+    let report = validate_strict(&corpus(&[(&a, "o/a"), (&b, "o/b")]), &registry, &[&a, &b]);
+    let findings = semantic_findings(&report);
+    assert!(
+        findings
+            .iter()
+            .any(|m| m.contains("ix://o/b/nowhere") && m.contains("is not a bundle artifact id")),
+        "{findings:?}"
+    );
+
+    // A target of a kind outside the verb's allowed links is a kind mismatch.
+    let (a, b) = semantic_pair("ix://o/b/pat");
+    let report = validate_strict(&corpus(&[(&a, "o/a"), (&b, "o/b")]), &registry, &[&a, &b]);
+    let findings = semantic_findings(&report);
+    assert!(
+        findings
+            .iter()
+            .any(|m| m.contains("ix://o/b/pat") && m.contains("satisfies no allowed_links")),
+        "{findings:?}"
+    );
+
+    // Member identities compare ASCII case-insensitively (FR-085-AC-18).
+    let (a, b) = semantic_pair("ix://O/B/top");
+    let report = validate_strict(&corpus(&[(&a, "o/a"), (&b, "o/b")]), &registry, &[&a, &b]);
+    assert_eq!(semantic_findings(&report), Vec::<String>::new());
+}
+
+fn acyclic_rows_registry() -> Registry {
+    let registry = Registry::load_module(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/acyclic-rows"),
+    )
+    .expect("fixture module loads");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    registry
+}
+
+fn unit(id: &str, parent: Option<&str>) -> String {
+    let rows: Vec<(&str, &str, &str)> = parent
+        .map(|target| ("parent", "parent_unit", target))
+        .into_iter()
+        .collect();
+    typed(id, "unit", &rows)
+}
+
+#[trace("FR-058-AC-53")]
+#[test]
+fn a_loop_of_relationship_rows_over_an_acyclic_verb_is_one_cycle() {
+    let registry = acyclic_rows_registry();
+
+    // Three units whose parent rows close a loop inside one repository.
+    let a = repo(&[
+        ("eng.md", unit("eng", Some("ix://o/a/platform"))),
+        ("platform.md", unit("platform", Some("ix://o/a/infra"))),
+        ("infra.md", unit("infra", Some("ix://o/a/eng"))),
+    ]);
+    let report = validate_strict(&corpus(&[(&a, "o/a")]), &registry, &[&a]);
+    let hits = found(&report, "cyclic-parent_unit");
+    assert_eq!(hits.len(), 1, "a three-row loop is one finding: {hits:?}");
+    for id in ["eng", "platform", "infra"] {
+        assert!(hits[0].message.contains(id), "path names {id}: {hits:?}");
+    }
+    // Rows are read in every posture, not only under `--strict`.
+    let pairs = roots(&[&a]);
+    let refs: Vec<(&Path, &Path)> = pairs
+        .iter()
+        .map(|(d, r)| (d.as_path(), r.as_path()))
+        .collect();
+    let okf = validate_corpus(
+        &corpus(&[(&a, "o/a")]),
+        &registry,
+        BundlePosture::Okf,
+        &refs,
+    )
+    .expect("validates");
+    assert_eq!(found(&okf, "cyclic-parent_unit").len(), 1);
+
+    // A frontmatter edge and a row over the verb are one graph.
+    let mixed_eng = unit("eng", None).replacen(
+        "title: eng\n",
+        "title: eng\nrelationships:\n  - target: \"ix://o/a/platform\"\n    type: \"parent_unit\"\n",
+        1,
+    );
+    let mixed = repo(&[
+        ("eng.md", mixed_eng),
+        ("platform.md", unit("platform", Some("ix://o/a/eng"))),
+    ]);
+    let report = validate_strict(&corpus(&[(&mixed, "o/a")]), &registry, &[&mixed]);
+    assert_eq!(
+        found(&report, "cyclic-parent_unit").len(),
+        1,
+        "a frontmatter edge closed by a row: {:?}",
+        found(&report, "cyclic-parent_unit")
+    );
+
+    // The same units as a tree are not a cycle.
+    let tree = repo(&[
+        ("eng.md", unit("eng", None)),
+        ("platform.md", unit("platform", Some("ix://o/a/eng"))),
+        ("infra.md", unit("infra", Some("ix://o/a/eng"))),
+    ]);
+    let report = validate_strict(&corpus(&[(&tree, "o/a")]), &registry, &[&tree]);
+    assert!(found(&report, "cyclic-parent_unit").is_empty());
+
+    // A row whose target does not resolve leaves the corpus and closes nothing.
+    let dangling = repo(&[
+        ("eng.md", unit("eng", Some("ix://o/a/platform"))),
+        ("platform.md", unit("platform", Some("ix://o/a/nowhere"))),
+    ]);
+    let report = validate_strict(&corpus(&[(&dangling, "o/a")]), &registry, &[&dangling]);
+    assert!(found(&report, "cyclic-parent_unit").is_empty());
+}
+
+#[trace("FR-058-AC-53")]
+#[test]
+fn a_loop_of_relationship_rows_through_two_members_is_one_cycle() {
+    let registry = acyclic_rows_registry();
+    let a = repo(&[("child.md", unit("child", Some("ix://o/b/top")))]);
+    let b = repo(&[("top.md", unit("top", Some("ix://o/a/child")))]);
+    let report = validate_strict(&corpus(&[(&a, "o/a"), (&b, "o/b")]), &registry, &[&a, &b]);
+    let hits = found(&report, "cyclic-parent_unit");
+    assert_eq!(hits.len(), 1, "a loop through two members: {hits:?}");
+    assert!(
+        hits[0].message.contains("o/a:child") && hits[0].message.contains("o/b:top"),
+        "{hits:?}"
+    );
+}
