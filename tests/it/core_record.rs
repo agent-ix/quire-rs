@@ -330,3 +330,18 @@ fn local_rules_can_require_edge_types_and_a_stricter_target() {
         assert!(!validate_document(arch, &invalid).is_valid);
     }
 }
+
+#[trace("FR-037-AC-9", "FR-069-AC-50")]
+#[test]
+fn artifact_json_with_only_a_closed_data_schema_reserves_the_core_keys() {
+    let registry = Registry::from_inline_parts(
+        b"name: local\nartifact_types:\n- name: Doc\n  data_schema: {type: object, additionalProperties: false}\n",
+        &BTreeMap::new(),
+    ).unwrap();
+    let arch = registry.archetype("Doc").unwrap();
+    let data = json!({"classification":"staff"});
+    assert!(validate(arch, &data).is_ok());
+    assert!(validate_block(arch, &data).is_err());
+    assert!(validate(arch, &json!({"classification":12})).is_err());
+    assert!(validate(arch, &json!({"typo":"staff"})).is_err());
+}

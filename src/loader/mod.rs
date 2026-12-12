@@ -1284,23 +1284,26 @@ fn finish_compiled(
             ));
         }
     }
-    if let (Some(module), Some(schema)) = (semantic, &data_schema) {
-        if let Some(expanded) = crate::concept::closed_record_root(schema) {
-            let compiled = match &data_schema_documents {
-                Some(documents) => {
-                    let imports: Vec<_> = module
-                        .imports
-                        .keys()
-                        .filter(|name| **name != module.package)
-                        .cloned()
-                        .collect();
-                    crate::semantic::resolver::compile_with_imports(&expanded, documents, &imports)
-                        .map_err(|e| e.reason())?
-                }
-                None => compile_schema(&expanded)?,
-            };
-            data_validator = Some(Arc::new(compiled));
-        }
+    // A data schema also serves as the artifact JSON root when there is
+    // no frontmatter schema. Never expand the separate yield validator.
+    let record_schema = data_schema
+        .as_deref()
+        .filter(|_| semantic.is_some() || frontmatter.validator.is_none());
+    if let Some(expanded) = record_schema.and_then(crate::concept::closed_record_root) {
+        let compiled = match (&data_schema_documents, semantic) {
+            (Some(documents), Some(module)) => {
+                let imports: Vec<_> = module
+                    .imports
+                    .keys()
+                    .filter(|name| **name != module.package)
+                    .cloned()
+                    .collect();
+                crate::semantic::resolver::compile_with_imports(&expanded, documents, &imports)
+                    .map_err(|e| e.reason())?
+            }
+            (None, _) | (Some(_), None) => compile_schema(&expanded)?,
+        };
+        data_validator = Some(Arc::new(compiled));
     }
     let mut carry_over = a.carry_over();
     carry_over.core_record = manifest.core_record;
