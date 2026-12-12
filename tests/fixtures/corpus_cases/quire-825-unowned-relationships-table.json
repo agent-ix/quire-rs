@@ -1,9 +1,9 @@
 {
-  "name": "located-header-only-relationships-requires-an-owner",
+  "name": "located-relationships-table-requires-an-owner",
   "issue_ref": "agent-ix/quire-rs#825",
   "tags": ["FR-076-AC-28", "validation"],
   "input": {
-    "manifest": "manifest_version: 1.0.0\nname: located-business\nversion: 0.1.0\nobject_types:\n- name: value_object\n  data_schema:\n    schema: schemas/ValueObject.json\nsemantic:\n  contract_version: 1.0.0\n  package: acme/business\n  exports: [value_object]\n  mappings: [relationships, located-relationships]\n  targets: [json-schema, markdown]\n",
+    "manifest": "manifest_version: 1.0.0\nname: located-business\nversion: 0.1.0\nedge_types:\n  references: { description: A reference, category: traceability }\nobject_types:\n- name: enumeration\n- name: value_object\n  allowed_links:\n    references: [enumeration]\n  data_schema:\n    schema: schemas/ValueObject.json\nsemantic:\n  contract_version: 1.0.0\n  package: acme/business\n  exports: [value_object, enumeration]\n  mappings: [relationships, located-relationships]\n  targets: [json-schema, markdown]\n",
     "schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "https://schemas.agent-ix.org/acme/business/0.1.0/ValueObject.json",
@@ -12,6 +12,7 @@
       "additionalProperties": false
     },
     "document": "---\nid: X-001\ntitle: Money\ntype: value_object\nobject: value_object\n---\n# Money\n\n## Relationships\n\n| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n",
+    "row": "| currency_code | references | enumeration-001 | 1..1 |\n",
     "locator": {
       "yield_pattern": {
         "match": {

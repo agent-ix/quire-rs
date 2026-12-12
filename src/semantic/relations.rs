@@ -590,7 +590,7 @@ pub(crate) struct RelationsOutcome {
 enum Finding {
     /// A relationship table or block the manifest or grammar does not admit.
     NotExtractable,
-    UnownedHeader,
+    UnownedTable,
     SecondTable,
     SecondSection,
     NameNotIdentifier,
@@ -641,7 +641,7 @@ impl Finding {
     fn code(&self) -> &'static str {
         match self {
             Self::NotExtractable => "semantic.feature-not-extractable",
-            Self::UnownedHeader => "semantic.record-invalid",
+            Self::UnownedTable => "semantic.record-invalid",
             Self::SecondTable | Self::SecondSection => "semantic.duplicate-section",
             Self::DuplicateName | Self::DeclaredInFrontmatter | Self::DeclaredInMembers => {
                 "semantic.duplicate-model-entry"
@@ -672,7 +672,7 @@ impl Finding {
                 SemanticSeverity::Advisory
             }
             Self::NotExtractable
-            | Self::UnownedHeader
+            | Self::UnownedTable
             | Self::SecondTable
             | Self::SecondSection
             | Self::NameNotIdentifier
@@ -696,7 +696,7 @@ impl Finding {
     fn reason(&self) -> &'static str {
         match self {
             Self::NotExtractable => RELATIONSHIPS_TOKEN,
-            Self::UnownedHeader => "unowned-relationships-table",
+            Self::UnownedTable => "unowned-relationships-table",
             Self::SecondTable => "second-table",
             Self::SecondSection => "second-section",
             Self::NameNotIdentifier => "name-not-identifier",
@@ -730,7 +730,7 @@ impl Finding {
             .and_then(|v| v.object_type.as_deref())
             .unwrap_or("<none>");
         match self {
-            Self::UnownedHeader => format!(
+            Self::UnownedTable => format!(
                 "unexpected `relations` for object type {object_type}: no relation projection or Relationships table locator is declared"
             ),
             Self::NotExtractable => {
@@ -1232,7 +1232,6 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
     };
     if located
         && !has_errors
-        && table.rows.is_empty()
         && ctx.relation_schema.is_some()
         && !owns_located_projection(ctx, "relations")
         && !owns_located_projection(ctx, "members")
@@ -1240,7 +1239,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         && !declares_relationship_table(ctx)
     {
         out.diagnostics
-            .push(Finding::UnownedHeader.diagnostic(ctx, &lines, section, table.line, None));
+            .push(Finding::UnownedTable.diagnostic(ctx, &lines, section, table.line, None));
         out.availability = Some(entry_errors(&out.diagnostics));
         return out;
     }

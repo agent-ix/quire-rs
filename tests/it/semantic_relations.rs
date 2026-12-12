@@ -766,9 +766,9 @@ fn located_extract(request: &Value) -> Value {
 
 #[test]
 #[trace("FR-076-AC-28")]
-fn located_header_only_relationships_require_an_owner() {
+fn located_relationship_tables_require_an_owner() {
     let case: Value = serde_json::from_slice(include_bytes!(
-        "../fixtures/corpus_cases/quire-825-header-only-relationships.json"
+        "../fixtures/corpus_cases/quire-825-unowned-relationships-table.json"
     ))
     .expect("regression fixture");
     let input = &case["input"];
@@ -786,32 +786,47 @@ fn located_header_only_relationships_require_an_owner() {
         .expect("fixtures load");
     assert!(registry.failures().is_empty(), "{:?}", registry.failures());
     let archetype = registry.archetype("value_object").expect("value object");
-    let validation =
-        quire_rs::validate_document_in_bundle(&registry, archetype, document, TYPED_PACKAGE, None);
-    assert_eq!(validation.errors.len(), 1, "{validation:#?}");
-    let error = &validation.errors[0];
-    assert_eq!(error.line, Some(line as usize));
-    assert!(error
-        .message
-        .starts_with(expected["diagnostic"].as_str().unwrap()));
-    assert!(
-        error.message.contains("unexpected `relations`"),
-        "{error:#?}"
-    );
-
     let mut request = located_request("value_object", "", "");
-    request["markdown"] = input["document"].clone();
     request["dataSchema"] = input["schema"].clone();
-    let refused = located_extract(&request);
-    let diagnostics = refused["diagnostics"].as_array().expect("diagnostics");
-    assert_eq!(diagnostics.len(), 1, "{refused:#}");
-    assert_eq!(diagnostics[0]["code"], expected["diagnostic"]);
-    assert_eq!(diagnostics[0]["reason"], expected["reason"]);
-    assert_eq!(diagnostics[0]["sourceSpan"]["startLine"], line);
-    assert_eq!(diagnostics[0]["sourceSpan"]["endLine"], line);
-    assert_eq!(refused["availability"]["relations"]["state"], "unavailable");
-    assert!(refused.get("relations").is_none(), "{refused:#}");
+    request["relationVocabulary"]["allowedLinks"]["value_object"] =
+        json!({ "references": ["enumeration"] });
+    request["bundle"]["artifacts"]
+        .as_array_mut()
+        .expect("indexed artifacts")
+        .push(json!({ "id": "enumeration-001", "object": "enumeration", "operations": [] }));
+    for row in ["", input["row"].as_str().expect("authored row")] {
+        let authored = format!("{document}{row}");
+        let validation = quire_rs::validate_document_in_bundle(
+            &registry,
+            archetype,
+            &authored,
+            TYPED_PACKAGE,
+            None,
+        );
+        assert_eq!(validation.errors.len(), 1, "{validation:#?}");
+        let error = &validation.errors[0];
+        assert_eq!(error.line, Some(line as usize));
+        assert!(error
+            .message
+            .starts_with(expected["diagnostic"].as_str().unwrap()));
+        assert!(
+            error.message.contains("unexpected `relations`"),
+            "{error:#?}"
+        );
 
+        request["markdown"] = json!(authored);
+        let refused = located_extract(&request);
+        let diagnostics = refused["diagnostics"].as_array().expect("diagnostics");
+        assert_eq!(diagnostics.len(), 1, "{refused:#}");
+        assert_eq!(diagnostics[0]["code"], expected["diagnostic"]);
+        assert_eq!(diagnostics[0]["reason"], expected["reason"]);
+        assert_eq!(diagnostics[0]["sourceSpan"]["startLine"], line);
+        assert_eq!(diagnostics[0]["sourceSpan"]["endLine"], line);
+        assert_eq!(refused["availability"]["relations"]["state"], "unavailable");
+        assert!(refused.get("relations").is_none(), "{refused:#}");
+    }
+
+    request["markdown"] = input["document"].clone();
     request["bodyExtraction"] = input["locator"].clone();
     let owned = located_extract(&request);
     assert!(findings(&owned).is_empty(), "{owned:#}");
