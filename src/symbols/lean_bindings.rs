@@ -385,9 +385,8 @@ fn validate_modules(modules: &[LeanModule]) -> Result<(), LeanBindingError> {
 
 fn valid_source_path(path: &str) -> bool {
     path.ends_with(".lean")
-        && !path
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\\' | ':'))
+        && !matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+        && !path.chars().any(|c| c.is_control() || c == '\\')
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 

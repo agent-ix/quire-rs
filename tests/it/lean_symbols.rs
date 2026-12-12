@@ -257,6 +257,26 @@ fn native_compiler_export_roundtrips_with_its_declaration_line() {
     ));
 }
 
+#[cfg(unix)]
+#[trace("FR-094-AC-19", "FR-094-AC-20")]
+#[test]
+fn scoped_import_accepts_a_colon_in_a_posix_path() {
+    let path = "src:lean/Proof.lean";
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), path, "Opaque to the importer");
+    let extraction = extract_tree(dir.path());
+
+    let mut artifact = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
+    artifact["modules"][0]["path"] = json!(path);
+    let manifest = parse(&artifact, REVISION).expect("export");
+    let mut graph = bind(&extraction, &TraceabilityModel::default());
+    manifest
+        .import(&extraction, &mut graph)
+        .expect("scoped import");
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].path, path);
+}
+
 #[trace("FR-094-AC-20")]
 #[test]
 fn invalid_or_out_of_scope_exports_leave_graph_untouched() {
@@ -285,11 +305,13 @@ fn invalid_or_out_of_scope_exports_leave_graph_untouched() {
         Err(LeanBindingError::Toolchain { .. })
     ));
     malformed = good.clone();
-    malformed["modules"][0]["path"] = json!("../outside.lean");
-    assert!(matches!(
-        parse(&malformed, REVISION),
-        Err(LeanBindingError::Path(_))
-    ));
+    for path in ["../outside.lean", "C:/outside.lean", "z:relative.lean"] {
+        malformed["modules"][0]["path"] = json!(path);
+        assert!(matches!(
+            parse(&malformed, REVISION),
+            Err(LeanBindingError::Path(_))
+        ));
+    }
     malformed = good.clone();
     let modules = malformed["modules"].as_array_mut().expect("modules");
     modules.push(modules[0].clone());
