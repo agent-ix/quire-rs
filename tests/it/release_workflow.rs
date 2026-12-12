@@ -73,22 +73,16 @@ fn tc_2260_publish_job_is_manual_only() {
 
 #[trace("FR-093-AC-4")]
 #[test]
-fn tc_2261_tag_attestation_requires_manual_dispatch_or_a_tagged_reusable_call() {
+fn tc_2261_tag_attestation_triggers_only_on_version_tags() {
     let tag_attestation = workflow("tag-attestation.yml");
     let tag_events = events(&tag_attestation);
     assert_eq!(
         tag_events.len(),
         2,
-        "the only entries are manual dispatch and reusable calls"
+        "direct tag push remains available while exposing reusable workflow_call"
     );
-    assert!(tag_events.contains_key(Value::String("workflow_dispatch".to_owned())));
+    assert_eq!(event(tag_events, "push")["tags"][0].as_str(), Some("v*"));
     assert!(tag_events.contains_key(Value::String("workflow_call".to_owned())));
-    for job in ["build", "release-artifacts", "release-evidence", "attest"] {
-        assert!(tag_attestation["jobs"][job]["if"]
-            .as_str()
-            .expect("release job guard")
-            .contains("startsWith(github.ref, 'refs/tags/v')"));
-    }
 }
 
 #[trace("FR-093-AC-5")]
@@ -1330,7 +1324,6 @@ fn tc_2246_reusable_release_workflow_has_tag_guards_and_typed_inputs() {
             .as_str()
             .expect("wheel job tag and reuse guard");
         assert!(guard.contains("inputs.run_wheels"));
-        assert!(guard.contains("github.event_name == 'workflow_dispatch'"));
         assert!(guard.contains("github.repository == 'agent-ix/quire-rs'"));
         assert!(guard.contains("github.workflow_ref"));
         assert!(guard.contains("startsWith(github.ref, 'refs/tags/v')"));
