@@ -1,0 +1,25 @@
+# FR-058 fixture: a hierarchy authored as `## Relationships` rows. The module
+# declares `parent_unit` acyclic, so a loop of parent rows, inside one
+# repository or across two, is a cycle exactly as a loop of frontmatter edges
+# is. The kinds and verbs are authored here; the engine knows none of them.
+name: acyclic-rows
+manifest_version: 1.0.0
+version: 0.1.0
+description: Acyclic relations read from typed relationship rows (quire-rs FR-058)
+semantic:
+  contract_version: 1.0.0
+  package: acme/acyclic-rows
+  exports: [unit]
+  targets: [json-schema, markdown]
+  mappings: [relationships]
+edge_types:
+  parent_unit:
+    description: The unit this unit sits inside.
+    category: structural
+artifact_types:
+- name: unit
+  allowed_links:
+    parent_unit: [unit]
+traceability:
+  acyclic_edges:
+  - parent_unit
