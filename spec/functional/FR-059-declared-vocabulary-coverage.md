@@ -82,6 +82,15 @@ in the bundle projects onto the vocabulary at all.
 specific statement replaces twelve vaguer ones, and the number of unowned values is still named in
 the message. A check should make the most specific true statement it can.
 
+A value the bundle records under the justified-absence field is covered here as well (AC-3 does
+not stop applying because the projection is empty). The single finding counts only the values
+nothing answers for, and a bundle that answers for every value gets no finding.
+
+> **PLAT-2185 note.** Until this rule, an empty projection reported every declared value even when
+> the bundle recorded them as not applicable, so a corpus with no NFR at all (a governance-only
+> knowledge base, for example) could silence the finding only by authoring a boilerplate
+> requirement. The finding stays one statement, still at `warning`; only its count changes.
+
 ### What the fit-check measured
 
 **[RAN]** over 243 `~/dev` bundles with a purpose-built module whose only declaration is this one,
@@ -117,6 +126,7 @@ why findings ship advisory and severity is settable per repository.
 | FR-059-AC-8 | When no document of the projected archetype exists, the finding is a single statement that nothing projects, naming how many values are unowned — not one finding per value. | Test |
 | FR-059-AC-9 | The coverage payload carries one `vocabulary_coverage` record per declared value — `{vocabulary, archetype, field, check, value, state, documents}` with `state` ∈ `owned` / `excused` / `unowned` and the deciding documents (claimants for owned, justified-absence recorders for excused, empty for unowned; a claimed value is owned even when also recorded absent). The key is absent — never empty — for a module declaring no `vocabulary_coverage` (CR-091). | Test |
 | FR-059-AC-10 | A declaration whose archetype or field yields no `enum` is reported on the coverage surface as an `undeclared-coverage-vocabulary` diagnostic — the same token as AC-7's bundle warning — rather than silently minting no record (CR-091). | Test |
+| FR-059-AC-11 | When no document of the projected archetype exists, values recorded under the justified-absence field still count as covered: the single finding names how many values remain unanswered, and none is reported when every value is answered (PLAT-2185). | Test |
 
 ## Constraints
 

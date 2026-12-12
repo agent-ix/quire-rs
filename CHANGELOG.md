@@ -16,6 +16,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Fixed
 
+- An empty `vocabulary_coverage` projection honours the bundle's
+  justified-absence records: the single finding counts only unanswered
+  values, and none is reported when every value is answered
+  (FR-059-AC-11, PLAT-2185).
 - Repository-qualified QSL `formalizes` markers resolve criteria minted by
   the named corpus member (FR-094-AC-12).
 - `make lint` (`-D warnings`) no longer fails on an unused `std::process::Command` import in the `corpus::spec` tests on non-Linux hosts; the import is now gated like the Linux-only test that uses it.

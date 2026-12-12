@@ -278,15 +278,33 @@ fn check_coverage(
     // can, and twelve restatements of one fact are less actionable than the
     // fact.
     if classification.projected_empty {
+        // A value the bundle records as not applicable is covered here too
+        // (FR-059-AC-3): an empty projection does not void the bundle's own
+        // answer. Only the unanswered residue is the fact worth stating, and a
+        // bundle that answers for every value has nothing to report (PLAT-2185).
+        let unanswered = classification
+            .values
+            .iter()
+            .filter(|value| !classification.excused.contains_key(*value))
+            .count();
+        if unanswered == 0 {
+            return;
+        }
         out.push((
             root.to_path_buf(),
             check.clone(),
             format!(
-                "no '{}' document projects onto '{}' — declared by '{}'; the vocabulary's {}                  values are unowned because nothing claims any of them",
+                "no '{}' document projects onto '{}' — declared by '{}'; {} of the \
+                 vocabulary's {} values are unowned because nothing claims them{}",
                 coverage.from,
                 coverage.field,
                 coverage.name,
-                classification.values.len()
+                unanswered,
+                classification.values.len(),
+                match &coverage.justified_absence_field {
+                    Some(f) => format!(" and nothing records them under '{f}'"),
+                    None => String::new(),
+                }
             ),
         ));
         return;
