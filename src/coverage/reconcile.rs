@@ -96,14 +96,13 @@ fn lean_formalization_index(
     root: &Path,
     obligations: &[crate::obligation::Obligation],
 ) -> LeanFormalizationIndex {
-    let anonymous = spec.member_count() == 1 && spec.member_identity(0).is_none();
     let authorities: BTreeMap<_, _> = (0..spec.member_count())
         .filter_map(|member| Some((spec.member_identity(member)?, spec.member_slots(member))))
         .flat_map(|(authority, slots)| {
             slots.map(move |slot| (relative(root, &spec.doc(slot).path), authority))
         })
         .collect();
-    let mut index = LeanFormalizationIndex::new(anonymous);
+    let mut index = LeanFormalizationIndex::default();
     for row in obligations {
         index.insert(
             LeanCriterionIdentity {

@@ -1,8 +1,10 @@
 //! Syntax-only extraction of Lean theorem declarations and standalone comments.
 
+use std::collections::BTreeSet;
+
 use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
-use quire_code_extraction::{parse_file, Language};
+use quire_code_extraction::{parse_file, Diagnostic, Language};
 
 use super::{lean_name_parts, LeanComment, RawSymbol, SourceAttribute, SymbolKind};
 
@@ -27,14 +29,81 @@ struct Scope<'src> {
 pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
     let parsed =
         parse_file(Language::Lean, path, source).map_err(|error| format!("parse: {error}"))?;
-    if let Some(diagnostic) = parsed.diagnostic() {
-        return Err(format!(
-            "line {}: unresolvable declaration structure (column {})",
-            diagnostic.line(),
-            diagnostic.column()
-        ));
+    let Some(diagnostic) = parsed.diagnostic() else {
+        return extract(parsed.root_node(), source, &BTreeSet::new());
+    };
+    let structural_error = || declaration_error(diagnostic);
+    let (masked, public_sections) =
+        mask_root_public_sections(parsed.root_node(), source).ok_or_else(structural_error)?;
+    let recovered = parse_file(Language::Lean, path, &masked).map_err(|_| structural_error())?;
+    let root = recovered.root_node();
+    if !recovers_public_sections(root, &public_sections) {
+        return Err(structural_error());
     }
-    let root = parsed.root_node();
+    if let Some(diagnostic) = recovered.diagnostic() {
+        return Err(declaration_error(diagnostic));
+    }
+    extract(root, source, &public_sections)
+}
+
+fn declaration_error(diagnostic: Diagnostic<'_>) -> String {
+    format!(
+        "line {}: unresolvable declaration structure (column {})",
+        diagnostic.line(),
+        diagnostic.column()
+    )
+}
+
+// The pinned grammar recognizes a public section header but does not consume
+// its optional name. Reparse only grammar-recognized root headers as ordinary
+// sections, preserving offsets and retaining their public semantics.
+fn mask_root_public_sections(root: Node<'_>, source: &str) -> Option<(String, BTreeSet<usize>)> {
+    let mut masked = None;
+    let mut public_sections = BTreeSet::new();
+    let mut cursor = root.walk();
+    for command in root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "public_section")
+    {
+        let keyword = section_keyword(command)?;
+        public_sections.insert(keyword.start_byte());
+        let masked = masked.get_or_insert_with(|| source.to_string());
+        let mut cursor = command.walk();
+        for token in command
+            .children(&mut cursor)
+            .filter(|node| matches!(node.kind(), "public" | "meta"))
+        {
+            let range = token.byte_range();
+            masked.replace_range(range.clone(), &" ".repeat(range.len()));
+        }
+    }
+    Some((masked?, public_sections))
+}
+
+fn recovers_public_sections(root: Node<'_>, public_sections: &BTreeSet<usize>) -> bool {
+    let mut cursor = root.walk();
+    let recovered: BTreeSet<_> = root
+        .named_children(&mut cursor)
+        .filter(|command| command.kind() == "section")
+        .filter_map(section_keyword)
+        .map(|keyword| keyword.start_byte())
+        .collect();
+    public_sections.is_subset(&recovered)
+}
+
+fn section_keyword(command: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = command.walk();
+    let keyword = command
+        .children(&mut cursor)
+        .find(|token| token.kind() == "section");
+    keyword
+}
+
+fn extract(
+    root: Node<'_>,
+    source: &str,
+    public_sections: &BTreeSet<usize>,
+) -> Result<Parsed, String> {
     let mut cursor = root.walk();
     let mut scopes = Vec::new();
     let mut module = false;
@@ -60,9 +129,12 @@ pub(super) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
                 continue;
             }
             "moduleTk" => module = true,
-            "namespace" => open_scope(command, source, ScopeKind::Namespace, &mut scopes),
+            "namespace" => open_scope(command, source, ScopeKind::Namespace, false, &mut scopes),
             "section" | "public_section" => {
-                open_scope(command, source, ScopeKind::Section, &mut scopes);
+                let public = command.kind() == "public_section"
+                    || section_keyword(command)
+                        .is_some_and(|keyword| public_sections.contains(&keyword.start_byte()));
+                open_scope(command, source, ScopeKind::Section, public, &mut scopes);
             }
             "end" => close_scope(command, source, &mut scopes)?,
             _ => {}
@@ -103,9 +175,9 @@ fn open_scope<'src>(
     command: Node<'_>,
     source: &'src str,
     kind: ScopeKind,
+    public: bool,
     scopes: &mut Vec<Scope<'src>>,
 ) {
-    let public = command.kind() == "public_section";
     match command.child_by_field_name("name") {
         Some(name) => scopes.extend(lean_name_parts(text(name, source)).map(|part| Scope {
             name: Some(part),
@@ -158,6 +230,58 @@ fn name_component(part: &str) -> &str {
         .unwrap_or(part)
 }
 
+fn canonical_component(part: &str) -> &str {
+    let unquoted = name_component(part);
+    let mut chars = unquoted.chars();
+    if chars.next().is_some_and(is_lean_identifier_first) && chars.all(is_lean_identifier_rest) {
+        unquoted
+    } else {
+        part
+    }
+}
+
+fn is_lean_identifier_first(c: char) -> bool {
+    c.is_ascii_alphabetic() || c == '_' || is_lean_letter_like(c)
+}
+
+fn is_lean_identifier_rest(c: char) -> bool {
+    is_lean_identifier_first(c)
+        || c.is_ascii_digit()
+        || matches!(c, '\'' | '!' | '?')
+        || matches!(c as u32, 0x2080..=0x2089 | 0x2090..=0x209c | 0x1d62..=0x1d6a | 0x2c7c)
+}
+
+// Lean 4.36.0's Init.Meta.Defs uses these specific ranges, not the full
+// Unicode alphabetic class. In particular λ, Π, and Σ are reserved tokens.
+fn is_lean_letter_like(c: char) -> bool {
+    match c as u32 {
+        0x3b1..=0x3c9 => c != 'λ',
+        0x391..=0x3a9 => !matches!(c, 'Π' | 'Σ'),
+        0xc0..=0xff => !matches!(c, '×' | '÷'),
+        0x3ca..=0x3fb | 0x1f00..=0x1ffe | 0x2100..=0x214f | 0x1d49c..=0x1d59f | 0x100..=0x17f => {
+            true
+        }
+        _ => false,
+    }
+}
+
+fn qualified_name(name: &str, scopes: &[Scope<'_>]) -> Option<String> {
+    let mut parts = lean_name_parts(name).peekable();
+    let first = parts.next()?;
+    let rooted = name_component(first) == "_root_" && parts.peek().is_some();
+    Some(
+        scopes
+            .iter()
+            .filter(|scope| !rooted && scope.kind == ScopeKind::Namespace)
+            .filter_map(|scope| scope.name)
+            .chain((!rooted).then_some(first))
+            .chain(parts)
+            .map(canonical_component)
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
 fn theorem(
     command: Node<'_>,
     source: &str,
@@ -188,17 +312,13 @@ fn theorem(
         }
     }
     let declaration = body.filter(|_| public)?;
+    // The grammar aliases `lemma` to this node, while core Lean only defines
+    // the direct `theorem` command.
+    if declaration.child(0)?.kind() != "theorem" {
+        return None;
+    }
     let name = text(declaration.child_by_field_name("name")?, source);
-    let qualified_name = match name.strip_prefix("_root_.") {
-        Some(rooted) => rooted.to_string(),
-        None => scopes
-            .iter()
-            .filter(|scope| scope.kind == ScopeKind::Namespace)
-            .filter_map(|scope| scope.name)
-            .chain(std::iter::once(name))
-            .collect::<Vec<_>>()
-            .join("."),
-    };
+    let qualified_name = qualified_name(name, scopes)?;
     let position = declaration.start_position();
     Some(RawSymbol {
         attributes: Vec::new(),

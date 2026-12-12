@@ -162,6 +162,178 @@ fn declaration_errors_are_local_and_body_errors_keep_the_symbol() {
     assert!(graph.formalizes_findings.is_empty());
 }
 
+#[trace("FR-051-AC-58", "FR-051-AC-59")]
+#[test]
+fn named_public_sections_recover_only_grammar_recognized_headers() {
+    let source = r#"module
+public section Visible.Name
+theorem dotted : True := True.intro
+end Name
+theorem outer : True := True.intro
+end Visible
+theorem hidden : True := True.intro
+@[expose] public section «local name»
+theorem localPublic : True := True.intro
+end «local name»
+theorem hiddenAfter : True := True.intro
+public section Simple
+theorem simple : True := True.intro
+end Simple
+"#;
+    let extraction = extract_file("Public.lean", SourceLanguage::Lean, source);
+    assert!(
+        extraction.diagnostics.is_empty(),
+        "{:?}",
+        extraction.diagnostics
+    );
+    let symbols: Vec<_> = extraction
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.line))
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            ("dotted", 3),
+            ("outer", 5),
+            ("localPublic", 9),
+            ("simple", 13)
+        ]
+    );
+    for malformed in [
+        "module\npublic section Visible.Name\ntheorem malformed (h : ) : True := True.intro\n",
+        "module\npublic section Visible.Name\ntheorem mismatched : True := True.intro\nend Wrong\n",
+        "module\npublic section 42\ntheorem unreachable : True := True.intro\n",
+    ] {
+        let extraction = extract_file("Malformed.lean", SourceLanguage::Lean, malformed);
+        assert!(extraction.symbols.is_empty(), "{malformed}");
+        assert_eq!(extraction.diagnostics.len(), 1, "{malformed}");
+    }
+}
+
+#[trace("FR-051-AC-58", "FR-094-AC-20")]
+#[test]
+fn grammar_lemma_alias_is_not_a_direct_theorem() {
+    let extraction = extract_file(
+        "Lemma.lean",
+        SourceLanguage::Lean,
+        concat!(
+            "-- formalizes: FR-001-AC-1\nlemma alias : True := True.intro\n",
+            "-- formalizes: FR-001-AC-1\ntheorem actual : True := True.intro\n",
+        ),
+    );
+    assert!(
+        extraction.diagnostics.is_empty(),
+        "{:?}",
+        extraction.diagnostics
+    );
+    assert_eq!(extraction.symbols.len(), 1);
+    let graph = bind(&extraction, &model(&registry()));
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].symbol, "actual");
+    assert_eq!(graph.formalizes_findings.len(), 1);
+    assert_eq!(
+        graph.formalizes_findings[0].kind,
+        FormalizesFindingKind::Unbound
+    );
+    assert_eq!(graph.formalizes_findings[0].line, 1);
+}
+
+#[trace("FR-051-AC-58", "FR-094-AC-19")]
+#[test]
+fn lean_qualification_escapes_only_substantive_source_components() {
+    let source = r#"namespace «B»
+-- formalizes: FR-001-AC-1
+theorem «ordinary» : True := True.intro
+theorem «if» : True := True.intro
+theorem «α₂'?!» : True := True.intro
+theorem «é» : True := True.intro
+theorem «λ» : True := True.intro
+theorem «漢» : True := True.intro
+-- formalizes: FR-001-AC-1
+theorem «a.b» : True := True.intro
+theorem «a space» : True := True.intro
+theorem «#x.y» : True := True.intro
+theorem «_root_».globalCanon : True := True.intro
+end B
+"#;
+    let extraction = extract_file("Names.lean", SourceLanguage::Lean, source);
+    assert!(
+        extraction.diagnostics.is_empty(),
+        "{:?}",
+        extraction.diagnostics
+    );
+    assert_eq!(
+        extraction
+            .symbols
+            .iter()
+            .map(|symbol| symbol.qualified_name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "B.ordinary",
+            "B.if",
+            "B.α₂'?!",
+            "B.é",
+            "B.«λ»",
+            "B.«漢»",
+            "B.«a.b»",
+            "B.«a space»",
+            "B.«#x.y»",
+            "globalCanon",
+        ]
+    );
+    let reformatted = extract_file(
+        "Names.lean",
+        SourceLanguage::Lean,
+        &source.replace("«B»", "B").replace("«ordinary»", "ordinary"),
+    );
+    assert_eq!(
+        extraction
+            .symbols
+            .iter()
+            .map(|symbol| &symbol.id)
+            .collect::<Vec<_>>(),
+        reformatted
+            .symbols
+            .iter()
+            .map(|symbol| &symbol.id)
+            .collect::<Vec<_>>()
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
+    let registry = registry();
+    let mut graph = bind(&extraction, &model(&registry));
+    resolve_formalizes(
+        &mut graph,
+        &Spec::from_path(&dir.path().join("spec")),
+        &registry,
+        dir.path(),
+    );
+    for (query, expected) in [
+        (Query::SymbolName("ordinary".to_string()), "B.ordinary"),
+        (Query::SymbolName("«a.b»".to_string()), "B.«a.b»"),
+        (
+            Query::Symbol {
+                path: "Names.lean".into(),
+                qualified_name: "B.ordinary".into(),
+            },
+            "B.ordinary",
+        ),
+        (
+            Query::Symbol {
+                path: "Names.lean".into(),
+                qualified_name: "B.«a.b»".into(),
+            },
+            "B.«a.b»",
+        ),
+    ] {
+        let hits = search(&graph, &extraction, &query).unwrap();
+        assert_eq!(hits.formalizes.len(), 1);
+        assert_eq!(hits.formalizes[0].symbol, expected);
+    }
+}
+
 #[trace("FR-062-AC-28")]
 #[test]
 fn lean_forms_are_admitted_only_under_formalizes() {
@@ -237,7 +409,11 @@ end Other
     );
     let dir = tempfile::tempdir().expect("tempdir");
     write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
-    let spec = Spec::from_path(&dir.path().join("spec"));
+    let spec = Spec::from_members(vec![CorpusMember {
+        identity: Some("example/lean".to_string()),
+        load: load_repo(&dir.path().join("spec")),
+    }])
+    .expect("named corpus");
     resolve_formalizes(&mut graph, &spec, &registry, dir.path());
     let (claim, criterion) = graph
         .resolved_lean_formalizations()
@@ -263,6 +439,14 @@ end Other
             std::slice::from_ref(claim)
         );
     }
+    assert!(search(
+        &graph,
+        &extraction,
+        &Query::Id("ix://wrong/repo/FR-001-AC-1".into())
+    )
+    .unwrap()
+    .formalizes
+    .is_empty());
     assert!(bind(&extraction, registry.traceability().expect("no form"))
         .formalizes
         .is_empty());
@@ -275,6 +459,46 @@ end Other
     let graph = bind(&between_prefix_and_theorem, &model(&registry));
     assert_eq!(graph.formalizes.len(), 1, "{:?}", graph.formalizes_findings);
     assert_eq!(graph.formalizes[0].symbol, "prefixed");
+}
+
+#[trace("FR-094-AC-21")]
+#[test]
+fn anonymous_inventory_rejects_qualified_markers_and_queries() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
+    let spec = Spec::from_path(&dir.path().join("spec"));
+    let registry = registry();
+    let extraction = extract_file(
+        "Proof.lean",
+        SourceLanguage::Lean,
+        concat!(
+            "-- formalizes: ix://wrong/repo/FR-001-AC-1\ntheorem wrong : True := True.intro\n",
+            "-- formalizes: FR-001-AC-1\ntheorem right : True := True.intro\n",
+        ),
+    );
+    let mut graph = bind(&extraction, &model(&registry));
+    resolve_formalizes(&mut graph, &spec, &registry, dir.path());
+    assert_eq!(graph.formalizes_unknown.len(), 1);
+    assert_eq!(
+        graph.formalizes_unknown[0].trace_id,
+        "ix://wrong/repo/FR-001-AC-1"
+    );
+    assert_eq!(
+        graph
+            .resolved_lean_formalizations()
+            .map(|(claim, _)| claim.symbol.as_str())
+            .collect::<Vec<_>>(),
+        ["right"]
+    );
+    for (id, count) in [("ix://wrong/repo/FR-001-AC-1", 0), ("FR-001-AC-1", 1)] {
+        assert_eq!(
+            search(&graph, &extraction, &Query::Id(id.into()))
+                .unwrap()
+                .formalizes
+                .len(),
+            count
+        );
+    }
 }
 
 #[trace("FR-094-AC-21", "FR-094-AC-22")]

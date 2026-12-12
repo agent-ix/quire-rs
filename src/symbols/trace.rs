@@ -116,17 +116,9 @@ pub struct LeanCriterionIdentity {
 #[doc(hidden)]
 pub struct LeanFormalizationIndex {
     by_selector: BTreeMap<(Option<String>, String), Option<LeanCriterionIdentity>>,
-    anonymous_member: bool,
 }
 
 impl LeanFormalizationIndex {
-    pub(crate) fn new(anonymous_member: bool) -> Self {
-        Self {
-            anonymous_member,
-            ..Self::default()
-        }
-    }
-
     pub(crate) fn insert(&mut self, criterion: LeanCriterionIdentity, authority: Option<&str>) {
         let id = normalized_trace_id(&criterion.id);
         if let Some(authority) = authority {
@@ -158,10 +150,7 @@ impl LeanFormalizationIndex {
                 if qualified.matches('/').count() != 2 || id.is_empty() {
                     return None;
                 }
-                (
-                    (!self.anonymous_member).then(|| authority.to_ascii_lowercase()),
-                    id,
-                )
+                (Some(authority.to_ascii_lowercase()), id)
             }
             None => (None, selector),
         };
