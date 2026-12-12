@@ -375,6 +375,77 @@ fn validate_view(
     report
 }
 
+/// Report every document whose `id` or `uuid` another document of the same
+/// view already declares (FR-038-AC-13).
+///
+/// The corpus already records a shared `id` as
+/// `Diagnostic::DuplicateArtifactId` (FR-025-AC-3) and keeps the first
+/// occurrence for lookup, but that diagnostic lives on `Spec`, not in this
+/// report, so `quire validate` never showed it: two records with one id
+/// validated clean while every reference to that id silently resolved to
+/// whichever sorted first. A shared `uuid` was not detected at all, though it
+/// is the durable catalog identity.
+///
+/// Which document holds an `id` is the corpus's own first-wins decision, so a
+/// later holder is any document whose id `Spec::by_id` answers with another
+/// document; this check asks the corpus rather than keeping a second index.
+/// Nothing indexes `uuid`, so shared uuids are found here, in path order. An
+/// id-less document is keyed by its uuid, and is reported once, as
+/// `duplicate-uuid`. The unconfigured tier is a warning in both postures
+/// (advisory-first); FR-057 can promote `bundle:duplicate-id` or
+/// `bundle:duplicate-uuid`.
+#[implements("FR-038-AC-13")]
+fn report_duplicate_identities(
+    spec: &Spec,
+    severity: &GrammarSeverityMap,
+    report: &mut BundleReport,
+) {
+    let mut uuids: BTreeMap<uuid::Uuid, &LoadedDocument> = BTreeMap::new();
+    for doc in spec.documents() {
+        if !doc.id.is_empty() {
+            let first = spec
+                .by_id(&doc.id)
+                .filter(|first| !std::ptr::eq(*first, doc));
+            if let Some(first) = first {
+                report.route(
+                    severity,
+                    GrammarSeverity::Warning,
+                    BundleFinding::in_pack(
+                        pack::BUNDLE,
+                        "duplicate-id",
+                        doc.path.clone(),
+                        format!(
+                            "id '{}' is already declared by {}; references to it resolve to \
+                             that document",
+                            doc.id,
+                            first.path.display()
+                        ),
+                    ),
+                );
+            }
+        }
+        if let Some(uuid) = doc.uuid {
+            if let Some(first) = uuids.get(&uuid) {
+                report.route(
+                    severity,
+                    GrammarSeverity::Warning,
+                    BundleFinding::in_pack(
+                        pack::BUNDLE,
+                        "duplicate-uuid",
+                        doc.path.clone(),
+                        format!(
+                            "uuid '{uuid}' is already declared by {}; a uuid names one document",
+                            first.path.display()
+                        ),
+                    ),
+                );
+            } else {
+                uuids.insert(uuid, doc);
+            }
+        }
+    }
+}
+
 #[implements("FR-070-AC-4", "FR-081-AC-22")]
 fn validate_view_findings(
     spec: &Spec,
@@ -426,6 +497,8 @@ fn validate_view_findings(
             );
         }
     }
+
+    report_duplicate_identities(spec, severity, &mut report);
 
     // FR-044: harvest the repo's project Ubiquitous-Language terms once and
     // compose the combined (module ∪ project) lexicon the EARS grammar check
