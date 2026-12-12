@@ -229,6 +229,23 @@ fn elaborated_names_keep_structure_and_authored_ids_across_queries() {
 
 #[trace("FR-094-AC-20")]
 #[test]
+fn validated_export_roundtrips_without_inventing_a_line() {
+    let artifact = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
+    let manifest = parse(&artifact, REVISION).expect("export");
+    assert_eq!(
+        serde_json::to_value(&manifest).expect("serialized export"),
+        artifact
+    );
+    assert!(quire_rs::symbols::lean_bindings::is_lean_module_name(
+        "Proof.α₂"
+    ));
+    assert!(!quire_rs::symbols::lean_bindings::is_lean_module_name(
+        "--flag"
+    ));
+}
+
+#[trace("FR-094-AC-20")]
+#[test]
 fn invalid_or_out_of_scope_exports_leave_graph_untouched() {
     let good = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
     assert!(matches!(

@@ -299,9 +299,17 @@ impl LeanManifest {
                 });
             }
         }
-        graph
-            .formalizes
-            .sort_by(|a, b| (&a.path, &a.symbol).cmp(&(&b.path, &b.symbol)));
+        graph.formalizes.sort_by(|a, b| {
+            (&a.path, &a.symbol)
+                .cmp(&(&b.path, &b.symbol))
+                .then_with(|| {
+                    if a.is_lean() && b.is_lean() {
+                        a.trace_id.cmp(&b.trace_id)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+        });
         graph.lean_bindings_imported = true;
         Ok(())
     }
