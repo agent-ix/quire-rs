@@ -615,6 +615,7 @@ enum Pending {
 /// Read the surviving paths into `out` in path order, so the symbols,
 /// files and per-file diagnostics never depend on the order the walk, or the
 /// filesystem, listed them in (FR-051-AC-57).
+#[implements("FR-051-AC-58")]
 fn read_pending(
     mut pending: Vec<(String, Pending)>,
     mut out: SymbolExtraction,
@@ -682,7 +683,7 @@ impl SymbolExtraction {
         }
     }
 
-    #[implements("FR-051-AC-59")]
+    #[implements("FR-051-AC-58", "FR-051-AC-59")]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so

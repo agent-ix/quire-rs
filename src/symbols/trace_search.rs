@@ -326,6 +326,7 @@ fn search_file(graph: &SymbolGraph, query: Query, path: &str) -> SearchResult {
     )
 }
 
+#[implements("FR-094-AC-19")]
 fn search_symbol_name(
     graph: &SymbolGraph,
     extraction: &SymbolExtraction,

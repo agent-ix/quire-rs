@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
+
 use crate::symbols::shell_trace::{ShellFinding, FUNCTION_NOT_EVIDENCE, OUTSIDE_ENTRY_PATHS};
 use crate::symbols::trace::{
     quoted_id_list, BindingCensus, FormalizesFindingKind, LegacyImplementsUse, OutsideMarkerId,
@@ -270,6 +272,7 @@ pub(super) fn outside_marker_diagnostics(
 /// an id claimed twice on one declaration.
 ///
 /// Diagnostic only: no relation is counted anywhere in the rollup.
+#[implements("FR-094-AC-21")]
 pub(super) fn formalizes_diagnostics(
     graph: &SymbolGraph,
     is_known: impl Fn(&crate::symbols::trace::FormalizesRelation) -> bool,
