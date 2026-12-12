@@ -130,50 +130,38 @@ to `line_heuristic`. An id-shaped token in a `.native` comment that is not part 
 marker is recorded as a `Mention` (FR-077-AC-2); it raises no `trace-id-outside-marker` advisory and
 no `unmatched_tags` record.
 
-### Lean theorem links (PLAT-2158)
+### Lean theorem links
 
-The active traceability module SHALL opt in with a `trace_tags.formalizes`
-comment form for language `lean`. The process module's form is
-`-- formalizes: <criterion-id>`. Quire SHALL apply only forms for the file's
-language and SHALL leave the form's capture pattern in module data.
-A matching standalone line comment in a Lean command scope SHALL bind to the
-immediately following supported theorem in the same scope. Whitespace,
-intervening standalone comments, and the theorem's own parsed doc comment
-and declaration prefixes allow attachment. An intervening command,
-scope boundary, or end of scope ends attachment. A trailing comment or
-marker-shaped text within a theorem body, block comment, or string makes
-no claim. A matching standalone comment with no eligible theorem yields
-`formalizes-unbound` with its original file and line.
+Quire SHALL read the versioned `ix-trace-lean.bindings/v1` artifact exported
+from selected modules by Lean 4.36.0. The artifact names a full Git revision
+and the pinned toolchain. For each selected module it supplies the module
+name, the repository-relative Lean source path, and the theorem bindings.
+A binding supplies the exact Lean name as a sequence of string or numeric
+components, the authored criterion ID and, when available, a source line.
+The compiler export supplies the theorem identity. The source walk never
+infers Lean claims from comments.
 
-The capture follows the existing comma-separated id rules. The engine SHALL
-resolve each non-empty id exactly to a criterion in the selected corpus,
-honoring supported qualified ids. When resolution yields no unique
-criterion, the engine SHALL report the original id and location as
-`formalizes-unknown-id`. It SHALL reuse the existing duplicate-claim rule.
-The relation retains the authored id and the theorem's stable symbol
-identity. A consumer matches the resolved criterion using the Quire
-obligation row's full identity (`source`, `document`, `id`).
+The engine SHALL refuse an artifact whose schema or toolchain is unsupported,
+whose revision differs from the revision supplied by its caller, or whose
+module or binding data is malformed. Duplicate modules or theorem-criterion
+links and source paths outside the eligible Lean source inventory invalidate
+the whole import. Location is optional. A generated theorem without a source
+line retains its identity without acquiring a synthetic line. Each imported
+theorem keeps its exact name components and a stable symbol ID independent of
+source locations.
 
-Forward lookup SHALL resolve the query against the same criterion inventory
-and compare the full resolved criterion identity. A bare or qualified query
-that resolves uniquely SHALL return all Lean claims on that criterion,
-regardless of the spelling used in the marker. An ambiguous or unresolved
-query SHALL return no Lean claim. The qualifier participates in identity
-resolution before the terminal id comparison. Forward lookup and inverse
-lookup by file and qualified theorem name SHALL report the original marker
-spelling in the existing `formalizes` output. A theorem is outside the
-coverage census.
-This comparison refines FR-077-AC-6 for Lean claims. The search continues
-to use exact, non-hierarchical matching for the other relations and
-citations.
-An ordinary id-shaped token in a Lean comment may appear as a mention under
-FR-077. A Lean theorem and its links leave `verifies`, `implements`, coverage
-totals, and the existing QSL result population unchanged.
+The engine SHALL resolve each authored ID to one criterion in the selected
+corpus, honoring supported repository qualifiers. An unknown, ambiguous, or
+non-criterion ID produces `formalizes-unknown-id` naming the original ID and
+source path. Forward lookup compares the full resolved criterion identity
+(`source`, `document`, `id`). A bare or qualified query that resolves uniquely
+returns the same bindings and retains the authored ID. Inverse lookup returns
+the corresponding bindings by file and rendered theorem name. An ambiguous
+or unresolved selector returns no Lean claim.
 
-> **Change record (PLAT-2158).** Lean shares the relation and diagnostics
-> with QSL. The Lean adapter uses Lean's parsed declaration structure and
-> resolves markers to criterion rows. Each language uses its own declared
-> forms.
+Lean links use `formalizes` and make no contribution to the coverage census.
+Existing QSL bindings, diagnostics and queries retain their source-based
+behavior.
 
 ### Handoff to Lean proof evidence
 
@@ -213,9 +201,9 @@ produce a checked result for the changed revision.
 Quoin validates the complete report and verifies provenance against a
 configured trust root for the CI producer before recording it. Intake
 requires the report's full revision to equal the selected checkout's HEAD.
-Quoin derives the trace and criterion inventory from that committed
-snapshot and reconciles the theorem identity, exact defining module, and
-full criterion identity against it. Intake refuses when additions,
+Quoin verifies the exported bindings in the signed report and resolves them
+against the committed criterion inventory. It reconciles the structured
+theorem name, exact defining module, and full criterion identity. Intake refuses when additions,
 deletions, or edits in the index or worktree change a reviewed input.
 Reviewed inputs include the selected source and spec files and the
 configuration that determines selection, trace resolution, toolchain,
@@ -259,10 +247,10 @@ separate input contract.
 | FR-094-AC-18 | An id-shaped token in a `.native` comment outside a marker is a `Mention` and raises no `trace-id-outside-marker` finding and no `unmatched_tags` record; `qsl` maps to confidence `line_heuristic`. | Test |
 | FR-094-AC-13 | Two runs over identical input emit identical relation and diagnostic order. | Test |
 | FR-094-AC-14 | The QSL adapter adds no dependency to `Cargo.toml` and reads each file once. | Inspection |
-| FR-094-AC-19 | In a corpus with Lean source and no QSL source, an active Lean form binds a qualified criterion id to the immediately following supported theorem. Forward queries by bare and qualified id and an inverse query on the theorem return the same claim with its qualified authored id. A theorem without an active form yields no claim. A QSL form alone yields no Lean claim. | Test |
-| FR-094-AC-20 | Lean marker fixtures cover a theorem carrying attributes or a doc comment, a scope boundary, an intervening command, end of scope, a non-theorem declaration, trailing comments, block comments, strings, and theorem bodies. Only a standalone marker attached to an eligible theorem yields a claim. An unattached standalone marker reports its file and line. | Test |
-| FR-094-AC-21 | For a Lean theorem marker, an unknown, ambiguous, or non-criterion id yields a diagnostic and no relation for that id. A repeated valid criterion id yields one claim and one duplicate-claim diagnostic. An unqualified forward query and a qualified forward query resolving to the same unique criterion return the same Lean claims and preserve the authored marker strings. A fixture with two criteria sharing the terminal id yields no Lean claim for the ambiguous bare query and only claims on the selected criterion for its unambiguous qualified query. | Test |
-| FR-094-AC-22 | A Lean theorem with a valid marker adds a `formalizes` claim while the `verifies`, `implements`, backed, totals, census and untracked-symbol results match the control tree. Existing QSL claims are identical with and without the Lean form enabled. | Test |
+| FR-094-AC-19 | A versioned Lean export from the selected revision binds an eligible Lean theorem to its criterion. Forward queries by bare and qualified ID and inverse queries by path and rendered theorem name return the same claim with its authored ID. A generated theorem without a source location returns without a line. | Test |
+| FR-094-AC-20 | Refuse a stale revision, malformed binding, duplicate module or duplicate link, or source path outside the eligible Lean source inventory. No claim from an invalid export is imported. | Test |
+| FR-094-AC-21 | An unknown, ambiguous, or non-criterion Lean ID yields a diagnostic and no relation. Two criteria sharing the terminal ID yield no Lean claim for the ambiguous bare query and only claims on the selected criterion for its unambiguous qualified query. | Test |
+| FR-094-AC-22 | An imported Lean theorem claim leaves verifies, implements, backed, totals, census and untracked-symbol results identical to the control. QSL claims are identical with and without a Lean export. | Test |
 
 ## Constraints
 

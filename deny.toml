@@ -100,8 +100,6 @@ unknown-git = "deny"
 allow-git = [
     "https://github.com/agent-ix/ix-trace-rs",
     "https://github.com/agent-ix/quire-code-rs",
-    # The quire-code-parse Lean feature pins this grammar.
-    "https://github.com/Julian/tree-sitter-lean",
     # filament-core-data: source of the agent-ix-semantic-schema git
     # dependency (PLAT-948). Public repo; crates.io publishing not planned
     # (its own consumers are all git dependents across the org).

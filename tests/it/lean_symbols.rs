@@ -4,33 +4,21 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use quire_rs::corpus::{walk::load_repo, CorpusMember, Spec};
 use quire_rs::coverage::{compute, resolve_formalizes};
-use quire_rs::symbols::trace::{bind, FormalizesFindingKind};
-use quire_rs::symbols::trace_search::{language_confidence, search, Confidence, Query};
-use quire_rs::symbols::{extract_file, extract_tree, SymbolKind};
-use quire_rs::traceability::{SourceLanguage, TraceabilityModel};
+use quire_rs::symbols::lean_bindings::{LeanBindingError, LeanManifest, LeanNameComponent};
+use quire_rs::symbols::trace::bind;
+use quire_rs::symbols::trace_search::{search, Query};
+use quire_rs::symbols::{extract_tree, extract_tree_scoped};
+use quire_rs::traceability::TraceabilityModel;
 use quire_rs::Registry;
+use serde_json::{json, Value};
 
-const LEAN_FORM: &str = r#"
-trace_tags:
-  formalizes:
-  - name: lean-formalizes-comment
-    language: lean
-    syntax: comment
-    pattern: '^--\s*formalizes:\s*(.*)$'
-"#;
+const REVISION: &str = "1111111111111111111111111111111111111111";
+const PROOF: &str = "src/Proof.lean";
 
 fn registry() -> Registry {
     let module = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/traceability/obligations-catalog");
     Registry::load_module(&module).expect("fixture module")
-}
-
-fn model(registry: &Registry) -> TraceabilityModel {
-    let mut model = registry.traceability().cloned().expect("fixture model");
-    let lean: TraceabilityModel = serde_yaml::from_str(LEAN_FORM).expect("Lean marker form");
-    model.trace_tags.formalizes = lean.trace_tags.formalizes;
-    assert!(model.validate().is_empty());
-    model
 }
 
 fn write(root: &Path, path: &str, body: &str) {
@@ -48,507 +36,357 @@ fn requirement(id: &str) -> String {
     )
 }
 
-#[trace("FR-051-AC-58", "FR-077-AC-5")]
-#[test]
-fn theorem_identity_uses_explicit_namespaces_and_module_visibility() {
-    let path = "different/SourceFile.lean";
-    let source = r#"module
-theorem hidden : True := True.intro
-namespace Example.«a.b»
-public section
-section Local.Scope
-theorem «α proof» : True := True.intro
-private theorem privateProof : True := True.intro
-end Scope
-end Local
-end
-theorem hiddenAfter : True := True.intro
-@[simp] public theorem A.named : True := True.intro
-public theorem _root_.Global : True := True.intro
-example : True := True.intro
-def foo := "theorem InAString : True"
-axiom missingProof : True
-/- theorem InAComment : True -/
-end «a.b»
-end Example
-namespace UntilEof
-public theorem final : True := True.intro
-"#;
-    let extraction = extract_file(path, SourceLanguage::Lean, source);
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
-    let names: Vec<_> = extraction
-        .symbols
+fn compiler_binding(name: &[&str], criterion_id: &str) -> Value {
+    let theorem: Vec<_> = name
         .iter()
-        .map(|s| s.qualified_name.as_str())
+        .map(|part| json!({"kind":"string","value":part}))
         .collect();
-    assert_eq!(
-        names,
-        [
-            "Example.«a.b».«α proof»",
-            "Example.«a.b».A.named",
-            "Global",
-            "UntilEof.final"
-        ]
-    );
-    assert!(extraction.symbols.iter().all(|s| {
-        s.kind == SymbolKind::Declaration && s.id == format!("lean:{path}::{}", s.qualified_name)
-    }));
-    assert_eq!(extraction.symbols[0].bare_name(), "«α proof»");
-    assert_eq!(extraction.symbols[0].line, 6);
-    assert_eq!(extraction.symbols[1].column, 16);
-    assert_eq!(extraction.symbols[1].leading_line, 12);
-    let reformatted = extract_file(path, SourceLanguage::Lean, &format!("\n\n{source}"));
-    assert_eq!(extraction.symbols[0].id, reformatted.symbols[0].id);
-    assert_eq!(reformatted.symbols[0].line, 8);
-    assert_eq!(
-        serde_json::to_string(&SourceLanguage::Lean).expect("language"),
-        "\"lean\""
-    );
-    assert_eq!(language_confidence("lean"), Confidence::Structural);
+    json!({"theorem":theorem, "criterion_id":criterion_id})
 }
 
-#[trace("FR-051-AC-59")]
+fn compiler_export(bindings: &[Value]) -> Value {
+    json!({
+        "schema":"ix-trace-lean.bindings/v1",
+        "revision":REVISION,
+        "toolchain":{"version":"4.36.0", "commit":"611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9"},
+        "modules":[{"module":"Proof", "path":PROOF, "bindings":bindings}]
+    })
+}
+
+fn parse(artifact: &Value, revision: &str) -> Result<LeanManifest, LeanBindingError> {
+    LeanManifest::parse(&serde_json::to_vec(artifact).expect("JSON"), revision)
+}
+
+#[trace("FR-051-AC-58", "FR-051-AC-59", "FR-094-AC-22")]
 #[test]
-fn declaration_errors_are_local_and_body_errors_keep_the_symbol() {
+fn scoped_inventory_keeps_lean_paths_without_parsing_comments_or_blocking_qsl() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(
         dir.path(),
-        "Broken.lean",
-        "namespace A\n-- formalizes: FR-001-AC-1\ntheorem bad (h : ) : True := True.intro\nend A\n",
+        PROOF,
+        "-- formalizes: FR-001-AC-1\ntheorem t : True := True.intro\n",
     );
+    write(dir.path(), "Excluded.lean", "Lean syntax is not read.");
+    write(dir.path(), ".hidden.lean", "Lean syntax is not read.");
     write(
         dir.path(),
-        "Scope.lean",
-        "namespace A\ntheorem bad : True := True.intro\nend B\n",
+        "Rules.qsl",
+        "// formalizes: FR-001\npre P1 using v on M::Server::request { }\n",
     );
-    write(
-        dir.path(),
-        "Healthy.lean",
-        "-- formalizes: FR-001-AC-1\ntheorem good : True := True.intro\n",
-    );
-    write(
-        dir.path(),
-        "ProofBody.lean",
-        "theorem partialProof : True := by\n  exact (True.intro + )\n",
-    );
-    let extraction = extract_tree(dir.path());
-    let symbols: Vec<_> = extraction
-        .symbols
-        .iter()
-        .map(|symbol| symbol.qualified_name.as_str())
-        .collect();
-    assert_eq!(symbols, ["good", "partialProof"]);
-    let messages: Vec<_> = extraction
-        .diagnostics
-        .iter()
-        .map(|d| (d.path.as_str(), d.reason.as_str()))
-        .collect();
-    assert_eq!(messages.len(), 2);
-    assert!(
-        messages[0].0 == "Broken.lean" && messages[0].1.contains("line 3"),
-        "{messages:?}"
-    );
-    assert!(
-        messages[1].0 == "Scope.lean" && messages[1].1.contains("line 3"),
-        "{messages:?}"
-    );
-    let graph = bind(&extraction, &model(&registry()));
-    assert_eq!(graph.formalizes.len(), 1);
-    assert_eq!(graph.formalizes[0].symbol, "good");
-    assert!(graph.formalizes_findings.is_empty());
-}
-
-#[trace("FR-051-AC-58", "FR-051-AC-59")]
-#[test]
-fn named_public_sections_recover_only_grammar_recognized_headers() {
-    let source = r#"module
-public section Visible.Name
-theorem dotted : True := True.intro
-end Name
-theorem outer : True := True.intro
-end Visible
-theorem hidden : True := True.intro
-@[expose] public section «local name»
-theorem localPublic : True := True.intro
-end «local name»
-theorem hiddenAfter : True := True.intro
-public section Simple
-theorem simple : True := True.intro
-end Simple
-"#;
-    let extraction = extract_file("Public.lean", SourceLanguage::Lean, source);
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
-    let symbols: Vec<_> = extraction
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.qualified_name.as_str(), symbol.line))
-        .collect();
-    assert_eq!(
-        symbols,
-        [
-            ("dotted", 3),
-            ("outer", 5),
-            ("localPublic", 9),
-            ("simple", 13)
-        ]
-    );
-    for malformed in [
-        "module\npublic section Visible.Name\ntheorem malformed (h : ) : True := True.intro\n",
-        "module\npublic section Visible.Name\ntheorem mismatched : True := True.intro\nend Wrong\n",
-        "module\npublic section 42\ntheorem unreachable : True := True.intro\n",
-    ] {
-        let extraction = extract_file("Malformed.lean", SourceLanguage::Lean, malformed);
-        assert!(extraction.symbols.is_empty(), "{malformed}");
-        assert_eq!(extraction.diagnostics.len(), 1, "{malformed}");
-    }
-}
-
-#[trace("FR-051-AC-58", "FR-094-AC-20")]
-#[test]
-fn grammar_lemma_alias_is_not_a_direct_theorem() {
-    let extraction = extract_file(
-        "Lemma.lean",
-        SourceLanguage::Lean,
-        concat!(
-            "-- formalizes: FR-001-AC-1\nlemma alias : True := True.intro\n",
-            "-- formalizes: FR-001-AC-1\ntheorem actual : True := True.intro\n",
-        ),
-    );
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
-    assert_eq!(extraction.symbols.len(), 1);
-    let graph = bind(&extraction, &model(&registry()));
-    assert_eq!(graph.formalizes.len(), 1);
-    assert_eq!(graph.formalizes[0].symbol, "actual");
-    assert_eq!(graph.formalizes_findings.len(), 1);
-    assert_eq!(
-        graph.formalizes_findings[0].kind,
-        FormalizesFindingKind::Unbound
-    );
-    assert_eq!(graph.formalizes_findings[0].line, 1);
-}
-
-#[trace("FR-051-AC-58", "FR-094-AC-19")]
-#[test]
-fn lean_qualification_escapes_only_substantive_source_components() {
-    let source = r#"namespace «B»
--- formalizes: FR-001-AC-1
-theorem «ordinary» : True := True.intro
-theorem «if» : True := True.intro
-theorem «α₂'?!» : True := True.intro
-theorem «é» : True := True.intro
-theorem «λ» : True := True.intro
-theorem «漢» : True := True.intro
--- formalizes: FR-001-AC-1
-theorem «a.b» : True := True.intro
-theorem «a space» : True := True.intro
-theorem «#x.y» : True := True.intro
-theorem «_root_».globalCanon : True := True.intro
-end B
-"#;
-    let extraction = extract_file("Names.lean", SourceLanguage::Lean, source);
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
+    let extraction = extract_tree_scoped(dir.path(), &[], &["Excluded.lean".to_string()]);
     assert_eq!(
         extraction
-            .symbols
+            .lean_source_paths
             .iter()
-            .map(|symbol| symbol.qualified_name.as_str())
+            .map(String::as_str)
             .collect::<Vec<_>>(),
-        [
-            "B.ordinary",
-            "B.if",
-            "B.α₂'?!",
-            "B.é",
-            "B.«λ»",
-            "B.«漢»",
-            "B.«a.b»",
-            "B.«a space»",
-            "B.«#x.y»",
-            "globalCanon",
-        ]
+        [PROOF]
     );
-    let reformatted = extract_file(
-        "Names.lean",
-        SourceLanguage::Lean,
-        &source.replace("«B»", "B").replace("«ordinary»", "ordinary"),
-    );
-    assert_eq!(
-        extraction
-            .symbols
-            .iter()
-            .map(|symbol| &symbol.id)
-            .collect::<Vec<_>>(),
-        reformatted
-            .symbols
-            .iter()
-            .map(|symbol| &symbol.id)
-            .collect::<Vec<_>>()
-    );
+    assert!(extraction.source_of(PROOF).is_none());
+    assert!(extraction.require_available().is_ok());
+    let model: TraceabilityModel = serde_yaml::from_str(
+        r#"
+trace_tags:
+  formalizes:
+  - name: qsl-comment
+    language: qsl
+    syntax: comment
+    pattern: '^//\s*formalizes:\s*(.*)$'
+"#,
+    )
+    .expect("QSL form");
+    let graph = bind(&extraction, &model);
+    assert!(!graph.lean_bindings_imported);
+    let before = search(&graph, &extraction, &Query::Id("FR-001".into())).expect("QSL query");
+    assert_eq!(before.formalizes.len(), 1);
+    assert_eq!(before.formalizes[0].symbol, "P1");
 
-    let dir = tempfile::tempdir().expect("tempdir");
-    write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
-    let registry = registry();
-    let mut graph = bind(&extraction, &model(&registry));
-    resolve_formalizes(
-        &mut graph,
-        &Spec::from_path(&dir.path().join("spec")),
-        &registry,
-        dir.path(),
-    );
-    for (query, expected) in [
-        (Query::SymbolName("ordinary".to_string()), "B.ordinary"),
-        (Query::SymbolName("«a.b»".to_string()), "B.«a.b»"),
-        (
-            Query::Symbol {
-                path: "Names.lean".into(),
-                qualified_name: "B.ordinary".into(),
-            },
-            "B.ordinary",
-        ),
-        (
-            Query::Symbol {
-                path: "Names.lean".into(),
-                qualified_name: "B.«a.b»".into(),
-            },
-            "B.«a.b»",
-        ),
-    ] {
-        let hits = search(&graph, &extraction, &query).unwrap();
-        assert_eq!(hits.formalizes.len(), 1);
-        assert_eq!(hits.formalizes[0].symbol, expected);
-    }
+    let mut graph = graph;
+    let manifest = parse(
+        &compiler_export(&[compiler_binding(&["t"], "FR-001-AC-1")]),
+        REVISION,
+    )
+    .expect("export");
+    manifest.import(&extraction, &mut graph).expect("import");
+    let after = search(&graph, &extraction, &Query::Id("FR-001".into())).expect("QSL query");
+    assert_eq!(before, after);
 }
 
 #[trace("FR-062-AC-28")]
 #[test]
-fn lean_forms_are_admitted_only_under_formalizes() {
-    let registry = registry();
-    let model = model(&registry);
-    let form = &model.trace_tags.formalizes[0];
-    for section in ["markers", "implements"] {
-        let mut misplaced = TraceabilityModel::default();
-        if section == "markers" {
-            misplaced.trace_tags.markers.push(form.clone());
-        } else {
-            misplaced.trace_tags.implements.push(form.clone());
+fn legacy_lean_comment_forms_are_refused() {
+    let form = quire_rs::traceability::TraceMarkerForm {
+        name: "legacy-lean".into(),
+        language: quire_rs::traceability::SourceLanguage::Lean,
+        pattern: "(.*)".into(),
+        template: None,
+        syntax: Some(quire_rs::traceability::TraceMarkerSyntax::Comment),
+        entry_paths: None,
+    };
+    for section in ["markers", "implements", "formalizes"] {
+        let mut model = TraceabilityModel::default();
+        match section {
+            "markers" => model.trace_tags.markers.push(form.clone()),
+            "implements" => model.trace_tags.implements.push(form.clone()),
+            "formalizes" => model.trace_tags.formalizes.push(form.clone()),
+            _ => unreachable!(),
         }
-        let errors = misplaced.validate();
+        let errors = model.validate();
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].reason.contains(&form.name) && errors[0].reason.contains(section));
+        assert!(
+            errors[0].reason.contains(section) && errors[0].reason.contains(&form.name),
+            "{errors:?}"
+        );
     }
 }
 
-#[trace("FR-094-AC-19", "FR-094-AC-20")]
+#[trace("FR-094-AC-19", "FR-094-AC-21")]
 #[test]
-fn lean_marker_attachment_is_structural_and_query_keeps_authored_id() {
-    let source = r#"-- formalizes: ix://example/lean/FR-001-AC-1
-
--- explanation
-/-- proof docs -/
-@[simp]
-theorem attached : True := True.intro
-theorem trailing : True := True.intro -- formalizes: FR-001-AC-1
-/- outer
-   /- -- formalizes: FR-001-AC-1 -/
-   -- formalizes: FR-001-AC-1
--/
-theorem afterBlock : True := True.intro
-theorem body : True := by
-  -- formalizes: FR-001-AC-1
-  exact True.intro
--- formalizes: FR-001-AC-1
-namespace Other
-theorem afterScope : True := True.intro
--- formalizes: FR-001-AC-1
-def text := "-- formalizes: FR-001-AC-1"
-theorem afterDefinition : True := True.intro
--- formalizes: FR-001-AC-1
-set_option pp.all true in
-theorem wrapped : True := True.intro
-end Other
--- formalizes: FR-001-AC-1
-"#;
-    let extraction = extract_file("src/Proof.lean", SourceLanguage::Lean, source);
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
-    let registry = registry();
-    let mut graph = bind(&extraction, &model(&registry));
-    assert_eq!(graph.formalizes.len(), 1, "{:?}", graph.formalizes);
-    let unbound: Vec<_> = graph
-        .formalizes_findings
-        .iter()
-        .map(|finding| (finding.kind, finding.line))
-        .collect();
-    assert_eq!(
-        unbound,
-        [16, 19, 22, 26].map(|line| (FormalizesFindingKind::Unbound, line))
-    );
-    assert!(
-        search(&graph, &extraction, &Query::Id("FR-001-AC-1".into()))
-            .unwrap()
-            .formalizes
-            .is_empty()
-    );
+fn elaborated_names_keep_structure_and_authored_ids_across_queries() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
+    write(dir.path(), PROOF, "Opaque to the importer");
     let spec = Spec::from_members(vec![CorpusMember {
-        identity: Some("example/lean".to_string()),
+        identity: Some("example/lean".into()),
         load: load_repo(&dir.path().join("spec")),
     }])
     .expect("named corpus");
+    let extraction = extract_tree_scoped(dir.path(), &[Path::new("spec")], &[]);
+    let registry = registry();
+    let mut graph = bind(&extraction, registry.traceability().expect("model"));
+    let manifest = parse(
+        &compiler_export(&[
+            compiler_binding(&["Namespace", "a.b"], "ix://example/lean/FR-001-AC-1"),
+            json!({
+                "theorem":[{"kind":"string","value":"Namespace"},{"kind":"number","value":"123"}],
+                "criterion_id":"FR-001-AC-1",
+                "line":9
+            }),
+            compiler_binding(&["Namespace", "123"], "FR-001-AC-1"),
+        ]),
+        REVISION,
+    )
+    .expect("export");
+    manifest.import(&extraction, &mut graph).expect("import");
+    assert!(
+        search(&graph, &extraction, &Query::Id("FR-001-AC-1".into()))
+            .expect("unresolved query")
+            .formalizes
+            .is_empty()
+    );
     resolve_formalizes(&mut graph, &spec, &registry, dir.path());
-    let (claim, criterion) = graph
-        .resolved_lean_formalizations()
-        .next()
-        .expect("resolved claim");
-    assert_eq!(criterion.source, "acceptance-criterion");
-    assert_eq!(criterion.document, "spec/FR-001.md");
-    assert_eq!(criterion.id, "FR-001-AC-1");
-    assert_eq!(claim.trace_id, "ix://example/lean/FR-001-AC-1");
+    let mut forward = Vec::new();
     for query in [
         Query::Id("FR-001-AC-1".into()),
         Query::Id("ix://example/lean/FR-001-AC-1".into()),
-        Query::Symbol {
-            path: "src/Proof.lean".into(),
-            qualified_name: "attached".into(),
-        },
     ] {
+        let result = search(&graph, &extraction, &query).expect("query");
+        assert_eq!(result.formalizes.len(), 3);
+        if forward.is_empty() {
+            forward = result.formalizes;
+        } else {
+            assert_eq!(result.formalizes, forward);
+        }
+    }
+    for query in [
+        Query::Symbol {
+            path: PROOF.into(),
+            qualified_name: "Namespace.«a.b»".into(),
+        },
+        Query::SymbolName("«a.b»".into()),
+    ] {
+        let result = search(&graph, &extraction, &query).expect("query");
+        assert_eq!(result.formalizes.len(), 1);
+        let claim = &result.formalizes[0];
+        assert_eq!(claim.trace_id, "ix://example/lean/FR-001-AC-1");
+        assert_eq!(claim.line, None);
+        assert!(claim.is_lean());
         assert_eq!(
-            search(&graph, &extraction, &query)
-                .unwrap()
-                .formalizes
-                .as_slice(),
-            std::slice::from_ref(claim)
+            graph.lean_declarations[&claim.symbol_id].theorem,
+            [
+                LeanNameComponent::String("Namespace".into()),
+                LeanNameComponent::String("a.b".into())
+            ]
         );
     }
+    let located = forward
+        .iter()
+        .find(|claim| claim.line == Some(9))
+        .expect("line");
+    assert_eq!(located.symbol, "Namespace.123");
+    assert!(forward
+        .iter()
+        .any(|claim| claim.symbol == "Namespace.«123»"));
     assert!(search(
         &graph,
         &extraction,
         &Query::Id("ix://wrong/repo/FR-001-AC-1".into())
     )
-    .unwrap()
+    .expect("query")
     .formalizes
     .is_empty());
-    assert!(bind(&extraction, registry.traceability().expect("no form"))
-        .formalizes
-        .is_empty());
-
-    let between_prefix_and_theorem = extract_file(
-        "Prefix.lean",
-        SourceLanguage::Lean,
-        "@[simp]\n-- formalizes: FR-001-AC-1\ntheorem prefixed : True := True.intro\n",
-    );
-    let graph = bind(&between_prefix_and_theorem, &model(&registry));
-    assert_eq!(graph.formalizes.len(), 1, "{:?}", graph.formalizes_findings);
-    assert_eq!(graph.formalizes[0].symbol, "prefixed");
 }
 
-#[trace("FR-094-AC-21")]
+#[trace("FR-094-AC-20")]
 #[test]
-fn anonymous_inventory_rejects_qualified_markers_and_queries() {
+fn native_compiler_export_roundtrips_with_its_declaration_line() {
+    let bytes = include_bytes!("../fixtures/traceability/lean-bindings-v1.json");
+    let artifact: Value = serde_json::from_slice(bytes).expect("compiler-exported JSON");
+    let revision = artifact["revision"].as_str().expect("fixture revision");
+    let manifest = LeanManifest::parse(bytes, revision).expect("export");
+    assert_eq!(
+        serde_json::to_value(&manifest).expect("serialized export"),
+        artifact
+    );
+
     let dir = tempfile::tempdir().expect("tempdir");
-    write(dir.path(), "spec/FR-001.md", &requirement("FR-001"));
-    let spec = Spec::from_path(&dir.path().join("spec"));
-    let registry = registry();
-    let extraction = extract_file(
-        "Proof.lean",
-        SourceLanguage::Lean,
-        concat!(
-            "-- formalizes: ix://wrong/repo/FR-001-AC-1\ntheorem wrong : True := True.intro\n",
-            "-- formalizes: FR-001-AC-1\ntheorem right : True := True.intro\n",
-        ),
-    );
-    let mut graph = bind(&extraction, &model(&registry));
-    resolve_formalizes(&mut graph, &spec, &registry, dir.path());
-    assert_eq!(graph.formalizes_unknown.len(), 1);
-    assert_eq!(
-        graph.formalizes_unknown[0].trace_id,
-        "ix://wrong/repo/FR-001-AC-1"
-    );
-    assert_eq!(
-        graph
-            .resolved_lean_formalizations()
-            .map(|(claim, _)| claim.symbol.as_str())
-            .collect::<Vec<_>>(),
-        ["right"]
-    );
-    for (id, count) in [("ix://wrong/repo/FR-001-AC-1", 0), ("FR-001-AC-1", 1)] {
-        assert_eq!(
-            search(&graph, &extraction, &Query::Id(id.into()))
-                .unwrap()
-                .formalizes
-                .len(),
-            count
-        );
+    write(dir.path(), "Proof.lean", "Opaque to the importer");
+    let extraction = extract_tree(dir.path());
+    let mut graph = bind(&extraction, &TraceabilityModel::default());
+    manifest
+        .import(&extraction, &mut graph)
+        .expect("scoped import");
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].symbol, "Demo.reverse_empty");
+    assert_eq!(graph.formalizes[0].line, Some(6));
+    assert!(quire_rs::symbols::lean_bindings::is_lean_module_name(
+        "Proof.α₂"
+    ));
+    assert!(!quire_rs::symbols::lean_bindings::is_lean_module_name(
+        "--flag"
+    ));
+}
+
+#[cfg(unix)]
+#[trace("FR-094-AC-19", "FR-094-AC-20")]
+#[test]
+fn scoped_import_accepts_a_colon_in_a_posix_path() {
+    let path = "src:lean/Proof.lean";
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), path, "Opaque to the importer");
+    let extraction = extract_tree(dir.path());
+
+    let mut artifact = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
+    artifact["modules"][0]["path"] = json!(path);
+    let manifest = parse(&artifact, REVISION).expect("export");
+    let mut graph = bind(&extraction, &TraceabilityModel::default());
+    manifest
+        .import(&extraction, &mut graph)
+        .expect("scoped import");
+    assert_eq!(graph.formalizes.len(), 1);
+    assert_eq!(graph.formalizes[0].path, path);
+}
+
+#[trace("FR-094-AC-20")]
+#[test]
+fn invalid_or_out_of_scope_exports_leave_graph_untouched() {
+    let good = compiler_export(&[compiler_binding(&["Proof", "t"], "FR-001-AC-1")]);
+    assert!(matches!(
+        parse(&good, "another"),
+        Err(LeanBindingError::Stale { .. })
+    ));
+
+    let mut malformed = good.clone();
+    malformed["modules"][0]["bindings"][0]["theorem"][0] = json!({"kind":"number","value":"01"});
+    assert!(matches!(
+        parse(&malformed, REVISION),
+        Err(LeanBindingError::Binding { .. })
+    ));
+    malformed = good.clone();
+    malformed["modules"][0]["bindings"][0]["line"] = json!(0);
+    assert!(matches!(
+        parse(&malformed, REVISION),
+        Err(LeanBindingError::Json(_))
+    ));
+    malformed = good.clone();
+    malformed["toolchain"]["commit"] = json!("wrong");
+    assert!(matches!(
+        parse(&malformed, REVISION),
+        Err(LeanBindingError::Toolchain { .. })
+    ));
+    malformed = good.clone();
+    for path in ["../outside.lean", "C:/outside.lean", "z:relative.lean"] {
+        malformed["modules"][0]["path"] = json!(path);
+        assert!(matches!(
+            parse(&malformed, REVISION),
+            Err(LeanBindingError::Path(_))
+        ));
     }
+    malformed = good.clone();
+    let modules = malformed["modules"].as_array_mut().expect("modules");
+    modules.push(modules[0].clone());
+    assert!(matches!(
+        parse(&malformed, REVISION),
+        Err(LeanBindingError::DuplicateModule { .. })
+    ));
+    malformed = good.clone();
+    let bindings = malformed["modules"][0]["bindings"]
+        .as_array_mut()
+        .expect("bindings");
+    bindings.push(bindings[0].clone());
+    assert!(matches!(
+        parse(&malformed, REVISION),
+        Err(LeanBindingError::DuplicateBinding { .. })
+    ));
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), PROOF, "Opaque");
+    let extraction = extract_tree(dir.path());
+    let mut artifact = good;
+    artifact["modules"]
+        .as_array_mut()
+        .expect("modules")
+        .push(json!({"module":"Additional", "path":"Missing.lean", "bindings":[]}));
+    let manifest = parse(&artifact, REVISION).expect("well-shaped export");
+    let mut graph = bind(&extraction, &TraceabilityModel::default());
+    let original = graph.clone();
+    assert!(matches!(
+        manifest.import(&extraction, &mut graph),
+        Err(LeanBindingError::OutsideScope { .. })
+    ));
+    assert_eq!(graph, original);
 }
 
 #[trace("FR-094-AC-21", "FR-094-AC-22")]
 #[test]
-fn criterion_joins_use_authority_and_document_without_moving_coverage() {
+fn scoped_criterion_collisions_and_missing_ids_do_not_change_coverage() {
     let dir = tempfile::tempdir().expect("tempdir");
+    write(dir.path(), PROOF, "Opaque");
     write(dir.path(), "a/spec/FR-001.md", &requirement("FR-001"));
     write(dir.path(), "b/spec/FR-001.md", &requirement("FR-001"));
-    let specs = || {
-        Spec::from_members(
-            ["a", "b"]
-                .map(|repo| CorpusMember {
-                    identity: Some(format!("example/{repo}")),
-                    load: load_repo(&dir.path().join(repo).join("spec")),
-                })
-                .into(),
-        )
-        .expect("corpus")
-    };
+    let spec = Spec::from_members(
+        ["a", "b"]
+            .map(|repo| CorpusMember {
+                identity: Some(format!("example/{repo}")),
+                load: load_repo(&dir.path().join(repo).join("spec")),
+            })
+            .into(),
+    )
+    .expect("corpus");
     let registry = registry();
-    let model = model(&registry);
-    let extraction = extract_file(
-        "Proof.lean",
-        SourceLanguage::Lean,
-        concat!(
-            "-- formalizes: ix://example/a/FR-001-AC-1, ix://example/a/FR-001-AC-1\n",
-            "theorem a : True := True.intro\n",
-            "-- formalizes: ix://example/b/FR-001-AC-1\ntheorem b : True := True.intro\n",
-            "-- formalizes: FR-001-AC-1, ix://example/nope/FR-001-AC-1, FR-001, FR-404-AC-1\n",
-            "theorem wrong : True := True.intro\n",
-        ),
-    );
-    assert!(
-        extraction.diagnostics.is_empty(),
-        "{:?}",
-        extraction.diagnostics
-    );
-    let mut graph = bind(&extraction, &model);
-    let spec = specs();
-    let unresolved_report = compute(&spec, &registry, &graph, dir.path()).expect("report");
+    let extraction = extract_tree(dir.path());
+    let control = bind(&extraction, registry.traceability().expect("model"));
+    let mut graph = control.clone();
+    parse(
+        &compiler_export(&[
+            compiler_binding(&["a"], "ix://example/a/FR-001-AC-1"),
+            compiler_binding(&["b"], "ix://example/b/FR-001-AC-1"),
+            compiler_binding(&["ambiguous"], "FR-001-AC-1"),
+            compiler_binding(&["wrongAuthority"], "ix://example/nope/FR-001-AC-1"),
+            compiler_binding(&["unknown"], "F1_Case_19"),
+            compiler_binding(&["normalized"], "ix://example/a/FR_001_AC_1"),
+            compiler_binding(&["notACriterion"], "FR-001"),
+        ]),
+        REVISION,
+    )
+    .expect("export")
+    .import(&extraction, &mut graph)
+    .expect("import");
+    let unresolved = compute(&spec, &registry, &graph, dir.path()).expect("unresolved report");
     resolve_formalizes(&mut graph, &spec, &registry, dir.path());
     let report = compute(&spec, &registry, &graph, dir.path()).expect("resolved report");
-    let control = compute(
-        &spec,
-        &registry,
-        &bind(&Default::default(), &model),
-        dir.path(),
-    )
-    .expect("control");
-    assert_eq!(report.diagnostics, unresolved_report.diagnostics);
+    let control = compute(&spec, &registry, &control, dir.path()).expect("control");
+    assert_eq!(report.diagnostics, unresolved.diagnostics);
     assert_eq!(report.totals, control.totals);
     assert_eq!(report.untracked_symbols, control.untracked_symbols);
     assert!(
@@ -557,80 +395,19 @@ fn criterion_joins_use_authority_and_document_without_moving_coverage() {
     assert_eq!(graph.formalizes_unknown.len(), 4);
     assert_eq!(
         graph
-            .formalizes_findings
-            .iter()
-            .map(|f| f.kind)
-            .collect::<Vec<_>>(),
-        [FormalizesFindingKind::Duplicate]
-    );
-    assert_eq!(
-        graph
             .resolved_lean_formalizations()
             .map(|(r, c)| (r.symbol.as_str(), c.document.as_str()))
             .collect::<Vec<_>>(),
-        [("a", "a/spec/FR-001.md"), ("b", "b/spec/FR-001.md")]
+        [
+            ("a", "a/spec/FR-001.md"),
+            ("b", "b/spec/FR-001.md"),
+            ("normalized", "a/spec/FR-001.md")
+        ]
     );
-    for (query, expected) in [
-        ("FR-001-AC-1", vec![]),
-        ("ix://example/a/FR-001-AC-1", vec!["a"]),
-        ("ix://example/b/FR-001-AC-1", vec!["b"]),
-        ("ix://example/nope/FR-001-AC-1", vec![]),
-    ] {
-        let hits = search(&graph, &extraction, &Query::Id(query.into())).unwrap();
-        assert_eq!(
-            hits.formalizes
-                .iter()
-                .map(|r| r.symbol.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
-    }
-    write(dir.path(), "a/spec/FR-002.md", &requirement("FR-002"));
-    let mut graph = bind(&extraction, &model);
-    resolve_formalizes(&mut graph, &specs(), &registry, dir.path());
-    assert_eq!(
-        graph
+    assert!(
+        search(&graph, &extraction, &Query::Id("FR-001-AC-1".into()))
+            .expect("query")
             .formalizes
-            .iter()
-            .map(|claim| claim.symbol.as_str())
-            .collect::<Vec<_>>(),
-        ["b"]
+            .is_empty()
     );
-}
-
-#[trace("FR-094-AC-19", "FR-094-AC-22")]
-#[test]
-fn lean_and_qsl_forms_are_isolated_even_when_patterns_overlap() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    write(
-        dir.path(),
-        "Proof.lean",
-        "-- formalizes: FR-001-AC-1\ntheorem t : True := True.intro\n",
-    );
-    write(
-        dir.path(),
-        "Rules.qsl",
-        "// formalizes: FR-001\npre P1 using v on M::Server::request { }\n",
-    );
-    let extraction = extract_tree(dir.path());
-    let registry = registry();
-    let mut model = model(&registry);
-    let foreign = r#"trace_tags:
-  formalizes:
-  - name: broad-qsl
-    language: qsl
-    syntax: comment
-    pattern: '^..\s*formalizes:\s*(.*)$'
-"#;
-    let qsl: TraceabilityModel = serde_yaml::from_str(foreign).expect("QSL form");
-    let control = bind(&extraction, &qsl);
-    assert_eq!(control.formalizes.len(), 1);
-    let mut broad_lean = model.trace_tags.formalizes.remove(0);
-    broad_lean.pattern = qsl.trace_tags.formalizes[0].pattern.clone();
-    model.trace_tags.formalizes = vec![broad_lean, qsl.trace_tags.formalizes[0].clone()];
-    let mixed = bind(&extraction, &model);
-    assert_eq!(mixed.formalizes.len(), 2);
-    assert_eq!(mixed.formalizes[0].form, "lean-formalizes-comment");
-    assert_eq!(mixed.formalizes[1..], control.formalizes);
-    assert_eq!(mixed.binding_census, control.binding_census);
 }
