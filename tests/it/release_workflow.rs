@@ -14,8 +14,8 @@
 use ix_trace_rs::trace;
 use serde_yaml::{Mapping, Value};
 use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
 fn workflow(name: &str) -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -659,12 +659,7 @@ fn tc_2239_stale_run_record_refuses_terra_bundle() {
 fn tc_2241_make_evidence_refuses_a_dirty_checkout_before_running_tests() {
     let root = tempfile::tempdir().expect("create checkout fixture");
     let checkout = root.path();
-    let git_init = Command::new("git")
-        .args(["init", "--quiet"])
-        .current_dir(checkout)
-        .status()
-        .expect("initialize synthetic checkout");
-    assert!(git_init.success(), "synthetic checkout initialized");
+    git_fixture(checkout, &["init", "--quiet"]);
     fs::create_dir(checkout.join("scripts")).expect("create scripts directory");
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     fs::copy(repository.join("Makefile"), checkout.join("Makefile"))
@@ -698,21 +693,13 @@ fn tc_2241_make_evidence_refuses_a_dirty_checkout_before_running_tests() {
         "refusal happens before evidence or test output is created"
     );
 
-    let clone = root.path().join("uninitialized-submodule-checkout");
-    let cloned = Command::new("git")
-        .args(["clone", "--quiet", "--shared", "--no-recurse-submodules"])
-        .arg(&repository)
-        .arg(&clone)
-        .status()
-        .expect("clone checkout with submodule left uninitialized");
-    assert!(
-        cloned.success(),
-        "synthetic checkout cloned without submodules"
-    );
+    let submodule_checkout = tempfile::tempdir().expect("create submodule fixture");
+    let checkout = submodule_checkout.path();
+    initialize_unchecked_submodule(checkout);
     let preflight = Command::new("python3")
         .arg(repository.join("scripts/check_release_evidence_checkout.py"))
         .args(["--repo-root"])
-        .arg(&clone)
+        .arg(checkout)
         .output()
         .expect("check uninitialized submodule checkout");
     assert!(
@@ -723,6 +710,73 @@ fn tc_2241_make_evidence_refuses_a_dirty_checkout_before_running_tests() {
         String::from_utf8_lossy(&preflight.stderr).contains("release_evidence_dirty_checkout"),
         "submodule refusal diagnostic is stable"
     );
+}
+
+fn initialize_unchecked_submodule(checkout: &Path) {
+    git_fixture(checkout, &["init", "--quiet", "--object-format=sha1"]);
+    fs::write(
+        checkout.join(".gitmodules"),
+        "[submodule \"corpus\"]\n\tpath = corpus\n\turl = ./unused-corpus\n",
+    )
+    .expect("declare the uninitialized submodule");
+    git_fixture(checkout, &["add", ".gitmodules"]);
+    let absent_commit = "1111111111111111111111111111111111111111";
+    git_fixture(
+        checkout,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{absent_commit},corpus"),
+        ],
+    );
+    git_fixture(
+        checkout,
+        &[
+            "-c",
+            "user.name=Release Evidence Test",
+            "-c",
+            "user.email=fixture@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "--quiet",
+            "-m",
+            "Fixture with an uninitialized submodule",
+        ],
+    );
+    fs::create_dir(checkout.join("corpus")).expect("create empty submodule checkout directory");
+    let clean = git_fixture(
+        checkout,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ],
+    );
+    assert!(clean.stdout.is_empty(), "the superproject is clean");
+    let state = git_fixture(checkout, &["submodule", "status", "--recursive"]);
+    assert!(
+        String::from_utf8_lossy(&state.stdout).starts_with(&format!("-{absent_commit} corpus")),
+        "the committed gitlink is uninitialized: {state:?}"
+    );
+}
+
+fn git_fixture(checkout: &Path, args: &[&str]) -> Output {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(checkout)
+        .output()
+        .expect("run Git for synthetic checkout");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
 }
 
 #[trace("FR-095-AC-2")]
