@@ -1256,7 +1256,7 @@ struct CompiledFrontmatterSchema {
     ref_error: Option<String>,
 }
 
-#[implements("FR-069-AC-48", "FR-069-AC-50")]
+#[implements("FR-037-AC-9", "FR-069-AC-48", "FR-069-AC-50")]
 fn finish_compiled(
     module: &str,
     manifest: &Manifest,
