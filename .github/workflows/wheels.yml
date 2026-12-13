@@ -182,17 +182,24 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Encode GCP key to base64
-        id: key
-        run: echo "b64=$(echo -n '${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}' | base64 -w 0)" >> "$GITHUB_OUTPUT"
-
       # INTERNAL registry ONLY. TWINE_REPOSITORY_URL is the GCP Artifact
       # Registry — twine never contacts pypi.org.
+      # The registry password is the base64 form of the key. That is a new value
+      # the runner does not know as a secret, so it is registered as a log mask
+      # before twine can use it, and it never enters a step output or env header.
       - name: Upload to GCP Artifact Registry
         env:
           TWINE_USERNAME: _json_key_base64
-          TWINE_PASSWORD: ${{ steps.key.outputs.b64 }}
+          GCP_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
           TWINE_REPOSITORY_URL: https://${{ vars.GCP_REGION }}-python.pkg.dev/${{ vars.GCP_PROJECT_NAME }}/${{ vars.GCP_PYPI }}/
         run: |
+          set -euo pipefail
+          if [ -z "$GCP_KEY" ]; then
+            echo "GCP_SERVICE_ACCOUNT_KEY is empty." >&2
+            exit 1
+          fi
+          TWINE_PASSWORD=$(printf '%s' "$GCP_KEY" | base64 -w 0)
+          echo "::add-mask::$TWINE_PASSWORD"
+          export TWINE_PASSWORD
           pip install twine==6.2.0
           twine upload --non-interactive --verbose dist/*.whl
