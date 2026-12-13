@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
     secrets:
-      GCP_SERVICE_ACCOUNT_KEY:
+      GCP_PYPI_KEY:
         required: false
   workflow_dispatch:
     inputs:
@@ -190,12 +190,12 @@ jobs:
       - name: Upload to GCP Artifact Registry
         env:
           TWINE_USERNAME: _json_key_base64
-          GCP_KEY: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+          GCP_KEY: ${{ secrets.GCP_PYPI_KEY }}
           TWINE_REPOSITORY_URL: https://${{ vars.GCP_REGION }}-python.pkg.dev/${{ vars.GCP_PROJECT_NAME }}/${{ vars.GCP_PYPI }}/
         run: |
           set -euo pipefail
           if [ -z "$GCP_KEY" ]; then
-            echo "GCP_SERVICE_ACCOUNT_KEY is empty." >&2
+            echo "GCP_PYPI_KEY is empty." >&2
             exit 1
           fi
           TWINE_PASSWORD=$(printf '%s' "$GCP_KEY" | base64 -w 0)
