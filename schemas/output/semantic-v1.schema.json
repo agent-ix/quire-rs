@@ -535,7 +535,16 @@
         "params": { "type": "array", "items": { "$ref": "#/$defs/fieldDecl" } },
         "returns": { "$ref": "#/$defs/typeRef" },
         "pre": { "type": "array", "items": { "$ref": "#/$defs/clauseRef" } },
-        "post": { "type": "array", "items": { "$ref": "#/$defs/clauseRef" } }
+        "post": { "type": "array", "items": { "$ref": "#/$defs/clauseRef" } },
+        "fails": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["typeName", "sourceSpan"],
+          "properties": {
+            "typeName": { "$ref": "#/$defs/identifier" },
+            "sourceSpan": { "$ref": "#/$defs/sourceLocus" }
+          }
+        }
       }
     }
   }

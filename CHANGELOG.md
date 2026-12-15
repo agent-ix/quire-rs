@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.68.0] — 2026-12-14
+
+### Added
+
+- A `Fails:` line under an operation exposes the authored failure type and
+  source span in semantic extraction. The lowering frontend resolves the type
+  (PLAT-2280, FR-071).
+
 ## [0.67.1] — 2026-12-12
 
 ### Added

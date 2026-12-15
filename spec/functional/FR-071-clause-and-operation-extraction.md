@@ -54,10 +54,12 @@ none of it.
 - `clauseText`: a map from `clauseId` to the fence body: the bytes between
   the end of the opening fence line and the start of the closing fence line,
   final line terminator excluded, CR bytes preserved.
-- `operations[]`: `OperationDecl` entries `{ name, params, returns?, pre, post }`
+- `operations[]`: `OperationDecl` entries `{ name, params, returns?, pre, post, fails? }`
   whose `params` are `FieldDecl` entries (empty when no table) and whose
   `pre`/`post` are `ClauseRef` entries `{ language, clauseId }` copying the
-  referenced clause's language.
+  referenced clause's language. `fails`, when present, carries `{ typeName,
+  sourceSpan }` in the semantic extraction record. The semantic-core
+  declaration record used for module data schemas omits `fails`.
 - `operationExpressions?`: `{ operation, slot, expression }[]` of the
   inline expressions of `Pre:`/`Post:` lines (Behavior, "Inline
   expressions"), an additive optional key of the semantic-v1 record.
@@ -114,11 +116,17 @@ Operations:
   heading) SHALL own an optional table with the header
   `Param | Type | Multiplicity | Constraints` (cells mapped by FR-070; a
   `unit` on `Returns` is `agent-ix.semantic-core.UNIT_ON_RETURNS`), an
-  optional `Returns: <Type>[<mult>]` line, and optional `Pre:` and
+  optional `Returns: <Type>[<mult>]` line, an optional `Fails: <Type>` line,
+  and optional `Pre:` and
   `Post:` lines, each holding either one or more comma-separated clause ids
   of the same artifact's `## Invariants` or one inline expression
   ("Inline expressions" below). `Pre:` fills the operation's `pre` and
   `Post:` its `post`.
+- A `Fails:` line SHALL hold exactly one `Identifier`. The engine SHALL carry
+  that identifier as `typeName` with a `SourceLocus` covering its authored
+  bytes, excluding surrounding whitespace. Resolution and failure-type
+  eligibility belong to the lowering frontend. If the value is missing or
+  malformed, the engine SHALL emit `semantic.invalid-fails` at that line.
 - If a `Pre:` or `Post:` clause id names no invariant clause, then the engine SHALL
   emit `semantic.dangling-clause-ref` at that line. If a second operation
   carries a name already declared, then the engine SHALL emit
@@ -188,7 +196,8 @@ Inline expressions (CR-199, PLAT-57):
 
 General:
 
-- Every produced `ClauseRef` and `OperationDecl` SHALL validate against the
+- Every produced `ClauseRef` and the semantic-core projection of every
+  `OperationDecl` SHALL validate against the
   embedded `ClauseRef.json` and `OperationDecl.json`; an entry that does not
   is an engine defect and SHALL fail extraction with
   `semantic.internal-invalid-decl`, never be dropped.
@@ -199,8 +208,8 @@ General:
   three leading spaces, closed by a run of the same character at least as
   long), proven by agreement on every fixture, leaving the
   [FR-005](./FR-005-parse-document-api.md) document shape unchanged.
-- The engine SHALL read `Clause:`, `Returns:`, `Pre:`, and `Post:`
-  lines outside fences only; a second `Returns:`, `Pre:`, or `Post:`
+- The engine SHALL read `Clause:`, `Returns:`, `Fails:`, `Pre:`, and `Post:`
+  lines outside fences only; a second `Returns:`, `Fails:`, `Pre:`, or `Post:`
   line, or a
   second parameter table under one operation, is
   `semantic.duplicate-operation-line`.
@@ -232,7 +241,7 @@ General:
 | FR-071-AC-2 | The six `fence-` cases of `operations-cases.json`, `fence-ocl-carried` among them, yield the recorded code, severity, column, message, and fence locus, and the recorded `clauses`, `clauseText`, and clause availability where present; `filament` yields no advisory. | Test |
 | FR-071-AC-3 | `duplicate-clause-id` fails at the second heading, `clause-id-not-identifier` at the heading, `inline-and-external` at the second occurrence; an ownerless fence, a bodiless heading, a heading with two fences, an unterminated fence, and an external-only `Clause:` line each yield their named code at the named locus. | Test |
 | FR-071-AC-4 | `dangling-post` fails at the `Post:` line with `semantic.dangling-clause-ref`, `duplicate-operation` at the second heading, a non-`Identifier` operation heading with `semantic.operation-name-not-identifier`; `Pre: a, b` resolves both ids into `pre`; an operation without a table yields `params: []`. | Test |
-| FR-071-AC-5 | Every produced `ClauseRef` and `OperationDecl` validates against the embedded schemas; an artifact without the sections reports both kinds `not_applicable`; a section with one erroring entry reports that kind `unavailable` (`entry-errors`) with no partial array. | Test |
+| FR-071-AC-5 | Every produced `ClauseRef` and the semantic-core projection of every `OperationDecl` validate against the embedded schemas. An artifact without the sections reports both kinds `not_applicable`. A section with one erroring entry reports that kind `unavailable` (`entry-errors`) with no partial array. | Test |
 | FR-071-AC-6 | For generated fence bodies of arbitrary UTF-8 text (backticks, tilde fences, longer closing runs, CRLF, nested shorter fences), `clauseText` equals the body bytes and the span's `startLine`, `endLine`, and `endColumn` match the fence lines. | Test |
 | FR-071-AC-7 | With no caller-supplied `sourceIdentity`, spans carry `ix://local/<scope>/spec` and one `semantic.source-identity-defaulted` advisory per document; with one supplied, spans carry it and no advisory. | Test |
 | FR-071-AC-8 | A `filament` fence under the embedded semantic-core extracts with no diagnostic and the kind available and not lossy; an `ocl` fence under the embedded semantic-core extracts with only the advisory `semantic.clause-language-unchecked` at the fence, its body carried verbatim, and the kind lossy; old-only and mixed `quire` fences and unapproved bare aliases yield `semantic.clause-language-invalid` with the clauses kind unavailable and no partial array. | Test |
@@ -242,11 +251,18 @@ General:
 | FR-071-AC-12 | A `Pre:` or `Post:` line with nothing after the key, or only commas, yields `semantic.empty-expression` at that line and the `operations` kind `unavailable` (`entry-errors`). | Test |
 | FR-071-AC-13 | An expression with invalid Filament syntax (`Pre: ))) ===`) extracts byte-for-byte with only `semantic.expression-unchecked`: no syntax diagnostic is emitted, and `operationExpressions` validates against `semantic-v1.schema.json`. | Test |
 | FR-071-AC-14 | With `operations` `unavailable` (an erroring entry) or an operation dropped, no `operationExpressions` entry is emitted for it, and none appears without its operation. | Test |
+| FR-071-AC-15 | An operation with `Fails: MissingFailure` outside fences exposes the exact type name and its byte span even when the name is absent from the bundle index. `fails` is absent from semantic extraction for an operation with no row or only a fenced example, and absent from the schema-validated semantic-core declaration record of every operation. | Test |
+| FR-071-AC-16 | An empty `Fails:` row or one with more than one type name emits `semantic.invalid-fails`; a second `Fails:` row emits `semantic.duplicate-operation-line` at that row. Either error makes `operations` unavailable with no partial declarations. | Test |
 
 ## Change record
 
 CR QSL-4081: adopt the approved exact `filament` wire and fence language.
 The old bare `quire` token is invalid, with no alias or translation.
+
+CR PLAT-2280 adds the located `Fails:` line to semantic extraction
+(FR-071-AC-15 and FR-071-AC-16) and clarifies that FR-071-AC-5 checks
+the semantic-core operation projection. The lowering frontend resolves the
+type and checks its eligibility as an operation failure.
 
 ## Dependencies
 

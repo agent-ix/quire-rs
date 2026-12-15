@@ -76,7 +76,10 @@ verbatim `clauseText` and the byte-identity constraints below.
   `fieldSources` holds the `sourceSpan` of each `fields` element (its table row
   or fence line) at the same index, and `operationSources` the `sourceSpan` of
   each operation's parameter rows and `Returns:` line, so a consumer need not
-  re-scan the source; `FieldDecl` and `OperationDecl` keep the semantic-core
+  re-scan the source. `FieldDecl` keeps the semantic-core shape. An
+  `OperationDecl` with a `Fails:` line carries the authored type and its
+  `sourceSpan` in `fails` per [FR-071](./FR-071-clause-and-operation-extraction.md).
+  The module data-schema declaration record uses the semantic-core operation
   shape.
   `operationExpressions` holds the opaque inline `Pre:`/`Post:` expressions of
   [FR-071](./FR-071-clause-and-operation-extraction.md) (CR-199), an additive

@@ -30,8 +30,8 @@ pub(crate) mod target;
 pub(crate) mod units;
 
 pub use clauses::{
-    extract_clauses, extract_operations, ClauseRef, ClausesOutcome, OperationDecl, OperationSource,
-    OperationsOutcome, SourceLocus,
+    extract_clauses, extract_operations, ClauseRef, ClausesOutcome, OperationDecl,
+    OperationFailure, OperationSource, OperationsOutcome, SourceLocus,
 };
 pub use context::{
     BundleArtifact, BundleEntry, BundleIndex, ConstructReferences, ImportedArtifact,

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::extract::dsl::{EdgeTarget, ExtractionDsl};
@@ -769,7 +769,10 @@ pub struct DeclarationRecord<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relations: Option<&'a [RelationDecl]>,
     /// FR-071 `operations`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_core_operations"
+    )]
     pub operations: Option<&'a [OperationDecl]>,
     /// FR-075 `featureOrder`: the `Features` table's names in row order.
     #[serde(rename = "featureOrder", skip_serializing_if = "Option::is_none")]
@@ -783,6 +786,19 @@ pub struct DeclarationRecord<'a> {
     /// FR-081 record keys, each the value its section produced.
     #[serde(flatten)]
     pub record: Option<&'a BTreeMap<String, Value>>,
+}
+
+#[implements("FR-071-AC-15")]
+fn serialize_core_operations<S: Serializer>(
+    operations: &Option<&[OperationDecl]>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match operations {
+        Some(operations) => {
+            serializer.collect_seq(operations.iter().map(OperationDecl::core_declaration))
+        }
+        None => serializer.serialize_none(),
+    }
 }
 
 /// One systems-model record, serialized as its own keys.
