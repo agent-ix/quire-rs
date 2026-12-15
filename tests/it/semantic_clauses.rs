@@ -7,8 +7,9 @@
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 use quire_rs::semantic::{
-    compile_module_schema, extract_clauses, extract_operations, AvailabilityState, BundleIndex,
-    ClausesOutcome, SemanticContext, SemanticSeverity,
+    compile_module_schema, extract_clauses, extract_operations, extract_semantic,
+    AvailabilityState, BundleIndex, ClausesOutcome, RequiredSections, SemanticContext,
+    SemanticExtraction, SemanticSeverity, SEMANTIC_V1_SCHEMA,
 };
 use quire_rs::Registry;
 use serde_json::{json, Value};
@@ -734,6 +735,85 @@ fn operation_params_and_returns_carry_source_loci() {
         }
     }
     assert!(seen_param && seen_returns);
+}
+
+#[trace("FR-071-AC-15")]
+#[test]
+fn operation_failure_preserves_the_authored_type_and_span() {
+    let ctx = context("operations.md");
+    let raw = artifact(
+        "",
+        "### retry\n\n  Fails: \tMissingFailure  \r\n\n### finish\n\n```text\nFails: Example\n```\n",
+    );
+    let line = case_lines(&raw, "  Fails:");
+    let extraction = extract_semantic(&raw, &ctx, &RequiredSections::default());
+    let operations = extraction.operations.as_ref().expect("operations extract");
+    let failure = operations[0].fails.as_ref().expect("authored Fails row");
+    assert_eq!(failure.type_name, "MissingFailure");
+    assert_eq!(failure.source_span.start_line, line);
+    assert_eq!(failure.source_span.start_column, 11);
+    assert_eq!(failure.source_span.end_column, Some(25));
+    assert!(operations[1].fails.is_none(), "fenced examples are ignored");
+
+    let output = serde_json::to_value(&extraction).unwrap();
+    assert_eq!(
+        output["operations"][0]["fails"],
+        json!({
+            "typeName": "MissingFailure",
+            "sourceSpan": {
+                "sourceIdentity": "ix://agent-ix/config-service/spec",
+                "path": "operations.md",
+                "startLine": line,
+                "startColumn": 11,
+                "endLine": line,
+                "endColumn": 25,
+            }
+        })
+    );
+    assert!(output["operations"][1].get("fails").is_none());
+    let schema = compile_module_schema(
+        &serde_json::from_str(SEMANTIC_V1_SCHEMA).unwrap(),
+        &|_| None,
+        "https://agent-ix.github.io/quire-rs/schemas/output/",
+    )
+    .unwrap();
+    assert!(schema.is_valid(&output), "{output}");
+    let decoded: SemanticExtraction = serde_json::from_value(output.clone()).unwrap();
+    assert_eq!(decoded.operations, extraction.operations);
+
+    let declaration = extraction.declaration_record().unwrap();
+    let gate = gate("OperationDecl");
+    for operation in declaration["operations"].as_array().unwrap() {
+        assert!(operation.get("fails").is_none(), "{operation}");
+        assert!(gate.is_valid(operation), "{operation}");
+    }
+    let mut unexpected = output;
+    unexpected["operations"][0]["extra"] = json!(true);
+    assert!(!schema.is_valid(&unexpected));
+    assert!(serde_json::from_value::<SemanticExtraction>(unexpected).is_err());
+}
+
+#[trace("FR-071-AC-16")]
+#[test]
+fn invalid_and_duplicate_operation_failures_withhold_the_section() {
+    let ctx = context("operations.md");
+    for (rows, needle, code) in [
+        ("Fails: \n", "Fails: ", "semantic.invalid-fails"),
+        ("Fails: A, B\n", "Fails: A, B", "semantic.invalid-fails"),
+        (
+            "Fails: A\nFails: B\n",
+            "Fails: B",
+            "semantic.duplicate-operation-line",
+        ),
+    ] {
+        let raw = artifact("", &format!("### healthy\n\n### invalid\n\n{rows}"));
+        let out = extract_operations(&raw, &ctx, &[]);
+        assert_eq!(out.availability.state, AvailabilityState::Unavailable);
+        assert!(out.operations.is_none(), "{rows}");
+        assert_eq!(out.diagnostics.len(), 1, "{:?}", out.diagnostics);
+        assert_eq!(out.diagnostics[0].code, code);
+        assert_eq!(out.diagnostics[0].line, Some(case_lines(&raw, needle)));
+    }
 }
 
 #[test]

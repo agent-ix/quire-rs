@@ -47,6 +47,7 @@ pub struct ClauseRef {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OperationDecl {
     pub name: String,
     pub params: Vec<FieldDecl>,
@@ -54,6 +55,43 @@ pub struct OperationDecl {
     pub returns: Option<TypeRef>,
     pub pre: Vec<ClauseRef>,
     pub post: Vec<ClauseRef>,
+    /// The authored failure type and locus, when the operation has a `Fails:` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fails: Option<OperationFailure>,
+}
+
+/// A `Fails:` type name and its authored byte span. The lowering frontend resolves the name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OperationFailure {
+    /// The type identifier as written by the author.
+    pub type_name: String,
+    /// The bytes of the identifier in the source document.
+    pub source_span: SourceLocus,
+}
+
+/// The closed semantic-core operation schema used by module data schemas.
+#[derive(Serialize)]
+pub(super) struct CoreOperationDecl<'a> {
+    name: &'a str,
+    params: &'a [FieldDecl],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    returns: Option<&'a TypeRef>,
+    pre: &'a [ClauseRef],
+    post: &'a [ClauseRef],
+}
+
+impl OperationDecl {
+    #[implements("FR-071-AC-5", "FR-071-AC-15")]
+    pub(super) fn core_declaration(&self) -> CoreOperationDecl<'_> {
+        CoreOperationDecl {
+            name: &self.name,
+            params: &self.params,
+            returns: self.returns.as_ref(),
+            pre: &self.pre,
+            post: &self.post,
+        }
+    }
 }
 
 /// The constant `kind` of an [`Expression`]: what tells an inline expression
@@ -151,7 +189,7 @@ pub struct OperationsOutcome {
 }
 
 /// Where one operation's parameters and `Returns:` line were read, kept beside
-/// `OperationDecl` so that stays byte-identical to the semantic-core model.
+/// `OperationDecl` to preserve their semantic-core representation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationSource {
@@ -539,6 +577,7 @@ pub(crate) fn declared_operation_names(raw: &str) -> Vec<String> {
 }
 
 /// FR-071 Operations. `clauses` are the artifact's extracted invariants.
+#[implements("FR-071-AC-15", "FR-071-AC-16")]
 pub fn extract_operations(
     raw: &str,
     ctx: &SemanticContext,
@@ -632,15 +671,17 @@ pub fn extract_operations(
                 }
             }
         }
-        // Returns / Pre / Post and the FR-075 frame lines.
+        // Returns / Fails / Pre / Post and the FR-075 frame lines.
         let mut returns = None;
+        let mut fails = None;
         let mut pre = Vec::new();
         let mut post = Vec::new();
         let mut frame = FrameLines::default();
         let mut op_expressions: Vec<OperationExpression> = Vec::new();
         let mut seen_slots: Vec<OpSlot> = Vec::new();
         for l in lines_outside_fences(&lines, heading.heading_line + 1, heading.end) {
-            let text = lines[l - 1].trim_end_matches('\r').trim();
+            let line_text = lines[l - 1].trim_end_matches('\r');
+            let text = line_text.trim();
             let Some((key, slot, feature, rest)) = OP_LINES
                 .iter()
                 .find_map(|(k, slot, f)| text.strip_prefix(k).map(|r| (*k, *slot, *f, r)))
@@ -667,10 +708,31 @@ pub fn extract_operations(
                 continue;
             }
             seen_slots.push(slot);
+            let value_span = |value: &str| {
+                let start = line_text.len() - line_text.trim_start().len()
+                    + key.len()
+                    + (rest.len() - rest.trim_start().len());
+                text_span(ctx, l, start..start + value.len())
+            };
             match (slot, feature) {
                 (OpSlot::Returns, _) => {
                     returns = parse_returns(rest.trim(), l, &name, ctx, &mut diagnostics);
                     returns_locus = Some(line_span(ctx, &lines, l));
+                }
+                (OpSlot::Fails, _) => {
+                    let type_name = rest.trim();
+                    if is_identifier(type_name) {
+                        fails = Some(OperationFailure {
+                            type_name: type_name.to_string(),
+                            source_span: value_span(type_name),
+                        });
+                    } else {
+                        diagnostics.push(err(
+                            "semantic.invalid-fails",
+                            l,
+                            format!("operation {name}: `Fails:` needs one type Identifier"),
+                        ));
+                    }
                 }
                 (OpSlot::Pre | OpSlot::Post, _) => {
                     let (refs, ids) = match classify_condition(rest) {
@@ -697,10 +759,6 @@ pub fn extract_operations(
                                 ),
                             ));
                             lossy = true;
-                            let line_text = lines[l - 1].trim_end_matches('\r');
-                            let start = line_text.len() - line_text.trim_start().len()
-                                + key.len()
-                                + (rest.len() - rest.trim_start().len());
                             op_expressions.push(OperationExpression {
                                 operation: name.clone(),
                                 slot: if slot == OpSlot::Pre {
@@ -708,10 +766,7 @@ pub fn extract_operations(
                                 } else {
                                     ExpressionSlot::Post
                                 },
-                                expression: Expression::new(
-                                    expr,
-                                    text_span(ctx, l, start..start + expr.len()),
-                                ),
+                                expression: Expression::new(expr, value_span(expr)),
                             });
                             (Vec::new(), Vec::new())
                         }
@@ -764,9 +819,14 @@ pub fn extract_operations(
             returns,
             pre,
             post,
+            fails,
         });
     }
-    validate_decls(&operations, "OperationDecl", &mut diagnostics);
+    validate_decls(
+        operations.iter().map(OperationDecl::core_declaration),
+        "OperationDecl",
+        &mut diagnostics,
+    );
     if diagnostics.iter().any(SemanticDiagnostic::is_error) {
         let loci: Vec<String> = diagnostics
             .iter()
@@ -801,6 +861,7 @@ pub fn extract_operations(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpSlot {
     Returns,
+    Fails,
     Pre,
     Post,
     Modifies,
@@ -809,8 +870,9 @@ enum OpSlot {
 }
 
 /// Every operation line key, its slot, and the FR-075 feature that gates it.
-const OP_LINES: [(&str, OpSlot, Option<ModelFeature>); 6] = [
+const OP_LINES: [(&str, OpSlot, Option<ModelFeature>); 7] = [
     ("Returns:", OpSlot::Returns, None),
+    ("Fails:", OpSlot::Fails, None),
     ("Pre:", OpSlot::Pre, None),
     ("Post:", OpSlot::Post, None),
     (
@@ -936,11 +998,12 @@ fn resolve_refs(
 }
 
 fn validate_decls<T: Serialize>(
-    items: &[T],
+    items: impl IntoIterator<Item = T>,
     model: &str,
     diagnostics: &mut Vec<SemanticDiagnostic>,
 ) {
-    if items.is_empty() {
+    let mut items = items.into_iter().peekable();
+    if items.peek().is_none() {
         return;
     }
     let validator = model_validator(model);
