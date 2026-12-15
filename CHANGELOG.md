@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.68.1] — 2026-12-14
+
+### Fixed
+
+- Refresh the assurance export fixture for release attestation. The corpus
+  retains the authored `satisfies` edge and harvests implicit `references`
+  from the Markdown body (#838, FR-026, FR-072).
+
 ## [0.68.0] — 2026-12-14
 
 ### Added
