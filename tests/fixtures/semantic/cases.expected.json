@@ -1381,6 +1381,61 @@
     ],
     "package": "agent-ix/spec-objects-fixture"
   },
+  "plat2280-operation-failure": {
+    "availability": {
+      "clauses": {
+        "lossy": false,
+        "state": "not_applicable"
+      },
+      "fields": {
+        "lossy": false,
+        "state": "not_applicable"
+      },
+      "operations": {
+        "lossy": false,
+        "state": "available"
+      }
+    },
+    "contractVersion": "1.0.0",
+    "diagnostics": [],
+    "formatVersion": 1,
+    "operationSources": [
+      {
+        "name": "retry",
+        "params": []
+      },
+      {
+        "name": "finish",
+        "params": []
+      }
+    ],
+    "operations": [
+      {
+        "fails": {
+          "sourceSpan": {
+            "endColumn": 25,
+            "endLine": 14,
+            "path": "spec/functional/FR-901.md",
+            "sourceIdentity": "ix://agent-ix/config-service/spec",
+            "startColumn": 11,
+            "startLine": 14
+          },
+          "typeName": "MissingFailure"
+        },
+        "name": "retry",
+        "params": [],
+        "post": [],
+        "pre": []
+      },
+      {
+        "name": "finish",
+        "params": [],
+        "post": [],
+        "pre": []
+      }
+    ],
+    "package": "agent-ix/spec-objects-fixture"
+  },
   "plat35-step-consumes-control": {
     "availability": {
       "clauses": {

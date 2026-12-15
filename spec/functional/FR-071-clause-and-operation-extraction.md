@@ -241,7 +241,7 @@ General:
 | FR-071-AC-2 | The six `fence-` cases of `operations-cases.json`, `fence-ocl-carried` among them, yield the recorded code, severity, column, message, and fence locus, and the recorded `clauses`, `clauseText`, and clause availability where present; `filament` yields no advisory. | Test |
 | FR-071-AC-3 | `duplicate-clause-id` fails at the second heading, `clause-id-not-identifier` at the heading, `inline-and-external` at the second occurrence; an ownerless fence, a bodiless heading, a heading with two fences, an unterminated fence, and an external-only `Clause:` line each yield their named code at the named locus. | Test |
 | FR-071-AC-4 | `dangling-post` fails at the `Post:` line with `semantic.dangling-clause-ref`, `duplicate-operation` at the second heading, a non-`Identifier` operation heading with `semantic.operation-name-not-identifier`; `Pre: a, b` resolves both ids into `pre`; an operation without a table yields `params: []`. | Test |
-| FR-071-AC-5 | Every produced `ClauseRef` and `OperationDecl` validates against the embedded schemas; an artifact without the sections reports both kinds `not_applicable`; a section with one erroring entry reports that kind `unavailable` (`entry-errors`) with no partial array. | Test |
+| FR-071-AC-5 | Every produced `ClauseRef` and the semantic-core projection of every `OperationDecl` validate against the embedded schemas. An artifact without the sections reports both kinds `not_applicable`. A section with one erroring entry reports that kind `unavailable` (`entry-errors`) with no partial array. | Test |
 | FR-071-AC-6 | For generated fence bodies of arbitrary UTF-8 text (backticks, tilde fences, longer closing runs, CRLF, nested shorter fences), `clauseText` equals the body bytes and the span's `startLine`, `endLine`, and `endColumn` match the fence lines. | Test |
 | FR-071-AC-7 | With no caller-supplied `sourceIdentity`, spans carry `ix://local/<scope>/spec` and one `semantic.source-identity-defaulted` advisory per document; with one supplied, spans carry it and no advisory. | Test |
 | FR-071-AC-8 | A `filament` fence under the embedded semantic-core extracts with no diagnostic and the kind available and not lossy; an `ocl` fence under the embedded semantic-core extracts with only the advisory `semantic.clause-language-unchecked` at the fence, its body carried verbatim, and the kind lossy; old-only and mixed `quire` fences and unapproved bare aliases yield `semantic.clause-language-invalid` with the clauses kind unavailable and no partial array. | Test |
@@ -260,8 +260,9 @@ CR QSL-4081: adopt the approved exact `filament` wire and fence language.
 The old bare `quire` token is invalid, with no alias or translation.
 
 CR PLAT-2280 adds the located `Fails:` line to semantic extraction
-(FR-071-AC-15 and FR-071-AC-16). The lowering frontend resolves the type and
-checks its eligibility as an operation failure.
+(FR-071-AC-15 and FR-071-AC-16) and clarifies that FR-071-AC-5 checks
+the semantic-core operation projection. The lowering frontend resolves the
+type and checks its eligibility as an operation failure.
 
 ## Dependencies
 

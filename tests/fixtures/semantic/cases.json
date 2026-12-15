@@ -216,6 +216,57 @@
       }
     },
     {
+      "name": "plat2280-operation-failure",
+      "issue_ref": "PLAT-2280",
+      "tags": [
+        "FR-071-AC-15",
+        "TC-1630",
+        "available"
+      ],
+      "input": {
+        "markdown": "---\nid: FR-901\ntitle: Operations\nobject: entity\ntype: FR\n---\n\n# FR-901: Operations\n\n## Operations\n\n### retry\n\n  Fails: \tMissingFailure  \r\n\n### finish\n",
+        "module": {
+          "contractVersion": "1.0.0",
+          "package": "agent-ix/spec-objects-fixture",
+          "exports": [
+            "entity"
+          ],
+          "imports": {}
+        },
+        "path": "spec/functional/FR-901.md",
+        "sourceIdentity": "ix://agent-ix/config-service/spec"
+      },
+      "expect": {
+        "availability": {
+          "operations": {
+            "state": "available",
+            "lossy": false
+          }
+        },
+        "operationNames": [
+          "retry",
+          "finish"
+        ],
+        "diagnosticCodes": [],
+        "absentPaths": [
+          "/operations/1/fails"
+        ],
+        "values": {
+          "/operations/0/fails": {
+            "typeName": "MissingFailure",
+            "sourceSpan": {
+              "sourceIdentity": "ix://agent-ix/config-service/spec",
+              "path": "spec/functional/FR-901.md",
+              "startLine": 14,
+              "startColumn": 11,
+              "endLine": 14,
+              "endColumn": 25
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "no-sections-not-applicable",
       "issue_ref": "agent-ix/quire-rs#388",
       "tags": [
