@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.69.0] — 2026-12-16
+
+### Added
+
+- `traceability.vocabulary_coverage.enabled_when_any` activates a vocabulary
+  check only when one of the listed document types exists, allowing ISO
+  requirement checks to stay quiet in governance-only corpora (PLAT-2185).
+
 ## [0.68.1] — 2026-12-14
 
 ### Fixed

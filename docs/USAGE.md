@@ -514,7 +514,7 @@ PyPI package named `quire` is a separate project. To install from source, build
 the wheel from a release tag with Git, Rust, and Python 3.9 or newer.
 
 ```bash
-git clone --branch v0.68.1 --depth 1 --recurse-submodules --shallow-submodules \
+git clone --branch v0.69.0 --depth 1 --recurse-submodules --shallow-submodules \
   https://github.com/agent-ix/quire-rs.git
 cd quire-rs
 python3 -m venv .venv
