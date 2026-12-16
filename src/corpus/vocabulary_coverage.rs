@@ -54,6 +54,9 @@ pub(crate) fn validate_vocabulary_coverage(
     let mut findings: Vec<(PathBuf, String, String)> = Vec::new();
 
     for coverage in &model.vocabulary_coverage {
+        if !enabled(spec, coverage) {
+            continue;
+        }
         check_coverage(
             spec,
             registry,
@@ -73,6 +76,15 @@ pub(crate) fn validate_vocabulary_coverage(
             BundleFinding::in_pack(pack::TRACE, check, path, message),
         );
     }
+}
+
+/// Implements: FR-059-AC-11
+fn enabled(spec: &Spec, coverage: &VocabularyCoverage) -> bool {
+    coverage.enabled_when_any.is_empty()
+        || coverage
+            .enabled_when_any
+            .iter()
+            .any(|kind| !spec.by_type(kind).is_empty())
 }
 
 /// The declared vocabulary for one coverage entry, read from the archetype's
@@ -383,6 +395,9 @@ pub(crate) fn coverage_records(
     let mut records = Vec::new();
     let mut diagnostics = Vec::new();
     for coverage in &model.vocabulary_coverage {
+        if !enabled(spec, coverage) {
+            continue;
+        }
         let Some(classification) = classify(spec, registry, coverage, root, &model_exclude) else {
             let origin = registry.vocabulary_coverage_origin(&coverage.name);
             diagnostics.push(CoverageDiagnostic {

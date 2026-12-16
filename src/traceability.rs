@@ -561,6 +561,10 @@ pub struct VocabularyCoverage {
     pub field: String,
     /// The `<check>` half of the `trace:<check>` severity key (FR-057).
     pub check: String,
+    /// Run this coverage declaration only when at least one document of any
+    /// listed type is present in the bundle. Empty means always enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enabled_when_any: Vec<String>,
     /// Frontmatter field on **any** document in the bundle listing values
     /// deliberately not applicable here. A value named there is *covered*, not
     /// unowned: "this product has no safety characteristic, and here is where

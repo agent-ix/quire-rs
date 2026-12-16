@@ -403,6 +403,50 @@ fn an_empty_projection_counts_only_unanswered_values() {
     fs::remove_dir_all(&root).ok();
 }
 
+#[trace("FR-059-AC-11")]
+#[test]
+fn plat_2185_governance_only_strict_corpus_passes() {
+    let root = tmpdir("plat2185_strict");
+    write(
+        &root,
+        "spec.md",
+        "---\nid: GOV-001\ntype: Governance\ntitle: Governance corpus\n\
+         ---\n\n## Description\n\nGovernance only.\n",
+    );
+    let registry =
+        Registry::load_module(&fixture_module("vocabulary-coverage-gated")).expect("load");
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+    assert!(
+        report.is_valid(),
+        "errors={:?}; warnings={:?}",
+        report.errors,
+        report.warnings
+    );
+    fs::remove_dir_all(&root).ok();
+}
+
+#[trace("FR-059-AC-11")]
+#[test]
+fn plat_2185_requirement_corpus_still_fails_strict_on_unowned_values() {
+    let root = tmpdir("plat2185_requirement");
+    write(
+        &root,
+        "FR-001.md",
+        "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n## Description\n\nA requirement exists.\n",
+    );
+    let registry =
+        Registry::load_module(&fixture_module("vocabulary-coverage-gated")).expect("load");
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+    assert!(
+        !report.is_valid(),
+        "errors={:?}; warnings={:?}",
+        report.errors,
+        report.warnings
+    );
+    assert!(!findings(&report, "unowned-quality-characteristic").is_empty());
+    fs::remove_dir_all(&root).ok();
+}
+
 // ─── CR-091 (#179): the coverage payload classifies every declared value ───
 //
 // The warnings above report only the RESIDUE — the unowned set. A consumer
