@@ -54,6 +54,9 @@ pub(crate) fn validate_vocabulary_coverage(
     let mut findings: Vec<(PathBuf, String, String)> = Vec::new();
 
     for coverage in &model.vocabulary_coverage {
+        if should_skip(spec, registry, coverage) {
+            continue;
+        }
         check_coverage(
             spec,
             registry,
@@ -73,6 +76,20 @@ pub(crate) fn validate_vocabulary_coverage(
             BundleFinding::in_pack(pack::TRACE, check, path, message),
         );
     }
+}
+
+/// Implements: FR-059-AC-11
+fn should_skip(spec: &Spec, registry: &Registry, coverage: &VocabularyCoverage) -> bool {
+    // An inactive but malformed declaration is still a module defect: preserve
+    // the existing undeclared-vocabulary diagnostic instead of hiding it.
+    if declared_values(registry, coverage).is_none() {
+        return false;
+    }
+    !coverage.enabled_when_any.is_empty()
+        && !coverage
+            .enabled_when_any
+            .iter()
+            .any(|kind| !spec.by_type(kind).is_empty())
 }
 
 /// The declared vocabulary for one coverage entry, read from the archetype's
@@ -383,6 +400,9 @@ pub(crate) fn coverage_records(
     let mut records = Vec::new();
     let mut diagnostics = Vec::new();
     for coverage in &model.vocabulary_coverage {
+        if should_skip(spec, registry, coverage) {
+            continue;
+        }
         let Some(classification) = classify(spec, registry, coverage, root, &model_exclude) else {
             let origin = registry.vocabulary_coverage_origin(&coverage.name);
             diagnostics.push(CoverageDiagnostic {

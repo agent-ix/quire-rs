@@ -403,6 +403,81 @@ fn an_empty_projection_counts_only_unanswered_values() {
     fs::remove_dir_all(&root).ok();
 }
 
+#[trace("FR-059-AC-11")]
+#[test]
+fn plat_2185_governance_only_strict_corpus_passes() {
+    let root = tmpdir("plat2185_strict");
+    write(
+        &root,
+        "spec.md",
+        "---\nid: GOV-001\ntype: Governance\ntitle: Governance corpus\n\
+         ---\n\n## Description\n\nGovernance only.\n",
+    );
+    let registry =
+        Registry::load_module(&fixture_module("vocabulary-coverage-gated")).expect("load");
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+    assert!(
+        report.is_valid(),
+        "errors={:?}; warnings={:?}",
+        report.errors,
+        report.warnings
+    );
+    assert!(coverage_report_for(&root, &registry)
+        .vocabulary_coverage
+        .is_empty());
+    fs::remove_dir_all(&root).ok();
+}
+
+#[trace("FR-059-AC-11")]
+#[test]
+fn plat_2185_requirement_corpus_still_fails_strict_on_unowned_values() {
+    let root = tmpdir("plat2185_requirement");
+    write(
+        &root,
+        "FR-001.md",
+        "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n## Description\n\nA requirement exists.\n",
+    );
+    let registry =
+        Registry::load_module(&fixture_module("vocabulary-coverage-gated")).expect("load");
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+    assert!(
+        !report.is_valid(),
+        "errors={:?}; warnings={:?}",
+        report.errors,
+        report.warnings
+    );
+    assert!(!findings(&report, "unowned-quality-characteristic").is_empty());
+    assert!(coverage_report_for(&root, &registry)
+        .vocabulary_coverage
+        .iter()
+        .any(|record| record.state == quire_rs::coverage::VocabularyValueState::Unowned));
+    fs::remove_dir_all(&root).ok();
+}
+
+#[trace("FR-059-AC-10")]
+#[test]
+fn inactive_coverage_still_reports_an_undeclared_vocabulary() {
+    let root = tmpdir("plat2185_dead_declaration");
+    write(
+        &root,
+        "GOV-001.md",
+        "---\nid: GOV-001\ntype: Governance\ntitle: Governance corpus\n---\n\n## Description\n\nGovernance only.\n",
+    );
+    let registry =
+        Registry::load_module(&fixture_module("vocabulary-coverage-dead-gated")).expect("load");
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
+    assert!(
+        findings(&report, "undeclared-coverage-vocabulary").len() > 0,
+        "inactive configuration must still report an invalid declaration"
+    );
+    let payload = coverage_report_for(&root, &registry);
+    assert!(payload
+        .diagnostics
+        .iter()
+        .any(|diagnostic| { diagnostic.reason == "undeclared-coverage-vocabulary" }));
+    fs::remove_dir_all(&root).ok();
+}
+
 // ─── CR-091 (#179): the coverage payload classifies every declared value ───
 //
 // The warnings above report only the RESIDUE — the unowned set. A consumer
