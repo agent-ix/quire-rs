@@ -54,7 +54,7 @@ pub(crate) fn validate_vocabulary_coverage(
     let mut findings: Vec<(PathBuf, String, String)> = Vec::new();
 
     for coverage in &model.vocabulary_coverage {
-        if !enabled(spec, coverage) {
+        if should_skip(spec, registry, coverage) {
             continue;
         }
         check_coverage(
@@ -79,9 +79,14 @@ pub(crate) fn validate_vocabulary_coverage(
 }
 
 /// Implements: FR-059-AC-11
-fn enabled(spec: &Spec, coverage: &VocabularyCoverage) -> bool {
-    coverage.enabled_when_any.is_empty()
-        || coverage
+fn should_skip(spec: &Spec, registry: &Registry, coverage: &VocabularyCoverage) -> bool {
+    // An inactive but malformed declaration is still a module defect: preserve
+    // the existing undeclared-vocabulary diagnostic instead of hiding it.
+    if declared_values(registry, coverage).is_none() {
+        return false;
+    }
+    !coverage.enabled_when_any.is_empty()
+        && !coverage
             .enabled_when_any
             .iter()
             .any(|kind| !spec.by_type(kind).is_empty())
@@ -395,7 +400,7 @@ pub(crate) fn coverage_records(
     let mut records = Vec::new();
     let mut diagnostics = Vec::new();
     for coverage in &model.vocabulary_coverage {
-        if !enabled(spec, coverage) {
+        if should_skip(spec, registry, coverage) {
             continue;
         }
         let Some(classification) = classify(spec, registry, coverage, root, &model_exclude) else {
