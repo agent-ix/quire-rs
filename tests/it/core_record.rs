@@ -67,6 +67,25 @@ fn note_registry(pin: &str) -> Registry {
     registry
 }
 
+#[trace("FR-069-AC-48", "FR-069-AC-49")]
+#[test]
+fn enterprise_profile_two_admits_the_generic_classification_levels() {
+    let registry = note_registry(&PIN.replace("version: 1.0.0}}", "version: 2.0.0}}"));
+    let note = registry.archetype("note").unwrap();
+    for level in ["public", "internal", "confidential", "restricted"] {
+        let text = format!("---\nid: A\nclassification: {level}\nstatus: draft\n---\n");
+        assert!(validate_document(note, &text).is_valid, "{level}");
+    }
+    for old in ["staff", "leadership"] {
+        let text = format!("---\nid: A\nclassification: {old}\nstatus: draft\n---\n");
+        assert!(!validate_document(note, &text).is_valid, "{old}");
+    }
+    let old = note_registry(PIN);
+    let note = old.archetype("note").unwrap();
+    assert!(validate_document(note, "---\nid: A\nclassification: leadership\n---\n").is_valid);
+    assert!(!validate_document(note, "---\nid: A\nclassification: confidential\n---\n").is_valid);
+}
+
 #[trace("FR-069-AC-48")]
 #[test]
 fn exact_pins_are_required_in_both_loaders() {
