@@ -272,8 +272,13 @@ from the same pinned offline dependency in inline and directory modules.
 ```yaml
 core_record:
   version: 1.0.0
-  profile: {owner: agent-ix/spec-objects-enterprise, id: enterprise, version: 1.0.0}
+  profile: {owner: agent-ix/spec-objects-enterprise, id: enterprise, version: 2.0.0}
 ```
+
+The engine embeds two enterprise profile versions. Version 2.0.0 admits the
+generic information classification levels `public`, `internal`,
+`confidential` and `restricted`. Version 1.0.0 still admits `staff` and
+`leadership` so existing pins keep resolving.
 
 The object's profile takes precedence, then the artifact's. Without either,
 embedded v1 applies with local constraints. A resolved profile narrows the

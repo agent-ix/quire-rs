@@ -40,10 +40,11 @@ impl Profile {
     }
 }
 
-static PROFILES: LazyLock<[Profile; 1]> = LazyLock::new(|| {
-    [Profile::embedded(
-        agent_ix_semantic_schema::ENTERPRISE_PROFILE,
-    )]
+static PROFILES: LazyLock<[Profile; 2]> = LazyLock::new(|| {
+    [
+        Profile::embedded(agent_ix_semantic_schema::ENTERPRISE_PROFILE),
+        Profile::embedded(agent_ix_semantic_schema::ENTERPRISE_PROFILE_V2),
+    ]
 });
 
 /// Exact core and domain profile pin resolved from the embedded package.
