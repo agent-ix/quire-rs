@@ -24,8 +24,8 @@ use super::binding_diagnostics::{
 use super::{
     relative, CoverageDiagnostic, CoverageMatrixClaimReason, CoverageMatrixUnbackedClaim,
     CoverageReport, CoverageTotals, GroupCounts, ImplementsRecord, MintedTargetRecord, NoSymbolRow,
-    RetiredRow, SharedTraceId, SharedTraceSymbol, StatusLie, UnbackedRow, UndeclaredStatus,
-    UntrackedSymbol, COVERAGE_DIAGNOSTIC_REASONS,
+    RetiredRow, SharedTraceId, SharedTraceSymbol, SkippedStatusAssessment, StatusLie, UnbackedRow,
+    UndeclaredStatus, UntrackedSymbol, COVERAGE_DIAGNOSTIC_REASONS,
 };
 
 /// Whether a status cell is `planned`, `blocked` or `parked` (FR-050-AC-64):
@@ -231,6 +231,7 @@ pub(super) fn resolve_formalizes(
     "FR-050-AC-71",
     "FR-050-AC-72",
     "FR-050-AC-74",
+    "FR-050-AC-76",
     "FR-078-AC-8"
 )]
 pub(super) fn reconcile(
@@ -683,6 +684,7 @@ pub(super) fn reconcile(
     // CR-054: declarations that selected nothing, rendered from the one
     // shared vocabulary `quire validate` also reports them under. Already
     // sorted by `into_diagnostics`, so the order is a property of the model.
+    let mut skipped_status_assessments = Vec::new();
     let mut diagnostics: Vec<CoverageDiagnostic> = ctx
         .into_diagnostics()
         .into_iter()
@@ -701,7 +703,7 @@ pub(super) fn reconcile(
                 .document()
                 .map(str::to_string)
                 .or_else(|| origin.map(|origin| origin.path.display().to_string()));
-            CoverageDiagnostic {
+            let finding = CoverageDiagnostic {
                 declaration,
                 reason: declared_tables::scan_reason(&diagnostic).to_string(),
                 message,
@@ -711,7 +713,27 @@ pub(super) fn reconcile(
                     .or_else(|| origin.map(|origin| origin.line)),
                 value: None,
                 guidance: None,
+            };
+            if let declared_tables::ScanDiagnostic::StatusColumnMatchesNothing {
+                document,
+                section,
+                status_column,
+                configuration_path,
+                columns,
+                line,
+            } = diagnostic
+            {
+                skipped_status_assessments.push(SkippedStatusAssessment {
+                    reference: finding.declaration.clone(),
+                    document,
+                    section,
+                    line,
+                    status_column,
+                    configuration_path: configuration_path.to_owned(),
+                    columns,
+                });
             }
+            finding
         })
         .collect();
     diagnostics.extend(parent_group_diagnostics);
@@ -962,6 +984,7 @@ pub(super) fn reconcile(
     let report = CoverageReport {
         unbacked_rows,
         status_lies,
+        skipped_status_assessments,
         retired_rows,
         no_symbol_rows,
         undeclared_statuses,
