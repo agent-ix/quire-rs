@@ -95,3 +95,4 @@ description: "Index of artifacts in this directory."
 * [FR-097: Private vulnerability reporting policy](./FR-097-security-reporting-policy.md)
 * [FR-098: Expose embedded Quire-RS anomaly documents](./FR-098-embedded-anomaly-documents.md)
 * [FR-099: Change impact analysis from source diffs](./FR-099-diff-impact-analysis.md)
+* [FR-100: Record identity: a local id and its ix:// address](./FR-100-record-identity.md)

@@ -467,7 +467,7 @@ fn inactive_coverage_still_reports_an_undeclared_vocabulary() {
         Registry::load_module(&fixture_module("vocabulary-coverage-dead-gated")).expect("load");
     let report = validate_bundle_at(&root, &registry, BundlePosture::Strict);
     assert!(
-        findings(&report, "undeclared-coverage-vocabulary").len() > 0,
+        !findings(&report, "undeclared-coverage-vocabulary").is_empty(),
         "inactive configuration must still report an invalid declaration"
     );
     let payload = coverage_report_for(&root, &registry);

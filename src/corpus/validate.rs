@@ -446,6 +446,59 @@ fn report_duplicate_identities(
     }
 }
 
+/// Report every document whose frontmatter `id` is an `ix://` address
+/// rather than a local id (FR-100-AC-1..AC-4).
+///
+/// A record's address is `ix://<org>/<repo>/<id>`: its repository plus its
+/// local id. References resolve by matching the address's last segment
+/// against local ids (FR-026, FR-085), so a record that writes its whole
+/// address, or an address with a type segment, as its `id` is reached by no
+/// reference. Quire used to accept it silently, and the only symptom was a
+/// dangling reference at every link to it. The finding names the id and the
+/// local id to write instead. The unconfigured tier is a warning in both
+/// postures (advisory-first); FR-057 can promote `bundle:id-is-address`.
+#[implements("FR-100-AC-1", "FR-100-AC-2", "FR-100-AC-3", "FR-100-AC-4")]
+fn report_address_ids(spec: &Spec, severity: &GrammarSeverityMap, report: &mut BundleReport) {
+    for doc in spec.documents() {
+        let Some(local) = address_local_id(&doc.id) else {
+            continue;
+        };
+        report.route(
+            severity,
+            GrammarSeverity::Warning,
+            BundleFinding::in_pack(
+                pack::BUNDLE,
+                "id-is-address",
+                doc.path.clone(),
+                format!(
+                    "id '{}' is an ix:// address, not a local id; a record's id is its local \
+                     name and its address is ix://<org>/<repo>/<id>, so no reference reaches \
+                     this record; write `id: {local}`",
+                    doc.id
+                ),
+            ),
+        );
+    }
+}
+
+/// The local id an `ix://` address written as an `id` most likely meant: its
+/// last non-empty `/`-segment. `None` when `id` does not begin with `ix://`
+/// (ASCII case ignored).
+fn address_local_id(id: &str) -> Option<&str> {
+    let scheme = id.get(..5)?;
+    if !scheme.eq_ignore_ascii_case("ix://") {
+        return None;
+    }
+    let rest = &id[5..];
+    Some(
+        rest.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .filter(|segment| !segment.is_empty())
+            .unwrap_or(rest),
+    )
+}
+
 /// The semantic bundle index of one view (FR-070 Inputs): the view's own
 /// artifacts, plus every other member's identity and artifact inventory so a
 /// typed `ix://` reference into a sibling member resolves (FR-085). The one
@@ -556,6 +609,7 @@ fn validate_view_findings(
     }
 
     report_duplicate_identities(spec, severity, &mut report);
+    report_address_ids(spec, severity, &mut report);
 
     // FR-044: harvest the repo's project Ubiquitous-Language terms once and
     // compose the combined (module ∪ project) lexicon the EARS grammar check
