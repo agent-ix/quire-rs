@@ -28,7 +28,9 @@ core extraction result compatible with the shared `CoreExtractionResult` contrac
 
 - Project id, document id, optional artifact id, relative path, repository name, and markdown text
 - A caller-provided ObjectType snapshot containing name, schema, allowed links,
-  optional `body_extraction`, and plugin flag fields
+  optional `body_extraction` and `roles`, and plugin flag fields
+- Optional request-level `edgeTypes` (verb → `category`, optional `inverse` and
+  `composite`) for semantic relationship extraction under [FR-076](./FR-076-relationships-extraction.md)
 
 ## Outputs
 
@@ -93,6 +95,9 @@ core extraction result compatible with the shared `CoreExtractionResult` contrac
 | FR-045-AC-5 | Repeating extraction with identical input produces byte-identical JSON output ordering and stable record ids. | Test |
 | FR-045-AC-6 | A document with a complete but unparsable frontmatter fence block yields a non-empty `errors` entry (`parse_failed`) and a `frontmatter_unparsable` diagnostic, while a document with no frontmatter block stays clean (`no_frontmatter` diagnostic, empty `errors`). | Test |
 | FR-045-AC-7 | CR-430 (PLAT-2229). Filament extraction reports FR-037 shape failures in `errors`, including with no matching object. Filament also requires an explicit nonempty relationship verb. Snapshots may carry the FR-069 `core_record` pin. The object profile wins over the artifact profile, ambiguous classification sources report both lines and semantic declarations use the same private validation view as document validation. In Tier 1, only root metadata receives the allowance. Explicit `data` keys retain the payload schema constraints. | Test |
+| FR-045-AC-8 | A Filament input decodes `edgeTypes` as an optional map of registered verbs and per-type `roles` as a default-empty list. Malformed entries are rejected. Omitted or null `edgeTypes` retains the prior request behavior. | Test |
+
+> **CR-PLAT-1400:** Filament inputs now carry the optional, request-scoped vocabulary consumed by FR-076.
 
 > **CR-011 note:** The original behavior ("frontmatter absent **or unparsable** → empty
 > result with a `no_frontmatter` informational diagnostic") conflated two distinct cases
