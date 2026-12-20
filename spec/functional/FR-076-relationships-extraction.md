@@ -55,15 +55,20 @@ label is refused in favour of its forward verb
   ([FR-069](./FR-069-semantic-module-contract-at-load.md)).
 - The optional `RelationVocabulary` on the context: the extracting object
   type's name, the merged `edge_types` registry (verb →
-  `{ category, inverse? }`) with its FR-041 inverse index, each object
+  `{ category, inverse?, composite? }`) with its FR-041 inverse index, each object
   type's `roles`, and each object type's `allowed_links` (verb → target
   tokens). `validate_document` builds it from the loaded `Registry`: its
   merged `edge_types` and inverse index, and the `roles` and
   `allowed_links` of every active archetype, under the validated
-  archetype's name. The Filament surface supplies none until the registry
-  snapshot carries `edge_types` and `roles`
-  (`agent-ix/filament-core-service#32`). The Python entry supplies one
-  only when the request carries `relationVocabulary`.
+  archetype's name. For a Filament request with `edgeTypes`, the surface
+  supplies the vocabulary from that map and the `roles` and `allowed_links`
+  of the object-type snapshots accepted for extraction. Omitted roles mean
+  no role memberships. Missing or malformed link rules grant no targets.
+  `edgeTypes` opts the whole request into vocabulary checks for types mapped
+  to `relationships`, including types whose module contributes no verbs.
+  An empty map opts in with zero registered verbs. Omitted or null `edgeTypes`
+  supplies no vocabulary. The semantic-only Python entry supplies one only
+  when the request carries `relationVocabulary`.
 - The bundle package `<org>/<repo>` targets qualify under: the
   `BundleIndex` `package`, else the package of an explicit
   `ix://<org>/<repo>/…` source identity, never the semantic module's
@@ -351,7 +356,7 @@ Availability:
 | FR-076-AC-10 | The cases `no-relation-vocabulary` and `no-relation-vocabulary-second-table` yield their expected diagnostics and `availability.relations`, with no `relations`. | Test |
 | FR-076-AC-11 | The cases `no-bundle-index`, `no-bundle-index-title-target`, `no-bundle-index-own-package-identity`, and `no-bundle-index-bad-multiplicity` yield their expected diagnostics, `relations`, `relationSources`, and `availability.relations`. | Test |
 | FR-076-AC-12 | The case `prose-only-section` yields the `semantic.relationships-no-block` warning at the heading and `availability.relations` `not_applicable`. | Test |
-| FR-076-AC-13 | `validate_document` over a loaded registry checks relationship rows against the registry's `edge_types`, `roles`, and `allowed_links`: a row whose own-id target satisfies a role lowers with no finding, and an unregistered verb, an inverse label, and a disallowed target are errors. Filament extraction and the Python entry without `relationVocabulary` report `no-relation-vocabulary`. | Test |
+| FR-076-AC-13 | `validate_document` over a loaded registry checks relationship rows against the registry's `edge_types`, `roles`, and `allowed_links`: a row whose own-id target satisfies a role lowers with no finding, and an unregistered verb, an inverse label, and a disallowed target are errors. Filament extraction without `edgeTypes` and the semantic-only Python entry without `relationVocabulary` report `no-relation-vocabulary`. | Test |
 | FR-076-AC-14 | With no bundle index, rows `references FR-005 1..1` and `references FR-006 many` yield exactly one diagnostic, the `multiplicity` error at line 21, and `availability.relations` `unavailable` with reason `entry-errors: lines 21`. | Test |
 | FR-076-AC-15 | Targets qualify under the bundle package, else the source identity's package: through `validate_document_in_bundle` an own-package `ix://` target lowers with the `no-bundle-index` advisory and a frontmatter duplicate is refused across the bare and `ix://` forms; with no bundle package, the Python entry and `validate_document_in_registry` report `no-bundle-package` with one heading advisory; the Python `validate_document` binding's optional `bundle_package` routes to `validate_document_in_bundle`. | Test |
 | FR-076-AC-16 | For a `process` schema declaring `emits` and no `relations`, the row `done \| emits \| event-001 \| 0..1` yields `emits` `["ix://<org>/<repo>/event-001"]`, no `relations`, one `relationSources` entry with `name` `done`, `verb` `emits`, `target` `event-001`, `multiplicity` `0..1` and the row's span, and `availability.relations` `available`; a `repository` schema declaring `persists` with `orders \| persists \| aggregate-root-001 \| 0..*` yields `persists` the same way; an `aggregate_root` with two `emits` rows yields two elements in row order; each record validates against `semantic-v1.schema.json`. | Test |
@@ -367,6 +372,7 @@ Availability:
 | FR-076-AC-26 | An omitted or blank source bound emits the same unbounded default. A valid explicit source bound is independent of the target bound, and malformed or inverted bounds fail at the row naming the appropriate column. | Test |
 | FR-076-AC-27 | The old and new relationship schemas resolve to their respective wire shapes by identifier, using the existing shared definitions for the selected carrier. | Test |
 | FR-076-AC-28 | A format-2 table on a value object with no locator or relation projection is refused once as `semantic.record-invalid` naming `relations` at the authored header, both with and without rows and also through document validation. A declared table locator, generic or typed relation projection, or derived aggregate member projection admits the empty table. Format 1 still emits its positional empty relation stream. | Test |
+| FR-076-AC-29 | CR-PLAT-1400. Filament extraction with `edgeTypes` lowers a relationship to a target whose type satisfies the source's allowed role, with the registered category and composition, qualified identity, and `available` relations under `dataJson.semantic`. Unknown verbs, inverse labels, missing source link rules and disallowed targets retain their row refusals. Omitting `edgeTypes` produces the legacy advisory and unavailable state with no relations. | Test |
 
 ## Dependencies
 

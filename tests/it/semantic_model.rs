@@ -1430,6 +1430,46 @@ fn machine_request(emits: &str, consumes: &str, step_emits: &str) -> Value {
     shop_request(&machine(emits, consumes, step_emits), machine_tables())
 }
 
+#[trace("FR-076-AC-29")]
+#[test]
+fn filament_vocabulary_does_not_change_model_without_relationships_mapping() {
+    let without = json!({
+        "projectId": "p", "documentId": "d", "relPath": PATH,
+        "org": "agent-ix", "repoName": "shop", "markdown": machine("Order", "", ""),
+        "objectTypes": [
+            {"name": "state_machine", "schema": {"type": "object"},
+             "body_extraction": machine_tables(),
+             "semantic": {"contractVersion": "1.0.0", "package": "agent-ix/spec-objects-fixture",
+                          "mappings": ["typed-table"],
+                          "constructReferences": {"transitions": ["event-like"]}}},
+            {"name": "entity", "roles": ["domain-object"]}
+        ],
+        "semanticBundle": shop_bundle()
+    });
+    let mut with = without.clone();
+    with["edgeTypes"] = json!({ "emits": {"category": "behavioral"} });
+
+    let semantic = |request| {
+        let result = quire_rs::extract_filament_core(serde_json::from_value(request).unwrap());
+        let node = result
+            .nodes
+            .iter()
+            .find(|node| node.object_type == "state_machine")
+            .unwrap_or_else(|| panic!("{result:?}"));
+        serde_json::from_str::<Value>(&node.data_json).unwrap()["semantic"].clone()
+    };
+    let control = semantic(without);
+    assert_eq!(
+        control["availability"]["model"]["state"], "available",
+        "{control:#}"
+    );
+    assert_eq!(
+        control["model"]["transitions"][0]["emits"],
+        "ix://agent-ix/shop/ENT-001"
+    );
+    assert_eq!(semantic(with), control);
+}
+
 /// A relation vocabulary for `object_type` with `allowed` links; events
 /// carry the `event-like` role.
 fn vocabulary(object_type: &str, allowed: Value) -> Value {

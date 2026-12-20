@@ -54,6 +54,8 @@ verbatim `clauseText` and the byte-identity constraints below.
 - A loaded `Registry` with `SemanticModule` records
   ([FR-069](./FR-069-semantic-module-contract-at-load.md)) or Filament
   snapshots with a `semantic` context and an optional `semanticBundle` index.
+  With request-level `edgeTypes`, the Filament surface also supplies the
+  [FR-076](./FR-076-relationships-extraction.md) vocabulary from those snapshots.
 - One document with its corpus-relative path and `sourceIdentity`, or a
   bounded corpus ([FR-025](./FR-025-spec-corpus-model.md)) that supplies the
   `BundleIndex`.
