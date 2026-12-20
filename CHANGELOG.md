@@ -7,6 +7,15 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Added
+
+- Record identity is one rule, FR-100: a record's `id` is its local id, its
+  address is `ix://<org>/<repo>/<id>`, and its type comes from `object` or
+  `type`, never from the address. `quire validate` reports a document whose
+  `id` is written as an `ix://` address (`bundle:id-is-address`), which no
+  reference could reach, and names the local id to write instead. Warning in
+  both postures unless configured.
+
 ## [0.70.0] — 2026-12-20
 
 ### Added

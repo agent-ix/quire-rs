@@ -1051,3 +1051,103 @@ fn duplicate_id_and_uuid_are_reported_once_per_later_holder() {
     assert!(!report.is_valid());
     fs::remove_dir_all(&root).ok();
 }
+
+/// A frontmatter `id` written as an `ix://` address is reported once at its
+/// document, with the local id to write instead; the scheme is matched
+/// ignoring ASCII case.
+#[trace("FR-100-AC-1", "FR-100-AC-2")]
+#[test]
+fn id_written_as_an_address_is_reported_with_its_local_id() {
+    for posture in [BundlePosture::Strict, BundlePosture::Okf] {
+        let root = tmpdir("id_is_address");
+        write(
+            &root,
+            "a/POL-007.md",
+            &note("ix://acme/handbook/governance_policy/POL-007", "policy"),
+        );
+        write(
+            &root,
+            "b/POL-008.md",
+            &note("IX://acme/handbook/POL-008", "policy"),
+        );
+        write(&root, "c/NOTE-001.md", &note("NOTE-001", "plain"));
+
+        let report = validate_bundle_at(&root, &bundle_registry(), posture);
+
+        assert_eq!(count(&report.errors, "id-is-address"), 0, "{posture:?}");
+        let found: Vec<_> = report
+            .warnings
+            .iter()
+            .filter(|f| f.reason == "id-is-address")
+            .collect();
+        assert_eq!(found.len(), 2, "{posture:?}: {:?}", report.warnings);
+        let first = found
+            .iter()
+            .find(|f| f.path.ends_with("a/POL-007.md"))
+            .expect("finding at a/POL-007.md");
+        assert_eq!(first.pack, Some(pack::BUNDLE));
+        assert!(
+            first
+                .message
+                .contains("ix://acme/handbook/governance_policy/POL-007"),
+            "{}",
+            first.message
+        );
+        assert!(first.message.contains("id: POL-007"), "{}", first.message);
+        let second = found
+            .iter()
+            .find(|f| f.path.ends_with("b/POL-008.md"))
+            .expect("finding at b/POL-008.md");
+        assert!(second.message.contains("id: POL-008"), "{}", second.message);
+        fs::remove_dir_all(&root).ok();
+    }
+}
+
+/// Control: plain ids, ids holding `:` or `/` that do not begin with
+/// `ix://`, and an id-less document raise no `id-is-address`.
+#[trace("FR-100-AC-3")]
+#[test]
+fn plain_ids_are_not_addresses() {
+    let root = tmpdir("id_is_address_control");
+    write(&root, "a/NOTE-001.md", &note("NOTE-001", "plain"));
+    write(&root, "b/note.md", &note("urn:acme:NOTE-002", "colon"));
+    write(&root, "c/note.md", &note("handbook/NOTE-003", "slash"));
+    write(
+        &root,
+        "d/note.md",
+        "---\ntype: note\n---\n# untitled\nno id\n",
+    );
+    for posture in [BundlePosture::Strict, BundlePosture::Okf] {
+        let report = validate_bundle_at(&root, &bundle_registry(), posture);
+        assert_eq!(
+            all(&report).filter(|f| f.reason == "id-is-address").count(),
+            0,
+            "{posture:?}: {:?}",
+            report
+        );
+    }
+    fs::remove_dir_all(&root).ok();
+}
+
+/// FR-057 promotes `bundle:id-is-address` to an error.
+#[trace("FR-100-AC-4")]
+#[test]
+fn id_is_address_can_be_promoted() {
+    let root = tmpdir("id_is_address_promoted");
+    write(
+        &root,
+        "POL-007.md",
+        &note("ix://acme/handbook/POL-007", "policy"),
+    );
+    let registry = severity_registry(&[("bundle:id-is-address", GrammarSeverityLevel::Error)]);
+    let report = validate_bundle_at(&root, &registry, BundlePosture::Okf);
+    assert_eq!(
+        count(&report.errors, "id-is-address"),
+        1,
+        "{:?}",
+        report.errors
+    );
+    assert_eq!(count(&report.warnings, "id-is-address"), 0);
+    assert!(!report.is_valid());
+    fs::remove_dir_all(&root).ok();
+}
