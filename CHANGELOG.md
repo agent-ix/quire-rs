@@ -7,6 +7,19 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.70.0] — 2026-12-20
+
+### Added
+
+- The enterprise domain profile 2.0.0 is embedded beside 1.0.0, with the
+  generic classification levels `public`, `internal`, `confidential` and
+  `restricted` from core data. Modules can pin either version (#847,
+  PLAT-2347).
+
+### Changed
+
+- `ix-trace-rs` is pinned to v0.1.3 (#846).
+
 ## [0.69.0] — 2026-12-16
 
 ### Added
