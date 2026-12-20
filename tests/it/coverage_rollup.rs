@@ -2892,17 +2892,36 @@ fn tc1079_a_status_column_near_miss_is_actionable_and_the_control_is_quiet() {
             serde_json::from_str::<CoverageReport>(&json).unwrap(),
             report
         );
-        if case.get("skipped_status_assessments").is_some() {
-            let finding = diagnostic_for(&report, "status-column-matches-nothing");
-            assert_eq!(finding.declaration, "traces-to");
-            assert_eq!(finding.path.as_deref(), Some("tests.md"));
-            assert_eq!(finding.line, Some(15), "the repair locus is the header");
+        let findings: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|finding| finding.reason == "status-column-matches-nothing")
+            .collect();
+        assert_eq!(
+            findings.len(),
+            report.skipped_status_assessments.len(),
+            "{name}"
+        );
+        for (finding, skipped) in findings.into_iter().zip(&report.skipped_status_assessments) {
+            assert_eq!(finding.declaration, skipped.reference, "{name}");
+            assert_eq!(
+                finding.path.as_deref(),
+                Some(skipped.document.as_str()),
+                "{name}"
+            );
+            assert_eq!(finding.line, Some(skipped.line), "{name}");
+            for column in &skipped.columns {
+                assert!(
+                    finding.message.contains(&format!("'{column}'")),
+                    "{name}: {}",
+                    finding.message
+                );
+            }
             for detail in [
-                "'Status'",
-                "'Coverage Status'",
-                "'Test Cases'",
-                "tests.md",
-                "traceability.status.column",
+                skipped.status_column.as_str(),
+                skipped.section.as_str(),
+                skipped.document.as_str(),
+                skipped.configuration_path.as_str(),
                 "rename the document column",
                 "will not guess",
             ] {
@@ -2912,15 +2931,6 @@ fn tc1079_a_status_column_near_miss_is_actionable_and_the_control_is_quiet() {
                     finding.message
                 );
             }
-        } else {
-            assert!(
-                !report
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.reason == "status-column-matches-nothing"),
-                "{name}: {:?}",
-                report.diagnostics
-            );
         }
     }
 }
