@@ -17,6 +17,8 @@ use crate::error::QuireError;
 use crate::extract::dsl::{validate_dsl, ExtractionDsl};
 use crate::loader::compile::compile_schema;
 use crate::parser::FrontmatterStatus;
+use crate::semantic::{EdgeVerb, RelationVocabulary};
+use crate::vocab::AllowedLinks;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FilamentExtractionInput {
@@ -38,6 +40,9 @@ pub struct FilamentExtractionInput {
     pub org: String,
     #[serde(rename = "object_types", alias = "objectTypes", default)]
     pub object_types: Vec<FilamentObjectType>,
+    /// The merged verb registry for semantic relationships in this request.
+    #[serde(rename = "edgeTypes", default, skip_serializing_if = "Option::is_none")]
+    pub edge_types: Option<BTreeMap<String, EdgeVerb>>,
     /// The bundle-wide name index for FR-070 type resolution, supplied by
     /// the caller (FR-072 Inputs). Absent means an empty index: every
     /// non-kernel, non-import token resolves as `unresolved` with reason
@@ -68,6 +73,9 @@ pub struct FilamentObjectType {
     pub data_schema: Option<Value>,
     #[serde(rename = "allowed_links", alias = "allowedLinks", default)]
     pub allowed_links: Option<Value>,
+    /// The role names declared by this object type's owning module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
     #[serde(rename = "body_extraction", alias = "bodyExtraction", default)]
     pub body_extraction: Option<Value>,
     #[serde(rename = "has_plugin", alias = "hasPlugin", default)]
@@ -322,17 +330,14 @@ pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionRe
     // carries a semantic context.
     if let Some(object_name) = frontmatter.get("object").and_then(Value::as_str) {
         if let Some(object_type) = compiled.get(object_name) {
-            if let Some(snapshot) = &object_type.snapshot.semantic {
-                attach_semantic(
-                    &input,
-                    &frontmatter,
-                    object_name,
-                    object_type,
-                    snapshot,
-                    &mut nodes,
-                    &mut diagnostics,
-                );
-            }
+            attach_semantic(
+                &input,
+                &frontmatter,
+                object_type,
+                &compiled,
+                &mut nodes,
+                &mut diagnostics,
+            );
         }
     }
 
@@ -373,6 +378,32 @@ pub fn extract_filament_core(input: FilamentExtractionInput) -> CoreExtractionRe
         diagnostics,
         errors,
     }
+}
+
+#[implements("FR-076-AC-29")]
+fn relation_vocabulary(
+    compiled: &BTreeMap<String, CompiledObjectType>,
+    object_name: &str,
+    edge_types: BTreeMap<String, EdgeVerb>,
+) -> RelationVocabulary {
+    let mut roles = BTreeMap::new();
+    let mut allowed_links = BTreeMap::new();
+    for (name, object_type) in compiled {
+        let snapshot = &object_type.snapshot;
+        roles.insert(name.clone(), snapshot.roles.clone());
+        let links = snapshot
+            .allowed_links
+            .as_ref()
+            .and_then(|value| AllowedLinks::deserialize(value).ok())
+            .unwrap_or_default();
+        allowed_links.insert(name.clone(), links);
+    }
+    RelationVocabulary::new(
+        Some(object_name.to_string()),
+        edge_types,
+        roles,
+        allowed_links,
+    )
 }
 
 /// Result for a document with no frontmatter block: a clean, non-Filament
@@ -1170,17 +1201,20 @@ fn stable_id(parts: &[&str]) -> String {
 /// Build the FR-072 record for one document and put it on every node of
 /// `object_name` under `dataJson.semantic`; mirror its diagnostics into the
 /// core result with a locus and the existing severity set.
-#[implements("FR-045-AC-7", "FR-069-AC-50")]
+#[implements("FR-045-AC-7", "FR-069-AC-50", "FR-076-AC-29")]
 fn attach_semantic(
     input: &FilamentExtractionInput,
     frontmatter: &Map<String, Value>,
-    object_name: &str,
     object_type: &CompiledObjectType,
-    snapshot: &SemanticSnapshot,
+    compiled: &BTreeMap<String, CompiledObjectType>,
     nodes: &mut [GraphNode],
     diagnostics: &mut Vec<CoreExtractionDiagnostic>,
 ) {
     use crate::semantic::{RequiredSections, SemanticContext, SemanticModule};
+    let Some(snapshot) = &object_type.snapshot.semantic else {
+        return;
+    };
+    let object_name = object_type.snapshot.name.as_str();
     let module = SemanticModule {
         contract_version: snapshot.contract_version.clone(),
         package: snapshot.package.clone(),
@@ -1203,6 +1237,14 @@ fn attach_semantic(
     .with_record_schema(&object_type.schema, &BTreeMap::new());
     let ctx = match &snapshot.construct_references {
         Some(references) => ctx.with_construct_references(references.clone()),
+        None => ctx,
+    };
+    let ctx = match &input.edge_types {
+        Some(edge_types) => ctx.with_relation_vocabulary(relation_vocabulary(
+            compiled,
+            object_name,
+            edge_types.clone(),
+        )),
         None => ctx,
     };
     let ctx = match object_type.body_extraction.as_ref() {
@@ -1285,11 +1327,13 @@ mod tests {
                 schema: Some(json!({"type": "object", "additionalProperties": true})),
                 data_schema: None,
                 allowed_links: Some(json!({})),
+                roles: Vec::new(),
                 body_extraction: None,
                 has_plugin: false,
                 module_id: None,
                 semantic: None,
             }],
+            edge_types: None,
             semantic_bundle: None,
         }
     }
@@ -1361,6 +1405,7 @@ mod tests {
             })),
             data_schema: None,
             allowed_links: Some(json!({})),
+            roles: Vec::new(),
             body_extraction: Some(json!({
                 "yield_pattern": {
                     "match": {

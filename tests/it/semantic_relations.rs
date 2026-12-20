@@ -1507,3 +1507,158 @@ fn reason_lines_differing_from_resolved_loci_fail() {
     let diagnostics = [json!({ "locus": "second-row", "line": 21 })];
     assert_reason_loci("synthetic", &got, &want, &diagnostics);
 }
+fn filament_relationship_request() -> serde_json::Value {
+    let markdown = concat!(
+        "---\nid: FR-006\nobject: source_entity\n---\n",
+        "## Relationships\n\n",
+        "| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n",
+        "| member | contains | FR-007 | 1..* |\n",
+    );
+    json!({
+        "projectId": "p", "documentId": "d", "relPath": "spec/FR-006.md",
+        "org": "agent-ix", "repoName": "widgets", "markdown": markdown,
+        "edgeTypes": { "contains": {"category": "structural", "inverse": "part_of", "composite": true} },
+        "objectTypes": [
+            {"name": "source_entity", "schema": {"type": "object"},
+             "allowed_links": {"contains": ["domain-object"]},
+             "semantic": {"contractVersion": "1.0.0", "package": "agent-ix/objects", "mappings": ["relationships"]}},
+            {"name": "target_entity", "roles": ["domain-object"]}
+        ],
+        "semanticBundle": {"artifacts": [{"id": "FR-007", "object": "target_entity", "operations": []}]}
+    })
+}
+
+fn filament_relationship_record(request: serde_json::Value) -> serde_json::Value {
+    let result = quire_rs::extract_filament_core(serde_json::from_value(request).unwrap());
+    let node = result
+        .nodes
+        .iter()
+        .find(|node| node.object_type == "source_entity")
+        .unwrap_or_else(|| panic!("{result:?}"));
+    let data: serde_json::Value = serde_json::from_str(&node.data_json).unwrap();
+    let record = data["semantic"].clone();
+    assert!(record.is_object(), "{data:#}");
+    record
+}
+
+#[trace("FR-076-AC-29", "FR-045-AC-8")]
+#[test]
+fn filament_relationship_snapshot_lowers_with_vocab_and_preserves_absence() {
+    let request = filament_relationship_request();
+    let record = filament_relationship_record(request.clone());
+    assert_eq!(
+        record["availability"]["relations"]["state"], "available",
+        "{record:#}"
+    );
+    assert_eq!(record["relations"].as_array().unwrap().len(), 1);
+    let relation = &record["relations"][0];
+    assert_eq!(relation["target"], "ix://agent-ix/widgets/FR-007");
+    assert_eq!(relation["category"], "structural");
+    assert_eq!(relation["composite"], true);
+    assert!(
+        record["diagnostics"].as_array().unwrap().is_empty(),
+        "{record:#}"
+    );
+
+    let mut without = request.clone();
+    without.as_object_mut().unwrap().remove("edgeTypes");
+    let legacy = filament_relationship_record(without);
+    assert_eq!(
+        legacy["availability"]["relations"]["reason"],
+        "no-relation-vocabulary"
+    );
+    assert_eq!(
+        legacy["diagnostics"][0]["code"],
+        "semantic.relationships-no-vocabulary"
+    );
+    assert!(legacy.get("relations").is_none());
+    let mut null = request;
+    null["edgeTypes"] = serde_json::Value::Null;
+    assert_eq!(filament_relationship_record(null.clone()), legacy);
+
+    null["markdown"] = json!(null["markdown"]
+        .as_str()
+        .unwrap()
+        .replace("Multiplicity", "Wrong column"));
+    let shape_error = filament_relationship_record(null);
+    assert!(shape_error.get("relations").is_none(), "{shape_error:#}");
+    assert_eq!(shape_error["diagnostics"][0]["reason"], "relationships");
+}
+
+#[trace("FR-076-AC-29")]
+#[test]
+fn filament_relationship_snapshot_uses_registered_verbs_and_winning_type_rules() {
+    let request = filament_relationship_request();
+    let mut cases = Vec::new();
+    let mut empty = request.clone();
+    empty["edgeTypes"] = json!({});
+    cases.push((empty, "unknown-verb"));
+    let mut inverse = request.clone();
+    inverse["markdown"] = json!(inverse["markdown"]
+        .as_str()
+        .unwrap()
+        .replace("contains", "part_of"));
+    cases.push((inverse, "inverse-verb"));
+    let mut absent_links = request.clone();
+    absent_links["objectTypes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("allowed_links");
+    cases.push((absent_links, "verb-not-allowed"));
+    let mut malformed_links = request.clone();
+    malformed_links["objectTypes"][0]["allowed_links"] = json!({"contains": "*"});
+    cases.push((malformed_links, "verb-not-allowed"));
+    let mut duplicate = request.clone();
+    duplicate["objectTypes"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("roles");
+    duplicate["objectTypes"]
+        .as_array_mut()
+        .unwrap()
+        .push(request["objectTypes"][1].clone());
+    cases.push((duplicate, "target-not-allowed"));
+    let mut refused = request.clone();
+    refused["objectTypes"][1]["semantic"] =
+        json!({"contractVersion": "2.0.0", "package": "agent-ix/objects"});
+    cases.push((refused, "target-not-allowed"));
+
+    for (request, reason) in cases {
+        let record = filament_relationship_record(request);
+        assert_eq!(record["diagnostics"][0]["reason"], reason, "{record:#}");
+        assert_eq!(record["availability"]["relations"]["state"], "unavailable");
+        assert!(record.get("relations").is_none());
+    }
+
+    for allowed in ["target_entity", "*"] {
+        let mut no_roles = request.clone();
+        no_roles["objectTypes"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("roles");
+        no_roles["objectTypes"][0]["allowed_links"]["contains"] = json!([allowed]);
+        let record = filament_relationship_record(no_roles);
+        assert_eq!(
+            record["availability"]["relations"]["state"], "available",
+            "{record:#}"
+        );
+        assert_eq!(record["relations"][0]["verb"], "contains");
+    }
+}
+
+#[trace("FR-045-AC-8")]
+#[test]
+fn filament_relationship_snapshot_rejects_malformed_vocabulary_fields() {
+    let request = filament_relationship_request();
+    for entry in [
+        json!({"category": 5}),
+        json!({"category": "structural", "description": "invalid"}),
+    ] {
+        let mut invalid = request.clone();
+        invalid["edgeTypes"]["contains"] = entry;
+        assert!(serde_json::from_value::<quire_rs::FilamentExtractionInput>(invalid).is_err());
+    }
+    let mut invalid = request;
+    invalid["objectTypes"][1]["roles"] = json!([7]);
+    assert!(serde_json::from_value::<quire_rs::FilamentExtractionInput>(invalid).is_err());
+}
