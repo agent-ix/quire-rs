@@ -17,7 +17,7 @@ use crate::error::QuireError;
 use crate::extract::dsl::{validate_dsl, ExtractionDsl};
 use crate::loader::compile::compile_schema;
 use crate::parser::FrontmatterStatus;
-use crate::semantic::{EdgeVerb, RelationVocabulary};
+use crate::semantic::{EdgeVerb, RelationVocabulary, RELATIONSHIPS_TOKEN};
 use crate::vocab::AllowedLinks;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1239,7 +1239,13 @@ fn attach_semantic(
         Some(references) => ctx.with_construct_references(references.clone()),
         None => ctx,
     };
-    let ctx = match &input.edge_types {
+    let edge_types = input.edge_types.as_ref().filter(|_| {
+        snapshot
+            .mappings
+            .iter()
+            .any(|mapping| mapping == RELATIONSHIPS_TOKEN)
+    });
+    let ctx = match edge_types {
         Some(edge_types) => ctx.with_relation_vocabulary(relation_vocabulary(
             compiled,
             object_name,
