@@ -7,6 +7,19 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.71.0] — 2026-12-20
+
+### Added
+
+- Filament semantic extraction can validate mapped relationship rows using the
+  verb registry, object roles, and allowed-link rules supplied in the snapshot
+  (#849, PLAT-1400).
+
+### Changed
+
+- The code extraction adapters use `quire-code-parse` v0.4.0, so the workspace
+  resolves a single `ix-trace-rs` v0.1.3 source (PLAT-2358).
+
 ## [0.70.0] — 2026-12-20
 
 ### Added
