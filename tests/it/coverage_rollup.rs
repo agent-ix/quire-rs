@@ -2910,6 +2910,12 @@ fn tc1079_a_status_column_near_miss_is_actionable_and_the_control_is_quiet() {
                 "{name}"
             );
             assert_eq!(finding.line, Some(skipped.line), "{name}");
+            let configured = format!("uses configured status column '{}'", skipped.status_column);
+            assert!(
+                finding.message.contains(&configured),
+                "{name}: {}",
+                finding.message
+            );
             for column in &skipped.columns {
                 assert!(
                     finding.message.contains(&format!("'{column}'")),
@@ -2918,7 +2924,6 @@ fn tc1079_a_status_column_near_miss_is_actionable_and_the_control_is_quiet() {
                 );
             }
             for detail in [
-                skipped.status_column.as_str(),
                 skipped.section.as_str(),
                 skipped.document.as_str(),
                 skipped.configuration_path.as_str(),
