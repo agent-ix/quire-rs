@@ -291,6 +291,7 @@ impl Documents<'_> {
 }
 
 /// Classify a property against already loaded schema documents and the embedded core.
+#[implements("FR-103-AC-9")]
 pub(crate) fn schema_scalar(
     property: &Value,
     root: &Value,

@@ -603,6 +603,7 @@ pub(crate) enum RowDisposition {
     Invalid,
 }
 
+#[implements("FR-103-AC-9")]
 fn retain_rejected_table(
     out: &mut RelationsOutcome,
     ctx: &SemanticContext,

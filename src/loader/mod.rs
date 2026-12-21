@@ -1680,6 +1680,7 @@ fn merge_vocab_by<V: Clone>(
 /// first-wins: an entry whose name is already declared is skipped, and the
 /// first declared `status` vocabulary wins. Declaration order is module load
 /// order, so the merged model is deterministic (NFR-006).
+#[implements("FR-103-AC-6")]
 fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::TraceabilityModel {
     let mut merged = crate::traceability::TraceabilityModel::default();
     for module in modules {

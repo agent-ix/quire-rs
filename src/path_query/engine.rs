@@ -77,6 +77,7 @@ pub fn query_paths(
     })
 }
 
+#[implements("FR-103-AC-4", "FR-103-AC-6")]
 fn effective_members(
     corpus: Option<&PathQueryCorpus>,
     request: &PathQueryRequest,
