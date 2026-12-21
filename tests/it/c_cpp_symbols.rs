@@ -1,7 +1,9 @@
 //! C and C++ source-symbol extraction contracts (FR-051).
 
 use ix_trace_rs::trace;
-use quire_rs::symbols::{extract_file, language_of, SymbolKind};
+use quire_rs::symbols::language_of;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+use quire_rs::symbols::{extract_file, SymbolKind};
 use quire_rs::traceability::SourceLanguage;
 use std::path::Path;
 
