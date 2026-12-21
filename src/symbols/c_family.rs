@@ -34,7 +34,7 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Vec<R
         ));
     }
     let root = parsed.root_node();
-    let includes = Includes::from_source(source);
+    let includes = Includes::from_tree(root, source);
     let mut unity = if matches!(family, Family::C) && includes.unity {
         unity_registrations(root, source)
     } else {
@@ -67,43 +67,51 @@ struct Includes {
 }
 
 impl Includes {
-    fn from_source(source: &str) -> Self {
-        let unity = source
-            .lines()
-            .any(|line| line.trim() == "#include \"unity.h\"");
-        let gtest = source
-            .lines()
-            .any(|line| line.trim() == "#include <gtest/gtest.h>");
-        let cpputest = source
-            .lines()
-            .any(|line| line.trim() == "#include <CppUTest/TestHarness.h>");
-        let redefined = [
-            "TEST",
-            "TEST_F",
-            "TEST_P",
-            "TYPED_TEST",
-            "TYPED_TEST_P",
-            "IGNORE_TEST",
-            "TEST_GROUP",
-            "TEST_GROUP_BASE",
-        ]
-        .into_iter()
-        .filter(|name| {
-            source.lines().any(|line| {
-                line.trim_start().strip_prefix("#define ").and_then(|rest| {
-                    rest.split(|ch: char| ch == '(' || ch.is_whitespace())
-                        .next()
-                }) == Some(*name)
-            })
-        })
-        .map(str::to_owned)
-        .collect();
-        Self {
-            unity,
-            gtest,
-            cpputest,
-            redefined,
+    fn from_tree(root: Node<'_>, source: &str) -> Self {
+        let mut includes = Self {
+            unity: false,
+            gtest: false,
+            cpputest: false,
+            redefined: BTreeSet::new(),
+        };
+        fn visit(node: Node<'_>, source: &str, includes: &mut Includes) {
+            match node.kind() {
+                "preproc_include" => {
+                    if let Some(path) = node.child_by_field_name("path") {
+                        let path = node_text(path, source).trim_matches(['<', '>', '"']);
+                        includes.unity |= path == "unity.h";
+                        includes.gtest |= path == "gtest/gtest.h";
+                        includes.cpputest |= path == "CppUTest/TestHarness.h";
+                    }
+                }
+                "preproc_def" | "preproc_function_def" => {
+                    if let Some(name) = node.child_by_field_name("name") {
+                        includes
+                            .redefined
+                            .insert(node_text(name, source).to_owned());
+                    }
+                }
+                "preproc_call" => {
+                    let directive = node
+                        .child_by_field_name("directive")
+                        .map(|part| node_text(part, source).trim());
+                    if directive == Some("undef") {
+                        if let Some(argument) = node.child_by_field_name("argument") {
+                            includes
+                                .redefined
+                                .insert(node_text(argument, source).trim().to_owned());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                visit(child, source, includes);
+            }
         }
+        visit(root, source, &mut includes);
+        includes
     }
 }
 
@@ -129,55 +137,39 @@ fn walk(
                 SymbolKind::Container,
                 container,
                 false,
+                false,
             ));
         }
     }
 
     if node.kind() == "function_definition" {
         let declarator = node.child_by_field_name("declarator");
-        let macro_text = declarator
-            .map(|n| node_text(n, source).trim())
-            .unwrap_or_default();
-        let body_present = node.child_by_field_name("body").is_some();
-        let mut recognized = None;
-        if matches!(family, Family::Cpp) && body_present {
-            if includes.gtest && !includes.redefined.iter().any(|m| macro_text.starts_with(m)) {
-                recognized = gtest_definition(macro_text);
-            }
-            if includes.cpputest && !includes.redefined.iter().any(|m| macro_text.starts_with(m)) {
-                recognized = recognized.or_else(|| cpputest_definition(macro_text));
-            }
-        }
-        if let Some((kind, name, ignored)) = recognized {
-            if !has_error(node) {
-                out.push(make_symbol(node, source, name, kind, container, ignored));
+        let macro_name = declarator.and_then(|d| function_macro_name(d, source));
+        let framework_macro = matches!(family, Family::Cpp)
+            && macro_name.is_some_and(|name| framework_enabled(name, includes));
+        if framework_macro {
+            if let Some((kind, name, ignored)) =
+                declarator.and_then(|d| framework_definition(node, d, source, includes))
+            {
+                out.push(make_symbol(
+                    node,
+                    source,
+                    name,
+                    kind,
+                    container,
+                    ignored,
+                    has_error(node),
+                ));
             }
         } else if let Some(declarator) = declarator {
             let identity = declarator_identity(declarator, source);
-            let parsed_macro = macro_name_and_args(macro_text);
-            if let Some((framework, kind, name, ignored)) = parsed_macro {
-                let framework_macro = match framework {
-                    Framework::Google => match macro_name(macro_text) {
-                        Some(name) => includes.gtest && !includes.redefined.contains(name),
-                        None => false,
-                    },
-                    Framework::Cpputest => match macro_name(macro_text) {
-                        Some("TEST") => {
-                            (includes.cpputest || includes.gtest)
-                                && !includes.redefined.contains("TEST")
-                        }
-                        Some(name) => includes.cpputest && !includes.redefined.contains(name),
-                        None => false,
-                    },
-                };
-                if framework_macro && body_present && !has_error(node) {
-                    out.push(make_symbol(node, source, name, kind, container, ignored));
-                }
-            } else if macro_name(macro_text).is_some_and(|name| {
-                (includes.gtest || includes.cpputest) && !includes.redefined.contains(name)
-            }) {
-                // A recognized framework token with the wrong argument shape
-                // is not a production declaration and cannot mint evidence.
+            if matches!(family, Family::Cpp)
+                && declarator
+                    .child_by_field_name("declarator")
+                    .is_some_and(|name| function_macro_token(name, source).is_some())
+            {
+                // A framework-looking declaration with a return type, bad parameters,
+                // or non-file scope is a lookalike, never an ordinary function.
             } else if matches!(family, Family::C) {
                 let registered = unity.contains(&identity);
                 out.push(make_symbol(
@@ -191,6 +183,7 @@ fn walk(
                     },
                     container,
                     false,
+                    has_error(node),
                 ));
             } else {
                 out.push(make_symbol(
@@ -199,6 +192,7 @@ fn walk(
                     container.map_or_else(|| identity.clone(), |c| format!("{c}.{identity}")),
                     SymbolKind::Function,
                     container,
+                    false,
                     false,
                 ));
             }
@@ -226,87 +220,130 @@ fn walk(
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Framework {
-    Google,
-    Cpputest,
+fn function_macro_name<'a>(declarator: Node<'a>, source: &'a str) -> Option<&'static str> {
+    if declarator.kind() != "function_declarator" {
+        return None;
+    }
+    let name = declarator.child_by_field_name("declarator")?;
+    if name.kind() != "identifier" {
+        return None;
+    }
+    function_macro_token(name, source)
 }
 
-fn macro_name(text: &str) -> Option<&'static str> {
-    [
-        "TEST_GROUP_BASE",
-        "TEST_GROUP",
-        "IGNORE_TEST",
-        "TEST_F",
-        "TEST_P",
-        "TYPED_TEST_P",
-        "TYPED_TEST",
-        "TEST",
-    ]
-    .into_iter()
-    .find(|name| text.starts_with(name) && text[name.len()..].starts_with('('))
+fn function_macro_token(name: Node<'_>, source: &str) -> Option<&'static str> {
+    match node_text(name, source) {
+        "TEST" => Some("TEST"),
+        "TEST_F" => Some("TEST_F"),
+        "TEST_P" => Some("TEST_P"),
+        "TYPED_TEST" => Some("TYPED_TEST"),
+        "TYPED_TEST_P" => Some("TYPED_TEST_P"),
+        "IGNORE_TEST" => Some("IGNORE_TEST"),
+        "TEST_GROUP" => Some("TEST_GROUP"),
+        "TEST_GROUP_BASE" => Some("TEST_GROUP_BASE"),
+        _ => None,
+    }
 }
 
-fn macro_name_and_args(text: &str) -> Option<(Framework, SymbolKind, String, bool)> {
-    let (framework, name, rest) = if let Some(rest) = text.strip_prefix("TEST_GROUP_BASE(") {
-        (Framework::Cpputest, "TEST_GROUP_BASE", rest)
-    } else if let Some(rest) = text.strip_prefix("TEST_GROUP(") {
-        (Framework::Cpputest, "TEST_GROUP", rest)
-    } else if let Some(rest) = text.strip_prefix("IGNORE_TEST(") {
-        (Framework::Cpputest, "IGNORE_TEST", rest)
-    } else if let Some(rest) = text.strip_prefix("TEST(") {
-        (Framework::Cpputest, "TEST", rest)
-    } else if let Some(rest) = text.strip_prefix("TEST_F(") {
-        (Framework::Google, "TEST_F", rest)
-    } else if let Some(rest) = text.strip_prefix("TEST_P(") {
-        (Framework::Google, "TEST_P", rest)
-    } else if let Some(rest) = text.strip_prefix("TYPED_TEST_P(") {
-        (Framework::Google, "TYPED_TEST_P", rest)
-    } else {
-        (
-            Framework::Google,
-            "TYPED_TEST",
-            text.strip_prefix("TYPED_TEST(")?,
-        )
+fn framework_enabled(name: &str, includes: &Includes) -> bool {
+    match name {
+        "TEST_F" | "TEST_P" | "TYPED_TEST" | "TYPED_TEST_P" => {
+            includes.gtest && !includes.redefined.contains(name)
+        }
+        "IGNORE_TEST" | "TEST_GROUP" | "TEST_GROUP_BASE" => {
+            includes.cpputest && !includes.redefined.contains(name)
+        }
+        "TEST" => includes.gtest ^ includes.cpputest && !includes.redefined.contains("TEST"),
+        _ => false,
+    }
+}
+
+fn framework_definition(
+    definition: Node<'_>,
+    declarator: Node<'_>,
+    source: &str,
+    includes: &Includes,
+) -> Option<(SymbolKind, String, bool)> {
+    if !is_scope_level_definition(definition)
+        || definition.child_by_field_name("type").is_some()
+        || definition.child_by_field_name("body")?.kind() != "compound_statement"
+    {
+        return None;
+    }
+    let name = function_macro_name(declarator, source)?;
+    let parameters = declarator.child_by_field_name("parameters")?;
+    if parameters.kind() != "parameter_list" {
+        return None;
+    }
+    let mut cursor = parameters.walk();
+    let args = parameters.named_children(&mut cursor).collect::<Vec<_>>();
+    let expected = match name {
+        "TEST_GROUP" => 1,
+        "TEST_GROUP_BASE" => 2,
+        _ => 2,
     };
-    let close = rest.find(')')?;
-    let args = rest[..close].split(',').map(str::trim).collect::<Vec<_>>();
-    let (kind, name, ignored) = match name {
-        "TEST_GROUP" if args.len() == 1 => (SymbolKind::Container, args[0].to_owned(), false),
-        "TEST_GROUP_BASE" if args.len() == 2 => (SymbolKind::Container, args[0].to_owned(), false),
-        "IGNORE_TEST" if args.len() == 2 => (
+    if args.len() != expected {
+        return None;
+    }
+    let names = args
+        .iter()
+        .map(|arg| single_identifier_parameter(*arg, source))
+        .collect::<Option<Vec<_>>>()?;
+    let (kind, qualified, ignored) = match name {
+        "TEST_GROUP" | "TEST_GROUP_BASE" => (SymbolKind::Container, names[0].to_owned(), false),
+        "IGNORE_TEST" => (
             SymbolKind::TestFunction,
-            format!("{}.{}", args[0], args[1]),
+            format!("{}.{}", names[0], names[1]),
             true,
         ),
-        "TEST" if framework == Framework::Cpputest && args.len() == 2 => (
+        "TEST" if includes.cpputest => (
             SymbolKind::TestFunction,
-            format!("{}.{}", args[0], args[1]),
+            format!("{}.{}", names[0], names[1]),
             false,
         ),
-        _ if args.len() == 2 => {
-            let disabled = args.iter().any(|arg| arg.starts_with("DISABLED_"));
-            (
-                SymbolKind::TestFunction,
-                format!("{}.{}", args[0], args[1]),
-                disabled,
-            )
-        }
-        _ => return None,
+        _ => (
+            SymbolKind::TestFunction,
+            format!("{}.{}", names[0], names[1]),
+            names.iter().any(|part| part.starts_with("DISABLED_")),
+        ),
     };
-    let ignored = ignored || name.split('.').any(|part| part.starts_with("DISABLED_"));
-    Some((framework, kind, name, ignored))
+    Some((kind, qualified, ignored))
 }
 
-fn gtest_definition(text: &str) -> Option<(SymbolKind, String, bool)> {
-    let (framework, kind, name, ignored) = macro_name_and_args(text)?;
-    (matches!(framework, Framework::Google) && kind == SymbolKind::TestFunction)
-        .then_some((kind, name, ignored))
+fn single_identifier_parameter<'a>(parameter: Node<'a>, source: &'a str) -> Option<&'a str> {
+    if parameter.kind() != "parameter_declaration" {
+        return None;
+    }
+    let mut cursor = parameter.walk();
+    let children = parameter.named_children(&mut cursor).collect::<Vec<_>>();
+    let [child] = children.as_slice() else {
+        return None;
+    };
+    if matches!(child.kind(), "identifier" | "type_identifier")
+        && is_identifier(node_text(*child, source))
+    {
+        Some(node_text(*child, source))
+    } else {
+        None
+    }
 }
 
-fn cpputest_definition(text: &str) -> Option<(SymbolKind, String, bool)> {
-    let (framework, kind, name, ignored) = macro_name_and_args(text)?;
-    matches!(framework, Framework::Cpputest).then_some((kind, name, ignored))
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|ch| ch == '_' || ch.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
+}
+
+fn is_scope_level_definition(definition: Node<'_>) -> bool {
+    definition.parent().is_some_and(|parent| {
+        parent.kind() == "translation_unit"
+            || (parent.kind() == "declaration_list"
+                && parent
+                    .parent()
+                    .is_some_and(|owner| owner.kind() == "namespace_definition"))
+    })
 }
 
 fn make_symbol(
@@ -316,6 +353,7 @@ fn make_symbol(
     kind: SymbolKind,
     container: Option<&str>,
     ignored: bool,
+    suppress_verifies: bool,
 ) -> RawSymbol {
     RawSymbol {
         attributes: Vec::new(),
@@ -327,7 +365,11 @@ fn make_symbol(
         leading_line: leading_comments(node, source),
         end_line: node.end_position().row + 1,
         container: container.map(str::to_owned),
-        tag_comments: comments(node, source),
+        tag_comments: if suppress_verifies {
+            Vec::new()
+        } else {
+            comments(node, source)
+        },
         ignored,
     }
 }
@@ -346,8 +388,18 @@ fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
             return declaration_name(name, source);
         }
     }
-    if node.kind() == "qualified_identifier" || node.kind() == "scoped_identifier" {
-        return Some(node_text(node, source).replace("::", "."));
+    if matches!(node.kind(), "qualified_identifier" | "scoped_identifier") {
+        let scope = node
+            .child_by_field_name("scope")
+            .and_then(|part| declaration_name(part, source));
+        let name = node
+            .child_by_field_name("name")
+            .and_then(|part| declaration_name(part, source));
+        return match (scope, name) {
+            (Some(scope), Some(name)) => Some(format!("{scope}.{name}")),
+            (None, Some(name)) => Some(name),
+            _ => None,
+        };
     }
     if matches!(
         node.kind(),
@@ -385,7 +437,11 @@ fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
             break;
         }
         if sibling.kind() == "comment" {
-            preceding.push(sibling);
+            if is_standalone_comment(sibling, source) {
+                preceding.push(sibling);
+            } else {
+                preceding.clear();
+            }
         } else {
             preceding.clear();
         }
@@ -414,6 +470,16 @@ fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
     block
 }
 
+fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {
+    let Some(line_start) = source[..comment.start_byte()]
+        .rfind('\n')
+        .map(|index| index + 1)
+    else {
+        return source[..comment.start_byte()].trim().is_empty();
+    };
+    source[line_start..comment.start_byte()].trim().is_empty()
+}
+
 fn leading_comments(node: Node<'_>, source: &str) -> usize {
     comments(node, source)
         .first()
@@ -421,64 +487,90 @@ fn leading_comments(node: Node<'_>, source: &str) -> usize {
 }
 
 fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    fn visit(node: Node<'_>, source: &str, names: &mut BTreeSet<String>) {
-        if node.kind() == "function_definition" {
-            let name = node
-                .child_by_field_name("declarator")
-                .and_then(|d| declaration_name(d, source));
-            if name.as_deref() == Some("main") {
-                let body = node.child_by_field_name("body");
-                if let Some(body) = body {
-                    let body_text = node_text(body, source);
-                    let begin = body_text
-                        .find("UNITY_BEGIN()")
-                        .map(|p| p + body.start_byte());
-                    let end = body_text.find("UNITY_END()").map(|p| p + body.start_byte());
-                    if let (Some(begin), Some(end)) = (begin, end) {
-                        if end > begin {
-                            collect_calls(body, source, begin, end, names);
-                        }
-                    }
-                }
-            }
-        }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            visit(child, source, names);
-        }
+    let Some(main) = find_main_definition(root, source) else {
+        return BTreeSet::new();
+    };
+    let Some(body) = main.child_by_field_name("body") else {
+        return BTreeSet::new();
+    };
+    let calls = direct_calls(body);
+    let begins = calls
+        .iter()
+        .copied()
+        .filter(|call| {
+            call_name(*call, source) == Some("UNITY_BEGIN")
+                && call_arguments(*call).is_some_and(|args| args.named_child_count() == 0)
+        })
+        .collect::<Vec<_>>();
+    let ends = calls
+        .iter()
+        .copied()
+        .filter(|call| {
+            call_name(*call, source) == Some("UNITY_END")
+                && call_arguments(*call).is_some_and(|args| args.named_child_count() == 0)
+        })
+        .collect::<Vec<_>>();
+    if begins.len() != 1 || ends.len() != 1 || begins[0].start_byte() >= ends[0].start_byte() {
+        return BTreeSet::new();
     }
-    fn collect_calls(
-        node: Node<'_>,
-        source: &str,
-        begin: usize,
-        end: usize,
-        names: &mut BTreeSet<String>,
-    ) {
-        if node.kind() == "call_expression" && node.start_byte() > begin && node.end_byte() < end {
-            let call = node_text(node, source).trim();
-            if let Some(args) = call
-                .strip_prefix("RUN_TEST(")
-                .and_then(|s| s.strip_suffix(')'))
+    calls
+        .into_iter()
+        .filter(|call| {
+            call.start_byte() > begins[0].start_byte()
+                && call.end_byte() < ends[0].start_byte()
+                && call_name(*call, source) == Some("RUN_TEST")
+        })
+        .filter_map(|call| {
+            let args = call_arguments(call)?;
+            let mut cursor = args.walk();
+            let children = args.named_children(&mut cursor).collect::<Vec<_>>();
+            let ([test_name] | [test_name, _]) = children.as_slice() else {
+                return None;
+            };
+            if test_name.kind() != "identifier"
+                || (children.len() == 2 && children[1].kind() != "number_literal")
             {
-                let items = args.split(',').map(str::trim).collect::<Vec<_>>();
-                if (items.len() == 1 || items.len() == 2)
-                    && !items[0].is_empty()
-                    && items[0]
-                        .chars()
-                        .all(|c| c == '_' || c.is_ascii_alphanumeric())
-                {
-                    names.insert(items[0].to_owned());
-                }
+                return None;
             }
-        }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect_calls(child, source, begin, end, names);
-        }
+            Some(node_text(*test_name, source).to_owned())
+        })
+        .collect()
+}
+
+fn find_main_definition<'a>(root: Node<'a>, source: &'a str) -> Option<Node<'a>> {
+    if root.kind() == "function_definition"
+        && root
+            .parent()
+            .is_some_and(|parent| parent.kind() == "translation_unit")
+        && root
+            .child_by_field_name("declarator")
+            .is_some_and(|declarator| declarator_identity(declarator, source) == "main")
+    {
+        return Some(root);
     }
-    visit(root, source, &mut names);
-    names
+    let mut cursor = root.walk();
+    let found = root
+        .children(&mut cursor)
+        .find_map(|child| find_main_definition(child, source));
+    found
+}
+
+fn direct_calls(body: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = body.walk();
+    body.named_children(&mut cursor)
+        .filter(|statement| statement.kind() == "expression_statement")
+        .filter_map(|statement| statement.named_child(0))
+        .filter(|expression| expression.kind() == "call_expression")
+        .collect()
+}
+
+fn call_name<'a>(call: Node<'a>, source: &'a str) -> Option<&'a str> {
+    let function = call.child_by_field_name("function")?;
+    (function.kind() == "identifier").then(|| node_text(function, source))
+}
+
+fn call_arguments(call: Node<'_>) -> Option<Node<'_>> {
+    call.child_by_field_name("arguments")
 }
 
 fn collect_c_definitions(

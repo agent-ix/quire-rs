@@ -220,7 +220,21 @@ fn unity_test_functions_are_local_to_the_c_file() {
 #[trace("FR-051-AC-62", "FR-051-AC-2")]
 #[test]
 fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
-    let source = "#include <gtest/gtest.h>\nTEST(Lights, TurnsOn) {\n EXPECT_TRUE(true);\n}\nTEST_F(LightFixture, TurnsOff) {}\nTEST(DISABLED_Lights, TurnsLater) {}\nnamespace room { class Lamp { void toggle() {} }; }\nvoid helper() {}\n";
+    let source = concat!(
+        "#include <gtest/gtest.h>\n",
+        "TEST(Lights, TurnsOn) { EXPECT_TRUE(true); }\n",
+        "TEST_F(LightFixture, TurnsOff) {}\n",
+        "TEST_P(ParamSuite, ParamCase) {}\n",
+        "TYPED_TEST(TypeSuite, TypedCase) {}\n",
+        "TYPED_TEST_P(PatternSuite, PatternCase) {}\n",
+        "TEST(DISABLED_Lights, TurnsLater) {}\n",
+        "TEST ( Spaced , Case ) {}\n",
+        "void TEST(Suite, ExplicitReturn) {}\n",
+        "TEST(Suite Case) {}\n",
+        "namespace room { class Lamp { void toggle() {} }; }\n",
+        "class Lookalike { void TEST(Suite, Method) {} };\n",
+        "void helper() {}\n"
+    );
     let extracted = extract_file("tests/light_test.cpp", SourceLanguage::Cpp, source);
     let tests = extracted
         .symbols
@@ -233,7 +247,11 @@ fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
         [
             "Lights.TurnsOn",
             "LightFixture.TurnsOff",
-            "DISABLED_Lights.TurnsLater"
+            "ParamSuite.ParamCase",
+            "TypeSuite.TypedCase",
+            "PatternSuite.PatternCase",
+            "DISABLED_Lights.TurnsLater",
+            "Spaced.Case"
         ]
     );
     assert!(
@@ -254,6 +272,22 @@ fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
     assert!(extracted.symbols.iter().any(|symbol| {
         symbol.kind == SymbolKind::Function && symbol.qualified_name == "room.Lamp.toggle"
     }));
+    let spaced = extract_file(
+        "tests/light_test.cpp",
+        SourceLanguage::Cpp,
+        "#include <gtest/gtest.h>\nTEST ( Spaced , Case ) {}\n",
+    );
+    assert_eq!(
+        extracted
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "Spaced.Case")
+            .map(|symbol| symbol.id.as_str()),
+        spaced.symbols.first().map(|symbol| symbol.id.as_str())
+    );
+    assert!(!extracted.symbols.iter().any(|symbol| {
+        symbol.qualified_name.contains("ExplicitReturn") || symbol.qualified_name == "Suite.Case"
+    }));
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -265,9 +299,12 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         "TEST_GROUP(Lamps) { void setup() {} };\n",
         "TEST_GROUP_BASE(OtherLamps, Base) { void teardown() {} };\n",
         "TEST(Lamps, TurnsOn) { CHECK(true); }\n",
+        "TEST(DISABLED_Lamps, TurnsLater) { CHECK(true); }\n",
+        "TEST_GROUP(Malformed, Extra) { void setup() {} };\n",
         "IGNORE_TEST(Lamps, TurnsOff) { CHECK(false); }\n",
         "namespace room { class Lamp { public: void on(); void off(); }; }\n",
         "void room::Lamp::on() {}\nvoid room::Lamp::off() {}\n",
+        "void room :: Lamp :: spaced ( ) {}\n",
         "void ordinary() { TEST(Fake, NotADeclaration); }\n"
     );
     let extracted = extract_file("tests/lamp.cpp", SourceLanguage::Cpp, source);
@@ -292,6 +329,18 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         .any(|symbol| symbol.kind == SymbolKind::TestFunction
             && symbol.qualified_name == "Lamps.TurnsOff"
             && symbol.ignored));
+    assert!(extracted.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::TestFunction
+            && symbol.qualified_name == "DISABLED_Lamps.TurnsLater"
+            && !symbol.ignored
+    }));
+    assert!(!extracted.symbols.iter().any(|symbol| {
+        symbol.qualified_name.starts_with("Malformed")
+            && matches!(
+                symbol.kind,
+                SymbolKind::Container | SymbolKind::TestFunction
+            )
+    }));
     assert!(extracted.symbols.iter().any(
         |symbol| symbol.kind == SymbolKind::Function && symbol.qualified_name == "room.Lamp.on"
     ));
@@ -300,10 +349,39 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         .iter()
         .any(|symbol| symbol.kind == SymbolKind::Function
             && symbol.qualified_name == "room.Lamp.off"));
+    assert!(extracted.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::Function && symbol.qualified_name == "room.Lamp.spaced"
+    }));
+    let formatted = extract_file(
+        "tests/lamp.cpp",
+        SourceLanguage::Cpp,
+        "#include <CppUTest/TestHarness.h>\nvoid room::Lamp::spaced() {}\n",
+    );
+    assert_eq!(
+        extracted
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "room.Lamp.spaced")
+            .map(|symbol| symbol.id.as_str()),
+        formatted.symbols.first().map(|symbol| symbol.id.as_str())
+    );
     assert!(!extracted
         .symbols
         .iter()
         .any(|symbol| symbol.qualified_name == "Fake.NotADeclaration"));
+    let formatted = extract_file(
+        "tests/lamp.cpp",
+        SourceLanguage::Cpp,
+        "#include <CppUTest/TestHarness.h>\nvoid room :: Lamp :: spaced ( ) {}\n",
+    );
+    assert_eq!(
+        extracted
+            .symbols
+            .iter()
+            .find(|symbol| symbol.qualified_name == "room.Lamp.spaced")
+            .map(|s| s.id.as_str()),
+        formatted.symbols.first().map(|s| s.id.as_str())
+    );
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -327,6 +405,8 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
         "#define FAKE_TRACE \"// trace: FR-001-AC-2\"\n",
         "// trace: FR-001-AC-5\n\n",
         "void detached() {}\n",
+        "void previous() {} // trace: FR-001-AC-7\n",
+        "TEST(Suite, Trailing) {}\n",
         "// trace: FR-001-AC-1\n",
         "TEST(Suite, Marked) { // trace: FR-001-AC-3\n const char *text = \"// trace: FR-001-AC-4\"; }\n"
     );
@@ -340,7 +420,7 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
         .iter()
         .find(|entry| entry.language == "cpp")
         .expect("C++ evidence census");
-    assert_eq!((census.candidates, census.tagged, census.bound), (1, 1, 1));
+    assert_eq!((census.candidates, census.tagged, census.bound), (3, 1, 1));
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -471,6 +551,28 @@ fn c_body_error_is_local_but_malformed_declaration_is_diagnosed() {
         .iter()
         .any(|symbol| symbol.qualified_name == "also_healthy"));
 
+    use quire_rs::symbols::trace::bind;
+    use quire_rs::traceability::TraceabilityModel;
+    use serde_json::json;
+    let model: TraceabilityModel = serde_json::from_value(json!({
+        "trace_tags": {"markers": [{
+            "name": "c-comment", "language": "c", "syntax": "comment",
+            "pattern": r"//\s*trace:\s*(.+)$"
+        }]}
+    }))
+    .expect("marker model");
+    let claimed = extract_file(
+        "tests/body_error.c",
+        SourceLanguage::C,
+        "#include \"unity.h\"\n// trace: FR-001-AC-1\nvoid broken_test(void) { int value = ; }\n// trace: FR-001-AC-2\nvoid healthy_test(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(broken_test); RUN_TEST(healthy_test); UNITY_END(); }\n",
+    );
+    assert!(claimed.symbols.iter().any(|symbol| {
+        symbol.qualified_name == "broken_test" && symbol.kind == SymbolKind::TestFunction
+    }));
+    let graph = bind(&claimed, &model);
+    assert_eq!(graph.verifies.len(), 1);
+    assert_eq!(graph.verifies[0].symbol, "healthy_test");
+
     let malformed = extract_file(
         "src/malformed.c",
         SourceLanguage::C,
@@ -519,6 +621,30 @@ fn cpp_macro_near_misses_and_body_errors_do_not_back_test_claims() {
         .iter()
         .all(|symbol| symbol.kind != SymbolKind::TestFunction));
 
+    for (path, source) in [
+        (
+            "src/commented_include.cpp",
+            "// #include <gtest/gtest.h>\nTEST(Suite, Fake) {}\n",
+        ),
+        (
+            "src/undefined.cpp",
+            "#include <gtest/gtest.h>\n#undef TEST\nTEST(Suite, Fake) {}\n",
+        ),
+        (
+            "src/namespace_call.cpp",
+            "#include <gtest/gtest.h>\nnamespace n { void ordinary() { TEST(Suite, Fake) {} } }\n",
+        ),
+    ] {
+        let lookalike = extract_file(path, SourceLanguage::Cpp, source);
+        assert!(
+            lookalike.symbols.iter().all(|symbol| {
+                symbol.kind != SymbolKind::TestFunction || !symbol.qualified_name.ends_with("Fake")
+            }),
+            "{path}: {:#?}",
+            lookalike.symbols
+        );
+    }
+
     let malformed = extract_file(
         "src/malformed_test.cpp",
         SourceLanguage::Cpp,
@@ -543,12 +669,43 @@ fn cpp_macro_near_misses_and_body_errors_do_not_back_test_claims() {
         "{:#?}",
         body_error.diagnostics
     );
-    assert!(!body_error
+    assert!(body_error
         .symbols
         .iter()
-        .any(|symbol| symbol.qualified_name == "Suite.Broken"));
+        .any(|symbol| symbol.qualified_name == "Suite.Broken"
+            && symbol.kind == SymbolKind::TestFunction));
     assert!(body_error
         .symbols
         .iter()
         .any(|symbol| symbol.qualified_name == "Suite.Healthy"));
+    let missing = extract_file(
+        "src/missing_test.cpp",
+        SourceLanguage::Cpp,
+        "#include <gtest/gtest.h>\nTEST(Suite, Missing) { int value = 1 }\n",
+    );
+    assert!(missing.diagnostics.is_empty(), "{:#?}", missing.diagnostics);
+    assert!(missing
+        .symbols
+        .iter()
+        .any(|symbol| symbol.qualified_name == "Suite.Missing"));
+
+    use quire_rs::symbols::trace::bind;
+    use quire_rs::traceability::TraceabilityModel;
+    use serde_json::json;
+    let model: TraceabilityModel = serde_json::from_value(json!({
+        "trace_tags": {"markers": [{
+            "name": "cpp-comment", "language": "cpp", "syntax": "comment",
+            "pattern": r"//\s*trace:\s*(.+)$"
+        }]}
+    }))
+    .expect("marker model");
+    let claimed = extract_file("src/body_error_test.cpp", SourceLanguage::Cpp,
+        "#include <gtest/gtest.h>\n// trace: FR-001-AC-1\nTEST(Suite, Broken) { int value = ; }\n// trace: FR-001-AC-3\nTEST(Suite, Missing) { int value = 1 }\n// trace: FR-001-AC-2\nTEST(Suite, Healthy) {}\n");
+    assert!(claimed
+        .symbols
+        .iter()
+        .any(|symbol| symbol.qualified_name == "Suite.Missing"));
+    let graph = bind(&claimed, &model);
+    assert_eq!(graph.verifies.len(), 1);
+    assert_eq!(graph.verifies[0].symbol, "Suite.Healthy");
 }
