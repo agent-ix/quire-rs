@@ -170,10 +170,8 @@ fn walk(
                         None => false,
                     },
                 };
-                if framework_macro && body_present {
-                    if !has_error(node) {
-                        out.push(make_symbol(node, source, name, kind, container, ignored));
-                    }
+                if framework_macro && body_present && !has_error(node) {
+                    out.push(make_symbol(node, source, name, kind, container, ignored));
                 }
             } else if macro_name(macro_text).is_some_and(|name| {
                 (includes.gtest || includes.cpputest) && !includes.redefined.contains(name)
@@ -264,10 +262,12 @@ fn macro_name_and_args(text: &str) -> Option<(Framework, SymbolKind, String, boo
         (Framework::Google, "TEST_P", rest)
     } else if let Some(rest) = text.strip_prefix("TYPED_TEST_P(") {
         (Framework::Google, "TYPED_TEST_P", rest)
-    } else if let Some(rest) = text.strip_prefix("TYPED_TEST(") {
-        (Framework::Google, "TYPED_TEST", rest)
     } else {
-        return None;
+        (
+            Framework::Google,
+            "TYPED_TEST",
+            text.strip_prefix("TYPED_TEST(")?,
+        )
     };
     let close = rest.find(')')?;
     let args = rest[..close].split(',').map(str::trim).collect::<Vec<_>>();
