@@ -464,7 +464,9 @@ fn validate_registry(registry: &Registry) -> Result<(), AssuranceError> {
     Ok(())
 }
 
-fn module_premises(registry: &Registry) -> Result<Vec<AssuranceModulePremise>, AssuranceError> {
+pub(crate) fn module_premises(
+    registry: &Registry,
+) -> Result<Vec<AssuranceModulePremise>, AssuranceError> {
     let mut modules: BTreeMap<String, AssuranceModulePremise> = BTreeMap::new();
     for name in registry.module_names() {
         let version = registry

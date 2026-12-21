@@ -486,6 +486,15 @@ pub struct TraceabilityModel {
     /// Generic rules evaluated over authored fields and resolved relations (FR-096).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_rules: Vec<FlowRule>,
+    /// Versioned traversal policies (FR-103).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_policies: Vec<crate::path_query::PathPolicy>,
+    /// Qualified families exposed to path queries (FR-103).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::path_query::PathFamilyDeclarations::is_empty"
+    )]
+    pub path_families: crate::path_query::PathFamilyDeclarations,
     /// Remediation vocabulary referenced by flow rules (FR-096).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remediations: Vec<FlowRemediation>,
@@ -499,7 +508,7 @@ pub struct TraceabilityModel {
 
 /// The keys a `traceability:` section may hold. A key outside this set is a
 /// manifest written for a newer engine.
-pub(crate) const SECTION_KEYS: [&str; 20] = [
+pub(crate) const SECTION_KEYS: [&str; 22] = [
     "exclude",
     "source_exclude",
     "trace_targets",
@@ -519,6 +528,8 @@ pub(crate) const SECTION_KEYS: [&str; 20] = [
     "required_fields",
     "vocabulary",
     "flow_rules",
+    "path_policies",
+    "path_families",
     "remediations",
 ];
 
@@ -1909,6 +1920,8 @@ impl TraceabilityModel {
             && self.required_fields.is_empty()
             && self.vocabulary.is_empty()
             && self.flow_rules.is_empty()
+            && self.path_policies.is_empty()
+            && self.path_families.is_empty()
             && self.remediations.is_empty()
         // CR-085: `source_exclude` is deliberately **absent** from this list,
         // mirroring the model-level `exclude` two fields above it. Both state

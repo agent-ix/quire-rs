@@ -41,6 +41,8 @@ use crate::parser::Header;
 pub struct LoadedDocument {
     /// Path on disk (absolute or root-relative as discovered).
     pub path: PathBuf,
+    /// Path relative to the input walk root, when the walk provides it.
+    walk_relative_path: Option<PathBuf>,
     /// Human artifact id from frontmatter `id` (e.g. `"FR-023"`); the
     /// intra-spec resolution key. Empty string when absent.
     pub id: String,
@@ -58,6 +60,9 @@ pub struct LoadedDocument {
 }
 
 impl LoadedDocument {
+    pub(crate) fn provenance_path(&self) -> &Path {
+        self.walk_relative_path.as_deref().unwrap_or(&self.path)
+    }
     /// The full verbatim document text, as read from disk.
     pub fn raw(&self) -> &str {
         &self.text
@@ -107,6 +112,7 @@ impl LoadedDocument {
     pub fn from_parsed(path: PathBuf, id: String, uuid: Option<Uuid>, doc: QuireDocument) -> Self {
         LoadedDocument {
             path,
+            walk_relative_path: None,
             id,
             uuid,
             text: doc.raw.clone().into(),
@@ -234,8 +240,34 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
 
     // Phase 2 — data-parallel parse. Each task produces an owned
     // `Outcome`; nothing is shared mutably across threads.
-    let mut outcomes: Vec<Outcome> = files.par_iter().map(|p| parse_one(p)).collect();
+    let outcomes = files
+        .par_iter()
+        .map(|path| {
+            let mut outcome = parse_one(path);
+            if let Outcome::Loaded { doc, .. } = &mut outcome {
+                doc.walk_relative_path = path.strip_prefix(root).ok().map(Path::to_path_buf);
+            }
+            outcome
+        })
+        .collect();
+    let mut load = collect_outcomes(outcomes);
+    load.diagnostics.extend(symlink_diagnostics);
+    load
+}
 
+/// Parse Markdown supplied by a snapshot reader, preserving repository-relative paths.
+/// The reader supplies the selected files, and the corpus applies its ordinary document rules.
+#[implements("FR-103-AC-9")]
+pub fn load_documents(files: Vec<(PathBuf, String)>) -> RepoLoad {
+    collect_outcomes(
+        files
+            .into_par_iter()
+            .map(|(path, text)| parse_text(&path, text))
+            .collect(),
+    )
+}
+
+fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     // Deterministic order, independent of thread scheduling.
     outcomes.sort_by(|a, b| a.path().cmp(b.path()));
 
@@ -252,8 +284,6 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
             Outcome::NotADocument { diag, .. } => diagnostics.push(diag),
         }
     }
-    diagnostics.extend(symlink_diagnostics);
-
     RepoLoad {
         documents,
         diagnostics,
@@ -443,6 +473,10 @@ pub(crate) fn parse_one(path: &Path) -> Outcome {
         }
     };
 
+    parse_text(path, text)
+}
+
+fn parse_text(path: &Path, text: String) -> Outcome {
     // The header tier decides membership AND identity in one frontmatter
     // extraction (CR-046) — no body work is done for a non-document.
     //
@@ -494,6 +528,7 @@ pub(crate) fn parse_one(path: &Path) -> Outcome {
     Outcome::Loaded {
         doc: Box::new(LoadedDocument {
             path: path.to_path_buf(),
+            walk_relative_path: None,
             id: header.id.clone(),
             uuid: header.uuid,
             text: text.into(),

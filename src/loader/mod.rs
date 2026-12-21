@@ -1821,6 +1821,8 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
                 merged.flow_rules.push(rule.clone());
             }
         }
+        merged.path_policies.extend_from_slice(&m.path_policies);
+        merged.path_families.0.extend_from_slice(&m.path_families.0);
         for remediation in &m.remediations {
             if !merged
                 .remediations

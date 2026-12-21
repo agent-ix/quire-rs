@@ -81,7 +81,25 @@ pub fn extract_frontmatter(markdown: &str) -> FrontmatterResult {
 /// The borrowed-body core of [`extract_frontmatter`]. In every branch `body`
 /// is a suffix of the (BOM-stripped) input, so it borrows rather than copies.
 pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
-    let stripped: &str = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
+    let stripped = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
+    let Some((yaml_str, body)) = frontmatter_slices(markdown) else {
+        return no_frontmatter(stripped, FrontmatterStatus::Absent);
+    };
+    let frontmatter = match serde_yaml::from_str::<Value>(yaml_str) {
+        Ok(Value::Object(map)) => map,
+        Ok(Value::Null) => return no_frontmatter(stripped, FrontmatterStatus::Absent),
+        _ => return no_frontmatter(stripped, FrontmatterStatus::Malformed),
+    };
+    FrontmatterRef {
+        frontmatter: Some(frontmatter),
+        body,
+        status: FrontmatterStatus::Present,
+    }
+}
+
+/// Borrow the YAML payload and body delimited by the frontmatter fences.
+pub(crate) fn frontmatter_slices(markdown: &str) -> Option<(&str, &str)> {
+    let stripped = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
 
     // Detect opening fence: "---\n" or "---\r\n" at the very start.
     let yaml_start: usize = if stripped.starts_with("---\n") {
@@ -89,7 +107,7 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
     } else if stripped.starts_with("---\r\n") {
         5
     } else {
-        return no_frontmatter(stripped, FrontmatterStatus::Absent);
+        return None;
     };
 
     // First "\n---" closes the frontmatter (TS/Py parity:
@@ -97,39 +115,13 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
     // stricter (requiring "---" to be on its own line) would diverge
     // from the reference and risk breaking the Task 020 parity suite.
     let after_open: &str = &stripped[yaml_start..];
-    let close_rel: usize = match after_open.find("\n---") {
-        Some(p) => p,
-        // Opening fence but no closing fence: an unterminated block is not a
-        // frontmatter block (conservative — could be a `---` thematic break).
-        None => return no_frontmatter(stripped, FrontmatterStatus::Absent),
-    };
+    let close_rel = after_open.find("\n---")?;
     let body_tail: &str = &after_open[close_rel + 4..];
 
     // The YAML payload sits between the opening fence and the '\n' that
     // begins the closing fence. Drop a trailing '\r' for CRLF inputs.
     let yaml_raw: &str = &after_open[..close_rel];
     let yaml_str: &str = yaml_raw.strip_suffix('\r').unwrap_or(yaml_raw);
-
-    let parsed: Value = match serde_yaml::from_str::<Value>(yaml_str) {
-        Ok(v) => v,
-        // A complete fence block whose contents are not parseable YAML.
-        Err(_) => return no_frontmatter(stripped, FrontmatterStatus::Malformed),
-    };
-
-    let map: Map<String, Value> = match parsed {
-        Value::Object(m) => m,
-        // An empty / whitespace-only / comment-only fence block parses to
-        // `Null`: it carries no metadata and is indistinguishable in intent
-        // from having no frontmatter (and `---`\n\n`---` is a common pair of
-        // thematic breaks). Treat it as *absent*, not a parse failure, so it
-        // does not pollute Filament's index_errors (CR-011).
-        Value::Null => return no_frontmatter(stripped, FrontmatterStatus::Absent),
-        // Valid YAML but a non-mapping value (array / scalar / bool / number):
-        // the spec types frontmatter as Map<String, Value>, so a wrong-typed
-        // block is genuinely malformed. Still `frontmatter: None` for FR-006
-        // parity; the status lets boundary consumers surface it.
-        _ => return no_frontmatter(stripped, FrontmatterStatus::Malformed),
-    };
 
     // Strip a single leading EOL from the body — it belongs to the
     // closing-fence line, not the body (TS: `.replace(/^\n/, '')`).
@@ -138,11 +130,7 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
         .or_else(|| body_tail.strip_prefix('\n'))
         .unwrap_or(body_tail);
 
-    FrontmatterRef {
-        frontmatter: Some(map),
-        body,
-        status: FrontmatterStatus::Present,
-    }
+    Some((yaml_str, body))
 }
 
 fn no_frontmatter(stripped: &str, status: FrontmatterStatus) -> FrontmatterRef<'_> {

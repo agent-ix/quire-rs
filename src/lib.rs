@@ -35,6 +35,7 @@ pub mod merge;
 pub mod metric;
 pub mod obligation;
 pub mod parser;
+pub mod path_query;
 pub mod plain_language;
 #[cfg(feature = "python")]
 pub mod python;

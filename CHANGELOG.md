@@ -16,6 +16,13 @@ bumps; once 1.0 ships, semver is strict.
   reference could reach, and names the local id to write instead. Warning in
   both postures unless configured.
 
+## [0.72.0] — 2026-12-21
+
+### Added
+
+- Versioned path queries enumerate bounded declaration witnesses across resolved
+  corpus members and join exact-bound producer evidence (FR-103, PLAT-2445).
+
 ## [0.71.0] — 2026-12-20
 
 ### Added
