@@ -135,6 +135,42 @@ fn tc855_coverage_baseline_conforms() {
     );
 }
 
+#[trace("FR-051-AC-65")]
+#[test]
+fn c_family_languages_are_admitted_by_published_output_schemas() {
+    let assurance = schema_value("assurance-v1.schema.json");
+    let assurance_languages = assurance["$defs"]["symbol"]["properties"]["language"]["enum"]
+        .as_array()
+        .expect("assurance symbol language enum");
+    for language in ["c", "cpp"] {
+        assert!(
+            assurance_languages.iter().any(|value| value == language),
+            "assurance schema rejects the {language} language"
+        );
+    }
+
+    let schema = compile("coverage-v1.schema.json");
+    for language in ["c", "cpp"] {
+        let mut payload = baseline();
+        let census = payload["binding_census"]
+            .as_array_mut()
+            .expect("baseline binding census")
+            .first_mut()
+            .expect("baseline has a census row");
+        census["language"] = json!(language);
+        if let Some(unmatched) = payload["unmatched_tags"].as_array_mut() {
+            if let Some(first) = unmatched.first_mut() {
+                first["language"] = json!(language);
+            }
+        }
+        let errs = errors(&schema, &payload);
+        assert!(
+            errs.is_empty(),
+            "coverage schema rejects {language}: {errs:#?}"
+        );
+    }
+}
+
 #[trace("FR-055-AC-3")]
 #[test]
 fn tc1082_guidance_is_complete_exclusive_and_additive() {

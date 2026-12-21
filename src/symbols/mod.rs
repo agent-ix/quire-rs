@@ -8,7 +8,7 @@
 //! Adapters work at **syntax level** — no build, no type resolution, no
 //! dependency installation, and never any execution of the extracted code
 //! (FR-051-CON-1, amended by PLAT-842). The Rust (PLAT-843), Python
-//! (PLAT-868), and TypeScript (PLAT-882) adapters all parse over a
+//! (PLAT-868), TypeScript (PLAT-882), and C/C++ adapters all parse over a
 //! tree-sitter syntax tree, through `quire-code-extraction` ->
 //! `quire-code-parse` — CON-1's grammar-driven-parser clause now covers
 //! every language the FR names. "Syntax level" is what the constraint
@@ -27,6 +27,12 @@ pub(crate) mod qsl;
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
 // tree-sitter grammar with a C build script that cannot cross-compile for
 // `wasm32-unknown-unknown` here (PLAT-843, widened to Python by PLAT-868).
+#[cfg(feature = "c-symbols")]
+pub mod c;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+mod c_family;
+#[cfg(feature = "cpp-symbols")]
+pub mod cpp;
 #[cfg(feature = "python-symbols")]
 pub mod python;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
@@ -181,10 +187,9 @@ pub struct Symbol {
     pub end_line: usize,
     /// Qualified name of the containing symbol, when nested.
     pub container: Option<String>,
-    /// The `#` comment nodes of a shell symbol's tag channel (FR-051-AC-40):
-    /// a function's contiguous block above its definition, or an `entry_point`'s
-    /// header block. Empty for every other language, which reads its tags from
-    /// [`Self::attached_source`] or [`Self::attributes`].
+    /// Grammar comment candidates owned by shell or C-family adapters. Shell
+    /// stores its tag channel; C-family adapters retain comments in the symbol
+    /// span so comment forms never inspect literal text.
     pub tag_comments: Vec<SourceAttribute>,
     /// The identity itself (FR-045 record-id convention): language, path,
     /// qualified name, kind.
@@ -238,7 +243,10 @@ impl Symbol {
     pub fn bare_name(&self) -> &str {
         let separator = match self.language {
             SourceLanguage::Rust => "::",
-            SourceLanguage::Python | SourceLanguage::Typescript => ".",
+            SourceLanguage::Python
+            | SourceLanguage::Typescript
+            | SourceLanguage::C
+            | SourceLanguage::Cpp => ".",
             // A shell function is named by its own name alone, and the name
             // may itself contain `.` (FR-051-AC-35).
             SourceLanguage::Shell => return self.qualified_name.as_str(),
@@ -305,7 +313,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `shell-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -371,12 +379,14 @@ pub(crate) struct RawSymbol {
 /// The language an extension binds to, or `None` for a file the extractor
 /// ignores. QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
 /// plain JavaScript is out of scope (FR-051 names Rust, Python, and TypeScript).
-#[implements("FR-051-AC-52", "FR-051-AC-58")]
+#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60")]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("rs") => Some(SourceLanguage::Rust),
         Some("py") => Some(SourceLanguage::Python),
         Some("ts") | Some("tsx") => Some(SourceLanguage::Typescript),
+        Some("c") | Some("h") => Some(SourceLanguage::C),
+        Some("cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx") => Some(SourceLanguage::Cpp),
         // Only `.sh` (FR-051-AC-34): not `.bash`, and not an extension-less
         // file with a `#!` line.
         Some("sh") => Some(SourceLanguage::Shell),
@@ -674,7 +684,9 @@ impl SymbolExtraction {
         not(feature = "rust-symbols"),
         not(feature = "python-symbols"),
         not(feature = "typescript-symbols"),
-        not(feature = "shell-symbols")
+        not(feature = "shell-symbols"),
+        not(feature = "c-symbols"),
+        not(feature = "cpp-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -683,7 +695,13 @@ impl SymbolExtraction {
         }
     }
 
-    #[implements("FR-051-AC-58", "FR-051-AC-59")]
+    #[implements(
+        "FR-051-AC-29",
+        "FR-051-AC-58",
+        "FR-051-AC-59",
+        "FR-051-AC-60",
+        "FR-051-AC-61"
+    )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so
@@ -751,6 +769,20 @@ impl SymbolExtraction {
             })),
             #[cfg(not(feature = "shell-symbols"))]
             SourceLanguage::Shell => {
+                self.record_unavailable(language);
+                None
+            }
+            #[cfg(feature = "c-symbols")]
+            SourceLanguage::C => Some(c::parse(&source)),
+            #[cfg(not(feature = "c-symbols"))]
+            SourceLanguage::C => {
+                self.record_unavailable(language);
+                None
+            }
+            #[cfg(feature = "cpp-symbols")]
+            SourceLanguage::Cpp => Some(cpp::parse(&source)),
+            #[cfg(not(feature = "cpp-symbols"))]
+            SourceLanguage::Cpp => {
                 self.record_unavailable(language);
                 None
             }

@@ -1277,6 +1277,7 @@ fn check_vocabulary_coverage(coverage: &VocabularyCoverage) -> Result<(), String
     )
 }
 
+#[implements("FR-051-AC-61")]
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
     check_not_formalizes_language("trace_tags.markers", marker)?;
@@ -1301,6 +1302,14 @@ fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
         return Err(format!(
             "traceability: trace_tags.markers form '{}' is a shell form and must declare \
              `syntax: comment`",
+            marker.name
+        ));
+    }
+    if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
+        && marker.syntax != Some(TraceMarkerSyntax::Comment)
+    {
+        return Err(format!(
+            "traceability: trace_tags.markers form '{}' is a C-family form and must declare `syntax: comment`",
             marker.name
         ));
     }
@@ -1332,7 +1341,21 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
             marker.name
         ));
     }
+    if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
+        && marker.syntax != Some(TraceMarkerSyntax::Comment)
+    {
+        return Err(format!(
+            "trace_tags.implements form '{}' requires syntax: comment for {}",
+            marker.name,
+            marker.language.as_str()
+        ));
+    }
     let required = match marker.syntax {
+        Some(TraceMarkerSyntax::Comment)
+            if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp) =>
+        {
+            Some(marker.language)
+        }
         Some(TraceMarkerSyntax::RustAttribute) => Some(SourceLanguage::Rust),
         Some(TraceMarkerSyntax::PythonDecorator) => Some(SourceLanguage::Python),
         Some(TraceMarkerSyntax::TypescriptDecorator | TraceMarkerSyntax::TypescriptWrapper) => {

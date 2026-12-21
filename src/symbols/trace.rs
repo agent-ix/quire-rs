@@ -1550,8 +1550,27 @@ fn generic_id_pattern() -> &'static Regex {
 /// evidence that the test itself was tagged, and it blanks the declaration's own
 /// name there: a name is not an annotation, so an id a title or identifier
 /// carries adds to no census count (CR-215, FR-050-AC-44).
+#[implements("FR-051-AC-19", "FR-051-AC-61")]
 fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let pattern = generic_id_pattern();
+    if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) {
+        return symbol
+            .tag_comments
+            .iter()
+            .filter(|comment| comment.line >= symbol.leading_line && comment.line <= symbol.line)
+            .flat_map(|comment| {
+                pattern
+                    .find_iter(&comment.text)
+                    .map(|matched| UnmatchedTag {
+                        trace_id: matched.as_str().to_string(),
+                        language: symbol.language.as_str().to_string(),
+                        path: symbol.path.clone(),
+                        line: comment.line,
+                        symbol: symbol.qualified_name.clone(),
+                    })
+            })
+            .collect();
+    }
     let start = symbol.leading_line.saturating_sub(1);
     let count = symbol.line.saturating_sub(start).max(1);
     let name = symbol.bare_name();
@@ -1641,6 +1660,18 @@ fn bind_implements(
                 } else {
                     Vec::new()
                 }
+            }
+            Some(crate::traceability::TraceMarkerSyntax::Comment)
+                if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) =>
+            {
+                symbol
+                    .tag_comments
+                    .iter()
+                    .map(|comment| (comment.text.as_str(), comment.line))
+                    .collect()
+            }
+            None if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) => {
+                Vec::new()
             }
             None | Some(crate::traceability::TraceMarkerSyntax::Comment) => {
                 vec![(span.as_str(), symbol.leading_line)]
@@ -2257,7 +2288,11 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         SourceLanguage::Typescript | SourceLanguage::Python => {
             Some(mask_script_string_contents(source, language, true, false))
         }
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => None,
+        SourceLanguage::Shell
+        | SourceLanguage::Qsl
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => None,
     }
 }
 
@@ -2270,7 +2305,11 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         SourceLanguage::Typescript | SourceLanguage::Python => {
             mask_script_string_contents(span, language, false, true)
         }
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => span.to_string(),
+        SourceLanguage::Shell
+        | SourceLanguage::Qsl
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => span.to_string(),
     }
 }
 
@@ -2289,6 +2328,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
 /// instead. Filtered here rather than spliced out of the raw argument text,
 /// which would leave behind an empty quoted pair (`""`) that a naive
 /// comma-split misreads as a literal empty id.
+#[implements("FR-051-AC-4", "FR-051-AC-61")]
 fn verifies_form_ids(
     symbol: &Symbol,
     source: &str,
@@ -2305,14 +2345,36 @@ fn verifies_form_ids(
         let Some(re) = patterns.marker(&marker.pattern) else {
             continue;
         };
-        for caps in re.captures_iter(&span) {
-            let Some(args) = caps.get(1) else { continue };
-            for trace_id in marker_ids(args.as_str()) {
-                if let Some(range) = marker_range(symbol, &span, &caps, &trace_id) {
-                    ranges.push(range);
+        let candidates: Vec<(&str, usize)> = if marker.syntax
+            == Some(crate::traceability::TraceMarkerSyntax::Comment)
+            && matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp)
+        {
+            symbol
+                .tag_comments
+                .iter()
+                .map(|comment| (comment.text.as_str(), comment.line))
+                .collect()
+        } else {
+            vec![(span.as_str(), symbol.leading_line)]
+        };
+        for (candidate, line) in candidates {
+            for caps in re.captures_iter(candidate) {
+                if marker.syntax.is_some()
+                    && !caps.get(0).is_some_and(|matched| {
+                        matched.start() == 0 && matched.end() == candidate.len()
+                    })
+                {
                     continue;
                 }
-                out.push((trace_id, marker.name.clone()));
+                let Some(args) = caps.get(1) else { continue };
+                for trace_id in marker_ids(args.as_str()) {
+                    if let Some(mut range) = marker_range(symbol, candidate, &caps, &trace_id) {
+                        range.line = line + range.line.saturating_sub(symbol.leading_line);
+                        ranges.push(range);
+                        continue;
+                    }
+                    out.push((trace_id, marker.name.clone()));
+                }
             }
         }
     }

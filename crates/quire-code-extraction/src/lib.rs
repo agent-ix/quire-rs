@@ -1,5 +1,5 @@
 //! Dependency-boundary crate for the tree-sitter-backed symbol adapters
-//! (PLAT-843 for Rust; widened to all three `quire-code-parse` grammars by
+//! (PLAT-843 for Rust; widened to all six `quire-code-parse` grammars by
 //! PLAT-851, the shared enabling slice for the Python/TypeScript ports).
 //!
 //! `src/symbols/{rust,python,typescript}.rs` (in the `quire-rs` root package)
@@ -24,7 +24,7 @@
 //! `tree_sitter::Node`/`TreeCursor` from here, never importing the
 //! `tree-sitter` crate under its own name.
 //!
-//! This crate's own `rust`/`python`/`typescript` Cargo features (see
+//! This crate's own `rust`/`python`/`typescript`/`bash`/`c`/`cpp` Cargo features (see
 //! `Cargo.toml`) each forward to the matching `quire-code-parse` feature, so
 //! a consumer that enables only one still links only that one grammar's
 //! tree-sitter C parser — see the `Cargo.toml` dependency comment for why
