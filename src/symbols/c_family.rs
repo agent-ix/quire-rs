@@ -171,9 +171,7 @@ fn walk(
                     },
                 };
                 if framework_macro && body_present {
-                    if kind == SymbolKind::Container {
-                        out.push(make_symbol(node, source, name, kind, container, ignored));
-                    } else if !has_error(node) {
+                    if !has_error(node) {
                         out.push(make_symbol(node, source, name, kind, container, ignored));
                     }
                 }
@@ -268,8 +266,6 @@ fn macro_name_and_args(text: &str) -> Option<(Framework, SymbolKind, String, boo
         (Framework::Google, "TYPED_TEST_P", rest)
     } else if let Some(rest) = text.strip_prefix("TYPED_TEST(") {
         (Framework::Google, "TYPED_TEST", rest)
-    } else if let Some(rest) = text.strip_prefix("TEST(") {
-        (Framework::Google, "TEST", rest)
     } else {
         return None;
     };
@@ -430,8 +426,7 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
         if node.kind() == "function_definition" {
             let name = node
                 .child_by_field_name("declarator")
-                .map(|d| declaration_name(d, source))
-                .flatten();
+                .and_then(|d| declaration_name(d, source));
             if name.as_deref() == Some("main") {
                 let body = node.child_by_field_name("body");
                 if let Some(body) = body {
