@@ -1670,6 +1670,9 @@ fn bind_implements(
                     .map(|comment| (comment.text.as_str(), comment.line))
                     .collect()
             }
+            None if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) => {
+                Vec::new()
+            }
             None | Some(crate::traceability::TraceMarkerSyntax::Comment) => {
                 vec![(span.as_str(), symbol.leading_line)]
             }

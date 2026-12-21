@@ -1341,7 +1341,21 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
             marker.name
         ));
     }
+    if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
+        && marker.syntax != Some(TraceMarkerSyntax::Comment)
+    {
+        return Err(format!(
+            "trace_tags.implements form '{}' requires syntax: comment for {}",
+            marker.name,
+            marker.language.as_str()
+        ));
+    }
     let required = match marker.syntax {
+        Some(TraceMarkerSyntax::Comment)
+            if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp) =>
+        {
+            Some(marker.language)
+        }
         Some(TraceMarkerSyntax::RustAttribute) => Some(SourceLanguage::Rust),
         Some(TraceMarkerSyntax::PythonDecorator) => Some(SourceLanguage::Python),
         Some(TraceMarkerSyntax::TypescriptDecorator | TraceMarkerSyntax::TypescriptWrapper) => {
