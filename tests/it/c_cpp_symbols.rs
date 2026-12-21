@@ -2,7 +2,6 @@
 
 use ix_trace_rs::trace;
 use quire_rs::symbols::language_of;
-#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 use quire_rs::symbols::{extract_file, SymbolKind};
 use quire_rs::traceability::SourceLanguage;
 use std::path::Path;
@@ -69,6 +68,96 @@ fn grammar_features_are_independent_and_default_keeps_both_opt_in() {
         !default.contains("tree-sitter-cpp"),
         "default graph pulled C++ grammar: {default}"
     );
+}
+
+#[trace("FR-051-AC-29", "FR-051-AC-63")]
+#[test]
+fn disabled_c_family_adapters_are_reported_as_unavailable() {
+    let c = extract_file(
+        "src/a.c",
+        SourceLanguage::C,
+        "int c_value(void) { return 1; }",
+    );
+    let cpp = extract_file(
+        "src/a.cpp",
+        SourceLanguage::Cpp,
+        "int cpp_value() { return 1; }",
+    );
+    #[cfg(feature = "c-symbols")]
+    {
+        assert!(c.unavailable_languages.is_empty());
+        assert_eq!(c.symbols.len(), 1);
+    }
+    #[cfg(not(feature = "c-symbols"))]
+    assert_eq!(c.unavailable_languages, [SourceLanguage::C]);
+    #[cfg(feature = "cpp-symbols")]
+    {
+        assert!(cpp.unavailable_languages.is_empty());
+        assert_eq!(cpp.symbols.len(), 1);
+    }
+    #[cfg(not(feature = "cpp-symbols"))]
+    assert_eq!(cpp.unavailable_languages, [SourceLanguage::Cpp]);
+    assert!(c.diagnostics.is_empty());
+    assert!(cpp.diagnostics.is_empty());
+    assert!(c.require_available().is_ok() == cfg!(feature = "c-symbols"));
+    assert!(cpp.require_available().is_ok() == cfg!(feature = "cpp-symbols"));
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-2", "FR-051-AC-60")]
+#[test]
+fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
+    fn ids(extraction: &quire_rs::symbols::SymbolExtraction) -> Vec<String> {
+        extraction
+            .symbols
+            .iter()
+            .map(|symbol| symbol.id.clone())
+            .collect()
+    }
+    #[cfg(feature = "c-symbols")]
+    {
+        let compact = extract_file(
+            "src/value.c",
+            SourceLanguage::C,
+            "int value(void) { return 1; }\n",
+        );
+        let spaced = extract_file(
+            "src/value.c",
+            SourceLanguage::C,
+            "int value ( void )\n{\n    return 1;\n}\n",
+        );
+        assert_eq!(ids(&compact), ids(&spaced));
+        assert_eq!(
+            compact,
+            extract_file(
+                "src/value.c",
+                SourceLanguage::C,
+                "int value(void) { return 1; }\n"
+            )
+        );
+    }
+    #[cfg(feature = "cpp-symbols")]
+    {
+        let compact = extract_file(
+            "src/value.cpp",
+            SourceLanguage::Cpp,
+            "namespace room { int value() { return 1; } }\n",
+        );
+        let spaced = extract_file(
+            "src/value.cpp",
+            SourceLanguage::Cpp,
+            "namespace room\n{\n int value ( ) { return 1; }\n}\n",
+        );
+        assert_eq!(ids(&compact), ids(&spaced));
+        assert_eq!(
+            compact,
+            extract_file(
+                "src/value.cpp",
+                SourceLanguage::Cpp,
+                "namespace room { int value() { return 1; } }\n"
+            )
+        );
+    }
 }
 
 #[cfg(feature = "c-symbols")]
@@ -310,8 +399,9 @@ fn c_comment_markers_read_comments_and_ignore_string_contents() {
     let source = concat!(
         "#include \"unity.h\"\n",
         "// trace: FR-001-AC-1\n",
-        "void check_marked(void) { const char *decoy = \"// trace: FR-001-AC-2\"; }\n",
-        "void check_unmarked(void) { const char *decoy = \"// trace: FR-001-AC-3\"; }\n",
+        "void check_marked(void) { // trace: FR-001-AC-4\n const char *decoy = \"// trace: FR-001-AC-2\"; }\n",
+        "void check_unmarked(void) { const char *decoy = \"// trace: FR-001-AC-3\"; } // trace: FR-001-AC-5\n",
+        "// trace: FR-001-AC-6\n\n",
         "int main(void) { UNITY_BEGIN(); RUN_TEST(check_marked); RUN_TEST(check_unmarked); UNITY_END(); }\n"
     );
     let extracted = extract_file("tests/markers.c", SourceLanguage::C, source);
@@ -325,6 +415,35 @@ fn c_comment_markers_read_comments_and_ignore_string_contents() {
         .find(|entry| entry.language == "c")
         .expect("C evidence census");
     assert_eq!((census.candidates, census.tagged, census.bound), (2, 1, 1));
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-61", "FR-062-AC-1")]
+#[test]
+fn c_implements_comment_is_the_only_production_claim_channel() {
+    use quire_rs::symbols::trace::bind;
+    use quire_rs::traceability::TraceabilityModel;
+    use serde_json::json;
+
+    let model: TraceabilityModel = serde_json::from_value(json!({
+        "trace_tags": {"implements": [{
+            "name": "c-comment", "language": "c", "syntax": "comment",
+            "pattern": r"//\s*implements:\s*(.+)$"
+        }]}
+    }))
+    .expect("C implements comment model");
+    assert!(model.validate().is_empty());
+    let source = concat!(
+        "void decoy(void) { const char *text = \"// implements: FR-001-AC-2\"; }\n",
+        "// implements: FR-001-AC-1\nvoid implementation(void) {}\n"
+    );
+    let graph = bind(
+        &extract_file("src/implementation.c", SourceLanguage::C, source),
+        &model,
+    );
+    assert_eq!(graph.implements.len(), 1);
+    assert_eq!(graph.implements[0].symbol, "implementation");
+    assert_eq!(graph.implements[0].trace_id, "FR-001-AC-1");
 }
 
 #[cfg(feature = "c-symbols")]

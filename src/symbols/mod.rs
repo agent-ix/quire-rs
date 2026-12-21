@@ -695,7 +695,13 @@ impl SymbolExtraction {
         }
     }
 
-    #[implements("FR-051-AC-58", "FR-051-AC-59", "FR-051-AC-60", "FR-051-AC-61")]
+    #[implements(
+        "FR-051-AC-29",
+        "FR-051-AC-58",
+        "FR-051-AC-59",
+        "FR-051-AC-60",
+        "FR-051-AC-61"
+    )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so

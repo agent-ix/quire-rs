@@ -135,7 +135,7 @@ fn tc855_coverage_baseline_conforms() {
     );
 }
 
-#[trace("FR-051-AC-60")]
+#[trace("FR-051-AC-65")]
 #[test]
 fn c_family_languages_are_admitted_by_published_output_schemas() {
     let assurance = schema_value("assurance-v1.schema.json");
