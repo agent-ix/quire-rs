@@ -55,7 +55,7 @@ pub fn query_paths(
             modules,
             request,
             steps,
-            scope,
+            scope: &scope,
             gaps: &mut gaps,
             paths: &mut paths,
             seen: BTreeSet::new(),
@@ -175,7 +175,7 @@ struct Search<'a, 'out> {
     modules: &'a PathQueryModules,
     request: &'a PathQueryRequest,
     steps: Vec<PreparedStep<'a>>,
-    scope: Scope<'a>,
+    scope: &'a Scope<'a>,
     evidence: EvidenceIndex<'a>,
     gaps: &'out mut BTreeSet<PathGap>,
     paths: &'out mut Vec<PathWitness>,
@@ -207,7 +207,7 @@ impl Search<'_, '_> {
             if step.direction == Direction::Reverse && step.max > 0 {
                 // The occurrence tuple begins with authoring repo, so the
                 // scoped ranges concatenate in the required tuple order.
-                for (&repo, &coverage) in &self.scope {
+                for (&repo, &coverage) in self.scope {
                     if coverage == Coverage::Unavailable {
                         continue;
                     }
@@ -219,7 +219,7 @@ impl Search<'_, '_> {
             }
         }
         for seed in seeds {
-            if !available(&self.scope, seed.repo()) {
+            if !available(self.scope, seed.repo()) {
                 continue;
             }
             self.charge()?;
@@ -341,7 +341,7 @@ impl Search<'_, '_> {
         if candidate.ambiguous {
             return gap(GapCode::AmbiguousEdge, None);
         }
-        if !available(&self.scope, edge.source.repo())
+        if !available(self.scope, edge.source.repo())
             || self
                 .corpus
                 .authored_target_member(candidate)
@@ -349,7 +349,7 @@ impl Search<'_, '_> {
             || edge
                 .target
                 .address()
-                .is_some_and(|address| !available(&self.scope, address.repo()))
+                .is_some_and(|address| !available(self.scope, address.repo()))
         {
             return None;
         }
