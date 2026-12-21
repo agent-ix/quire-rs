@@ -72,12 +72,8 @@ fn only_macro_header_errors(root: Node<'_>, source: &str, includes: &Includes) -
         if node.is_error() || node.is_missing() {
             *found = true;
             let mut current = node;
-            let mut in_arguments = false;
             let mut owner = None;
             while let Some(parent) = current.parent() {
-                if parent.kind() == "parameter_list" {
-                    in_arguments = true;
-                }
                 if parent.kind() == "function_definition" {
                     owner = Some(parent);
                     break;
@@ -85,12 +81,24 @@ fn only_macro_header_errors(root: Node<'_>, source: &str, includes: &Includes) -
                 current = parent;
             }
             let allowed = owner.is_some_and(|definition| {
-                in_arguments
-                    && definition.child_by_field_name("body").is_some()
+                definition.child_by_field_name("body").is_some()
                     && definition
                         .child_by_field_name("declarator")
                         .is_some_and(|declarator| {
                             let text = node_text(declarator, source).trim();
+                            let Some(open) = text.find('(') else {
+                                return false;
+                            };
+                            let Some(close) = text.rfind(')') else {
+                                return false;
+                            };
+                            let arguments_start = declarator.start_byte() + open + 1;
+                            let arguments_end = declarator.start_byte() + close;
+                            if node.start_byte() < arguments_start
+                                || node.end_byte() > arguments_end
+                            {
+                                return false;
+                            }
                             let Some(name) = macro_name(text) else {
                                 return false;
                             };
@@ -355,6 +363,7 @@ fn macro_name_and_args(text: &str) -> Option<(Framework, SymbolKind, String, boo
         }
         _ => return None,
     };
+    let ignored = ignored || name.split('.').any(|part| part.starts_with("DISABLED_"));
     Some((framework, kind, name, ignored))
 }
 

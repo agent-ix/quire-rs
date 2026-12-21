@@ -232,6 +232,7 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
     .expect("C++ comment marker model");
     assert!(model.validate().is_empty());
     let source = concat!(
+        "#include <gtest/gtest.h>\n",
         "#define FAKE_TRACE \"// trace: FR-001-AC-2\"\n",
         "// trace: FR-001-AC-5\n\n",
         "void detached() {}\n",
