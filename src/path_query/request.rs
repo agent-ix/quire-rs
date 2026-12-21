@@ -9,8 +9,9 @@ use serde_json::Value;
 
 use super::model::ScalarType;
 use super::wire::{
-    normalize_repo, Address, EvidenceKind, EvidencePremises, Occurrence, PathHop, PathIdentity,
-    PathQueryError, PolicyIdentity, Producer, ProducerKey, QueryLimits, QueryMember, UtcTime,
+    normalize_repo, Address, Direction, EvidenceKind, EvidencePremises, Occurrence, PathHop,
+    PathIdentity, PathQueryError, PolicyIdentity, Producer, ProducerKey, QueryLimits, QueryMember,
+    UtcTime,
 };
 use crate::assurance::{AssuranceModulePremise, AssuranceSchemaPremise};
 

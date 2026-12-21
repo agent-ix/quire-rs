@@ -11,7 +11,6 @@ use super::index::{
 use super::model::{ConfidenceFloor, PathQueryModules, PreparedStep, ScalarType};
 use super::request::{
     BindingMember, EvidenceRecord, EvidenceState, FilterOn, PathQueryRequest, Predicate, Scalar,
-    Step,
 };
 use super::wire::{
     Address, Coverage, Direction, EvidenceKind, EvidencePremises, GapCode, JoinedEvidence,
