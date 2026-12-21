@@ -636,7 +636,7 @@ The boundary that keeps this in `quire-rs` scope (and out of the territory of th
 |---|---|
 | Load a directory into a corpus ([FR-024](./functional/FR-024-parallel-repo-walk.md)/025) | Persist the resolved graph |
 | Resolve references **within** the loaded set ([FR-026](./functional/FR-026-intra-spec-reference-resolution.md)) | Resolve references into a **different** spec |
-| Read-only by-id / by-type / reverse-edge / orphan queries ([FR-027](./functional/FR-027-whole-spec-query-api.md)) | A query / traversal DSL; transitive-closure precompute |
+| Direct corpus queries ([FR-027](./functional/FR-027-whole-spec-query-api.md)) and typed, bounded path witnesses ([FR-103](./functional/FR-103-versioned-path-queries.md)) | A query language and transitive-closure precomputation |
 | Immutable, `Send + Sync`, rebuild-to-refresh | Incremental reparse, change subscription, caching |
 
 The rule: **intra-spec resolution = `quire-rs`; inter-spec or stateful = service layer.** A reference whose target is absent from the loaded set is reported as *dangling*, never resolved outside the corpus.

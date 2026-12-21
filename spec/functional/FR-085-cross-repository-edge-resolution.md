@@ -115,6 +115,10 @@ Which repository may link to which is the corpus's policy, not the engine's: res
 symmetric, and a rule such as "leadership records may cite staff records but not the reverse" is
 checked by the corpus that holds it.
 
+[FR-103](./FR-103-versioned-path-queries.md) applies a traversal policy after this
+resolution. Qualified path witnesses use the same member and local record
+identity as [FR-100](./FR-100-record-identity.md).
+
 ### Kind of a resolved target
 
 When a document has an edge whose verb is accepted by a relation but whose resolved target's
