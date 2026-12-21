@@ -384,7 +384,7 @@ fn make_symbol(
         kind,
         line: node.start_position().row + 1,
         column: node.start_position().column + 1,
-        leading_line: leading_comments(node),
+        leading_line: leading_comments(node, source),
         end_line: node.end_position().row + 1,
         container: container.map(str::to_owned),
         tag_comments: comments(node, source),
@@ -398,6 +398,14 @@ fn declarator_identity(node: Node<'_>, source: &str) -> String {
 }
 
 fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
+    if matches!(
+        node.kind(),
+        "class_specifier" | "struct_specifier" | "namespace_definition"
+    ) {
+        if let Some(name) = node.child_by_field_name("name") {
+            return declaration_name(name, source);
+        }
+    }
     if node.kind() == "qualified_identifier" || node.kind() == "scoped_identifier" {
         return Some(node_text(node, source).replace("::", "."));
     }
@@ -466,8 +474,8 @@ fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
     block
 }
 
-fn leading_comments(node: Node<'_>) -> usize {
-    comments(node, "")
+fn leading_comments(node: Node<'_>, source: &str) -> usize {
+    comments(node, source)
         .first()
         .map_or(node.start_position().row + 1, |c| c.line)
 }
