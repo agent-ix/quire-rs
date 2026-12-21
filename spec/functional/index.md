@@ -96,3 +96,5 @@ description: "Index of artifacts in this directory."
 * [FR-098: Expose embedded Quire-RS anomaly documents](./FR-098-embedded-anomaly-documents.md)
 * [FR-099: Change impact analysis from source diffs](./FR-099-diff-impact-analysis.md)
 * [FR-100: Record identity: a local id and its ix:// address](./FR-100-record-identity.md)
+* [FR-101: Crosswalk sets: versioned mappings between two clause sets, held apart from both](./FR-101-crosswalk-sets.md)
+* [FR-102: Clause text overlay: a holder's own clause text attached by clause id, for reading only](./FR-102-clause-text-overlay.md)
