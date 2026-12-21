@@ -64,7 +64,6 @@ const SOURCE: &str = concat!(
     "    fields: {signal: vibration}\r\n",
     "    valid_from: '2026-04-01T09:00:00Z'\r\n",
     "    valid_until: '2026-04-01T11:00:00Z'\r\n",
-    "    verification: {producer: filament, record_id: verified-row, record_revision: r2}\r\n",
     "  'row:missing':\r\n",
     "    fields: {signal: vibration}\r\n",
     "    verification: {producer: filament, record_id: verified-missing, record_revision: r2}\r\n",

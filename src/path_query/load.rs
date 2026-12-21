@@ -35,9 +35,10 @@ impl PathQueryCorpus {
     }
 
     /// Index a resolved corpus with qualifications from a trusted source adapter.
-    /// Each entry confirms the claimed producer key for the exact declaration location,
+    /// Each entry supplies the producer key for the exact declaration location,
     /// including its authoring repository revision and family. The adapter establishes
-    /// the producer's qualification before calling this function.
+    /// the producer's qualification before calling this function. An authored key,
+    /// when present, must agree with that qualification.
     #[implements("FR-103-AC-6", "FR-103-AC-9")]
     pub fn from_spec_with_verifications(
         spec: &Spec,
@@ -402,13 +403,21 @@ struct Metadata {
 
 impl Metadata {
     fn read(property: Option<&Value>, key: &str, qualified: Option<&ProducerKey>) -> Self {
+        let qualified =
+            qualified.filter(|key| !key.record_id.is_empty() && !key.record_revision.is_empty());
+        let unclaimed = || {
+            qualified.cloned().map_or(
+                OccurrenceVerification::Declared,
+                OccurrenceVerification::Verified,
+            )
+        };
         let empty = || Self {
             fields: Some(BTreeMap::new()),
             validity: OccurrenceValidity::Interval {
                 from: None,
                 until: None,
             },
-            verification: OccurrenceVerification::Declared,
+            verification: unclaimed(),
         };
         let unreadable = || Self {
             fields: None,
@@ -459,7 +468,7 @@ impl Metadata {
             _ => OccurrenceValidity::Invalid,
         };
         let verification = match metadata.get("verification") {
-            None => OccurrenceVerification::Declared,
+            None => unclaimed(),
             Some(value) => match serde_json::from_value::<ProducerKey>(value.clone())
                 .ok()
                 .filter(|key| !key.record_id.is_empty() && !key.record_revision.is_empty())
