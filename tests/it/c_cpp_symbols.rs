@@ -307,14 +307,16 @@ fn c_comment_markers_read_comments_and_ignore_string_contents() {
     .expect("C comment marker model");
     assert!(model.validate().is_empty());
     let source = concat!(
+        "#include \"unity.h\"\n",
         "// trace: FR-001-AC-1\n",
-        "void test_marked(void) { const char *decoy = \"// trace: FR-001-AC-2\"; }\n",
-        "void test_unmarked(void) { const char *decoy = \"// trace: FR-001-AC-3\"; }\n"
+        "void check_marked(void) { const char *decoy = \"// trace: FR-001-AC-2\"; }\n",
+        "void check_unmarked(void) { const char *decoy = \"// trace: FR-001-AC-3\"; }\n",
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_marked); RUN_TEST(check_unmarked); UNITY_END(); }\n"
     );
     let extracted = extract_file("tests/markers.c", SourceLanguage::C, source);
     let graph = bind(&extracted, &model);
     assert_eq!(graph.verifies.len(), 1);
-    assert_eq!(graph.verifies[0].symbol, "test_marked");
+    assert_eq!(graph.verifies[0].symbol, "check_marked");
     assert_eq!(graph.verifies[0].trace_id, "FR-001-AC-1");
     let census = graph
         .binding_census
