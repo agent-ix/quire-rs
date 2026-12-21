@@ -41,6 +41,14 @@
         "$ref": "#/$defs/StatusLie"
       }
     },
+    "skipped_status_assessments": {
+      "type": "array",
+      "minItems": 1,
+      "description": "FR-050-AC-76. Assessments skipped because a status-shaped header did not match the selected status column, in scan diagnostic order. Omitted when empty.",
+      "items": {
+        "$ref": "#/$defs/SkippedStatusAssessment"
+      }
+    },
     "no_symbol_rows": {
       "type": "array",
       "description": "FR-050-AC-16 (CR-041): unbacked rows exempted from status_lies by a declared method that mints no source symbol. ABSENT \u2014 not empty \u2014 for a module declaring no `no_source_symbol` vocabulary, which is what keeps FR-050-AC-7 byte-identity.",
@@ -603,6 +611,33 @@
         },
         "strict_exempt": {"const": true, "description": "FR-050-AC-64: the row's status is planned, blocked or parked, so a strict run does not count it. Omitted on every other record."},
         "waived": {"const": true, "description": "FR-078-AC-8: the row's exact target carries an owner-recognized waiver. The row stays unbacked. Omitted on every other record."}
+      }
+    },
+    "SkippedStatusAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "document", "section", "line", "status_column", "configuration_path", "columns"],
+      "properties": {
+        "reference": { "type": "string" },
+        "document": { "type": "string" },
+        "section": { "type": "string" },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The 1-based header line, including frontmatter."
+        },
+        "status_column": {
+          "type": "string",
+          "description": "The configured header selected for this reference."
+        },
+        "configuration_path": {
+          "enum": ["traceability.status.column", "traceability.document_references[].status_column"]
+        },
+        "columns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The table headers in authored order."
+        }
       }
     },
     "StatusLie": {

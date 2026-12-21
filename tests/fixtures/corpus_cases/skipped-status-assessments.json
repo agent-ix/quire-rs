@@ -1,0 +1,57 @@
+{
+  "issue_ref": "agent-ix/quoin#368",
+  "cases": [
+    {
+      "name": "status-shaped-near-miss",
+      "table": "| ID | Traces To | Coverage Status |\n|----|-----------|-----------------|\n| TC-002 | FR-001-AC-2 | ✅ |\n",
+      "status_lies": [],
+      "skipped_status_assessments": [
+        {
+          "reference": "traces-to",
+          "document": "tests.md",
+          "section": "Test Cases",
+          "line": 15,
+          "status_column": "Status",
+          "configuration_path": "traceability.status.column",
+          "columns": ["ID", "Traces To", "Coverage Status"]
+        }
+      ]
+    },
+    {
+      "name": "same-reference-two-near-misses",
+      "comment": "Two sections share the declaration's heading. Their headers sort in the opposite order to their document lines.",
+      "table": "| ID | Traces To | Workflow Status |\n|----|-----------|-----------------|\n| TC-001 | FR-001-AC-1 | ✅ |\n\n## Test Cases\n\n| ID | Traces To | Coverage Status |\n|----|-----------|-----------------|\n| TC-002 | FR-001-AC-2 | ✅ |\n",
+      "status_lies": [],
+      "skipped_status_assessments": [
+        {
+          "reference": "traces-to",
+          "document": "tests.md",
+          "section": "Test Cases",
+          "line": 21,
+          "status_column": "Status",
+          "configuration_path": "traceability.status.column",
+          "columns": ["ID", "Traces To", "Coverage Status"]
+        },
+        {
+          "reference": "traces-to",
+          "document": "tests.md",
+          "section": "Test Cases",
+          "line": 15,
+          "status_column": "Status",
+          "configuration_path": "traceability.status.column",
+          "columns": ["ID", "Traces To", "Workflow Status"]
+        }
+      ]
+    },
+    {
+      "name": "matching-status-header-control",
+      "table": "| ID | Traces To | Status |\n|----|-----------|--------|\n| TC-002 | FR-001-AC-2 | ✅ |\n",
+      "status_lies": ["TC-002"]
+    },
+    {
+      "name": "optional-status-header-absent",
+      "table": "| ID | Traces To |\n|----|-----------|\n| TC-002 | FR-001-AC-2 |\n",
+      "status_lies": []
+    }
+  ]
+}

@@ -2831,20 +2831,10 @@ fn tc1001_suspicions_reach_the_report_and_move_nothing() {
 /// passing anything else here is the defect and passing those two is the
 /// control.
 fn rewrite_matrix(bundle: &Bundle, heading: &str, id_column: &str, rows: &[(&str, &str, &str)]) {
-    rewrite_matrix_with_status(bundle, heading, id_column, "Status", rows);
-}
-
-fn rewrite_matrix_with_status(
-    bundle: &Bundle,
-    heading: &str,
-    id_column: &str,
-    status_column: &str,
-    rows: &[(&str, &str, &str)],
-) {
     let mut md = format!(
         "---\nid: TM-001\ntype: TestMatrix\ntitle: Test Matrix\n---\n\n\
          # Test Matrix\n\n## Overview\n\nProse.\n\n## {heading}\n\n\
-         | {id_column} | Traces To | {status_column} |\n|----|-----------|--------|\n"
+         | {id_column} | Traces To | Status |\n|----|-----------|--------|\n"
     );
     for (tc, traces_to, status) in rows {
         md.push_str(&format!("| {tc} | {traces_to} | {status} |\n"));
@@ -2852,77 +2842,102 @@ fn rewrite_matrix_with_status(
     write(&bundle.scope, "tests.md", &md);
 }
 
-#[trace("FR-050-AC-43")]
-// A status-shaped near miss used to make status classification silently skip
-// every row. The diagnostic names the configured and observed columns at the
-// table header; restoring the configured header restores the status lie and
-// leaves a valid matrix quiet (#341).
+#[trace("FR-050-AC-43", "FR-050-AC-76", "FR-055-AC-3")]
 #[test]
 fn tc1079_a_status_column_near_miss_is_actionable_and_the_control_is_quiet() {
-    let bundle = iso_bundle(
-        "1079",
-        &[("TC-002", "FR-001-AC-2", "✅")],
-        // Deliberately unbound: with a readable status this is a status lie.
-        &[],
-    );
-    rewrite_matrix_with_status(
-        &bundle,
-        "Test Cases",
-        "ID",
-        "Coverage Status",
-        &[("TC-002", "FR-001-AC-2", "✅")],
-    );
+    let bundle = iso_bundle("1079", &[("TC-002", "FR-001-AC-2", "✅")], &[]);
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/corpus_cases/skipped-status-assessments.json"
+    ))
+    .unwrap();
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/output/coverage-v1.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
 
-    let skipped = report_for(&bundle, "iso").expect("model declared");
-    assert!(
-        skipped.status_lies.is_empty(),
-        "the fixture pins the former silent skip: {:?}",
-        skipped.status_lies
-    );
-    let finding = diagnostic_for(&skipped, "status-column-matches-nothing");
-    assert_eq!(finding.declaration, "traces-to");
-    assert_eq!(finding.path.as_deref(), Some("tests.md"));
-    assert_eq!(finding.line, Some(15), "the repair locus is the header");
-    for detail in [
-        "'Status'",
-        "'Coverage Status'",
-        "'Test Cases'",
-        "tests.md",
-        "traceability.status.column",
-        "rename the document column",
-        "will not guess",
-    ] {
-        assert!(
-            finding.message.contains(detail),
-            "message names `{detail}`: {}",
-            finding.message
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let table = case["table"].as_str().unwrap();
+        write(
+            &bundle.scope,
+            "tests.md",
+            &format!(
+                "---\nid: TM-001\ntype: TestMatrix\ntitle: Test Matrix\n---\n\n\
+                 # Test Matrix\n\n## Overview\n\nProse.\n\n## Test Cases\n\n{table}"
+            ),
         );
-    }
-
-    rewrite_matrix(
-        &bundle,
-        "Test Cases",
-        "ID",
-        &[("TC-002", "FR-001-AC-2", "✅")],
-    );
-    let healthy = report_for(&bundle, "iso").expect("model declared");
-    assert!(
-        !healthy
+        let report = report_for(&bundle, "iso").expect("model declared");
+        let json = report.to_json();
+        let payload: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            payload.get("skipped_status_assessments"),
+            case.get("skipped_status_assessments"),
+            "{name}"
+        );
+        assert_eq!(
+            report
+                .status_lies
+                .iter()
+                .filter_map(|lie| lie.row_id.as_deref())
+                .collect::<Vec<_>>(),
+            case["status_lies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|id| id.as_str().unwrap())
+                .collect::<Vec<_>>(),
+            "{name}"
+        );
+        validator.validate(&payload).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CoverageReport>(&json).unwrap(),
+            report
+        );
+        let findings: Vec<_> = report
             .diagnostics
             .iter()
-            .any(|d| d.reason == "status-column-matches-nothing"),
-        "the configured column remains quiet: {:?}",
-        healthy.diagnostics
-    );
-    assert_eq!(
-        healthy
-            .status_lies
-            .iter()
-            .filter_map(|lie| lie.row_id.as_deref())
-            .collect::<Vec<_>>(),
-        vec!["TC-002"],
-        "the control proves status classification resumed"
-    );
+            .filter(|finding| finding.reason == "status-column-matches-nothing")
+            .collect();
+        assert_eq!(
+            findings.len(),
+            report.skipped_status_assessments.len(),
+            "{name}"
+        );
+        for (finding, skipped) in findings.into_iter().zip(&report.skipped_status_assessments) {
+            assert_eq!(finding.declaration, skipped.reference, "{name}");
+            assert_eq!(
+                finding.path.as_deref(),
+                Some(skipped.document.as_str()),
+                "{name}"
+            );
+            assert_eq!(finding.line, Some(skipped.line), "{name}");
+            let configured = format!("uses configured status column '{}'", skipped.status_column);
+            assert!(
+                finding.message.contains(&configured),
+                "{name}: {}",
+                finding.message
+            );
+            for column in &skipped.columns {
+                assert!(
+                    finding.message.contains(&format!("'{column}'")),
+                    "{name}: {}",
+                    finding.message
+                );
+            }
+            for detail in [
+                skipped.section.as_str(),
+                skipped.document.as_str(),
+                skipped.configuration_path.as_str(),
+                "rename the document column",
+                "will not guess",
+            ] {
+                assert!(
+                    finding.message.contains(detail),
+                    "message names `{detail}`: {}",
+                    finding.message
+                );
+            }
+        }
+    }
 }
 
 fn diagnostic_for<'r>(
@@ -2936,7 +2951,7 @@ fn diagnostic_for<'r>(
         .unwrap_or_else(|| panic!("no `{reason}` diagnostic in {:?}", report.diagnostics))
 }
 
-#[trace("FR-050-AC-46")]
+#[trace("FR-050-AC-46", "FR-050-AC-76")]
 #[test]
 fn explicit_reference_status_selection_drives_all_classification_channels() {
     // The shared corpus grades located diagnostics but has no exact status-lie
@@ -3035,8 +3050,26 @@ fn explicit_reference_status_selection_drives_all_classification_channels() {
                 "{}",
                 missing[0].message
             );
+            let [skipped] = report.skipped_status_assessments.as_slice() else {
+                panic!("{}: {:?}", text("name"), report.skipped_status_assessments);
+            };
+            assert_eq!(skipped.reference, declaration);
+            assert_eq!(skipped.configuration_path, setting);
+            assert_eq!(
+                skipped.status_column,
+                if declaration == "alternate-status" {
+                    "Coverage Status"
+                } else {
+                    "Status"
+                }
+            );
         } else {
             assert!(missing.is_empty(), "{}: {missing:?}", text("name"));
+            assert!(
+                report.skipped_status_assessments.is_empty(),
+                "{}",
+                text("name")
+            );
         }
     }
 }

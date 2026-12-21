@@ -143,6 +143,26 @@ pub struct StatusLie {
     pub line: Option<usize>,
 }
 
+/// A reference whose selected status column did not match a status-shaped
+/// table header (FR-050-AC-76).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedStatusAssessment {
+    /// Name of the document reference declaration.
+    pub reference: String,
+    /// Scope-relative path of the assessed document.
+    pub document: String,
+    /// Authored heading of the matched reference section.
+    pub section: String,
+    /// One-based line of the table header, including frontmatter.
+    pub line: usize,
+    /// Status column selected by the reference or the model default.
+    pub status_column: String,
+    /// Configuration path of the selected status column.
+    pub configuration_path: String,
+    /// Observed table headers in authored order.
+    pub columns: Vec<String>,
+}
+
 /// An unbacked row whose declared verification method mints no source symbol
 /// (FR-050-AC-16, CR-041) — an eval, an inspection, a demonstration.
 ///
@@ -415,6 +435,10 @@ pub struct CoverageTotals {
 pub struct CoverageReport {
     pub unbacked_rows: Vec<UnbackedRow>,
     pub status_lies: Vec<StatusLie>,
+    /// Status column near misses in scan diagnostic order (FR-050-AC-76).
+    /// Omitted when there are no skipped assessments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_status_assessments: Vec<SkippedStatusAssessment>,
     /// Explicitly retired declarations retained outside live evidence gaps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retired_rows: Vec<RetiredRow>,
