@@ -146,7 +146,7 @@ fn walk(
         let macro_name = declarator.and_then(|d| function_macro_name(d, source));
         let framework_macro = matches!(family, Family::Cpp)
             && macro_name.is_some_and(|name| framework_enabled(name, includes));
-        if framework_macro {
+        if framework_macro && node.child_by_field_name("type").is_none() {
             if let Some((kind, name, ignored)) =
                 declarator.and_then(|d| framework_definition(node, d, source, includes))
             {
@@ -166,9 +166,10 @@ fn walk(
                 && declarator
                     .child_by_field_name("declarator")
                     .is_some_and(|name| function_macro_token(name, source).is_some())
+                && node.child_by_field_name("type").is_none()
             {
-                // A framework-looking declaration with a return type, bad parameters,
-                // or non-file scope is a lookalike, never an ordinary function.
+                // An untyped framework-looking declaration with the wrong shape is not
+                // a production function or framework test.
             } else if matches!(family, Family::C) {
                 let registered = unity.contains(&identity);
                 out.push(make_symbol(
@@ -436,7 +437,9 @@ fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
             break;
         }
         if sibling.kind() == "comment" {
-            if is_standalone_comment(sibling, source) {
+            if is_standalone_comment(sibling, source)
+                && sibling.end_position().row < node.start_position().row
+            {
                 preceding.push(sibling);
             } else {
                 preceding.clear();
@@ -476,7 +479,11 @@ fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {
     else {
         return source[..comment.start_byte()].trim().is_empty();
     };
+    let line_end = source[comment.end_byte()..]
+        .find('\n')
+        .map_or(source.len(), |offset| comment.end_byte() + offset);
     source[line_start..comment.start_byte()].trim().is_empty()
+        && source[comment.end_byte()..line_end].trim().is_empty()
 }
 
 fn leading_comments(node: Node<'_>, source: &str) -> usize {
@@ -496,30 +503,32 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
     let begins = calls
         .iter()
         .copied()
-        .filter(|call| {
-            call_name(*call, source) == Some("UNITY_BEGIN")
+        .filter(|(call, is_return)| {
+            !*is_return
+                && call_name(*call, source) == Some("UNITY_BEGIN")
                 && call_arguments(*call).is_some_and(|args| args.named_child_count() == 0)
         })
         .collect::<Vec<_>>();
     let ends = calls
         .iter()
         .copied()
-        .filter(|call| {
+        .filter(|(call, _)| {
             call_name(*call, source) == Some("UNITY_END")
                 && call_arguments(*call).is_some_and(|args| args.named_child_count() == 0)
         })
         .collect::<Vec<_>>();
-    if begins.len() != 1 || ends.len() != 1 || begins[0].start_byte() >= ends[0].start_byte() {
+    if begins.len() != 1 || ends.len() != 1 || begins[0].0.start_byte() >= ends[0].0.start_byte() {
         return BTreeSet::new();
     }
     calls
         .into_iter()
-        .filter(|call| {
-            call.start_byte() > begins[0].start_byte()
-                && call.end_byte() < ends[0].start_byte()
+        .filter(|(call, is_return)| {
+            !*is_return
+                && call.start_byte() > begins[0].0.start_byte()
+                && call.end_byte() < ends[0].0.start_byte()
                 && call_name(*call, source) == Some("RUN_TEST")
         })
-        .filter_map(|call| {
+        .filter_map(|(call, _)| {
             let args = call_arguments(call)?;
             let mut cursor = args.walk();
             let children = args.named_children(&mut cursor).collect::<Vec<_>>();
@@ -527,7 +536,9 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
                 return None;
             };
             if test_name.kind() != "identifier"
-                || (children.len() == 2 && children[1].kind() != "number_literal")
+                || (children.len() == 2
+                    && (children[1].kind() != "number_literal"
+                        || !is_integer_literal(node_text(children[1], source))))
             {
                 return None;
             }
@@ -557,10 +568,31 @@ fn find_main_definition<'a>(root: Node<'a>, source: &'a str) -> Option<Node<'a>>
 fn direct_calls(body: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = body.walk();
     body.named_children(&mut cursor)
-        .filter(|statement| statement.kind() == "expression_statement")
-        .filter_map(|statement| statement.named_child(0))
-        .filter(|expression| expression.kind() == "call_expression")
+        .filter_map(|statement| match statement.kind() {
+            "expression_statement" => statement.named_child(0).map(|node| (node, false)),
+            "return_statement" => statement.named_child(0).map(|node| (node, true)),
+            _ => None,
+        })
+        .filter(|(expression, _)| expression.kind() == "call_expression")
         .collect()
+}
+
+fn is_integer_literal(text: &str) -> bool {
+    let text = text.replace('\'', "");
+    let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
+    if let Some(hex) = digits
+        .strip_prefix("0x")
+        .or_else(|| digits.strip_prefix("0X"))
+    {
+        return !hex.is_empty() && hex.chars().all(|ch| ch.is_ascii_hexdigit());
+    }
+    if let Some(binary) = digits
+        .strip_prefix("0b")
+        .or_else(|| digits.strip_prefix("0B"))
+    {
+        return !binary.is_empty() && binary.chars().all(|ch| matches!(ch, '0' | '1'));
+    }
+    !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
 }
 
 fn call_name<'a>(call: Node<'a>, source: &'a str) -> Option<&'a str> {

@@ -106,7 +106,7 @@ fn disabled_c_family_adapters_are_reported_as_unavailable() {
 }
 
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
-#[trace("FR-051-AC-2", "FR-051-AC-60")]
+#[trace("FR-051-AC-2", "FR-051-AC-10", "FR-051-AC-60")]
 #[test]
 fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
     fn ids(extraction: &quire_rs::symbols::SymbolExtraction) -> Vec<String> {
@@ -137,6 +137,15 @@ fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
                 "int value(void) { return 1; }\n"
             )
         );
+        let repeated = extract_file(
+            "src/value.c",
+            SourceLanguage::C,
+            "int value(void) { return 1; }\n",
+        );
+        assert_eq!(
+            serde_json::to_vec(&compact).expect("serialize C extraction"),
+            serde_json::to_vec(&repeated).expect("serialize repeated C extraction")
+        );
     }
     #[cfg(feature = "cpp-symbols")]
     {
@@ -159,6 +168,15 @@ fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
                 "namespace room { int value() { return 1; } }\n"
             )
         );
+        let repeated = extract_file(
+            "src/value.cpp",
+            SourceLanguage::Cpp,
+            "namespace room { int value() { return 1; } }\n",
+        );
+        assert_eq!(
+            serde_json::to_vec(&compact).expect("serialize C++ extraction"),
+            serde_json::to_vec(&repeated).expect("serialize repeated C++ extraction")
+        );
     }
 }
 
@@ -169,7 +187,7 @@ fn unity_test_functions_are_local_to_the_c_file() {
     let first = extract_file(
         "tests/first.c",
         SourceLanguage::C,
-        "#include \"unity.h\"\nstruct Driver { int value; };\nvoid check_led_on(void) {}\nvoid test_helper(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_led_on); UNITY_END(); }\n",
+        "#include \"unity.h\"\nstruct Driver { int value; };\nvoid check_led_on(void) {}\nvoid test_helper(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_led_on); return UNITY_END(); }\n",
     );
     let second = extract_file(
         "tests/second.c",
@@ -195,6 +213,30 @@ fn unity_test_functions_are_local_to_the_c_file() {
     ));
     assert!(first.symbols.iter().any(|symbol| {
         symbol.kind == SymbolKind::Container && symbol.qualified_name == "Driver"
+    }));
+
+    let float_line = extract_file(
+        "tests/float_line.c",
+        SourceLanguage::C,
+        "#include \"unity.h\"\nvoid check_float(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_float, 1.5); return UNITY_END(); }\n",
+    );
+    assert!(float_line.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::Function && symbol.qualified_name == "check_float"
+    }));
+    assert!(!float_line.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::TestFunction && symbol.qualified_name == "check_float"
+    }));
+
+    let outside_window = extract_file(
+        "tests/outside_window.c",
+        SourceLanguage::C,
+        "#include \"unity.h\"\nvoid check_outside(void) {}\nint main(void) { RUN_TEST(check_outside); const char *sentinel_text = \"UNITY_BEGIN() UNITY_END()\"; UNITY_BEGIN(); if (1) { RUN_TEST(check_outside); } return UNITY_END(); }\n",
+    );
+    assert!(outside_window.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::Function && symbol.qualified_name == "check_outside"
+    }));
+    assert!(!outside_window.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::TestFunction && symbol.qualified_name == "check_outside"
     }));
 
     let no_include = extract_file(
@@ -229,7 +271,7 @@ fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
         "TYPED_TEST_P(PatternSuite, PatternCase) {}\n",
         "TEST(DISABLED_Lights, TurnsLater) {}\n",
         "TEST ( Spaced , Case ) {}\n",
-        "void TEST(Suite, ExplicitReturn) {}\n",
+        "void TEST(int value) {}\n",
         "TEST(Suite Case) {}\n",
         "namespace room { class Lamp { void toggle() {} }; }\n",
         "class Lookalike { void TEST(Suite, Method) {} };\n",
@@ -266,6 +308,13 @@ fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
         .symbols
         .iter()
         .any(|symbol| symbol.kind == SymbolKind::Function && symbol.qualified_name == "helper"));
+    assert!(extracted
+        .symbols
+        .iter()
+        .any(|symbol| { symbol.kind == SymbolKind::Function && symbol.qualified_name == "TEST" }));
+    assert!(extracted.symbols.iter().any(|symbol| {
+        symbol.kind == SymbolKind::Function && symbol.qualified_name == "Lookalike.TEST"
+    }));
     assert!(extracted.symbols.iter().any(|symbol| {
         symbol.kind == SymbolKind::Container && symbol.qualified_name == "room.Lamp"
     }));
@@ -285,15 +334,20 @@ fn cpp_google_test_macros_are_test_symbols_with_raw_names() {
             .map(|symbol| symbol.id.as_str()),
         spaced.symbols.first().map(|symbol| symbol.id.as_str())
     );
-    assert!(!extracted.symbols.iter().any(|symbol| {
-        symbol.qualified_name.contains("ExplicitReturn") || symbol.qualified_name == "Suite.Case"
-    }));
+    assert!(!extracted
+        .symbols
+        .iter()
+        .any(|symbol| symbol.kind == SymbolKind::TestFunction
+            && symbol.qualified_name == "Suite.Case"));
 }
 
 #[cfg(feature = "cpp-symbols")]
 #[trace("FR-051-AC-62")]
 #[test]
 fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
+    use quire_rs::symbols::trace::bind;
+    use quire_rs::traceability::TraceabilityModel;
+    use serde_json::json;
     let source = concat!(
         "#include <CppUTest/TestHarness.h>\n",
         "TEST_GROUP(Lamps) { void setup() {} };\n",
@@ -369,6 +423,33 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         .symbols
         .iter()
         .any(|symbol| symbol.qualified_name == "Fake.NotADeclaration"));
+
+    let model: TraceabilityModel = serde_json::from_value(json!({
+        "trace_tags": {"markers": [{
+            "name": "cpp-comment", "language": "cpp", "syntax": "comment",
+            "pattern": r"(?://|/\*)\s*trace:\s*(FR-[0-9]+-AC-[0-9]+)(?:\s*\*/)?$"
+        }]}
+    }))
+    .expect("CppUTest marker model");
+    let tagged = extract_file(
+        "tests/ignored.cpp",
+        SourceLanguage::Cpp,
+        "#include <CppUTest/TestHarness.h>\n// trace: FR-001-AC-1\nTEST(Lamps, Active) {}\n// trace: FR-001-AC-2\nIGNORE_TEST(Lamps, Ignored) {}\n",
+    );
+    let graph = bind(&tagged, &model);
+    assert_eq!(graph.verifies.len(), 1);
+    assert_eq!(graph.verifies[0].symbol, "Lamps.Active");
+    assert!(!graph
+        .verifies
+        .iter()
+        .any(|relation| relation.symbol == "Lamps.Ignored"));
+    let google_disabled = extract_file(
+        "tests/google_disabled.cpp",
+        SourceLanguage::Cpp,
+        "#include <gtest/gtest.h>\n// trace: FR-001-AC-3\nTEST(DISABLED_Lamps, Disabled) {}\n",
+    );
+    let disabled_graph = bind(&google_disabled, &model);
+    assert!(disabled_graph.verifies.is_empty());
     let formatted = extract_file(
         "tests/lamp.cpp",
         SourceLanguage::Cpp,
@@ -395,7 +476,7 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
     let model: TraceabilityModel = serde_json::from_value(json!({
         "trace_tags": {"markers": [{
             "name": "cpp-comment", "language": "cpp", "syntax": "comment",
-            "pattern": r"//\s*trace:\s*(.+)$"
+            "pattern": r"(?://|/\*)\s*trace:\s*(FR-[0-9]+-AC-[0-9]+)(?:\s*\*/)?$"
         }]}
     }))
     .expect("C++ comment marker model");
@@ -408,19 +489,26 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
         "void previous() {} // trace: FR-001-AC-7\n",
         "TEST(Suite, Trailing) {}\n",
         "// trace: FR-001-AC-1\n",
-        "TEST(Suite, Marked) { // trace: FR-001-AC-3\n const char *text = \"// trace: FR-001-AC-4\"; }\n"
+        "TEST(Suite, Marked) { // trace: FR-001-AC-3\n const char *text = \"// trace: FR-001-AC-4\"; }\n",
+        "/* trace: FR-001-AC-8 */ TEST(Suite, InlineBlock) {}\n",
+        "/* trace: FR-001-AC-9 */\nTEST(Suite, BlockMarked) {}\n"
     );
     let extracted = extract_file("tests/markers.cpp", SourceLanguage::Cpp, source);
     let graph = bind(&extracted, &model);
-    assert_eq!(graph.verifies.len(), 1);
-    assert_eq!(graph.verifies[0].trace_id, "FR-001-AC-1");
-    assert_eq!(graph.verifies[0].symbol, "Suite.Marked");
+    assert_eq!(graph.verifies.len(), 2);
+    assert!(graph
+        .verifies
+        .iter()
+        .any(|relation| relation.trace_id == "FR-001-AC-1" && relation.symbol == "Suite.Marked"));
+    assert!(graph.verifies.iter().any(|relation| {
+        relation.trace_id == "FR-001-AC-9" && relation.symbol == "Suite.BlockMarked"
+    }));
     let census = graph
         .binding_census
         .iter()
         .find(|entry| entry.language == "cpp")
         .expect("C++ evidence census");
-    assert_eq!((census.candidates, census.tagged, census.bound), (2, 1, 1));
+    assert_eq!((census.candidates, census.tagged, census.bound), (4, 2, 2));
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -453,13 +541,23 @@ fn c_family_implements_requires_comment_syntax_and_never_scans_raw_source() {
     let source = concat!(
         "#include <gtest/gtest.h>\n",
         "void production() { const char *decoy = \"// implements: FR-001-AC-2\"; }\n",
-        "// implements: FR-001-AC-1\nvoid real_production() {}\n"
+        "// implements: FR-001-AC-1\nvoid real_production() {}\n",
+        "// implements: FR-001-AC-3\nvoid TEST(int value) {}\n"
     );
     let extracted = extract_file("src/impl.cpp", SourceLanguage::Cpp, source);
     let graph = bind(&extracted, &model);
-    assert_eq!(graph.implements.len(), 1);
-    assert_eq!(graph.implements[0].symbol, "real_production");
-    assert_eq!(graph.implements[0].trace_id, "FR-001-AC-1");
+    assert_eq!(graph.implements.len(), 2);
+    assert!(
+        graph
+            .implements
+            .iter()
+            .any(|relation| relation.symbol == "real_production"
+                && relation.trace_id == "FR-001-AC-1")
+    );
+    assert!(graph
+        .implements
+        .iter()
+        .any(|relation| relation.symbol == "TEST" && relation.trace_id == "FR-001-AC-3"));
 }
 
 #[cfg(feature = "c-symbols")]
@@ -473,7 +571,7 @@ fn c_comment_markers_read_comments_and_ignore_string_contents() {
     let model: TraceabilityModel = serde_json::from_value(json!({
         "trace_tags": {"markers": [{
             "name": "c-comment", "language": "c", "syntax": "comment",
-            "pattern": r"//\s*trace:\s*(.+)$"
+            "pattern": r"(?://|/\*)\s*trace:\s*(FR-[0-9]+-AC-[0-9]+)(?:\s*\*/)?$"
         }]}
     }))
     .expect("C comment marker model");
@@ -483,20 +581,26 @@ fn c_comment_markers_read_comments_and_ignore_string_contents() {
         "// trace: FR-001-AC-1\n",
         "void check_marked(void) { // trace: FR-001-AC-4\n const char *decoy = \"// trace: FR-001-AC-2\"; }\n",
         "void check_unmarked(void) { const char *decoy = \"// trace: FR-001-AC-3\"; } // trace: FR-001-AC-5\n",
+        "/* trace: FR-001-AC-8 */ void check_inline_block(void) {}\n",
+        "/* trace: FR-001-AC-9 */\nvoid check_block_marked(void) {}\n",
         "// trace: FR-001-AC-6\n\n",
-        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_marked); RUN_TEST(check_unmarked); UNITY_END(); }\n"
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_marked); RUN_TEST(check_unmarked); RUN_TEST(check_inline_block); RUN_TEST(check_block_marked); UNITY_END(); }\n"
     );
     let extracted = extract_file("tests/markers.c", SourceLanguage::C, source);
     let graph = bind(&extracted, &model);
-    assert_eq!(graph.verifies.len(), 1);
-    assert_eq!(graph.verifies[0].symbol, "check_marked");
-    assert_eq!(graph.verifies[0].trace_id, "FR-001-AC-1");
+    assert_eq!(graph.verifies.len(), 2);
+    assert!(graph.verifies.iter().any(|relation| {
+        relation.symbol == "check_marked" && relation.trace_id == "FR-001-AC-1"
+    }));
+    assert!(graph.verifies.iter().any(|relation| {
+        relation.symbol == "check_block_marked" && relation.trace_id == "FR-001-AC-9"
+    }));
     let census = graph
         .binding_census
         .iter()
         .find(|entry| entry.language == "c")
         .expect("C evidence census");
-    assert_eq!((census.candidates, census.tagged, census.bound), (2, 1, 1));
+    assert_eq!((census.candidates, census.tagged, census.bound), (4, 2, 2));
 }
 
 #[cfg(feature = "c-symbols")]
@@ -595,6 +699,27 @@ fn cpp_malformed_declaration_header_is_diagnosed() {
     assert_eq!(malformed.diagnostics.len(), 1);
     assert!(malformed.diagnostics[0].reason.contains("line 2"));
     assert!(malformed.symbols.is_empty());
+
+    use std::fs;
+    let root = tempfile::tempdir().expect("source tree");
+    let src = root.path().join("src");
+    fs::create_dir_all(&src).expect("source directory");
+    fs::write(
+        src.join("broken.cpp"),
+        "#include <gtest/gtest.h>\nTEST(Suite,, Broken) {}\n",
+    )
+    .expect("malformed C++ file");
+    fs::write(
+        src.join("healthy.cpp"),
+        "#include <gtest/gtest.h>\nTEST(Suite, Healthy) {}\n",
+    )
+    .expect("healthy C++ file");
+    let tree = quire_rs::symbols::extract_tree(root.path());
+    assert_eq!(tree.diagnostics.len(), 1, "{:#?}", tree.diagnostics);
+    assert!(tree
+        .symbols
+        .iter()
+        .any(|symbol| symbol.qualified_name == "Suite.Healthy"));
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -634,6 +759,10 @@ fn cpp_macro_near_misses_and_body_errors_do_not_back_test_claims() {
             "src/namespace_call.cpp",
             "#include <gtest/gtest.h>\nnamespace n { void ordinary() { TEST(Suite, Fake) {} } }\n",
         ),
+        (
+            "src/ordinary_test_name.cpp",
+            "int TEST(int value) { return value; }\n",
+        ),
     ] {
         let lookalike = extract_file(path, SourceLanguage::Cpp, source);
         assert!(
@@ -644,6 +773,15 @@ fn cpp_macro_near_misses_and_body_errors_do_not_back_test_claims() {
             lookalike.symbols
         );
     }
+    let ordinary_test = extract_file(
+        "src/ordinary_test_name.cpp",
+        SourceLanguage::Cpp,
+        "int TEST(int value) { return value; }\n",
+    );
+    assert!(ordinary_test
+        .symbols
+        .iter()
+        .any(|symbol| { symbol.kind == SymbolKind::Function && symbol.qualified_name == "TEST" }));
 
     let malformed = extract_file(
         "src/malformed_test.cpp",
