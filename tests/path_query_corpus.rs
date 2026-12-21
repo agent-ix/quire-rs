@@ -76,6 +76,7 @@ const SOURCE: &str = concat!(
 
 fn registry(manifest: &str) -> Registry {
     let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object", "properties": {
             "relations": {"type": "array"}, "edge_metadata": {"type": "object"},
             "medium": {"type": "string"}
