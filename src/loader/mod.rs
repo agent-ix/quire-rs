@@ -1680,6 +1680,7 @@ fn merge_vocab_by<V: Clone>(
 /// first-wins: an entry whose name is already declared is skipped, and the
 /// first declared `status` vocabulary wins. Declaration order is module load
 /// order, so the merged model is deterministic (NFR-006).
+#[implements("FR-103-AC-6")]
 fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::TraceabilityModel {
     let mut merged = crate::traceability::TraceabilityModel::default();
     for module in modules {
@@ -1821,6 +1822,20 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
                 merged.flow_rules.push(rule.clone());
             }
         }
+        merged.path_policies.extend_from_slice(&m.path_policies);
+        let package = module
+            .semantic
+            .as_ref()
+            .map_or(module.name.as_str(), |semantic| semantic.package.as_str());
+        merged.path_families.invalid_ownership |=
+            m.path_families.entries.iter().any(|(name, _)| {
+                name.split_once(':')
+                    .is_none_or(|(owner, _)| owner != package)
+            });
+        merged
+            .path_families
+            .entries
+            .extend_from_slice(&m.path_families.entries);
         for remediation in &m.remediations {
             if !merged
                 .remediations

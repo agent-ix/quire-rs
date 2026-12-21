@@ -22,7 +22,7 @@ use super::decl::{is_identifier, Multiplicity};
 use super::model::{entry_errors, line_span, ModelFeature, Section};
 use super::properties::{map_multiplicity, strip_ticks};
 use super::scan::{blocks_in, level2_headings, lines, Block, Table};
-use super::target::{is_id_segment, resolve_target, OwnArtifact, Target};
+use super::target::{is_id_segment, resolve_target, OwnArtifact, Target, Unresolved};
 use super::{KindAvailability, SemanticDiagnostic};
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::ix_ref::IxRef;
@@ -582,6 +582,65 @@ pub(crate) struct RelationsOutcome {
     pub(crate) diagnostics: Vec<SemanticDiagnostic>,
     /// Indexed targets resolved by relationship rows, with both source loci.
     pub(crate) resolved_references: Vec<super::ResolvedReference>,
+    pub(crate) occurrences: Vec<RowOccurrence>,
+    pub(crate) incomplete_occurrences: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowOccurrence {
+    pub name: String,
+    pub verb: String,
+    pub target: String,
+    pub span: SourceLocus,
+    pub disposition: RowDisposition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowDisposition {
+    Admitted,
+    Dangling,
+    TypeMismatch,
+    Invalid,
+}
+
+#[implements("FR-103-AC-9")]
+fn retain_rejected_table(
+    out: &mut RelationsOutcome,
+    ctx: &SemanticContext,
+    lines: &[&str],
+    table: &Table,
+) {
+    let column = |key| {
+        table
+            .headers
+            .iter()
+            .position(|heading| strip_ticks(heading) == key)
+    };
+    let Some(verb_column) = column("Verb") else {
+        out.incomplete_occurrences |= !table.rows.is_empty();
+        return;
+    };
+    let name_column = column("Name");
+    let target_column = column("Target");
+    for (line, cells) in &table.rows {
+        let cell = |column: Option<usize>| {
+            column
+                .and_then(|index| cells.get(index))
+                .map_or("", |text| strip_ticks(text))
+        };
+        let verb = cell(Some(verb_column));
+        if verb.is_empty() {
+            out.incomplete_occurrences = true;
+            continue;
+        }
+        out.occurrences.push(RowOccurrence {
+            name: cell(name_column).to_owned(),
+            verb: verb.to_owned(),
+            target: cell(target_column).to_owned(),
+            span: line_span(ctx, lines, *line),
+            disposition: RowDisposition::Invalid,
+        });
+    }
 }
 
 /// Every diagnostic FR-104 names; each variant fixes its code, severity, and
@@ -603,7 +662,7 @@ enum Finding {
     VerbNotAllowed,
     /// The schema declares no `relations` and the verb is no typed key.
     VerbNotTypedKey,
-    TargetNotId,
+    TargetNotId(Unresolved),
     TargetNotAllowed {
         object: Option<String>,
     },
@@ -653,7 +712,7 @@ impl Finding {
             | Self::UnknownVerb
             | Self::VerbNotAllowed
             | Self::VerbNotTypedKey
-            | Self::TargetNotId
+            | Self::TargetNotId(_)
             | Self::TargetNotAllowed { .. }
             | Self::Multiplicity { .. }
             | Self::SourceMultiplicity { .. } => "semantic.invalid-model-cell",
@@ -682,7 +741,7 @@ impl Finding {
             | Self::UnknownVerb
             | Self::VerbNotAllowed
             | Self::VerbNotTypedKey
-            | Self::TargetNotId
+            | Self::TargetNotId(_)
             | Self::TargetNotAllowed { .. }
             | Self::TargetKindMismatch { .. }
             | Self::Multiplicity { .. }
@@ -706,7 +765,7 @@ impl Finding {
             Self::UnknownVerb => "unknown-verb",
             Self::VerbNotAllowed => "verb-not-allowed",
             Self::VerbNotTypedKey => "verb-not-typed-key",
-            Self::TargetNotId => "target-not-id",
+            Self::TargetNotId(_) => "target-not-id",
             Self::TargetNotAllowed { .. } => "target-not-allowed",
             Self::TargetKindMismatch { .. } => "wrong-kind",
             Self::Multiplicity { .. } => "multiplicity",
@@ -766,7 +825,7 @@ impl Finding {
             Self::VerbNotTypedKey => format!(
                 "verb `{verb}` is no typed relation key of object type {object_type}, whose data schema declares no `relations`"
             ),
-            Self::TargetNotId => format!(
+            Self::TargetNotId(_) => format!(
                 "target {target:?} is not a bundle artifact id, an `ix://<org>/<repo>/<id>` identity of a bundle artifact, or an identity in an imported package"
             ),
             Self::TargetNotAllowed { object } => format!(
@@ -972,7 +1031,7 @@ impl RowCheck<'_> {
             return Err(Finding::VerbNotTypedKey);
         }
         let target = resolve_target(self.ctx, self.package, &self.own, row.target, is_id_segment)
-            .map_err(|_| Finding::TargetNotId)?;
+            .map_err(Finding::TargetNotId)?;
         if let Target::Bundle { object, .. } = &target {
             if !allowed
                 .iter()
@@ -1129,9 +1188,32 @@ fn settle(diagnostics: &[SemanticDiagnostic], otherwise: KindAvailability) -> Ki
 #[implements("FR-076-CON-1", "FR-076-CON-2", "FR-076-AC-25", "FR-076-AC-26")]
 #[implements("FR-076-AC-28")]
 pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOutcome {
+    let parsed = crate::parser::frontmatter::extract_frontmatter_ref(raw);
+    read_relations(raw, ctx, parsed.frontmatter.as_ref(), parsed.body, false)
+}
+
+#[implements("FR-103-AC-9")]
+pub(crate) fn extract_path_rows(
+    raw: &str,
+    ctx: &SemanticContext,
+    frontmatter: &serde_json::Map<String, Value>,
+    body: &str,
+) -> RelationsOutcome {
+    if !located_relationships(ctx) {
+        return RelationsOutcome::default();
+    }
+    read_relations(raw, ctx, Some(frontmatter), body, true)
+}
+
+fn read_relations(
+    raw: &str,
+    ctx: &SemanticContext,
+    frontmatter: Option<&serde_json::Map<String, Value>>,
+    body: &str,
+    retain_occurrences: bool,
+) -> RelationsOutcome {
     let lines = lines(raw);
-    let fm = crate::parser::frontmatter::extract_frontmatter_ref(raw);
-    let body_start = raw[..raw.len().saturating_sub(fm.body.len())]
+    let body_start = raw[..raw.len().saturating_sub(body.len())]
         .split('\n')
         .count()
         .max(1);
@@ -1153,6 +1235,9 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         for block in blocks_in(&lines, from, to) {
             if let Block::Table(table) = block {
                 if is_relationship_header(&table.headers, located) {
+                    if retain_occurrences {
+                        retain_rejected_table(&mut out, ctx, &lines, &table);
+                    }
                     out.diagnostics.push(
                         Finding::NotExtractable.diagnostic(ctx, &lines, region, table.line, None),
                     );
@@ -1170,7 +1255,7 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         .zip(ctx.relation_schema.as_ref())
         .and_then(|(vocabulary, schema)| schema.shape(vocabulary));
     if !located {
-        if let (Some(shape), Some(frontmatter)) = (&out.typed, fm.frontmatter.as_ref()) {
+        if let (Some(shape), Some(frontmatter)) = (&out.typed, frontmatter) {
             for key in shape
                 .keys
                 .iter()
@@ -1195,7 +1280,15 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         out.availability = Some(settle(&out.diagnostics, KindAvailability::not_applicable()));
         return out;
     };
-    for (_, line, _) in sections {
+    for (_, line, end) in sections {
+        if retain_occurrences {
+            for block in blocks_in(&lines, *line + 1, *end) {
+                match block {
+                    Block::Table(table) => retain_rejected_table(&mut out, ctx, &lines, &table),
+                    _ => out.incomplete_occurrences = true,
+                }
+            }
+        }
         out.diagnostics
             .push(Finding::SecondSection.diagnostic(ctx, &lines, section, *line, None));
     }
@@ -1222,6 +1315,12 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
             Block::Fence(fence) => (Finding::NotExtractable, fence.open_line),
             Block::List { line } => (Finding::NotExtractable, *line),
         };
+        if retain_occurrences {
+            match block {
+                Block::Table(table) => retain_rejected_table(&mut out, ctx, &lines, table),
+                _ => out.incomplete_occurrences = true,
+            }
+        }
         out.diagnostics
             .push(refusal.diagnostic(ctx, &lines, section, line, None));
     }
@@ -1238,12 +1337,18 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         && out.typed.is_none()
         && !declares_relationship_table(ctx)
     {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         out.diagnostics
             .push(Finding::UnownedTable.diagnostic(ctx, &lines, section, table.line, None));
         out.availability = Some(entry_errors(&out.diagnostics));
         return out;
     }
     let Some(vocabulary) = ctx.relation_vocabulary.as_ref() else {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         // A shape error wins over the missing vocabulary (FR-104).
         out.availability = Some(if has_errors {
             entry_errors(&out.diagnostics)
@@ -1255,6 +1360,9 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         return out;
     };
     let Some(package) = bundle_package(ctx) else {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         // As R1: a shape error wins over the missing package.
         out.availability = Some(if has_errors {
             entry_errors(&out.diagnostics)
@@ -1266,7 +1374,6 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
         return out;
     };
 
-    let frontmatter = fm.frontmatter.as_ref();
     let own_str = |key: &str| frontmatter.and_then(|m| m.get(key)).and_then(Value::as_str);
     let mut check = RowCheck {
         ctx,
@@ -1288,7 +1395,31 @@ pub(crate) fn extract_relations(raw: &str, ctx: &SemanticContext) -> RelationsOu
     let mut unresolved = Vec::new();
     for (line, cells) in &table.rows {
         let row = Row::new(*line, cells, located && table.headers.len() > COLUMNS.len());
-        match check.check(&row, &lines) {
+        let checked = check.check(&row, &lines);
+        if retain_occurrences {
+            if row.verb.is_empty() {
+                out.incomplete_occurrences = true;
+            } else {
+                let disposition = match &checked {
+                    Ok(_) => RowDisposition::Admitted,
+                    Err(Finding::TargetNotId(reason)) if *reason != Unresolved::Malformed => {
+                        RowDisposition::Dangling
+                    }
+                    Err(Finding::TargetNotAllowed { .. } | Finding::TargetKindMismatch { .. }) => {
+                        RowDisposition::TypeMismatch
+                    }
+                    Err(_) => RowDisposition::Invalid,
+                };
+                out.occurrences.push(RowOccurrence {
+                    name: row.name.to_owned(),
+                    verb: row.verb.to_owned(),
+                    target: row.target.to_owned(),
+                    span: line_span(ctx, &lines, row.line),
+                    disposition,
+                });
+            }
+        }
+        match checked {
             Ok(lowered) => {
                 if lowered.unchecked {
                     unresolved.push(Finding::UnresolvedTarget.diagnostic(

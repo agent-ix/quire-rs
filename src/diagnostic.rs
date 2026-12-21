@@ -10,6 +10,12 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Diagnostic {
+    /// Typed fatal validation error for a versioned path query (FR-103).
+    PathQueryError {
+        code: crate::path_query::PathQueryErrorCode,
+        subject: String,
+        candidates: Vec<String>,
+    },
     /// A warning-level semantic module diagnostic (FR-069): the module
     /// loaded, and `code` says what was advisory about it.
     Semantic {
@@ -221,6 +227,13 @@ impl std::fmt::Display for PathTraversalReason {
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::PathQueryError { code, subject, candidates } => {
+                write!(f, "{code}: {subject}")?;
+                if !candidates.is_empty() {
+                    write!(f, " ({})", candidates.join(", "))?;
+                }
+                Ok(())
+            }
             Self::Semantic {
                 module,
                 path,
@@ -373,6 +386,13 @@ impl Diagnostic {
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::json;
         match self {
+            Self::PathQueryError {
+                code,
+                subject,
+                candidates,
+            } => json!({
+                "kind": "PathQueryError", "code": code, "subject": subject, "candidates": candidates,
+            }),
             Self::Semantic {
                 module,
                 path,
