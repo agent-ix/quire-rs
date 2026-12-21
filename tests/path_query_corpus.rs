@@ -335,8 +335,9 @@ fn registry_policy_requires_one_disposition_per_family_and_one_declaration_per_v
     let (policy_start, disposition) = policy.rsplit_once("      'acme/paths:telemetry':").unwrap();
     let present = format!("      'acme/paths:telemetry':{disposition}");
     let refusal = "      'acme/paths:telemetry': {directions: [], minimum_confidence: declared}\n";
-    let duplicate_disposition =
-        |first, second| format!("{start}  path_policies:\n{policy_start}{first}{second}");
+    let duplicate_disposition = |first: &str, second: &str| {
+        format!("{start}  path_policies:\n{policy_start}{first}{second}")
+    };
     for manifest in [
         omit,
         duplicate,
