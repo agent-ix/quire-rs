@@ -92,14 +92,13 @@ impl Includes {
                     }
                 }
                 "preproc_call" => {
-                    let directive = node
-                        .child_by_field_name("directive")
-                        .map(|part| node_text(part, source).trim());
-                    if directive == Some("undef") {
-                        if let Some(argument) = node.child_by_field_name("argument") {
-                            includes
-                                .redefined
-                                .insert(node_text(argument, source).trim().to_owned());
+                    let text = node_text(node, source).trim_start();
+                    if let Some(rest) = text
+                        .strip_prefix("#undef")
+                        .or_else(|| text.strip_prefix("undef"))
+                    {
+                        if let Some(name) = rest.split_whitespace().next() {
+                            includes.redefined.insert(name.to_owned());
                         }
                     }
                 }

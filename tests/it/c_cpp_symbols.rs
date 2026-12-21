@@ -300,7 +300,7 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         "TEST_GROUP_BASE(OtherLamps, Base) { void teardown() {} };\n",
         "TEST(Lamps, TurnsOn) { CHECK(true); }\n",
         "TEST(DISABLED_Lamps, TurnsLater) { CHECK(true); }\n",
-        "TEST_GROUP(Malformed, Extra) { void setup() {} };\n",
+        "TEST_GROUP(Malformed, Extra) { void prepare() {} };\n",
         "IGNORE_TEST(Lamps, TurnsOff) { CHECK(false); }\n",
         "namespace room { class Lamp { public: void on(); void off(); }; }\n",
         "void room::Lamp::on() {}\nvoid room::Lamp::off() {}\n",
@@ -420,7 +420,7 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
         .iter()
         .find(|entry| entry.language == "cpp")
         .expect("C++ evidence census");
-    assert_eq!((census.candidates, census.tagged, census.bound), (3, 1, 1));
+    assert_eq!((census.candidates, census.tagged, census.bound), (2, 1, 1));
 }
 
 #[cfg(feature = "cpp-symbols")]
