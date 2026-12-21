@@ -127,7 +127,11 @@ fn assertions_for(language: SourceLanguage) -> &'static [&'static str] {
         SourceLanguage::Python => PYTHON_ASSERTIONS,
         // A shell `entry_point` is evidence by declaration (FR-051-AC-37); the
         // suspicion scan reads no shell assertion vocabulary.
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => &[],
+        SourceLanguage::Shell
+        | SourceLanguage::Qsl
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => &[],
     }
 }
 
@@ -164,7 +168,9 @@ fn narrowing_guards_for(language: SourceLanguage) -> &'static [&'static str] {
         | SourceLanguage::Python
         | SourceLanguage::Shell
         | SourceLanguage::Qsl
-        | SourceLanguage::Lean => NO_MEASURED_GUARDS,
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => NO_MEASURED_GUARDS,
     }
 }
 
@@ -242,7 +248,10 @@ pub fn vacuous_property_suites(extraction: &SymbolExtraction) -> Vec<Suspicion> 
 /// an assertion sharing a line with a `://` is not a shape worth the cost.
 fn strip_comment(line: &str, language: SourceLanguage) -> &str {
     let marker = match language {
-        SourceLanguage::Rust | SourceLanguage::Typescript => "//",
+        SourceLanguage::Rust
+        | SourceLanguage::Typescript
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => "//",
         SourceLanguage::Python | SourceLanguage::Shell => "#",
         SourceLanguage::Qsl => "//",
         SourceLanguage::Lean => "--",
@@ -671,7 +680,11 @@ fn oracle_candidate_counting_scans(
             Regex::new(r"(?m)^\s*(expected|oracle)(?:\s*:[^=\n]+)?\s*=\s*(.+?)\s*$")
                 .expect("Python oracle-binding pattern compiles")
         }),
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => return None,
+        SourceLanguage::Shell
+        | SourceLanguage::Qsl
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => return None,
     };
     let assertion_re = match language {
         SourceLanguage::Rust => RUST_ASSERTION.get_or_init(|| {
@@ -692,7 +705,7 @@ fn oracle_candidate_counting_scans(
             )
             .expect("Python oracle-assertion pattern compiles")
         }),
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => return None,
+        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean | SourceLanguage::C | SourceLanguage::Cpp => return None,
     };
 
     // PLAT-182: scan assertions at most once per binding name (`expected` /
@@ -786,7 +799,11 @@ fn simple_name(qualified_name: &str) -> &str {
 
 fn implementation_expression(span: &str, language: SourceLanguage) -> Option<String> {
     match language {
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean => None,
+        SourceLanguage::Shell
+        | SourceLanguage::Qsl
+        | SourceLanguage::Lean
+        | SourceLanguage::C
+        | SourceLanguage::Cpp => None,
         SourceLanguage::Rust => {
             let body = span.split_once('{')?.1.rsplit_once('}')?.0.trim();
             if let Some(returned) = body.strip_prefix("return ") {
@@ -804,7 +821,9 @@ fn implementation_expression(span: &str, language: SourceLanguage) -> Option<Str
                 SourceLanguage::Rust
                 | SourceLanguage::Shell
                 | SourceLanguage::Qsl
-                | SourceLanguage::Lean => return None,
+                | SourceLanguage::Lean
+                | SourceLanguage::C
+                | SourceLanguage::Cpp => return None,
             };
             let returns: Vec<&str> = body
                 .lines()

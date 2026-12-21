@@ -24,7 +24,7 @@
 //! `tree_sitter::Node`/`TreeCursor` from here, never importing the
 //! `tree-sitter` crate under its own name.
 //!
-//! This crate's own `rust`/`python`/`typescript` Cargo features (see
+//! This crate's own `rust`/`python`/`typescript`/`bash`/`c`/`cpp` Cargo features (see
 //! `Cargo.toml`) each forward to the matching `quire-code-parse` feature, so
 //! a consumer that enables only one still links only that one grammar's
 //! tree-sitter C parser — see the `Cargo.toml` dependency comment for why

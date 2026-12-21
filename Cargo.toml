@@ -106,9 +106,9 @@ getrandom = { version = "^0.3", features = ["wasm_js"], optional = true }
 # walk the tree this re-exports; none of them names `tree-sitter` itself.
 #
 # `optional = true`, gated per grammar by the `rust-symbols`/`python-symbols`/
-# `typescript-symbols` features below: `quire-code-parse` pulls in a
+# `typescript-symbols`/`c-symbols`/`cpp-symbols` features below: `quire-code-parse` pulls in a
 # `tree-sitter-<lang>` grammar, which compiles a C parser via a `cc`-crate
-# build script, and none of the three can cross-compile for
+# build script, and none of the optional grammars can cross-compile for
 # `wasm32-unknown-unknown` without a wasm-targeting C toolchain this
 # workspace does not carry — the same cross-compilation shape `resolve-file`
 # is already gated off `wasm` for, one dependency over. Each `*-symbols`
@@ -189,6 +189,10 @@ typescript-symbols = ["dep:quire-code-extraction", "quire-code-extraction/typesc
 # the other three: `tree-sitter-bash`'s `cc`-crate build script cannot
 # cross-compile to `wasm32-unknown-unknown` here either, and a build without it
 # records `SourceLanguage::Shell` as unavailable (FR-051-AC-29).
+# C and C++ remain opt-in because each grammar compiles a native parser. A
+# consumer enabling one language does not activate the other grammar.
+c-symbols = ["dep:quire-code-extraction", "quire-code-extraction/c"]
+cpp-symbols = ["dep:quire-code-extraction", "quire-code-extraction/cpp"]
 shell-symbols = ["dep:quire-code-extraction", "quire-code-extraction/bash"]
 # Keep the Lean grammar off the filesystem-free wasm build.
 # Measurement-only. Re-enables the `ac:no-observable-outcome` check CR-014

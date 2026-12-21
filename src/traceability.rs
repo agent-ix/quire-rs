@@ -40,11 +40,16 @@ pub use prune::{
 /// A source language an adapter and a trace-marker form can bind to (FR-051).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[implements("FR-051-AC-60")]
 pub enum SourceLanguage {
     Rust,
     Python,
     #[serde(alias = "ts")]
     Typescript,
+    /// C source (`.c`/`.h`), when the C adapter feature is enabled.
+    C,
+    /// C++ source, when the C++ adapter feature is enabled.
+    Cpp,
     /// A `.sh` script (FR-051 shell adapter, PLAT-362).
     Shell,
     /// A QSL `.native` or `.qsl` source (FR-094): declaration heads read line
@@ -61,6 +66,8 @@ impl SourceLanguage {
             Self::Rust => "rust",
             Self::Python => "python",
             Self::Typescript => "typescript",
+            Self::C => "c",
+            Self::Cpp => "cpp",
             Self::Shell => "shell",
             Self::Qsl => "qsl",
             Self::Lean => "lean",
@@ -1796,7 +1803,7 @@ pub enum TraceMarkerSyntax {
     /// The callee call of a wrapper chain initializing a TypeScript `const`,
     /// `let` or `var` declarator (FR-062).
     TypescriptWrapper,
-    /// A standalone comment in a shell script or QSL file.
+    /// A standalone comment in a supported source file.
     Comment,
 }
 
@@ -1833,7 +1840,13 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
             None => None,
             Some(value)
                 if value.as_str() == Some("comment")
-                    && matches!(wire.language, SourceLanguage::Shell | SourceLanguage::Qsl) =>
+                    && matches!(
+                        wire.language,
+                        SourceLanguage::Shell
+                            | SourceLanguage::Qsl
+                            | SourceLanguage::C
+                            | SourceLanguage::Cpp
+                    ) =>
             {
                 Some(TraceMarkerSyntax::Comment)
             }

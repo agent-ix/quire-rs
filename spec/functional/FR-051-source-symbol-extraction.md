@@ -57,7 +57,7 @@ is never judged by a later one:
    reported (AC-54). A dangling link, a link to a file and a link to a directory are one
    case. A path removed by an earlier rule is not also reported as a symlink.
 
-Only languages the extractor supports (Rust, Python, TypeScript, shell, QSL) are in scope:
+Only languages the extractor supports (Rust, Python, TypeScript, C, C++, shell, QSL) are in scope:
 an unsupported extension is not reported file by file, and a supported language the build
 cannot read is recorded as unavailable (AC-29). What rule 3 removes is made visible in
 aggregate (AC-55); what rule 4 removes is reported per path.
@@ -87,8 +87,8 @@ aggregate (AC-55); what rule 4 removes is reported per path.
 > Authority: [Python unittest loading](https://docs.python.org/3/library/unittest.html#unittest.TestLoader.loadTestsFromTestCase).
 
 The extractor SHALL ship per-language adapters for Rust, Python,
-TypeScript and shell, each behind its own Cargo feature (`rust-symbols`,
-`python-symbols`, `typescript-symbols`, `shell-symbols`); a build without a feature SHALL record that language as
+TypeScript, C, C++ and shell, each behind its own Cargo feature (`rust-symbols`,
+`python-symbols`, `typescript-symbols`, `c-symbols`, `cpp-symbols`, `shell-symbols`); a build without a feature SHALL record that language as
 unavailable when the tree holds source in it, and every consumer of the
 extraction SHALL refuse rather than report on a tree it only partly read
 (AC-29, AC-30). Each adapter SHALL parse its file to a syntax tree with that
@@ -294,6 +294,14 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-57 | Symbol **identity** (id, kind, qualified name, language, path), the relations and mentions each symbol carries and the counts are unchanged by an edit that touches no part of that symbol, and by presenting the same tree in a different file-discovery order: for every file not edited the extraction is byte-identical, and in the edited file every symbol the edit does not touch keeps its identity and relations. Position attributes (`line`, `end_line`, leading line, `column`) are non-identity (Symbols section) and are asserted separately: they are unchanged in files not edited and for symbols above an edit, and a symbol below an insertion in the same file keeps its identity while its lines shift by the inserted line count. A marker naming an id that no declared target mints still binds its `verifies` relation, because the id is matched exactly with no hierarchy expansion (FR-077-AC-6) and is returned by a forward query (FR-077-AC-1); it is reported in `untracked_symbols` (FR-050-AC-5). FR-050-AC-39 does not apply to it: that record is for generic id-shaped tokens no declared form bound. Correcting or removing the stale marker changes only that symbol's relations and its `untracked_symbols` entry (CR-423, PLAT-1793). | Test |
 | FR-051-AC-58 | An eligible regular `.lean` path appears in the scoped Lean source inventory without contributing a source-derived declaration. Excluded files, ignored files and symlinks remain outside that inventory. | Test |
 | FR-051-AC-59 | A mixed tree with a Lean source file and an ordinary QSL declaration still exposes the ordinary declaration without any Lean export. A file containing only a Lean comment marker contributes no claim. A tree without Lean source retains its extraction results. | Test |
+| FR-051-AC-60 | The C adapter reads `.c` and `.h`; the C++ adapter reads `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp` and `.hxx`. C and C++ functions and named class/struct/namespace containers come from the matching grammar. C functions whose names begin with `test` and C++ GoogleTest `TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST` and `TYPED_TEST_P` registrations are test symbols; other functions are production symbols. A registration is extracted only from its source file, and neither a runner call nor a declaration in another file can mint or qualify it. Both languages are opt-in through independent Cargo features; a build without a language feature records it unavailable, and enabling one grammar does not enable the other. | Test |
+| FR-051-AC-61 | A C or C++ `syntax: comment` marker reads only grammar comment nodes inside that symbol's span. A trace-id-shaped token in a string, character literal, macro replacement text or executable code cannot bind; the same marker text in a comment can bind. A malformed declaration yields the file diagnostic of AC-9, while a recoverable body-local syntax error does not discard healthy declarations in that file. | Test |
+
+> **CR note (SWM-981):** C/C++ source support uses independent opt-in grammar
+> features, confines comment-form binding to parsed comment nodes, recognizes
+> the named GoogleTest registration macros statically, and limits Unity-style
+> C `test*` functions to the file that declares them. It performs no build,
+> compilation or cross-file test resolution.
 
 > **CR-426 note (PLAT-1914):** QSL source dispatch accepts `.qsl` in addition
 > to `.native`. The `.native` extension remains supported for existing trees;
