@@ -403,19 +403,14 @@ fn cpp_macro_near_misses_and_body_errors_do_not_back_test_claims() {
         SourceLanguage::Cpp,
         "#include <gtest/gtest.h>\nTEST(Suite,, Broken) {}\nTEST(Suite, Good) {}\n",
     );
-    assert!(
-        malformed.diagnostics.is_empty(),
-        "macro-header error is local: {:#?}",
+    assert_eq!(
+        malformed.diagnostics.len(),
+        1,
+        "{:#?}",
         malformed.diagnostics
     );
-    assert!(!malformed
-        .symbols
-        .iter()
-        .any(|symbol| symbol.qualified_name == "Suite.Broken"));
-    assert!(malformed
-        .symbols
-        .iter()
-        .any(|symbol| symbol.qualified_name == "Suite.Good"));
+    assert!(malformed.diagnostics[0].reason.contains("line 2"));
+    assert!(malformed.symbols.is_empty());
 
     let body_error = extract_file(
         "src/body_error_test.cpp",

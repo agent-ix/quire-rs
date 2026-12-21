@@ -26,17 +26,15 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Vec<R
     let family = if cpp { Family::Cpp } else { Family::C };
     let parsed =
         parse_file(language, "<source>", source).map_err(|error| format!("parse: {error}"))?;
+    if let Some(diagnostic) = parsed.diagnostic() {
+        return Err(format!(
+            "line {}: unresolvable declaration structure (column {})",
+            diagnostic.line(),
+            diagnostic.column()
+        ));
+    }
     let root = parsed.root_node();
     let includes = Includes::from_source(source);
-    if let Some(diagnostic) = parsed.diagnostic() {
-        if !only_macro_header_errors(root, source, &includes) {
-            return Err(format!(
-                "line {}: unresolvable declaration structure (column {})",
-                diagnostic.line(),
-                diagnostic.column()
-            ));
-        }
-    }
     let mut unity = if matches!(family, Family::C) && includes.unity {
         unity_registrations(root, source)
     } else {
@@ -59,69 +57,6 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Vec<R
     let mut symbols = Vec::new();
     walk(root, source, family, &includes, &unity, None, &mut symbols);
     Ok(symbols)
-}
-
-fn only_macro_header_errors(root: Node<'_>, source: &str, includes: &Includes) -> bool {
-    fn visit(
-        node: Node<'_>,
-        source: &str,
-        includes: &Includes,
-        found: &mut bool,
-        all_allowed: &mut bool,
-    ) {
-        if node.is_error() || node.is_missing() {
-            *found = true;
-            let mut current = node;
-            let mut owner = None;
-            while let Some(parent) = current.parent() {
-                if parent.kind() == "function_definition" {
-                    owner = Some(parent);
-                    break;
-                }
-                current = parent;
-            }
-            let allowed = owner.is_some_and(|definition| {
-                definition.child_by_field_name("body").is_some()
-                    && definition
-                        .child_by_field_name("declarator")
-                        .is_some_and(|declarator| {
-                            let text = node_text(declarator, source).trim();
-                            let Some(open) = text.find('(') else {
-                                return false;
-                            };
-                            let Some(close) = text.rfind(')') else {
-                                return false;
-                            };
-                            let arguments_start = declarator.start_byte() + open + 1;
-                            let arguments_end = declarator.start_byte() + close;
-                            if node.start_byte() < arguments_start
-                                || node.end_byte() > arguments_end
-                            {
-                                return false;
-                            }
-                            let Some(name) = macro_name(text) else {
-                                return false;
-                            };
-                            let framework =
-                                if name == "IGNORE_TEST" || name.starts_with("TEST_GROUP") {
-                                    includes.cpputest
-                                } else {
-                                    includes.gtest || (name == "TEST" && includes.cpputest)
-                                };
-                            framework && !includes.redefined.contains(name)
-                        })
-            });
-            *all_allowed &= allowed;
-        }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            visit(child, source, includes, found, all_allowed);
-        }
-    }
-    let mut found = false;
-    let mut all_allowed = true;
-    visit(root, source, includes, &mut found, &mut all_allowed);
-    found && all_allowed
 }
 
 struct Includes {
