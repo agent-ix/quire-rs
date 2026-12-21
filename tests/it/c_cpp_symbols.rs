@@ -18,6 +18,57 @@ fn c_and_cpp_extensions_route_to_independent_languages() {
     }
 }
 
+#[trace("FR-051-AC-60")]
+#[test]
+fn grammar_features_are_independent_and_default_keeps_both_opt_in() {
+    use std::process::Command;
+
+    fn graph(extra: &[&str]) -> String {
+        let output = Command::new(env!("CARGO"))
+            .args(["tree", "-p", "quire-rs", "-e", "features"])
+            .args(extra)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("cargo tree starts");
+        assert!(
+            output.status.success(),
+            "cargo tree failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("cargo tree output is utf8")
+    }
+
+    let c = graph(&["--no-default-features", "--features", "c-symbols"]);
+    assert!(
+        c.contains("tree-sitter-c v"),
+        "C grammar missing from C-only graph: {c}"
+    );
+    assert!(
+        !c.contains("tree-sitter-cpp"),
+        "C-only graph pulled C++ grammar: {c}"
+    );
+
+    let cpp = graph(&["--no-default-features", "--features", "cpp-symbols"]);
+    assert!(
+        cpp.contains("tree-sitter-cpp v"),
+        "C++ grammar missing from C++-only graph: {cpp}"
+    );
+    assert!(
+        !cpp.contains("tree-sitter-c v"),
+        "C++-only graph pulled C grammar: {cpp}"
+    );
+
+    let default = graph(&[]);
+    assert!(
+        !default.contains("tree-sitter-c v"),
+        "default graph pulled C grammar: {default}"
+    );
+    assert!(
+        !default.contains("tree-sitter-cpp"),
+        "default graph pulled C++ grammar: {default}"
+    );
+}
+
 #[cfg(feature = "c-symbols")]
 #[trace("FR-051-AC-60")]
 #[test]
