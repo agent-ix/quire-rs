@@ -130,7 +130,7 @@ fn walk(
 fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
     if matches!(
         node.kind(),
-        "identifier" | "field_identifier" | "type_identifier"
+        "identifier" | "field_identifier" | "type_identifier" | "namespace_identifier"
     ) {
         return Some(node_text(node, source).to_owned());
     }
