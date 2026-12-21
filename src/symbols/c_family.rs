@@ -565,7 +565,7 @@ fn find_main_definition<'a>(root: Node<'a>, source: &'a str) -> Option<Node<'a>>
     found
 }
 
-fn direct_calls(body: Node<'_>) -> Vec<Node<'_>> {
+fn direct_calls(body: Node<'_>) -> Vec<(Node<'_>, bool)> {
     let mut cursor = body.walk();
     body.named_children(&mut cursor)
         .filter_map(|statement| match statement.kind() {
