@@ -79,7 +79,7 @@ fn registry(manifest: &str) -> Registry {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object", "properties": {
             "relations": {"type": "array"}, "edge_metadata": {"type": "object"},
-            "medium": {"type": "string"}
+            "medium": {"$ref": "https://schemas.agent-ix.org/semantic-core/0.4.4/Identifier.json"}
         },
     });
     let registry = Registry::from_inline_parts(

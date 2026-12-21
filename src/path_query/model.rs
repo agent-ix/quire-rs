@@ -12,6 +12,7 @@ use super::wire::{
     tokens, Direction, EvidencePremises, PathQueryError, PathQueryErrorCode, PolicyIdentity,
 };
 use crate::registry::Registry;
+use crate::semantic::record::{schema_scalar, Scalar as SchemaScalar};
 
 tokens! {
     /// Scalar field categories available to path predicates.
@@ -140,8 +141,14 @@ impl PathQueryModules {
         let target_fields = registry
             .active_archetypes()
             .map(|arch| {
-                let mut fields = scalar_properties(registry.schema_for(&arch.name).ok());
-                fields.extend(scalar_properties(arch.data_schema.as_deref()));
+                let mut fields = scalar_properties(
+                    arch.data_schema.as_deref(),
+                    arch.data_schema_documents.as_deref(),
+                );
+                fields.extend(scalar_properties(
+                    arch.frontmatter_schema.as_deref(),
+                    arch.frontmatter_schema_documents.as_deref(),
+                ));
                 (arch.name.clone(), fields)
             })
             .collect();
@@ -309,23 +316,37 @@ pub(super) struct PreparedStep<'a> {
     pub confidence: ConfidenceFloor,
 }
 
-fn scalar_properties(schema: Option<&Value>) -> BTreeMap<String, ScalarType> {
+fn scalar_properties(
+    schema: Option<&Value>,
+    documents: Option<&BTreeMap<String, Value>>,
+) -> BTreeMap<String, ScalarType> {
+    let Some(schema) = schema else {
+        return BTreeMap::new();
+    };
     schema
-        .and_then(|schema| schema.get("properties"))
+        .get("properties")
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
         .filter_map(|(key, property)| {
-            let kind = property.get("type")?;
-            let scalar = kind.as_str().and_then(ScalarType::from_code).or_else(|| {
-                let kinds = kind.as_array()?;
-                let mut concrete = kinds
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|kind| *kind != "null");
-                let scalar = ScalarType::from_code(concrete.next()?)?;
-                concrete.next().is_none().then_some(scalar)
-            })?;
+            let scalar = match schema_scalar(property, schema, documents) {
+                Some(SchemaScalar::Text | SchemaScalar::SemanticId) => ScalarType::String,
+                Some(SchemaScalar::Boolean) => ScalarType::Boolean,
+                Some(SchemaScalar::Integer) => ScalarType::Integer,
+                Some(SchemaScalar::Number | SchemaScalar::IntegerOrText) => return None,
+                None => {
+                    let kinds = property.get("type")?.as_array()?;
+                    let mut concrete = kinds
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|kind| *kind != "null");
+                    let scalar = ScalarType::from_code(concrete.next()?)?;
+                    if concrete.next().is_some() {
+                        return None;
+                    }
+                    scalar
+                }
+            };
             Some((key.clone(), scalar))
         })
         .collect()

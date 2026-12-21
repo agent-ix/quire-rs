@@ -290,6 +290,19 @@ impl Documents<'_> {
     }
 }
 
+/// Classify a property against already loaded schema documents and the embedded core.
+pub(crate) fn schema_scalar(
+    property: &Value,
+    root: &Value,
+    documents: Option<&BTreeMap<String, Value>>,
+) -> Option<Scalar> {
+    let empty = BTreeMap::new();
+    match Documents(documents.unwrap_or(&empty)).classify(property, root, 0) {
+        Typed::Scalar(scalar) => Some(scalar),
+        _ => None,
+    }
+}
+
 impl RecordSchema {
     /// The schema of `root`, following `$ref`s through `documents` and the
     /// embedded semantic-core bundle.
