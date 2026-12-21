@@ -6,19 +6,7 @@ use saphyr_parser::{Event, ScanError, Span};
 /// zero-width markers at the next item; they do not belong to this item.
 #[implements("FR-103-AC-9")]
 pub(super) fn relationship_spans(raw: &str) -> Option<Vec<[u64; 2]>> {
-    let (yaml, _) = crate::parser::frontmatter::frontmatter_slices(raw)?;
-    let offset = raw
-        .len()
-        .checked_sub(raw.strip_prefix('\u{feff}').unwrap_or(raw).len())?
-        + if raw
-            .strip_prefix('\u{feff}')
-            .unwrap_or(raw)
-            .starts_with("---\r\n")
-        {
-            5
-        } else {
-            4
-        };
+    let (yaml, _, offset) = crate::parser::frontmatter::frontmatter_slices(raw)?;
     let offsets: Vec<_> = yaml
         .char_indices()
         .map(|(index, _)| index)

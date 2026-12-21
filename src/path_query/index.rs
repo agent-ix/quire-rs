@@ -1,23 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::request::valid_path;
-use super::wire::{normalize_repo, Address, Coverage, Direction, Occurrence, ProducerKey, UtcTime};
+use super::wire::{
+    normalize_repo, Address, Direction, Occurrence, ProducerKey, QueryMember, UtcTime,
+};
 
 /// The actual immutable snapshot identity and observed coverage provided by the loader.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SnapshotMember {
-    /// FR-085 member identity.
-    pub repo: String,
-    /// Immutable source revision read by the loader.
-    pub revision: String,
-    /// Coverage established by the loader.
-    pub coverage: Coverage,
-}
+pub type SnapshotMember = QueryMember;
 
 /// One artifact in the source inventory. Repeated addresses preserve ambiguity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +204,9 @@ impl PathQueryCorpus {
                     .address()
                     .map(|address| address.repo().to_owned())
                     .or_else(|| {
-                        let reference = occurrence.target.reference()?;
+                        let OccurrenceTarget::Dangling(Some(reference)) = &occurrence.target else {
+                            return None;
+                        };
                         crate::corpus::resolve::ix_authority(reference)
                             .and_then(|repo| normalize_repo(&repo))
                     })

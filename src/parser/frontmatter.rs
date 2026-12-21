@@ -82,7 +82,7 @@ pub fn extract_frontmatter(markdown: &str) -> FrontmatterResult {
 /// is a suffix of the (BOM-stripped) input, so it borrows rather than copies.
 pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
     let stripped = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
-    let Some((yaml_str, body)) = frontmatter_slices(markdown) else {
+    let Some((yaml_str, body, _)) = frontmatter_slices(markdown) else {
         return no_frontmatter(stripped, FrontmatterStatus::Absent);
     };
     let frontmatter = match serde_yaml::from_str::<Value>(yaml_str) {
@@ -97,8 +97,8 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
     }
 }
 
-/// Borrow the YAML payload and body delimited by the frontmatter fences.
-pub(crate) fn frontmatter_slices(markdown: &str) -> Option<(&str, &str)> {
+/// Borrow the YAML payload, body, and YAML byte offset from the fenced input.
+pub(crate) fn frontmatter_slices(markdown: &str) -> Option<(&str, &str, usize)> {
     let stripped = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
 
     // Detect opening fence: "---\n" or "---\r\n" at the very start.
@@ -130,7 +130,7 @@ pub(crate) fn frontmatter_slices(markdown: &str) -> Option<(&str, &str)> {
         .or_else(|| body_tail.strip_prefix('\n'))
         .unwrap_or(body_tail);
 
-    Some((yaml_str, body))
+    Some((yaml_str, body, markdown.len() - stripped.len() + yaml_start))
 }
 
 fn no_frontmatter(stripped: &str, status: FrontmatterStatus) -> FrontmatterRef<'_> {

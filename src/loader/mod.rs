@@ -1822,7 +1822,19 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
             }
         }
         merged.path_policies.extend_from_slice(&m.path_policies);
-        merged.path_families.0.extend_from_slice(&m.path_families.0);
+        let package = module
+            .semantic
+            .as_ref()
+            .map_or(module.name.as_str(), |semantic| semantic.package.as_str());
+        merged.path_families.invalid_ownership |=
+            m.path_families.entries.iter().any(|(name, _)| {
+                name.split_once(':')
+                    .is_none_or(|(owner, _)| owner != package)
+            });
+        merged
+            .path_families
+            .entries
+            .extend_from_slice(&m.path_families.entries);
         for remediation in &m.remediations {
             if !merged
                 .remediations

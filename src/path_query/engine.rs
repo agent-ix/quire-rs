@@ -13,7 +13,11 @@ use super::request::{
     BindingMember, EvidenceRecord, EvidenceState, FilterOn, PathQueryRequest, Predicate, Scalar,
     Step,
 };
-use super::wire::*;
+use super::wire::{
+    Address, Coverage, Direction, EvidenceKind, EvidencePremises, GapCode, JoinedEvidence,
+    Occurrence, PathGap, PathHop, PathIdentity, PathQueryError, PathQueryErrorCode,
+    PathQueryReport, PathWitness, Producer, ProducerKey, QueryMember, ReportStatus, Truncation,
+};
 
 /// Search a loaded occurrence index or report the missing scoped snapshots.
 /// The request and policy are validated before performing search work.
@@ -539,7 +543,9 @@ impl<'a> EvidenceIndex<'a> {
                 EvidenceState::Unavailable => Some(GapCode::UnavailableEvidence),
                 EvidenceState::Current
                     if record.key.producer == Producer::Quoin
-                        && (premises.is_none() || premises != record.premises.as_ref()) =>
+                        && (premises.is_none_or(|premises| {
+                            premises.format != "quire-assurance" || premises.format_version != 1
+                        }) || premises != record.premises.as_ref()) =>
                 {
                     Some(GapCode::EvidencePremiseMismatch)
                 }

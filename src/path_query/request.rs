@@ -8,7 +8,10 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 use super::model::ScalarType;
-use super::wire::*;
+use super::wire::{
+    normalize_repo, Address, EvidenceKind, EvidencePremises, Occurrence, PathHop, PathIdentity,
+    PathQueryError, PolicyIdentity, Producer, ProducerKey, QueryLimits, QueryMember, UtcTime,
+};
 use crate::assurance::{AssuranceModulePremise, AssuranceSchemaPremise};
 
 /// A validated v1 request, with seed resolution and policy checks deferred to execution.
@@ -46,13 +49,7 @@ impl PathQueryRequest {
             policy: object.take("policy", policy)?,
             members: object.take("members", |field| {
                 let mut seen = BTreeSet::new();
-                field.array(1, usize::MAX, |entry| {
-                    let member = query_member(entry)?;
-                    if !seen.insert(member.repo.clone()) {
-                        return Err(field.error());
-                    }
-                    Ok(member)
-                })
+                field.array(1, usize::MAX, |entry| query_member(entry, &mut seen))
             })?,
             scope: object.take("scope", Field::identifier)?,
             as_of: object.take("as_of", Field::time)?,
@@ -357,10 +354,16 @@ fn policy(field: &Field<'_>) -> Decode<PolicyIdentity> {
     object.finish(value)
 }
 
-fn query_member(field: &Field<'_>) -> Decode<QueryMember> {
+fn query_member(field: &Field<'_>, seen: &mut BTreeSet<String>) -> Decode<QueryMember> {
     let mut object = field.object()?;
     let value = QueryMember {
-        repo: object.take("repo", Field::repo)?,
+        repo: object.take("repo", |field| {
+            let repo = field.repo()?;
+            if !seen.insert(repo.clone()) {
+                return Err(PathQueryError::invalid("/members"));
+            }
+            Ok(repo)
+        })?,
         revision: object.take("revision", Field::identifier)?,
         coverage: object.take("coverage", |field| field.deserialize())?,
     };

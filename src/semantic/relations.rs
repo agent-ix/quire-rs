@@ -603,6 +603,45 @@ pub(crate) enum RowDisposition {
     Invalid,
 }
 
+fn retain_rejected_table(
+    out: &mut RelationsOutcome,
+    ctx: &SemanticContext,
+    lines: &[&str],
+    table: &Table,
+) {
+    let column = |key| {
+        table
+            .headers
+            .iter()
+            .position(|heading| strip_ticks(heading) == key)
+    };
+    let Some(verb_column) = column("Verb") else {
+        out.incomplete_occurrences |= !table.rows.is_empty();
+        return;
+    };
+    let name_column = column("Name");
+    let target_column = column("Target");
+    for (line, cells) in &table.rows {
+        let cell = |column: Option<usize>| {
+            column
+                .and_then(|index| cells.get(index))
+                .map_or("", |text| strip_ticks(text))
+        };
+        let verb = cell(Some(verb_column));
+        if verb.is_empty() {
+            out.incomplete_occurrences = true;
+            continue;
+        }
+        out.occurrences.push(RowOccurrence {
+            name: cell(name_column).to_owned(),
+            verb: verb.to_owned(),
+            target: cell(target_column).to_owned(),
+            span: line_span(ctx, lines, *line),
+            disposition: RowDisposition::Invalid,
+        });
+    }
+}
+
 /// Every diagnostic FR-104 names; each variant fixes its code, severity, and
 /// `reason`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1195,6 +1234,9 @@ fn read_relations(
         for block in blocks_in(&lines, from, to) {
             if let Block::Table(table) = block {
                 if is_relationship_header(&table.headers, located) {
+                    if retain_occurrences {
+                        retain_rejected_table(&mut out, ctx, &lines, &table);
+                    }
                     out.diagnostics.push(
                         Finding::NotExtractable.diagnostic(ctx, &lines, region, table.line, None),
                     );
@@ -1237,7 +1279,15 @@ fn read_relations(
         out.availability = Some(settle(&out.diagnostics, KindAvailability::not_applicable()));
         return out;
     };
-    for (_, line, _) in sections {
+    for (_, line, end) in sections {
+        if retain_occurrences {
+            for block in blocks_in(&lines, *line + 1, *end) {
+                match block {
+                    Block::Table(table) => retain_rejected_table(&mut out, ctx, &lines, &table),
+                    _ => out.incomplete_occurrences = true,
+                }
+            }
+        }
         out.diagnostics
             .push(Finding::SecondSection.diagnostic(ctx, &lines, section, *line, None));
     }
@@ -1264,11 +1314,16 @@ fn read_relations(
             Block::Fence(fence) => (Finding::NotExtractable, fence.open_line),
             Block::List { line } => (Finding::NotExtractable, *line),
         };
+        if retain_occurrences {
+            match block {
+                Block::Table(table) => retain_rejected_table(&mut out, ctx, &lines, table),
+                _ => out.incomplete_occurrences = true,
+            }
+        }
         out.diagnostics
             .push(refusal.diagnostic(ctx, &lines, section, line, None));
     }
     let has_errors = out.diagnostics.iter().any(SemanticDiagnostic::is_error);
-    out.incomplete_occurrences = retain_occurrences && has_errors;
     let Some(table) = read else {
         out.availability = Some(entry_errors(&out.diagnostics));
         return out;
@@ -1281,12 +1336,18 @@ fn read_relations(
         && out.typed.is_none()
         && !declares_relationship_table(ctx)
     {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         out.diagnostics
             .push(Finding::UnownedTable.diagnostic(ctx, &lines, section, table.line, None));
         out.availability = Some(entry_errors(&out.diagnostics));
         return out;
     }
     let Some(vocabulary) = ctx.relation_vocabulary.as_ref() else {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         // A shape error wins over the missing vocabulary (FR-104).
         out.availability = Some(if has_errors {
             entry_errors(&out.diagnostics)
@@ -1298,6 +1359,9 @@ fn read_relations(
         return out;
     };
     let Some(package) = bundle_package(ctx) else {
+        if retain_occurrences {
+            retain_rejected_table(&mut out, ctx, &lines, table);
+        }
         // As R1: a shape error wins over the missing package.
         out.availability = Some(if has_errors {
             entry_errors(&out.diagnostics)

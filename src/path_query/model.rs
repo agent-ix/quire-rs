@@ -49,19 +49,22 @@ pub struct PathFamily {
 
 /// Family manifest map with declaration multiplicity preserved when merged.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PathFamilyDeclarations(pub(crate) Vec<(String, PathFamily)>);
+pub struct PathFamilyDeclarations {
+    pub(crate) entries: Vec<(String, PathFamily)>,
+    pub(crate) invalid_ownership: bool,
+}
 
 impl PathFamilyDeclarations {
     /// Whether the map declares any family.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.entries.is_empty()
     }
 }
 
 impl Serialize for PathFamilyDeclarations {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (name, family) in &self.0 {
+        let mut map = serializer.serialize_map(Some(self.entries.len()))?;
+        for (name, family) in &self.entries {
             map.serialize_entry(name, family)?;
         }
         map.end()
@@ -81,7 +84,10 @@ impl<'de> Deserialize<'de> for PathFamilyDeclarations {
                 while let Some(entry) = input.next_entry()? {
                     fields.push(entry);
                 }
-                Ok(PathFamilyDeclarations(fields))
+                Ok(PathFamilyDeclarations {
+                    entries: fields,
+                    invalid_ownership: false,
+                })
             }
         }
         deserializer.deserialize_map(FamiliesVisitor)
@@ -126,7 +132,7 @@ impl PathQueryModules {
     pub fn from_registry(registry: &Registry) -> Self {
         let model = registry.traceability();
         let families = model
-            .map(|model| model.path_families.0.clone())
+            .map(|model| model.path_families.entries.clone())
             .unwrap_or_default();
         let policies = model
             .map(|model| model.path_policies.clone())
@@ -147,9 +153,22 @@ impl PathQueryModules {
                 modules,
             });
         let mut modules = Self::new(families, policies, target_fields, premises);
+        modules.invalid |= model.is_some_and(|model| model.path_families.invalid_ownership);
         modules.invalid |= modules.families.values().any(|family| {
-            !registry.edge_types().contains_key(&family.verb)
-                && !registry.inverse_index().contains_key(&family.verb)
+            let verb_is_known = registry.edge_types().contains_key(&family.verb)
+                || registry.inverse_index().contains_key(&family.verb);
+            let metadata_is_declared = family.metadata_field.as_ref().is_none_or(|field| {
+                family.from_types.iter().all(|name| {
+                    declares_property(registry.schema_for(name).ok(), field)
+                        || declares_property(
+                            registry
+                                .archetype(name)
+                                .and_then(|arch| arch.data_schema.as_deref()),
+                            field,
+                        )
+                })
+            });
+            !verb_is_known || !metadata_is_declared
         });
         modules
     }
@@ -310,4 +329,11 @@ fn scalar_properties(schema: Option<&Value>) -> BTreeMap<String, ScalarType> {
             Some((key.clone(), scalar))
         })
         .collect()
+}
+
+fn declares_property(schema: Option<&Value>, field: &str) -> bool {
+    schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.get(field))
+        .is_some()
 }
