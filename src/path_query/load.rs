@@ -9,7 +9,9 @@ use super::index::{
     PathQueryCorpus, SnapshotMember, SourceNode, SourceOccurrence,
 };
 use super::model::{Declaration, PathFamily, PathQueryModules};
-use super::wire::{normalize_repo, Address, Coverage, PathQueryError, ProducerKey, UtcTime};
+use super::wire::{
+    normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
+};
 use crate::corpus::resolve::extract_target_id;
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
@@ -22,11 +24,26 @@ impl PathQueryCorpus {
     /// Each loaded member needs its actual snapshot identity. Any additional supplied member
     /// must be unavailable. Paths supplied to the corpus must be repository-relative, or
     /// loaded by a walk rooted at the repository.
+    /// Readable authored producer claims retain declared confidence on this route.
     #[implements("FR-103-AC-1", "FR-103-AC-4", "FR-103-AC-9")]
     pub fn from_spec(
         spec: &Spec,
         registry: &Registry,
         snapshots: &[SnapshotMember],
+    ) -> Result<Self, PathQueryError> {
+        Self::from_spec_with_verifications(spec, registry, snapshots, &BTreeMap::new())
+    }
+
+    /// Index a resolved corpus with qualifications from a trusted source adapter.
+    /// Each entry confirms the claimed producer key for the exact declaration location,
+    /// including its authoring repository revision and family. The adapter establishes
+    /// the producer's qualification before calling this function.
+    #[implements("FR-103-AC-6", "FR-103-AC-9")]
+    pub fn from_spec_with_verifications(
+        spec: &Spec,
+        registry: &Registry,
+        snapshots: &[SnapshotMember],
+        qualifications: &BTreeMap<Occurrence, ProducerKey>,
     ) -> Result<Self, PathQueryError> {
         let mut by_repo = BTreeMap::new();
         for mut snapshot in snapshots.iter().cloned() {
@@ -39,7 +56,7 @@ impl PathQueryCorpus {
             }
         }
         let modules = PathQueryModules::from_registry(registry);
-        let mut loader = OccurrenceLoader::new(spec, registry, &modules);
+        let mut loader = OccurrenceLoader::new(spec, registry, &modules, qualifications);
         for member in 0..spec.member_count() {
             let repo = spec
                 .member_identity(member)
@@ -65,6 +82,7 @@ impl PathQueryCorpus {
             loader.members,
             loader.nodes,
             loader.occurrences,
+            &modules,
         ))
     }
 }
@@ -74,6 +92,7 @@ type FamilyList<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a PathFamily)>>;
 struct OccurrenceLoader<'a> {
     spec: &'a Spec,
     registry: &'a Registry,
+    qualifications: &'a BTreeMap<Occurrence, ProducerKey>,
     frontmatter: FamilyList<'a>,
     rows: FamilyList<'a>,
     members: Vec<SnapshotMember>,
@@ -82,7 +101,12 @@ struct OccurrenceLoader<'a> {
 }
 
 impl<'a> OccurrenceLoader<'a> {
-    fn new(spec: &'a Spec, registry: &'a Registry, modules: &'a PathQueryModules) -> Self {
+    fn new(
+        spec: &'a Spec,
+        registry: &'a Registry,
+        modules: &'a PathQueryModules,
+        qualifications: &'a BTreeMap<Occurrence, ProducerKey>,
+    ) -> Self {
         let mut frontmatter = FamilyList::new();
         let mut rows = FamilyList::new();
         for (name, family) in &modules.families {
@@ -97,6 +121,7 @@ impl<'a> OccurrenceLoader<'a> {
         Self {
             spec,
             registry,
+            qualifications,
             frontmatter,
             rows,
             members: Vec::new(),
@@ -146,6 +171,7 @@ impl<'a> OccurrenceLoader<'a> {
             let path = provenance_path(document);
             let loaded = SourceDocument {
                 spec: self.spec,
+                qualifications: self.qualifications,
                 snapshot,
                 member,
                 source: &source,
@@ -188,6 +214,7 @@ impl<'a> OccurrenceLoader<'a> {
 
 struct SourceDocument<'a> {
     spec: &'a Spec,
+    qualifications: &'a BTreeMap<Occurrence, ProducerKey>,
     snapshot: &'a SnapshotMember,
     member: usize,
     source: &'a Address,
@@ -338,21 +365,26 @@ impl SourceDocument<'_> {
         target: &OccurrenceTarget,
         metadata_key: &str,
     ) -> SourceOccurrence {
+        let location = OccurrenceLocation {
+            repo: self.snapshot.repo.clone(),
+            revision: self.snapshot.revision.clone(),
+            path: self.path.to_owned(),
+            span,
+            family: name.to_owned(),
+        };
+        let qualified = location
+            .located()
+            .and_then(|key| self.qualifications.get(&key));
         let metadata = Metadata::read(
             family
                 .metadata_field
                 .as_ref()
                 .and_then(|field| self.frontmatter.get(field)),
             metadata_key,
+            qualified,
         );
         SourceOccurrence {
-            location: OccurrenceLocation {
-                repo: self.snapshot.repo.clone(),
-                revision: self.snapshot.revision.clone(),
-                path: self.path.to_owned(),
-                span,
-                family: name.to_owned(),
-            },
+            location,
             source: self.source.clone(),
             target: target.clone(),
             fields: metadata.fields,
@@ -369,7 +401,7 @@ struct Metadata {
 }
 
 impl Metadata {
-    fn read(property: Option<&Value>, key: &str) -> Self {
+    fn read(property: Option<&Value>, key: &str, qualified: Option<&ProducerKey>) -> Self {
         let empty = || Self {
             fields: Some(BTreeMap::new()),
             validity: OccurrenceValidity::Interval {
@@ -428,13 +460,14 @@ impl Metadata {
         };
         let verification = match metadata.get("verification") {
             None => OccurrenceVerification::Declared,
-            Some(value) => serde_json::from_value::<ProducerKey>(value.clone())
+            Some(value) => match serde_json::from_value::<ProducerKey>(value.clone())
                 .ok()
                 .filter(|key| !key.record_id.is_empty() && !key.record_revision.is_empty())
-                .map_or(
-                    OccurrenceVerification::Unknown,
-                    OccurrenceVerification::Verified,
-                ),
+            {
+                Some(key) if qualified == Some(&key) => OccurrenceVerification::Verified(key),
+                Some(_) => OccurrenceVerification::Declared,
+                None => OccurrenceVerification::Unknown,
+            },
         };
         Self {
             fields,

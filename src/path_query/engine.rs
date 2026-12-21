@@ -20,12 +20,19 @@ use super::wire::{
 
 /// Search a loaded occurrence index or report the missing scoped snapshots.
 /// The request and policy are validated before performing search work.
+/// The supplied modules must match the model used to index the corpus.
 #[implements("FR-103-AC-1", "FR-103-AC-4", "FR-103-AC-5", "FR-103-AC-6")]
 pub fn query_paths(
     corpus: Option<&PathQueryCorpus>,
     modules: &PathQueryModules,
     request: &PathQueryRequest,
 ) -> Result<PathQueryReport, PathQueryError> {
+    if corpus.is_some_and(|corpus| &corpus.modules != modules) {
+        return Err(PathQueryError::new(
+            PathQueryErrorCode::InvalidPolicy,
+            request.policy.to_string(),
+        ));
+    }
     let steps = modules.prepare(request)?;
     let mut gaps = BTreeSet::new();
     let members = effective_members(corpus, request, &mut gaps)?;
@@ -36,13 +43,13 @@ pub fn query_paths(
     let seeds = seeds(corpus, request, &scope)?;
     let mut paths = Vec::new();
     let mut truncation = BTreeSet::new();
+    let index = EvidenceIndex::new(request, &members, &mut gaps);
     if let Some(corpus) = corpus {
         for address in &corpus.ambiguous_nodes {
             if available(&scope, address.repo()) {
                 gaps.insert(node_gap(GapCode::AmbiguousNode, address));
             }
         }
-        let index = EvidenceIndex::new(request, &members, &mut gaps);
         let mut search = Search {
             corpus,
             modules,
@@ -198,12 +205,16 @@ impl Search<'_, '_> {
     fn run(&mut self, seeds: BTreeSet<Address>) -> SearchControl {
         for (position, step) in self.request.steps.iter().enumerate() {
             if step.direction == Direction::Reverse && step.max > 0 {
-                for candidate in self.corpus.reverse_gaps(&step.family) {
-                    if !available(&self.scope, self.corpus.occurrence(candidate).source.repo()) {
+                // The occurrence tuple begins with authoring repo, so the
+                // scoped ranges concatenate in the required tuple order.
+                for (&repo, &coverage) in &self.scope {
+                    if coverage == Coverage::Unavailable {
                         continue;
                     }
-                    self.charge()?;
-                    let _ = self.evaluate(position, candidate);
+                    for candidate in self.corpus.reverse_gaps(&step.family, repo) {
+                        self.charge()?;
+                        let _ = self.evaluate(position, candidate);
+                    }
                 }
             }
         }

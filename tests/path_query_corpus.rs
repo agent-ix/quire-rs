@@ -9,8 +9,10 @@ use ix_trace_rs::trace;
 use quire_rs::corpus::walk::{load_documents, load_repo};
 use quire_rs::corpus::{CorpusMember, Spec};
 use quire_rs::path_query::{
-    query_paths, Coverage, GapCode, PathQueryCorpus, PathQueryErrorCode, PathQueryModules,
-    PathQueryRequest, ReportStatus, SnapshotMember,
+    query_paths, Address, Coverage, GapCode, Occurrence, OccurrenceLocation, OccurrenceTarget,
+    OccurrenceValidity, OccurrenceVerification, PathQueryCorpus, PathQueryErrorCode,
+    PathQueryModules, PathQueryRequest, Producer, ProducerKey, ReportStatus, SnapshotMember,
+    SourceNode, SourceOccurrence,
 };
 use quire_rs::{Diagnostic, Registry};
 use serde_json::{json, Value};
@@ -116,7 +118,7 @@ fn request(body: &Value) -> PathQueryRequest {
 }
 
 #[test]
-#[trace("FR-103-AC-1", "FR-103-AC-9")]
+#[trace("FR-103-AC-1", "FR-103-AC-6", "FR-103-AC-9")]
 fn resolved_load_retains_original_yaml_and_row_occurrences_with_rejections() {
     let registry = registry(MANIFEST);
     let modules = PathQueryModules::from_registry(&registry);
@@ -153,18 +155,6 @@ fn resolved_load_retains_original_yaml_and_row_occurrences_with_rejections() {
             coverage: Coverage::Complete,
         },
     ];
-    let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
-    assert!(spec.documents().iter().all(|doc| !doc.body_is_parsed()));
-    temp.close().unwrap();
-
-    let mut input = request_body();
-    let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
-    assert_eq!(report.status, ReportStatus::Partial);
-    assert_eq!(report.paths.len(), 2, "{report:#?}");
-    assert_eq!(
-        report.paths[0].root.as_str(),
-        "ix://acme/turbine/T7%2F%E6%8C%AF%E5%8B%95"
-    );
     let declaration = |start: &str, end: &str| {
         let start = SOURCE.find(start).unwrap();
         let end = start + SOURCE[start..].find(end).unwrap() + end.len();
@@ -174,6 +164,69 @@ fn resolved_load_retains_original_yaml_and_row_occurrences_with_rejections() {
         declaration("- type: telemetry", "ix://acme/archive/HISTORIAN"),
         declaration("| measurement |", "| 1 |"),
     ];
+    let locus = |span| Occurrence {
+        repo: "acme/turbine".to_owned(),
+        revision: "production-1".to_owned(),
+        path: "spec/source.md".to_owned(),
+        span,
+        family: FAMILY.to_owned(),
+    };
+    let producer = |record_id: &str, revision: &str| ProducerKey {
+        producer: Producer::Filament,
+        record_id: record_id.to_owned(),
+        record_revision: revision.to_owned(),
+    };
+    let missing_span = declaration("| missing |", "| 1 |");
+    let qualified = BTreeMap::from([
+        (locus(spans[0]), producer("verified-yaml", "r2")),
+        (locus(spans[1]), producer("verified-row", "r2")),
+        (locus(missing_span), producer("verified-missing", "r2")),
+    ]);
+    let wrong = BTreeMap::from([
+        (locus(spans[0]), producer("verified-yaml", "r1")),
+        (
+            Occurrence {
+                revision: "previous-snapshot".to_owned(),
+                ..locus(spans[1])
+            },
+            producer("verified-row", "r2"),
+        ),
+        (
+            locus([missing_span[0] + 1, missing_span[1]]),
+            producer("verified-missing", "r2"),
+        ),
+    ]);
+    let authored_only = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+    let mismatched =
+        PathQueryCorpus::from_spec_with_verifications(&spec, &registry, &snapshots, &wrong)
+            .unwrap();
+    let corpus =
+        PathQueryCorpus::from_spec_with_verifications(&spec, &registry, &snapshots, &qualified)
+            .unwrap();
+    assert!(spec.documents().iter().all(|doc| !doc.body_is_parsed()));
+    temp.close().unwrap();
+
+    let mut input = request_body();
+    let query = request(&input);
+    for unqualified in [&authored_only, &mismatched] {
+        let result = query_paths(Some(unqualified), &modules, &query).unwrap();
+        assert!(result.paths.is_empty(), "{result:#?}");
+        assert_eq!(
+            result
+                .gaps
+                .iter()
+                .filter(|gap| gap.code == GapCode::InsufficientConfidence)
+                .count(),
+            3
+        );
+    }
+    let report = query_paths(Some(&corpus), &modules, &query).unwrap();
+    assert_eq!(report.status, ReportStatus::Partial);
+    assert_eq!(report.paths.len(), 2, "{report:#?}");
+    assert_eq!(
+        report.paths[0].root.as_str(),
+        "ix://acme/turbine/T7%2F%E6%8C%AF%E5%8B%95"
+    );
     for (path, span) in report.paths.iter().zip(spans) {
         let hop = &path.hops[0];
         assert_eq!(hop.reached.as_str(), "ix://acme/archive/HISTORIAN");
@@ -190,7 +243,7 @@ fn resolved_load_retains_original_yaml_and_row_occurrences_with_rejections() {
     );
     assert_eq!(
         report.gaps[0].occurrence.as_ref().unwrap().span,
-        declaration("| missing |", "| 1 |")
+        missing_span
     );
     assert_eq!(
         report.gaps[1].occurrence.as_ref().unwrap().span,
@@ -274,13 +327,23 @@ fn malformed_queries_report_schema_order_escaped_keys_and_integer_syntax() {
 
 #[test]
 #[trace("FR-103-AC-6")]
-fn registry_policy_cannot_omit_dispositions_or_redeclare_a_version() {
+fn registry_policy_requires_one_disposition_per_family_and_one_declaration_per_version() {
     let (start, policy) = MANIFEST.split_once("  path_policies:\n").unwrap();
     let omit = format!(
         "{start}  path_policies:\n  - id: acme/telemetry\n    version: '1'\n    families: {{}}\n"
     );
     let duplicate = format!("{start}  path_policies:\n{policy}{policy}");
-    for manifest in [omit, duplicate] {
+    let (policy_start, disposition) = policy.rsplit_once("      'acme/paths:telemetry':").unwrap();
+    let present = format!("      'acme/paths:telemetry':{disposition}");
+    let refusal = "      'acme/paths:telemetry': {directions: [], minimum_confidence: declared}\n";
+    let duplicate_disposition =
+        |first, second| format!("{start}  path_policies:\n{policy_start}{first}{second}");
+    for manifest in [
+        omit,
+        duplicate,
+        duplicate_disposition(&present, refusal),
+        duplicate_disposition(refusal, &present),
+    ] {
         let modules = PathQueryModules::from_registry(&registry(&manifest));
         let error = query_paths(None, &modules, &request(&request_body()))
             .expect_err("invalid loaded policy");
@@ -320,5 +383,166 @@ fn revision_checks_precede_seeds_and_unreadable_declarations_degrade_coverage() 
     assert_eq!(
         report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>(),
         [GapCode::MissingMember, GapCode::PartialSource]
+    );
+}
+
+#[test]
+#[trace("FR-103-AC-6", "FR-103-AC-7")]
+fn a_prepared_corpus_requires_its_original_family_model_and_export_premises() {
+    let original = registry(MANIFEST);
+    let modules = PathQueryModules::from_registry(&original);
+    let spec = Spec::from_members(vec![CorpusMember {
+        identity: Some("acme/turbine".to_owned()),
+        load: load_documents(vec![(
+            PathBuf::from("spec/source.md"),
+            "---\nid: NODE\nobject: node\ntype: node\n---\n".to_owned(),
+        )]),
+    }])
+    .unwrap();
+    let snapshots = [SnapshotMember {
+        repo: "acme/turbine".to_owned(),
+        revision: "production-1".to_owned(),
+        coverage: Coverage::Complete,
+    }];
+    let corpus = PathQueryCorpus::from_spec(&spec, &original, &snapshots).unwrap();
+    let mut input = request_body();
+    input["members"] = json!(snapshots);
+    input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+    input["steps"] = json!([]);
+    input["evidence"] = json!({ "required_kinds": ["authority"], "records": [{
+        "kind": "authority", "producer": "quoin", "record_id": "Q-1", "record_revision": "proof-1",
+        "state": "current", "outcome": "allow",
+        "binding": {"root": "ix://acme/turbine/NODE", "hops": [], "scope": "staging", "as_of": "2026-04-01T09:00:00Z",
+            "members": [{"repo": "acme/turbine", "revision": "production-1"}], "policy": input["policy"]},
+        "premises": {"format": "quire-assurance", "format_version": 1,
+            "modules": [{"name": "path-model", "version": "1.2.4", "schemas": [{"archetype": "node"}]}]},
+    }] });
+    let query = request(&input);
+    let report = query_paths(Some(&corpus), &modules, &query).unwrap();
+    assert!(report.paths[0].evidence.is_empty());
+    assert!(report
+        .gaps
+        .iter()
+        .any(|gap| gap.code == GapCode::EvidencePremiseMismatch));
+
+    for (changed, accepts_proof) in [
+        (MANIFEST.replace("version: 1.2.3", "version: 1.2.4"), true),
+        (
+            MANIFEST.replace(
+                "edge_fields: {signal: string}",
+                "edge_fields: {signal: boolean}",
+            ),
+            false,
+        ),
+    ] {
+        let changed_registry = registry(&changed);
+        let changed_modules = PathQueryModules::from_registry(&changed_registry);
+        let changed_corpus =
+            PathQueryCorpus::from_spec(&spec, &changed_registry, &snapshots).unwrap();
+        let fresh = query_paths(Some(&changed_corpus), &changed_modules, &query).unwrap();
+        assert_eq!(fresh.paths.len(), 1);
+        assert_eq!(fresh.paths[0].evidence.len(), usize::from(accepts_proof));
+        let error = query_paths(Some(&corpus), &changed_modules, &query)
+            .expect_err("old index with a changed registry");
+        assert_eq!(error.code, PathQueryErrorCode::InvalidPolicy);
+        assert_eq!(error.subject, "acme/telemetry@1");
+    }
+}
+
+#[test]
+#[trace("FR-103-AC-1", "FR-103-AC-6")]
+fn equivalent_resolved_copies_collapse_before_indexing() {
+    let registry = registry(&MANIFEST.replace(
+        "minimum_confidence: verified",
+        "minimum_confidence: declared",
+    ));
+    let modules = PathQueryModules::from_registry(&registry);
+    let input = request_body();
+    let members: Vec<SnapshotMember> = serde_json::from_value(input["members"].clone()).unwrap();
+    let source = Address::parse(input["seeds"][0].as_str().unwrap()).unwrap();
+    let target = Address::new("acme/archive", "HISTORIAN").unwrap();
+    let nodes = [&source, &target]
+        .into_iter()
+        .map(|address| SourceNode {
+            address: address.clone(),
+            node_type: Some("node".to_owned()),
+            fields: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    let edge = SourceOccurrence {
+        location: OccurrenceLocation {
+            repo: "acme/turbine".to_owned(),
+            revision: "production-1".to_owned(),
+            path: "spec/source.md".to_owned(),
+            span: Some([4, 18]),
+            family: FAMILY.to_owned(),
+        },
+        source,
+        target: OccurrenceTarget::Resolved(target.clone()),
+        fields: Some(BTreeMap::from([("signal".to_owned(), json!("vibration"))])),
+        validity: OccurrenceValidity::Interval {
+            from: None,
+            until: None,
+        },
+        verification: OccurrenceVerification::Declared,
+    };
+    let copy = SourceOccurrence {
+        target: OccurrenceTarget::ResolvedAuthored {
+            reference: target.to_string(),
+            address: target,
+        },
+        ..edge.clone()
+    };
+    for occurrences in [vec![edge.clone(), copy.clone()], vec![copy, edge]] {
+        let corpus = PathQueryCorpus::from_occurrences(
+            members.clone(),
+            nodes.clone(),
+            occurrences,
+            &modules,
+        );
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        assert_eq!(report.status, ReportStatus::Complete, "{report:#?}");
+        assert_eq!(report.paths.len(), 1);
+        assert_eq!(
+            report.paths[0].hops[0].reached.as_str(),
+            "ix://acme/archive/HISTORIAN"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-103-AC-4", "FR-103-AC-7")]
+fn contradictory_native_records_are_reported_when_the_corpus_is_absent() {
+    let modules = PathQueryModules::from_registry(&registry(MANIFEST));
+    let mut input = request_body();
+    input["limits"]["max_work"] = json!(1);
+    let first = json!({
+        "kind":"observation", "producer":"filament", "record_id":"F-1", "record_revision":"run-1",
+        "state":"current", "outcome":"executed", "premises":null,
+        "binding":{"root":"ix://acme/archive/HISTORIAN", "hops":[], "scope":"elsewhere", "as_of":"2026-04-01T09:00:00Z",
+            "members":[{"repo":"acme/archive", "revision":"archive-4"}], "policy":input["policy"]},
+    });
+    let mut second = first.clone();
+    second["outcome"] = json!("denied_attempt");
+    input["evidence"] = json!({"required_kinds":["observation"], "records":[first,second]});
+    let report = query_paths(None, &modules, &request(&input)).unwrap();
+    assert_eq!(report.status, ReportStatus::Partial);
+    assert!(report.paths.is_empty());
+    assert!(report.truncation.is_empty());
+    assert_eq!(
+        report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>(),
+        [
+            GapCode::AmbiguousEvidence,
+            GapCode::MissingMember,
+            GapCode::MissingMember
+        ]
+    );
+    assert_eq!(
+        report.gaps[0].evidence_ref,
+        Some(ProducerKey {
+            producer: Producer::Filament,
+            record_id: "F-1".to_owned(),
+            record_revision: "run-1".to_owned(),
+        })
     );
 }

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
 use serde_json::Value;
 
+use super::model::PathQueryModules;
 use super::request::valid_path;
 use super::wire::{
     normalize_repo, Address, Direction, Occurrence, ProducerKey, QueryMember, UtcTime,
@@ -155,6 +156,7 @@ type Adjacency = BTreeMap<String, BTreeMap<Address, Vec<Candidate>>>;
 /// Loaded snapshot facts and ordered occurrence indexes. Queries do no source I/O or parsing.
 #[derive(Debug)]
 pub struct PathQueryCorpus {
+    pub(super) modules: PathQueryModules,
     pub(super) members: BTreeMap<String, SnapshotMember>,
     pub(super) nodes: BTreeMap<Address, Node>,
     pub(super) ambiguous_nodes: BTreeSet<Address>,
@@ -162,16 +164,17 @@ pub struct PathQueryCorpus {
     authored_target_members: Vec<Option<String>>,
     outgoing: Adjacency,
     incoming: Adjacency,
-    reverse_gaps: BTreeMap<String, Vec<Candidate>>,
+    reverse_gaps: BTreeMap<String, BTreeMap<String, Vec<Candidate>>>,
 }
 
 impl PathQueryCorpus {
-    /// Index normalized source facts. Source adapters call this after qualifying their facts.
+    /// Index normalized source facts qualified by a source adapter against these modules.
     #[implements("FR-103-AC-1", "FR-103-AC-4", "FR-103-AC-6", "FR-103-AC-8")]
     pub fn from_occurrences(
         members: Vec<SnapshotMember>,
         nodes: Vec<SourceNode>,
         mut occurrences: Vec<SourceOccurrence>,
+        modules: &PathQueryModules,
     ) -> Self {
         let members = members
             .into_iter()
@@ -194,6 +197,11 @@ impl PathQueryCorpus {
         }
         for occurrence in &mut occurrences {
             occurrence.location.repo.make_ascii_lowercase();
+            if let OccurrenceTarget::ResolvedAuthored { address, reference } = &occurrence.target {
+                if address.as_str() == reference {
+                    occurrence.target = OccurrenceTarget::Resolved(address.clone());
+                }
+            }
         }
         occurrences.sort_by(|a, b| a.location.cmp(&b.location));
         let authored_target_members = occurrences
@@ -213,6 +221,7 @@ impl PathQueryCorpus {
             })
             .collect();
         let mut corpus = Self {
+            modules: modules.clone(),
             members,
             nodes: node_index,
             ambiguous_nodes,
@@ -277,6 +286,8 @@ impl PathQueryCorpus {
                 self.reverse_gaps
                     .entry(family.clone())
                     .or_default()
+                    .entry(first.location.repo.clone())
+                    .or_default()
                     .push(Candidate {
                         occurrence,
                         ambiguous: conflicting,
@@ -315,8 +326,11 @@ impl PathQueryCorpus {
             .map_or(&[], Vec::as_slice)
     }
 
-    pub(super) fn reverse_gaps(&self, family: &str) -> &[Candidate] {
-        self.reverse_gaps.get(family).map_or(&[], Vec::as_slice)
+    pub(super) fn reverse_gaps(&self, family: &str, repo: &str) -> &[Candidate] {
+        self.reverse_gaps
+            .get(family)
+            .and_then(|members| members.get(repo))
+            .map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn occurrence(&self, candidate: &Candidate) -> &SourceOccurrence {
@@ -359,5 +373,68 @@ fn append_candidates(
                 ambiguous,
                 reached: reached.to_owned(),
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-103-AC-4", "FR-103-AC-5")]
+    fn reverse_gap_ranges_select_one_author_and_keep_occurrence_order() {
+        let modules = PathQueryModules::new(Vec::new(), Vec::new(), BTreeMap::new(), None);
+        let missing = |repo: &str, path: &str, ordinal: u64| SourceOccurrence {
+            location: OccurrenceLocation {
+                repo: repo.to_owned(),
+                revision: "rev1".to_owned(),
+                path: path.to_owned(),
+                span: Some([ordinal, ordinal + 1]),
+                family: "acme/model:route".to_owned(),
+            },
+            source: Address::new(repo, "SOURCE").unwrap(),
+            target: OccurrenceTarget::Dangling(Some("MISSING".to_owned())),
+            fields: Some(BTreeMap::new()),
+            validity: OccurrenceValidity::Interval {
+                from: None,
+                until: None,
+            },
+            verification: OccurrenceVerification::Declared,
+        };
+        let corpus = PathQueryCorpus::from_occurrences(
+            Vec::new(),
+            Vec::new(),
+            vec![
+                missing("acme/unrelated", "spec/a.md", 1),
+                missing("acme/scope", "spec/z.md", 3),
+                missing("acme/scope", "spec/a.md", 8),
+                missing("acme/scope", "spec/a.md", 1),
+            ],
+            &modules,
+        );
+        let candidates = corpus.reverse_gaps("acme/model:route", "acme/scope");
+        let locations = candidates
+            .iter()
+            .map(|candidate| {
+                let location = &corpus.occurrence(candidate).location;
+                (
+                    location.repo.as_str(),
+                    location.path.as_str(),
+                    location.span.unwrap()[0],
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            locations,
+            [
+                ("acme/scope", "spec/a.md", 1),
+                ("acme/scope", "spec/a.md", 8),
+                ("acme/scope", "spec/z.md", 3)
+            ]
+        );
+        assert!(corpus
+            .reverse_gaps("acme/model:route", "acme/absent")
+            .is_empty());
     }
 }

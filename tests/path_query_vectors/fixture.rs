@@ -194,6 +194,7 @@ impl Vectors {
         case: &Case,
         request: &Object,
         reverse: bool,
+        modules: &PathQueryModules,
     ) -> Option<PathQueryCorpus> {
         let mut members: Vec<SnapshotMember> =
             serde_json::from_value(request["members"].clone()).expect("fixture snapshot members");
@@ -231,6 +232,7 @@ impl Vectors {
             members,
             nodes,
             occurrences,
+            modules,
         ))
     }
 

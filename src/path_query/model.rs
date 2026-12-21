@@ -96,8 +96,7 @@ impl<'de> Deserialize<'de> for PathFamilyDeclarations {
 }
 
 /// One policy declaration in `traceability.path_policies`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PathPolicy {
     /// Exact policy identifier.
     pub id: String,
@@ -105,6 +104,67 @@ pub struct PathPolicy {
     pub version: String,
     /// Disposition per qualified family.
     pub families: BTreeMap<String, PolicyDisposition>,
+    #[serde(skip)]
+    duplicate_dispositions: bool,
+}
+
+impl PathPolicy {
+    /// Construct a policy from a map with one disposition per family.
+    pub fn new(id: String, version: String, families: BTreeMap<String, PolicyDisposition>) -> Self {
+        Self {
+            id,
+            version,
+            families,
+            duplicate_dispositions: false,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PathPolicy {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            id: String,
+            version: String,
+            #[serde(deserialize_with = "read_dispositions")]
+            families: (BTreeMap<String, PolicyDisposition>, bool),
+        }
+        let Wire {
+            id,
+            version,
+            families: (families, duplicate_dispositions),
+        } = Wire::deserialize(deserializer)?;
+        Ok(Self {
+            id,
+            version,
+            families,
+            duplicate_dispositions,
+        })
+    }
+}
+
+fn read_dispositions<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(BTreeMap<String, PolicyDisposition>, bool), D::Error> {
+    struct DispositionsVisitor;
+    impl<'de> Visitor<'de> for DispositionsVisitor {
+        type Value = (BTreeMap<String, PolicyDisposition>, bool);
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a map of qualified family names to policy dispositions")
+        }
+
+        fn visit_map<M: MapAccess<'de>>(self, mut input: M) -> Result<Self::Value, M::Error> {
+            let mut families = BTreeMap::new();
+            let mut duplicate = false;
+            while let Some((name, disposition)) = input.next_entry()? {
+                duplicate |= families.insert(name, disposition).is_some();
+            }
+            Ok((families, duplicate))
+        }
+    }
+    deserializer.deserialize_map(DispositionsVisitor)
 }
 
 /// Policy disposition for one family.
@@ -118,7 +178,7 @@ pub struct PolicyDisposition {
 }
 
 /// Immutable policy and field metadata for an FR-103 corpus.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathQueryModules {
     pub(super) families: BTreeMap<String, PathFamily>,
     policies: BTreeMap<PolicyIdentity, PathPolicy>,
@@ -181,6 +241,7 @@ impl PathQueryModules {
     }
 
     /// Build from already normalized module metadata, retaining duplicate keys as errors.
+    #[implements("FR-103-AC-6")]
     pub fn new(
         families: Vec<(String, PathFamily)>,
         policies: Vec<PathPolicy>,
@@ -208,7 +269,8 @@ impl PathQueryModules {
         }
         let mut policy_index = BTreeMap::new();
         for policy in policies {
-            invalid |= policy.id.is_empty() || policy.version.is_empty();
+            invalid |=
+                policy.id.is_empty() || policy.version.is_empty() || policy.duplicate_dispositions;
             let identity = PolicyIdentity {
                 id: policy.id.clone(),
                 version: policy.version.clone(),
