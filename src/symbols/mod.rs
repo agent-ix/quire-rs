@@ -684,7 +684,9 @@ impl SymbolExtraction {
         not(feature = "rust-symbols"),
         not(feature = "python-symbols"),
         not(feature = "typescript-symbols"),
-        not(feature = "shell-symbols")
+        not(feature = "shell-symbols"),
+        not(feature = "c-symbols"),
+        not(feature = "cpp-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
