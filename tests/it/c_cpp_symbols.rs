@@ -497,7 +497,7 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
 #[trace("FR-051-AC-27", "FR-051-AC-62", "FR-050-AC-49")]
 #[test]
 fn ignored_cpp_tests_remain_visible_but_leave_coverage_rows_unbacked() {
-    use quire_rs::coverage::{self, CoverageMatrixStatus};
+    use quire_rs::coverage::CoverageMatrixStatus;
     use quire_rs::symbols::trace::bind;
     use quire_rs::traceability::TraceabilityModel;
     use quire_rs::{Registry, Spec};
