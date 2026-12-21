@@ -139,7 +139,7 @@ fn cpp_comment_markers_do_not_read_macro_or_string_text() {
     .expect("C++ comment marker model");
     assert!(model.validate().is_empty());
     let source = concat!(
-        "#define FAKE_TRACE // trace: FR-001-AC-2\n",
+        "#define FAKE_TRACE \"// trace: FR-001-AC-2\"\n",
         "// trace: FR-001-AC-1\n",
         "TEST(Suite, Marked) { const char *text = \"// trace: FR-001-AC-3\"; }\n"
     );

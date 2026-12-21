@@ -168,19 +168,37 @@ fn leading_comments(node: Node<'_>) -> usize {
         return line;
     };
     let mut cursor = parent.walk();
-    let mut previous = None;
+    let mut block = Vec::new();
     for sibling in parent.children(&mut cursor) {
         if sibling.id() == node.id() {
             break;
         }
-        if sibling.kind() == "comment" && sibling.end_position().row + 2 >= line {
-            previous = Some(sibling.start_position().row + 1);
-        } else if sibling.end_position().row + 1 < line {
-            previous = None;
+        if sibling.kind() != "comment" {
+            block.clear();
+            continue;
         }
+        if block.last().is_some_and(|last: &Node<'_>| {
+            sibling
+                .start_position()
+                .row
+                .saturating_sub(last.end_position().row)
+                > 1
+        }) {
+            block.clear();
+        }
+        block.push(sibling);
     }
-    if let Some(start) = previous {
-        line = start;
+    if let Some(last) = block.last() {
+        if node
+            .start_position()
+            .row
+            .saturating_sub(last.end_position().row)
+            <= 1
+        {
+            if let Some(first) = block.first() {
+                line = first.start_position().row + 1;
+            }
+        }
     }
     line
 }
