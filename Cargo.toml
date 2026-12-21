@@ -98,7 +98,7 @@ uuid = { version = "^1", features = ["v7", "serde"] }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py39"], optional = true }
 # wasm entropy source for `uuid` v7 under `wasm32-unknown-unknown` (see `wasm` feature).
 getrandom = { version = "^0.3", features = ["wasm_js"], optional = true }
-# Dependency-boundary crate (PLAT-843, widened to all three grammars by
+# Dependency-boundary crate (PLAT-843, widened to all six grammars by
 # PLAT-851): the one place in this workspace that names
 # `quire-code-parse`/`tree-sitter` — see
 # `crates/quire-code-extraction/src/lib.rs` and its
@@ -106,14 +106,15 @@ getrandom = { version = "^0.3", features = ["wasm_js"], optional = true }
 # walk the tree this re-exports; none of them names `tree-sitter` itself.
 #
 # `optional = true`, gated per grammar by the `rust-symbols`/`python-symbols`/
-# `typescript-symbols`/`c-symbols`/`cpp-symbols` features below: `quire-code-parse` pulls in a
+# `typescript-symbols`/`c-symbols`/`cpp-symbols` features below:
+# `quire-code-parse` pulls in a
 # `tree-sitter-<lang>` grammar, which compiles a C parser via a `cc`-crate
 # build script, and none of the optional grammars can cross-compile for
 # `wasm32-unknown-unknown` without a wasm-targeting C toolchain this
 # workspace does not carry — the same cross-compilation shape `resolve-file`
 # is already gated off `wasm` for, one dependency over. Each `*-symbols`
 # feature activates only this crate's matching grammar feature
-# (`quire-code-extraction/rust` etc.), not the other two, so enabling one
+# (`quire-code-extraction/rust` etc.), not the other grammars, so enabling one
 # never pulls the other languages' C toolchains — see the crate's own
 # `Cargo.toml` for the full reasoning.
 quire-code-extraction = { path = "crates/quire-code-extraction", optional = true }

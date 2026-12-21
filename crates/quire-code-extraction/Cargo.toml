@@ -39,19 +39,19 @@ path = "src/lib.rs"
 # per grammar, each forwarding to the matching `quire-code-parse` feature.
 # Pulling `features = ["rust", "python", "typescript"]` unconditionally here
 # would mean any one of `quire-rs`'s `rust-symbols`/`python-symbols`/
-# `typescript-symbols` features transitively compiled all three tree-sitter C
+# symbol features transitively compiled all grammar features and their tree-sitter C
 # grammars — defeating the reason `rust-symbols` is excluded from the `wasm`
 # build today (`tree-sitter-rust`'s `cc`-crate build script cannot
 # cross-compile to `wasm32-unknown-unknown` in this toolchain) and directly
 # contradicting FR-013-CON-3's own stated principle: a consumer that wants one
-# grammar must not link the other two.
+# grammar must not link any of the other grammars.
 [dependencies]
 quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", rev = "3bbfe8723ab6b4b78eecb6f247733c2fb6ae010c", default-features = false }
 
 [dev-dependencies]
 serde_json = "^1"
 
-# One feature per grammar, mirroring `quire-code-parse`'s own three
+# One feature per grammar, mirroring `quire-code-parse`'s own grammar features
 # (default = none: this crate's own default-features stay off so a consumer
 # always chooses explicitly, the same discipline `quire-code-parse` documents
 # for itself). `quire-rs`'s `rust-symbols`/`python-symbols`/`typescript-symbols`

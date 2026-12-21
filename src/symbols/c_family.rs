@@ -6,7 +6,7 @@ use quire_code_extraction::{parse_file, Language};
 
 use super::{RawSymbol, SourceAttribute, SymbolKind};
 
-#[implements("FR-051-AC-1", "FR-051-AC-9")]
+#[implements("FR-051-AC-1", "FR-051-AC-9", "FR-051-AC-60", "FR-051-AC-61")]
 pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Vec<RawSymbol>, String> {
     let parsed =
         parse_file(language, "<source>", source).map_err(|error| format!("parse: {error}"))?;
@@ -29,6 +29,27 @@ fn walk(
     container: Option<&str>,
     out: &mut Vec<RawSymbol>,
 ) {
+    let is_container = matches!(
+        node.kind(),
+        "class_specifier" | "struct_specifier" | "namespace_definition"
+    );
+    if is_container {
+        if let Some(name) = declaration_name(node, source) {
+            out.push(RawSymbol {
+                attributes: Vec::new(),
+                position: None,
+                qualified_name: container.map_or_else(|| name.clone(), |c| format!("{c}.{name}")),
+                kind: SymbolKind::Container,
+                line: node.start_position().row + 1,
+                column: node.start_position().column + 1,
+                leading_line: leading_comments(node),
+                end_line: node.end_position().row + 1,
+                container: container.map(str::to_owned),
+                tag_comments: comments(node, source),
+                ignored: false,
+            });
+        }
+    }
     if node.kind() == "function_definition" {
         if cpp {
             if let Some((suite, case)) = gtest_invocation(node, source) {
@@ -93,10 +114,7 @@ fn walk(
         }
     }
 
-    let nested = if matches!(
-        node.kind(),
-        "class_specifier" | "struct_specifier" | "namespace_definition"
-    ) {
+    let nested = if is_container {
         declaration_name(node, source)
             .map(|name| container.map_or(name.clone(), |c| format!("{c}.{name}")))
             .or_else(|| container.map(str::to_owned))
@@ -117,8 +135,10 @@ fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
         return Some(node_text(node, source).to_owned());
     }
     let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .find_map(|child| declaration_name(child, source))
+    let name = node
+        .children(&mut cursor)
+        .find_map(|child| declaration_name(child, source));
+    name
 }
 
 fn node_text<'a>(node: Node<'a>, source: &'a str) -> &'a str {
@@ -205,7 +225,7 @@ fn leading_comments(node: Node<'_>) -> usize {
 
 fn gtest_invocation(node: Node<'_>, source: &str) -> Option<(String, String)> {
     let text = node_text(node, source).trim_start();
-    let name = ["TEST", "TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"]
+    let _name = ["TEST", "TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"]
         .into_iter()
         .find(|name| text.starts_with(name) && text[name.len()..].trim_start().starts_with('('))?;
     let open = text.find('(')?;

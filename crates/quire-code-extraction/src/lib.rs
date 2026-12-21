@@ -1,5 +1,5 @@
 //! Dependency-boundary crate for the tree-sitter-backed symbol adapters
-//! (PLAT-843 for Rust; widened to all three `quire-code-parse` grammars by
+//! (PLAT-843 for Rust; widened to all six `quire-code-parse` grammars by
 //! PLAT-851, the shared enabling slice for the Python/TypeScript ports).
 //!
 //! `src/symbols/{rust,python,typescript}.rs` (in the `quire-rs` root package)

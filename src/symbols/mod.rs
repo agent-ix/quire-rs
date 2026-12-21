@@ -8,7 +8,7 @@
 //! Adapters work at **syntax level** — no build, no type resolution, no
 //! dependency installation, and never any execution of the extracted code
 //! (FR-051-CON-1, amended by PLAT-842). The Rust (PLAT-843), Python
-//! (PLAT-868), and TypeScript (PLAT-882) adapters all parse over a
+//! (PLAT-868), TypeScript (PLAT-882), and C/C++ adapters all parse over a
 //! tree-sitter syntax tree, through `quire-code-extraction` ->
 //! `quire-code-parse` — CON-1's grammar-driven-parser clause now covers
 //! every language the FR names. "Syntax level" is what the constraint
