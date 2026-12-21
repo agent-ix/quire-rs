@@ -94,9 +94,28 @@ pub(super) struct Filter {
     pub predicate: Predicate,
 }
 
-tokens! { pub enum FilterOn { Edge => "edge", Target => "target" } }
-tokens! { pub enum Operator { Eq => "eq", Present => "present", Absent => "absent" } }
-tokens! { pub enum EvidenceState { Current => "current", Stale => "stale", Unavailable => "unavailable" } }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum FilterOn {
+    Edge,
+    Target,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Operator {
+    Eq,
+    Present,
+    Absent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum EvidenceState {
+    Current,
+    Stale,
+    Unavailable,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Scalar {
@@ -387,8 +406,15 @@ fn filter(field: &Field<'_>) -> Decode<Filter> {
     let op = object.take("op", |field| field.deserialize())?;
     let predicate = match op {
         Operator::Eq => Predicate::Eq(object.take("value", |field| {
-            let value: Value = field.deserialize()?;
-            Scalar::from_value(&value).ok_or_else(|| field.error())
+            let raw = field.raw.get();
+            match raw.as_bytes().first() {
+                Some(b'"') => field.text().map(Scalar::String),
+                Some(b't' | b'f') => field.deserialize().map(Scalar::Boolean),
+                Some(b'-' | b'0'..=b'9') => {
+                    raw.parse().map(Scalar::Integer).map_err(|_| field.error())
+                }
+                _ => Err(field.error()),
+            }
         })?),
         Operator::Present => Predicate::Present,
         Operator::Absent => Predicate::Absent,
