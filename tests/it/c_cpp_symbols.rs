@@ -109,6 +109,34 @@ fn disabled_c_family_adapters_are_reported_as_unavailable() {
 #[trace("FR-051-AC-2", "FR-051-AC-10", "FR-051-AC-60")]
 #[test]
 fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
+    fn emitted_records(extraction: &quire_rs::symbols::SymbolExtraction) -> (Vec<u8>, Vec<String>) {
+        use quire_rs::symbols::trace::{bind, graph_records, SymbolRecordInput};
+        use quire_rs::traceability::TraceabilityModel;
+        use serde_json::json;
+
+        let model: TraceabilityModel =
+            serde_json::from_value(json!({"trace_tags": {"markers": []}}))
+                .expect("empty marker model");
+        let graph = bind(extraction, &model);
+        let input = SymbolRecordInput {
+            project_id: "project".into(),
+            document_id: "document".into(),
+            artifact_id: None,
+            org: "agent-ix".into(),
+            repo_name: "quire-rs".into(),
+        };
+        let (nodes, edges) = graph_records(extraction, &graph, &input).expect("graph records");
+        let ids = nodes
+            .iter()
+            .map(|node| node.id.clone())
+            .chain(edges.iter().map(|edge| edge.id.clone()))
+            .collect();
+        (
+            serde_json::to_vec(&(nodes, edges)).expect("serialize graph records"),
+            ids,
+        )
+    }
+
     fn ids(extraction: &quire_rs::symbols::SymbolExtraction) -> Vec<String> {
         extraction
             .symbols
@@ -142,10 +170,7 @@ fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
             SourceLanguage::C,
             "int value(void) { return 1; }\n",
         );
-        assert_eq!(
-            serde_json::to_vec(&compact).expect("serialize C extraction"),
-            serde_json::to_vec(&repeated).expect("serialize repeated C extraction")
-        );
+        assert_eq!(emitted_records(&compact), emitted_records(&repeated));
     }
     #[cfg(feature = "cpp-symbols")]
     {
@@ -173,10 +198,7 @@ fn c_family_symbol_ids_survive_formatting_and_repeated_extraction_is_stable() {
             SourceLanguage::Cpp,
             "namespace room { int value() { return 1; } }\n",
         );
-        assert_eq!(
-            serde_json::to_vec(&compact).expect("serialize C++ extraction"),
-            serde_json::to_vec(&repeated).expect("serialize repeated C++ extraction")
-        );
+        assert_eq!(emitted_records(&compact), emitted_records(&repeated));
     }
 }
 
@@ -218,14 +240,16 @@ fn unity_test_functions_are_local_to_the_c_file() {
     let float_line = extract_file(
         "tests/float_line.c",
         SourceLanguage::C,
-        "#include \"unity.h\"\nvoid check_float(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_float, 1.5); return UNITY_END(); }\n",
+        "#include \"unity.h\"\nvoid check_float(void) {}\nvoid check_octal(void) {}\nvoid check_suffix(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_float, 1.5); RUN_TEST(check_octal, 09); RUN_TEST(check_suffix, 17LLLL); return UNITY_END(); }\n",
     );
-    assert!(float_line.symbols.iter().any(|symbol| {
-        symbol.kind == SymbolKind::Function && symbol.qualified_name == "check_float"
-    }));
-    assert!(!float_line.symbols.iter().any(|symbol| {
-        symbol.kind == SymbolKind::TestFunction && symbol.qualified_name == "check_float"
-    }));
+    for name in ["check_float", "check_octal", "check_suffix"] {
+        assert!(float_line.symbols.iter().any(|symbol| {
+            symbol.kind == SymbolKind::Function && symbol.qualified_name == name
+        }));
+        assert!(!float_line.symbols.iter().any(|symbol| {
+            symbol.kind == SymbolKind::TestFunction && symbol.qualified_name == name
+        }));
+    }
 
     let outside_window = extract_file(
         "tests/outside_window.c",
@@ -437,19 +461,23 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         "#include <CppUTest/TestHarness.h>\n// trace: FR-001-AC-1\nTEST(Lamps, Active) {}\n// trace: FR-001-AC-2\nIGNORE_TEST(Lamps, Ignored) {}\n",
     );
     let graph = bind(&tagged, &model);
-    assert_eq!(graph.verifies.len(), 1);
-    assert_eq!(graph.verifies[0].symbol, "Lamps.Active");
-    assert!(!graph
+    assert_eq!(graph.verifies.len(), 2);
+    assert!(graph
         .verifies
         .iter()
-        .any(|relation| relation.symbol == "Lamps.Ignored"));
+        .any(|relation| { relation.symbol == "Lamps.Active" && !relation.ignored }));
+    assert!(graph
+        .verifies
+        .iter()
+        .any(|relation| relation.symbol == "Lamps.Ignored" && relation.ignored));
     let google_disabled = extract_file(
         "tests/google_disabled.cpp",
         SourceLanguage::Cpp,
         "#include <gtest/gtest.h>\n// trace: FR-001-AC-3\nTEST(DISABLED_Lamps, Disabled) {}\n",
     );
     let disabled_graph = bind(&google_disabled, &model);
-    assert!(disabled_graph.verifies.is_empty());
+    assert_eq!(disabled_graph.verifies.len(), 1);
+    assert!(disabled_graph.verifies[0].ignored);
     let formatted = extract_file(
         "tests/lamp.cpp",
         SourceLanguage::Cpp,
@@ -462,6 +490,98 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
             .find(|symbol| symbol.qualified_name == "room.Lamp.spaced")
             .map(|s| s.id.as_str()),
         formatted.symbols.first().map(|s| s.id.as_str())
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-27", "FR-051-AC-62", "FR-050-AC-49")]
+#[test]
+fn ignored_cpp_tests_remain_visible_but_leave_coverage_rows_unbacked() {
+    use quire_rs::coverage::{self, CoverageMatrixStatus};
+    use quire_rs::symbols::trace::bind;
+    use quire_rs::traceability::TraceabilityModel;
+    use quire_rs::{Registry, Spec};
+    use serde_json::{json, Value};
+    use std::fs;
+
+    let root = tempfile::tempdir().expect("coverage fixture root");
+    let spec_dir = root.path().join("spec");
+    let source_dir = root.path().join("src");
+    fs::create_dir_all(&spec_dir).expect("spec directory");
+    fs::create_dir_all(&source_dir).expect("source directory");
+    fs::write(
+        spec_dir.join("FR-001.md"),
+        "---\nid: FR-001\ntype: FR\ntitle: C++ test evidence\n---\n\n\
+         ## Acceptance Criteria\n\n\
+         | ID | Criteria | Verification |\n|---|---|---|\n\
+         | FR-001-AC-1 | Active C++ tests back this row. | Test (TC-001) |\n\
+         | FR-001-AC-2 | CppUTest ignored tests do not back this row. | Test (TC-002) |\n\
+         | FR-001-AC-3 | Disabled GoogleTest tests do not back this row. | Test (TC-003) |\n",
+    )
+    .expect("FR fixture");
+    fs::write(
+        spec_dir.join("tests.md"),
+        "---\nid: TM-001\ntype: TestMatrix\ntitle: C++ tests\n---\n\n\
+         ## Test Cases\n\n| ID | Traces To | Type | Status |\n|---|---|---|---|\n\
+         | TC-001 | FR-001-AC-1 | Unit | 🚧 |\n| TC-002 | FR-001-AC-2 | Unit | 🚧 |\n| TC-003 | FR-001-AC-3 | Unit | 🚧 |\n",
+    )
+    .expect("test matrix fixture");
+    fs::write(
+        source_dir.join("cpputest.cpp"),
+        "#include <CppUTest/TestHarness.h>\n// trace: FR-001-AC-1\nTEST(Lamps, Active) {}\n// trace: FR-001-AC-2\nIGNORE_TEST(Lamps, Ignored) {}\n",
+    )
+    .expect("CppUTest source");
+    fs::write(
+        source_dir.join("gtest.cpp"),
+        "#include <gtest/gtest.h>\n// trace: FR-001-AC-3\nTEST(DISABLED_Lamps, Disabled) {}\n",
+    )
+    .expect("GoogleTest source");
+
+    let module = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("coverage registry");
+    let mut value: Value =
+        serde_json::to_value(registry.traceability().expect("trace model exists"))
+            .expect("trace model JSON");
+    value["trace_tags"]["markers"]
+        .as_array_mut()
+        .expect("marker array")
+        .push(json!({
+            "name": "cpp-comment", "language": "cpp", "syntax": "comment",
+            "pattern": r"//\s*trace:\s*(FR-[0-9]+-AC-[0-9]+)$"
+        }));
+    let model: TraceabilityModel = serde_json::from_value(value).expect("extended model");
+    let graph = bind(&quire_rs::symbols::extract_tree(&source_dir), &model);
+    assert_eq!(graph.verifies.len(), 3);
+    assert!(graph
+        .verifies
+        .iter()
+        .any(|relation| relation.symbol == "Lamps.Ignored" && relation.ignored));
+    assert!(graph
+        .verifies
+        .iter()
+        .any(|relation| { relation.symbol == "DISABLED_Lamps.Disabled" && relation.ignored }));
+
+    let spec = Spec::from_path(&spec_dir);
+    let report = quire_rs::coverage::compute(&spec, &registry, &graph, root.path())
+        .expect("coverage report");
+    let status = |id: &str| {
+        report
+            .coverage_matrix
+            .iter()
+            .flat_map(|requirement| &requirement.criteria)
+            .find(|criterion| criterion.id == id)
+            .unwrap_or_else(|| panic!("coverage row {id} missing"))
+            .status
+    };
+    assert_eq!(status("FR-001-AC-1"), CoverageMatrixStatus::Tagged);
+    assert_eq!(
+        status("FR-001-AC-2"),
+        CoverageMatrixStatus::TaggedByIgnoredTest
+    );
+    assert_eq!(
+        status("FR-001-AC-3"),
+        CoverageMatrixStatus::TaggedByIgnoredTest
     );
 }
 

@@ -579,20 +579,41 @@ fn direct_calls(body: Node<'_>) -> Vec<(Node<'_>, bool)> {
 
 fn is_integer_literal(text: &str) -> bool {
     let text = text.replace('\'', "");
-    let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
-    if let Some(hex) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
+    let (digits, suffix, radix) =
+        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            let split = hex.bytes().take_while(u8::is_ascii_hexdigit).count();
+            let (digits, suffix) = hex.split_at(split);
+            (digits, suffix, 16)
+        } else if let Some(binary) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+            let split = binary
+                .bytes()
+                .take_while(|byte| matches!(byte, b'0' | b'1'))
+                .count();
+            let (digits, suffix) = binary.split_at(split);
+            (digits, suffix, 2)
+        } else {
+            let split = text.bytes().take_while(u8::is_ascii_digit).count();
+            let (digits, suffix) = text.split_at(split);
+            (digits, suffix, 10)
+        };
+    if digits.is_empty()
+        || !matches!(
+            suffix.to_ascii_lowercase().as_str(),
+            "" | "u" | "l" | "ll" | "ul" | "lu" | "ull" | "llu"
+        )
     {
-        return !hex.is_empty() && hex.chars().all(|ch| ch.is_ascii_hexdigit());
+        return false;
     }
-    if let Some(binary) = digits
-        .strip_prefix("0b")
-        .or_else(|| digits.strip_prefix("0B"))
-    {
-        return !binary.is_empty() && binary.chars().all(|ch| matches!(ch, '0' | '1'));
+    match radix {
+        16 => digits.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        2 => digits.bytes().all(|byte| matches!(byte, b'0' | b'1')),
+        _ => {
+            digits.bytes().all(u8::is_ascii_digit)
+                && (digits == "0"
+                    || !digits.starts_with('0')
+                    || digits.bytes().all(|byte| matches!(byte, b'0'..=b'7')))
+        }
     }
-    !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit())
 }
 
 fn call_name<'a>(call: Node<'a>, source: &'a str) -> Option<&'a str> {
