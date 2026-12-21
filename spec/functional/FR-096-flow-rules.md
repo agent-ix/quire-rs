@@ -109,6 +109,11 @@ then `{edge: carries, direction: outgoing, to: [classification-like]}`. When a d
 reach data directly, the condition gives `any_path: [<two-step path>, <one-step path>]`, and holds
 when the end of either path satisfies the field test.
 
+[FR-103](./FR-103-versioned-path-queries.md) defines a separate typed path
+operation over the same resolved corpus. Flow rules use this section's
+condition and endpoint-set semantics when sharing navigation with that
+operation.
+
 A condition **holds** for a subject as follows. The comparison is trim plus ASCII case folding, the
 same comparison as FR-058-AC-14 (`fold_selector_value`).
 

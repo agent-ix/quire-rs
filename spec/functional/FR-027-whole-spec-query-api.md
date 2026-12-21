@@ -62,7 +62,10 @@ impl Spec {
 
 ### Scope guard
 
-- The query surface is **read-only**: no method mutates the corpus, and there is no traversal/query DSL to interpret. Transitive closure, path-finding, and a query language are explicitly **not** provided — they are stateful-engine / service-layer concerns ([StR-006](../stakeholder/StR-006-whole-spec-corpus.md)). Callers that need transitive reachability compose `outgoing`/`referencing` themselves.
+- The direct query surface is read-only. For typed, bounded path witnesses over
+  the same in-memory corpus, see [FR-103](./FR-103-versioned-path-queries.md).
+  Stateful graph maintenance and transitive-closure caching belong to the
+  service layer ([StR-006](../stakeholder/StR-006-whole-spec-corpus.md)).
 
 ## Acceptance Criteria
 
