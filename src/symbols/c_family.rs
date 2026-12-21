@@ -608,7 +608,7 @@ fn is_integer_literal(text: &str) -> bool {
         16 => digits.bytes().all(|byte| byte.is_ascii_hexdigit()),
         2 => digits.bytes().all(|byte| matches!(byte, b'0' | b'1')),
         _ => {
-            digits.bytes().all(u8::is_ascii_digit)
+            digits.bytes().all(|byte| byte.is_ascii_digit())
                 && (digits == "0"
                     || !digits.starts_with('0')
                     || digits.bytes().all(|byte| matches!(byte, b'0'..=b'7')))
