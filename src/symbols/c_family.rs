@@ -422,7 +422,8 @@ fn has_error(node: Node<'_>) -> bool {
         return true;
     }
     let mut cursor = node.walk();
-    node.children(&mut cursor).any(has_error)
+    let found = node.children(&mut cursor).any(has_error);
+    found
 }
 
 fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
@@ -487,8 +488,10 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
                         .find("UNITY_BEGIN()")
                         .map(|p| p + body.start_byte());
                     let end = body_text.find("UNITY_END()").map(|p| p + body.start_byte());
-                    if let (Some(begin), Some(end)) = (begin, end.filter(|end| *end > begin)) {
-                        collect_calls(body, source, begin, end, names);
+                    if let (Some(begin), Some(end)) = (begin, end) {
+                        if end > begin {
+                            collect_calls(body, source, begin, end, names);
+                        }
                     }
                 }
             }
