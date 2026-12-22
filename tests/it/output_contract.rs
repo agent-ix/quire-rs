@@ -329,6 +329,15 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
             "archetype-matches-nothing",
             "no-symbol-bound"
         ],
+        "skipped_status_assessments": [{
+            "reference": "traces-to",
+            "document": "tests.md",
+            "section": "Test Cases",
+            "line": 15,
+            "status_column": "Status",
+            "configuration_path": "traceability.status.column",
+            "columns": ["ID", "Traces To", "Coverage Status"]
+        }],
         "vocabulary_coverage": [{
             "vocabulary": "quality-characteristics",
             "archetype": "NFR",
