@@ -7,6 +7,59 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.73.1] — 2026-12-22
+
+### Fixed
+
+- A C or C++ function is listed under its own name (FR-051-AC-66, PLAT-2522). A
+  function that returns a pointer, a reference or a function pointer and has a
+  named parameter was listed under the name of its last parameter, and a
+  destructor under the name of its constructor. A destructor is now `~Name`, a
+  conversion operator is `operator` with its type, a member operator is joined to
+  its class with `.`, `namespace a::b` is `a.b`, a template specialisation has the
+  template's name without its arguments, and a class, struct or namespace without
+  a name is no longer listed under a name found inside it. The symbol ids of these
+  declarations change with their names, and the false `symbol-id-collision`
+  warnings they caused are gone.
+- A header with the usual `extern "C"` guard, which opens and closes the brace in
+  two separate `#ifdef __cplusplus` blocks, gives its declarations at their real
+  lines, read as C and as C++ (FR-051-AC-68, PLAT-2522). It was reported as
+  unreadable and gave none. A brace that a conditional splits in any other way is
+  still reported by file name and line, and so is a declaration behind a macro
+  the grammar cannot read, such as an export macro before the return type.
+
+### Changed
+
+- A C or C++ function body for which no name can be read gives an
+  `unnamed-declaration` warning with its file and line and no symbol
+  (FR-051-AC-67). Text of the declaration stood in for the name before, or the
+  body was left out without a word.
+- The risk ratings of FR-100 to FR-103 (FRR-003, FRR-004) are now decided: by an
+  AI agent, the program's coordinator, as delegate of the owner. No person has
+  reviewed them, and the owner can change any of them. FR-101 and FR-102 are
+  rated on their described behaviour only and are rated again when they are built.
+  The 0.73.0 notes below call the ratings proposals; that was the state then. The
+  records keep `status: proposed`, because `accepted` is for a person's signed
+  acceptance.
+
+### Missing from the 0.73.0 notes
+
+- With `c-symbols` or `cpp-symbols` enabled, a C or C++ file whose braces are split
+  by the preprocessor is reported with `unresolvable declaration structure` and
+  gives no symbols. Since this version the `extern "C"` guard is the exception.
+- With those features enabled, C and C++ tests count as evidence symbols. On a
+  tree whose specification declares trace rows and whose only tests are C or C++
+  tests that bind no trace id, coverage now reports `hollow-denominator`, and
+  `quire coverage --strict` fails on it.
+- When a C function counts as a test: `RUN_TEST` names it directly in the body of
+  `main` in the same file, between `UNITY_BEGIN()` and `UNITY_END()`, and the file
+  itself includes `unity.h`. A runner in another file, or a `RUN_TEST` inside a
+  helper or a nested block, does not count.
+- When a C++ test macro counts as a test: the file itself includes
+  `gtest/gtest.h` (`TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST`, `TYPED_TEST_P`) or
+  `CppUTest/TestHarness.h` (`TEST`, `IGNORE_TEST`). An include through another
+  header, `gmock/gmock.h` included, does not count.
+
 ## [0.73.0] — 2026-12-22
 
 ### Added
