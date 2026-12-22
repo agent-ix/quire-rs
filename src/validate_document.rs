@@ -573,11 +573,11 @@ fn property_field_reference_findings(
         .collect();
     let mut findings = Vec::new();
     for path in paths {
-        let Some(first) = path.first() else {
+        if path.is_empty() {
             continue;
-        };
+        }
         let mut values = Vec::new();
-        collect_instance_values(declaration, &path, 0, first, &mut values);
+        collect_instance_values(declaration, &path, 0, "", &mut values);
         for (instance_path, value) in values {
             let Some(name) = value.as_str() else {
                 continue;
@@ -708,23 +708,21 @@ fn collect_instance_values<'a>(
     if path[index] == "*" {
         if let Some(items) = value.as_array() {
             for (item_index, item) in items.iter().enumerate() {
-                collect_instance_values(
-                    item,
-                    path,
-                    index + 1,
-                    &format!("{instance_path}[{item_index}]"),
-                    found,
-                );
+                let item_path = if instance_path.is_empty() {
+                    format!("[{item_index}]")
+                } else {
+                    format!("{instance_path}[{item_index}]")
+                };
+                collect_instance_values(item, path, index + 1, &item_path, found);
             }
         }
     } else if let Some(child) = value.get(&path[index]) {
-        collect_instance_values(
-            child,
-            path,
-            index + 1,
-            &format!("{instance_path}.{}", path[index]),
-            found,
-        );
+        let child_path = if instance_path.is_empty() {
+            path[index].clone()
+        } else {
+            format!("{instance_path}.{}", path[index])
+        };
+        collect_instance_values(child, path, index + 1, &child_path, found);
     }
 }
 
