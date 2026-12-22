@@ -1,6 +1,6 @@
 ---
 id: FRR-003
-title: "PROPOSED by an agent, not decided: quire-rs supplier high process-risk ratings"
+title: "Decided by an AI agent as delegate of the owner, reviewed by no person: quire-rs supplier high process-risk ratings"
 type: FeatureRiskRating
 scope: supplier
 rating: high_process_risk
@@ -14,18 +14,21 @@ relationships:
     type: rates_feature
 ---
 
-# Proposed quire-rs supplier high process-risk ratings
+# quire-rs supplier high process-risk ratings, decided by an AI agent as delegate of the owner
 
 ## Rationale
 
-**Proposed by an agent, not decided.** No person has accepted these ratings. A
-person has to confirm, change or reject them before anything relies on them.
-Under IU-001, each feature below appears able to produce a false verification,
+**Decided by an AI agent, the program's coordinator, as delegate of the owner.
+No person has reviewed these ratings, and the owner can change any of them.**
+The record keeps `status: proposed` and names no rater, because the record type
+reserves `accepted` and `rated_by` for a person's signed acceptance.
+
+Under IU-001, each feature below can produce a false verification,
 trace, discharge, or approval claim itself.
 
 ## Feature-specific reasons
 
-| Feature | Proposed false-claim reason |
+| Feature | False-claim reason |
 |---|---|
 | FR-100 | record identity decides which record a reference names, so an error can report a trace to the wrong record as resolved. |
 | FR-103 | path queries can return a path witness or evidence join that the corpus does not justify. |

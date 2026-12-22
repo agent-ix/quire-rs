@@ -1,6 +1,6 @@
 ---
 id: FRR-004
-title: "PROPOSED by an agent, not decided: quire-rs supplier not-high process-risk ratings"
+title: "Decided by an AI agent as delegate of the owner, reviewed by no person: quire-rs supplier not-high process-risk ratings"
 type: FeatureRiskRating
 scope: supplier
 rating: not_high_process_risk
@@ -14,18 +14,24 @@ relationships:
     type: rates_feature
 ---
 
-# Proposed quire-rs supplier not-high process-risk ratings
+# quire-rs supplier not-high process-risk ratings, decided by an AI agent as delegate of the owner
 
 ## Rationale
 
-**Proposed by an agent, not decided.** No person has accepted these ratings. A
-person has to confirm, change or reject them before anything relies on them.
-Under IU-001, neither feature below appears to claim a verification, trace,
+**Decided by an AI agent, the program's coordinator, as delegate of the owner.
+No person has reviewed these ratings, and the owner can change any of them.**
+The record keeps `status: proposed` and names no rater, because the record type
+reserves `accepted` and `rated_by` for a person's signed acceptance.
+
+Under IU-001, neither feature below claims a verification, trace,
 discharge, or approval result itself.
+
+FR-101 and FR-102 are rated on their described behaviour only, because neither is
+built yet. They are rated again when they are built.
 
 ## Feature-specific reasons
 
-| Feature | Proposed reason |
+| Feature | Reason |
 |---|---|
 | FR-101 | a crosswalk maps clauses for reading, and the engine derives no binding, discharge or compliance value from it. |
 | FR-102 | a clause text overlay changes what a person reads and takes no part in evaluation, diff or publishability. |

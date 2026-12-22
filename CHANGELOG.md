@@ -7,6 +7,115 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.73.1] — 2026-12-22
+
+### Fixed
+
+- A C or C++ function is listed under its own name (FR-051-AC-66, PLAT-2522). A
+  function that returns a pointer, a reference or a function pointer and has a
+  named parameter was listed under the name of its last parameter, and a
+  destructor under the name of its constructor. A destructor is now `~Name`, a
+  conversion operator is `operator` with its type, a member operator is joined to
+  its class with `.`, `namespace a::b` is `a.b`, a template specialisation has the
+  template's name without its arguments, and a class, struct or namespace without
+  a name is no longer listed under a name found inside it. The symbol ids of these
+  declarations change with their names, and the false `symbol-id-collision`
+  warnings they caused are gone.
+- A header with the usual `extern "C"` guard, which opens and closes the brace in
+  two separate `#ifdef __cplusplus` blocks, gives its declarations at their real
+  lines, read as C and as C++ (FR-051-AC-68, PLAT-2522). It was reported as
+  unreadable and gave none. Where a conditional splits a brace in any other way
+  and that breaks the structure of the declarations, the file is still reported
+  by file name and line, and so is a file with a declaration behind a macro the
+  grammar cannot read, such as an export macro before the return type. A split
+  inside a function body can do that too, or can leave the file readable.
+- Nothing inside the body of a function or lambda is listed as a function or counts
+  as a test, such as the macro call with a block in `TRACE(TLS) { }`; the methods of
+  a local class are (FR-051-AC-67). See "What 0.73.0 got wrong" below.
+- Only the definition of a class, struct, union, enum or namespace, the declaration
+  with the body, is a container (FR-051-AC-60). Each mention (`struct lamp *p`)
+  and each forward declaration was listed as one more container with the same id.
+  Unions and enums are listed for the first time.
+- A comment directly above a template, a `typedef` or variable that defines a
+  struct, an `extern "C"` function or a friend function binds the definition in it
+  (FR-051-AC-61).
+  A comment that stands above no definition is still dropped without a report: one
+  above a prototype, a forward declaration such as `struct lamp;`, an unnamed
+  `typedef struct { } x_t;` or an `extern "C" { }` block, and one with a blank line
+  before the definition.
+- The members of a CppUTest `TEST_GROUP` carry the name of the group, `Lamps.setup`,
+  so two groups no longer give one id twice.
+
+### Changed
+
+- A C or C++ definition whose own name cannot be read gives an
+  `unnamed-declaration` warning with its file and line and no symbol
+  (FR-051-AC-67). That covers a name that a macro makes (`int PRIV(name)(int x)`),
+  a macro call in the place of a definition (`DEFINE(name) { }`), and a class head
+  that the grammar reads as a function (`struct EXPORT Lamp { int a; };`, or a C++
+  class in a `.h`), whose members are not listed either. An enum behind an
+  export macro (`enum class EXPORT Colour { red, green };`) is reported too. Text
+  of the declaration stood in for the name before, or the body was left out
+  without a word.
+  Not reported and not listed: an exported C++ class whose body is empty or holds
+  only macro names (`struct EXPORT Lamp { Q_OBJECT };`), and an exported plain enum
+  with one entry. They read the same as a variable with an initialiser.
+- Text inside a function body that has the shape of a function definition, such as a
+  GNU nested function, gives a `definition-in-body` warning with its file and line
+  and no symbol (FR-051-AC-67).
+- A GoogleTest or CppUTest body that does not count as a test, for example because
+  the file does not itself include the framework header, because the test stands
+  inside an `#if`, or because a return type or a macro without a semicolon stands
+  before it, gives an `uncounted-test` warning with its file, line and cause
+  (FR-051-AC-69).
+- The risk ratings of FR-100 to FR-103 (FRR-003, FRR-004) are now decided: by an
+  AI agent, the program's coordinator, as delegate of the owner. No person has
+  reviewed them, and the owner can change any of them. FR-101 and FR-102 are
+  rated on their described behaviour only and are rated again when they are built.
+  The 0.73.0 notes below call the ratings proposals; that was the state then. The
+  records keep `status: proposed`, because `accepted` is for a person's signed
+  acceptance.
+
+### What 0.73.0 got wrong
+
+These hold for a build with `c-symbols` or `cpp-symbols`. Check C and C++ results
+of 0.73.0 again.
+
+- A requirement could look covered although no test for it exists. In a C file with
+  `unity.h`, a function that was only declared and registered with `RUN_TEST`
+  counted as a test when a macro call with its name and a block stood in a function
+  body, and a trace comment above that call backed the criterion.
+- The same kind of macro call could take an `implements` claim, and beside the real
+  test of that name it made the whole file unreadable.
+- Functions were listed under the name of a parameter, a macro or a class, and
+  structs were listed where they were only mentioned. Two declarations could share
+  one id, a search by name could be ambiguous, and the count of production symbols
+  was too high.
+- An `implements` comment above a template, a `typedef struct`, a struct with a
+  variable, an `extern "C"` function or a friend function was dropped without a
+  word. So was one above a C function whose body holds text the grammar cannot
+  read, and a GoogleTest or CppUTest body without its direct include.
+
+### Missing from the 0.73.0 notes
+
+- With `c-symbols` or `cpp-symbols` enabled, a C or C++ file in which the
+  preprocessor splits a brace so that the structure of the declarations breaks is
+  reported with `unresolvable declaration structure` and gives no symbols. Since
+  this version the `extern "C"` guard is the exception.
+- With those features enabled, C and C++ tests count as evidence symbols. On a
+  tree whose specification declares trace rows and whose only tests are C or C++
+  tests that bind no trace id, coverage now reports `hollow-denominator`, and
+  `quire coverage --strict` fails on it.
+- When a C function counts as a test: `RUN_TEST` names it directly in the body of
+  `main` in the same file, between `UNITY_BEGIN()` and `UNITY_END()`, and the file
+  itself includes `unity.h`. A runner in another file, or a `RUN_TEST` inside a
+  helper or a nested block, does not count.
+- When a C++ test macro counts as a test: the file itself includes
+  `gtest/gtest.h` (`TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST`, `TYPED_TEST_P`) or
+  `CppUTest/TestHarness.h` (`TEST`, `IGNORE_TEST`). An include through another
+  header, `gmock/gmock.h` included, does not count, and neither does a test inside
+  an `#if` or `#ifdef`.
+
 ## [0.73.0] — 2026-12-22
 
 ### Added
