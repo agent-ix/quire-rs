@@ -514,13 +514,14 @@ fn field_reference_marker_in_an_unread_position_is_refused_at_load() {
             assert_eq!(reasons.len(), 1, "{keyword} {marker}: {reasons:?}");
             // A recursive schema is read once, so its unknown value is found first.
             let expected = if keyword == "recursive $ref" && marker == "lst" {
-                "is \"lst\"".to_string()
+                "\" is \"lst\"".to_string()
             } else {
-                format!("is not read under {keyword} of schema member \"records_sink")
+                format!("is not read under {keyword} ")
             };
             assert!(
                 reasons[0]
                     .starts_with("semantic.invalid-value: object_types[entity].data_schema: ")
+                    && reasons[0].contains("of schema member \"records_sink")
                     && reasons[0].contains(&expected),
                 "{keyword} {marker}: {reasons:?}"
             );
@@ -694,6 +695,342 @@ fn field_reference_marker_behind_equal_ref_texts_in_two_files_is_enforced() {
     });
     fs::write(root.join("schemas/Sink.json"), schema.to_string()).unwrap();
     assert_sink_field_is_checked(&root);
+}
+
+/// Assert that `build` loads for an unmarked member schema and that it is
+/// refused, with `expected` in the reason, for each value of the marker.
+fn assert_only_marked_is_refused(
+    label: &str,
+    expected: &str,
+    build: impl Fn(&str, &Value) -> PathBuf,
+) {
+    let registry = load(&build(
+        &format!("{label}-plain"),
+        &json!({"type": "string"}),
+    ));
+    assert!(
+        registry.failures().is_empty(),
+        "{label}: {:?}",
+        reasons(&registry)
+    );
+    for (index, marker) in [json!(true), json!("list"), json!("lst")]
+        .iter()
+        .enumerate()
+    {
+        let marked = json!({"type": "string", "x-quire-property-field-reference": marker});
+        let registry = load(&build(&format!("{label}-{index}"), &marked));
+        let reasons = reasons(&registry);
+        assert_eq!(reasons.len(), 1, "{label} {marker}: {reasons:?}");
+        assert!(
+            reasons[0].starts_with(
+                "semantic.invalid-value: object_types[entity].data_schema: \
+                 x-quire-property-field-reference is not read "
+            ) && reasons[0].contains(expected),
+            "{label} {marker}: {reasons:?}"
+        );
+        assert!(registry.archetype("entity").is_none());
+    }
+}
+
+#[trace("FR-069-AC-57")]
+// a reference that the marker search does not follow, or a keyword that changes
+// what references mean, refuses the archetype; without the marker it loads.
+#[test]
+fn reference_the_marker_search_does_not_follow_is_refused_at_load() {
+    let tmp = TempDir::new().unwrap();
+    let nested = format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Nested.json");
+    let string = json!({"type": "string"});
+    let row = json!({"sink_field": {"$ref": "#/$defs/row"}});
+    let own_id = format!("under $id \"{nested}\" of schema member \"records_sink\"");
+    let cases = [
+        // The pointer resolves in the schema that has its own `$id`.
+        (
+            "inner-pointer",
+            json!({"$id": nested, "$defs": {"row": "{marked}"}, "properties": row}),
+            string.clone(),
+            own_id.as_str(),
+        ),
+        // The document root has another definition of the same name.
+        (
+            "wrong-definition",
+            json!({"$id": nested, "$defs": {"row": string}, "properties": row}),
+            json!("{marked}"),
+            own_id.as_str(),
+        ),
+        (
+            "pointer-through-id",
+            json!({"properties": {"sink_field": {"$ref": "#/$defs/nested/$defs/row"}}}),
+            string.clone(),
+            "under $ref \"#/$defs/nested/$defs/row\" of schema member \"records_sink.sink_field\"",
+        ),
+        (
+            "unread-id",
+            json!({"additionalProperties": {
+                "$id": nested, "$defs": {"row": string}, "properties": row
+            }}),
+            json!("{marked}"),
+            own_id.as_str(),
+        ),
+        // The member with the anchor is not the marked one.
+        (
+            "anchor",
+            json!({"properties": {"sink_field": {"$ref": "#plain"}, "zone_field": "{marked}"}}),
+            json!({"$anchor": "plain", "type": "string"}),
+            "under $ref \"#plain\" of schema member \"records_sink.sink_field\"",
+        ),
+        (
+            "dynamic-ref",
+            json!({"properties": {"sink_field": {"$dynamicRef": "#plain"}, "zone_field": "{marked}"}}),
+            json!({"$dynamicAnchor": "plain", "type": "string"}),
+            "under $dynamicRef \"#plain\" of schema member \"records_sink.sink_field\"",
+        ),
+        (
+            "dynamic-anchor",
+            json!({"properties": row, "$dynamicAnchor": "sink"}),
+            json!("{marked}"),
+            "under $dynamicAnchor \"sink\" of schema member \"records_sink\"",
+        ),
+        (
+            "recursive-ref",
+            json!({"properties": {"sink_field": {"$recursiveRef": "#"}, "zone_field": "{marked}"}}),
+            string.clone(),
+            "under $recursiveRef \"#\" of schema member \"records_sink.sink_field\"",
+        ),
+    ];
+    for (label, sink, row, expected) in &cases {
+        assert_only_marked_is_refused(label, expected, |name, schema| {
+            let root = records_sink_module(&tmp, name, &json!("list"));
+            edit_entity(&root, |entity| {
+                entity["$defs"] = json!({
+                    "row": with_schema(row, schema),
+                    "nested": {"$id": "https://example.org/s/Inner.json", "$defs": {"row": schema}}
+                });
+                entity["properties"]["records_sink"] = with_schema(sink, schema);
+            });
+            root
+        });
+    }
+
+    // A file whose `$id` is not the URL that names it.
+    let file = format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Sink.json");
+    let expected = format!("in \"{file}\" with $id \"{nested}\"");
+    assert_only_marked_is_refused("misnamed-file", &expected, |name, schema| {
+        let root = records_sink_module(&tmp, name, &json!("list"));
+        edit_entity(&root, |entity| {
+            entity.as_object_mut().unwrap().remove("$defs");
+            entity["properties"]["records_sink"] = json!({"$ref": file});
+        });
+        let sink = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": nested,
+            "properties": {"sink_field": schema}
+        });
+        fs::write(root.join("schemas/Sink.json"), sink.to_string()).unwrap();
+        root
+    });
+}
+
+#[trace("FR-069-AC-57")]
+// the name of the extension puts a document under the reference rule wherever
+// it is a key; without the name the same schema loads.
+#[test]
+fn extension_name_that_marks_nothing_still_refuses_an_anchor_reference() {
+    let tmp = TempDir::new().unwrap();
+    let string = json!({"type": "string"});
+    let plain = json!({"name": string});
+    let named = json!({"x-quire-property-field-reference": string});
+    let marked = json!({"x-quire-property-field-reference": true});
+    for (label, properties, unused, is_refused) in [
+        ("no-name", &plain, &string, false),
+        ("property-name", &named, &string, true),
+        ("unused-definition", &plain, &marked, true),
+    ] {
+        let root = records_sink_module(&tmp, label, &json!("list"));
+        edit_entity(&root, |entity| {
+            entity["$defs"] = json!({
+                "plain": {"$anchor": "plain", "type": "string"},
+                "unused": unused
+            });
+            entity["properties"]["records_sink"] = json!({"properties": {
+                "sink_field": {"$ref": "#plain"},
+                "zone_field": {"properties": properties}
+            }});
+        });
+        let reasons = reasons(&load(&root));
+        if !is_refused {
+            assert!(reasons.is_empty(), "{label}: {reasons:?}");
+            continue;
+        }
+        assert_eq!(reasons.len(), 1, "{label}: {reasons:?}");
+        assert!(
+            reasons[0].starts_with("semantic.invalid-value: object_types[entity].data_schema: ")
+                && reasons[0].contains(
+                    "is not read under $ref \"#plain\" of schema member \"records_sink.sink_field\""
+                ),
+            "{label}: {reasons:?}"
+        );
+    }
+}
+
+#[trace("FR-069-AC-57")]
+// the inline form can hold a relative `$ref`, an absolute one to an `$id`
+// inside the document, and the draft-04 `id`.
+#[test]
+fn inline_reference_the_marker_search_does_not_follow_is_refused_at_load() {
+    let tmp = TempDir::new().unwrap();
+    let inline = |name: &str, schema: Value| {
+        module(&tmp, name, |manifest, _| {
+            manifest["object_types"][0]["data_schema"] = serde_yaml::to_value(schema).unwrap();
+        })
+    };
+    let id = "https://example.org/s/Row.json";
+    for (label, reference) in [("relative", "Row.json"), ("inner-id", id)] {
+        let expected = format!("under $ref \"{reference}\" of schema member \"sink_field\"");
+        assert_only_marked_is_refused(label, &expected, |name, schema| {
+            let mut row = schema.clone();
+            row["$id"] = json!(id);
+            inline(
+                name,
+                json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "$id": "https://example.org/s/Root.json",
+                    "$defs": {"row": row},
+                    "properties": {"sink_field": {"$ref": reference}}
+                }),
+            )
+        });
+    }
+    let expected = format!("under id \"{id}\" of schema member \"sink_field\"");
+    assert_only_marked_is_refused("draft-04", &expected, |name, schema| {
+        let row = json!({"id": id, "properties": {"name": schema}});
+        inline(
+            name,
+            json!({
+                "$schema": "http://json-schema.org/draft-04/schema#",
+                "properties": {"sink_field": row}
+            }),
+        )
+    });
+    // `id` has no meaning after draft-04.
+    let mut row = json!({"type": "string", "x-quire-property-field-reference": true});
+    row["id"] = json!(id);
+    let registry = load(&inline(
+        "id-draft-07",
+        json!({"properties": {"sink_field": row}}),
+    ));
+    assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+}
+
+const IMPORTED: &str = "https://schemas.agent-ix.org/agent-ix/other/1.0.0/RowName.json";
+
+/// [`records_sink_module`] with `IMPORTED` in a package it declares.
+fn importing_sink_module(tmp: &TempDir, name: &str, edit: impl FnOnce(&mut Value)) -> PathBuf {
+    let root = records_sink_module(tmp, name, &json!("list"));
+    let path = root.join("manifest.yaml");
+    let mut manifest: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let imports = serde_yaml::from_str("agent-ix/other: 1.0.0").unwrap();
+    semantic(&mut manifest).insert("imports".into(), imports);
+    fs::write(&path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+    edit_entity(&root, edit);
+    root
+}
+
+#[trace("FR-069-AC-57")]
+// references the search does follow, or may skip, beside a marked member.
+#[test]
+fn followed_and_imported_references_load_beside_a_marker() {
+    let tmp = TempDir::new().unwrap();
+    let root = importing_sink_module(&tmp, "followed", |entity| {
+        let own = entity["$id"].as_str().unwrap().to_string();
+        let properties = &mut entity["properties"]["records_sink"]["properties"];
+        properties["sink_field"] = json!({"$ref": format!("{own}#/$defs/rowName")});
+        properties["imported_field"] = json!({"$ref": IMPORTED});
+        properties["core"] = json!({"$ref": format!("{BASE}/semantic-core/0.0.1/FieldDecl.json")});
+    });
+    assert_sink_field_is_checked(&root);
+}
+
+#[trace("FR-069-AC-52")]
+// a member beside the marked one refers to a declared import or to a schema
+// outside `$defs`; the alternative keeps both meanings.
+#[test]
+fn alternative_with_a_marker_keeps_its_references() {
+    let case = list_reference_case();
+    let tmp = TempDir::new().unwrap();
+    let pointer = "#/properties/records_sink/properties/plain~1name";
+    let marked = json!({"type": "string", "x-quire-property-field-reference": true});
+    for (index, (keyword, reference, has_id)) in [
+        ("anyOf", IMPORTED, true),
+        ("oneOf", IMPORTED, true),
+        ("anyOf", pointer, true),
+        ("oneOf", pointer, true),
+        ("anyOf", pointer, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (kind, role) in [("plain", &json!({"type": "string"})), ("marked", &marked)] {
+            let label = format!("{keyword} {reference} {kind}");
+            let root = importing_sink_module(&tmp, &format!("{kind}-{index}"), |entity| {
+                entity["$defs"]["rowName"] = json!({"type": "string"});
+                let properties = &mut entity["properties"]["records_sink"]["properties"];
+                properties["categories_field"] = json!({"type": "string"});
+                properties["plain/name"] = json!({"type": "string"});
+                properties["binding"] = json!({keyword: [
+                    {"type": "object", "properties": {"size": {"type": "integer"}}, "required": ["size"]},
+                    {"type": "object", "properties": {"role": role, "other": {"$ref": reference}}, "required": ["other"]}
+                ]});
+                if !has_id {
+                    entity.as_object_mut().unwrap().remove("$id");
+                }
+            });
+            let registry = load(&root);
+            assert!(
+                registry.failures().is_empty(),
+                "{label}: {:?}",
+                reasons(&registry)
+            );
+            let entity = registry.archetype("entity").unwrap();
+            let findings = |binding: &str| {
+                let document = case["document"]
+                    .as_str()
+                    .unwrap()
+                    .replace("{multiplicity}", "0..*")
+                    .replace(
+                        "  sink_field:",
+                        &format!("  binding: {binding}\n  sink_field:"),
+                    );
+                quire_rs::validate_document_in_registry(&registry, entity, &document)
+                    .errors
+                    .into_iter()
+                    .map(|error| error.message)
+                    .collect::<Vec<_>>()
+            };
+            let none = Vec::<String>::new();
+            assert_eq!(findings("{role: occurred_at, other: x}"), none, "{label}");
+            // The alternative does not apply: `other` is absent.
+            assert_eq!(findings("{role: gone, size: 1}"), none, "{label}");
+            let missing = findings("{role: gone, other: x}");
+            if kind == "plain" {
+                assert_eq!(missing, none, "{label}");
+            } else {
+                assert_eq!(missing.len(), 1, "{label}: {missing:?}");
+                assert!(
+                    missing[0].contains("records_sink.binding.role value \"gone\" does not name"),
+                    "{label}: {missing:?}"
+                );
+            }
+            // `plain/name` is a string, so 7 makes the alternative not apply.
+            if reference == pointer {
+                let messages = findings("{role: gone, other: 7}");
+                assert!(
+                    !messages.is_empty() && messages.iter().all(|m| !m.contains("does not name")),
+                    "{label}: {messages:?}"
+                );
+            }
+        }
+    }
 }
 
 #[trace("FR-069-AC-56")]

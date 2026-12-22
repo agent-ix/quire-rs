@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+use crate::semantic::resolver::{compile_with_imports, import_package};
 use crate::semantic::SemanticFailure;
 
 /// Carry-over fields that the unified archetype shape (FR-031, ADR
@@ -231,16 +232,30 @@ pub struct CompiledPropertyFieldCondition {
 }
 
 /// Compile every schema path whose property opts into Properties-row
-/// reference validation. Local `$ref`s are resolved against the same schema
-/// documents used by the data validator.
+/// reference validation. `documents` and `imports` are those of the data
+/// validator.
 pub(crate) fn property_field_reference_paths(
     schema: &Value,
     documents: &std::collections::BTreeMap<String, Value>,
+    imports: &[String],
 ) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
     let mut found = Vec::new();
-    if !schema_has_property_field_marker(schema, schema, documents, &mut Vec::new()) {
+    if !holds_marker_name(schema) && !documents.values().any(holds_marker_name) {
         return Ok(found);
     }
+    // The references in a document resolve against its `$id`. A semantic-core
+    // document is also resolved under the URLs that give another version.
+    for (url, document) in documents {
+        let id = document.get("$id").and_then(Value::as_str).unwrap_or(url);
+        if id != url && documents.get(id) != Some(document) {
+            let position = format!("in {url:?} with $id {id:?}, referenced from");
+            return Err(unread_marker(&position, &[]));
+        }
+    }
+    let documents = &SchemaDocuments {
+        resolved: documents,
+        imports,
+    };
     collect_property_field_reference_paths(
         schema,
         schema,
@@ -258,7 +273,7 @@ pub(crate) fn property_field_reference_paths(
 fn collect_property_field_reference_paths<'a>(
     node: &'a Value,
     document: &'a Value,
-    documents: &'a std::collections::BTreeMap<String, Value>,
+    documents: &SchemaDocuments<'a>,
     path: &mut Vec<String>,
     targets: &mut Vec<&'a Value>,
     conditions: &mut Vec<CompiledPropertyFieldCondition>,
@@ -274,31 +289,15 @@ fn collect_property_field_reference_paths<'a>(
             conditions: conditions.clone(),
         });
     }
-    let has_marker = |schema: &'a Value, document: &'a Value| {
-        schema_has_property_field_marker(schema, document, documents, &mut Vec::new())
-    };
-    for keyword in REFERENCE_KEYWORDS {
-        let Some(target) = schema_reference_target(node, keyword, document, documents) else {
-            continue;
-        };
-        let recursive = targets
-            .iter()
-            .any(|open| std::ptr::eq(*open, target.schema));
-        if target.is_read && !recursive {
-            targets.push(target.schema);
+    if let Some((schema, target)) = documents.referenced(node, document, path)? {
+        if !targets.iter().any(|open| std::ptr::eq(*open, schema)) {
+            targets.push(schema);
             collect_property_field_reference_paths(
-                target.schema,
-                target.document,
-                documents,
-                path,
-                targets,
-                conditions,
-                found,
+                schema, target, documents, path, targets, conditions, found,
             )?;
             targets.pop();
-        } else if has_marker(target.schema, target.document) {
-            let kind = if recursive { "recursive " } else { "" };
-            return Err(unread_marker(&format!("under {kind}{keyword} of"), path));
+        } else if has_marker(schema, target, documents, path)? {
+            return Err(unread_marker("under recursive $ref of", path));
         }
     }
     let item_list = node.get("items").filter(|items| items.is_array());
@@ -306,9 +305,10 @@ fn collect_property_field_reference_paths<'a>(
         .into_iter()
         .chain(item_list.map(|_| "items"))
     {
-        let mut schemas = keyword_schemas(node, keyword).into_iter();
-        if schemas.any(|schema| has_marker(schema, document)) {
-            return Err(unread_marker(&format!("under {keyword} of"), path));
+        for schema in keyword_schemas(node, keyword) {
+            if has_marker(schema, document, documents, path)? {
+                return Err(unread_marker(&format!("under {keyword} of"), path));
+            }
         }
     }
     if let Some(properties) = node.get("properties").and_then(Value::as_object) {
@@ -337,7 +337,7 @@ fn collect_property_field_reference_paths<'a>(
     for keyword in ["anyOf", "oneOf"] {
         if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
             for branch in branches {
-                if !has_marker(branch, document) {
+                if !has_marker(branch, document, documents, path)? {
                     continue;
                 }
                 let validator = compile_branch_condition(branch, document, documents)?;
@@ -356,96 +356,128 @@ fn collect_property_field_reference_paths<'a>(
 }
 
 /// Whether `node` or a subschema it applies, at any position, has the marker.
-/// `seen` holds the reference targets already searched.
-fn schema_has_property_field_marker<'a>(
+/// `path` is the nearest member that is read.
+fn has_marker<'a>(
     node: &'a Value,
     document: &'a Value,
-    documents: &'a std::collections::BTreeMap<String, Value>,
-    seen: &mut Vec<&'a Value>,
-) -> bool {
-    node.get(PROPERTY_FIELD_REFERENCE).is_some()
-        || READ_KEYWORDS
-            .iter()
-            .chain(&UNREAD_KEYWORDS)
-            .flat_map(|keyword| keyword_schemas(node, keyword))
-            .any(|schema| schema_has_property_field_marker(schema, document, documents, seen))
-        || REFERENCE_KEYWORDS.iter().any(|keyword| {
-            schema_reference_target(node, keyword, document, documents).is_some_and(|target| {
-                if seen
-                    .iter()
-                    .any(|schema| std::ptr::eq(*schema, target.schema))
-                {
-                    return false;
-                }
-                seen.push(target.schema);
-                schema_has_property_field_marker(target.schema, target.document, documents, seen)
-            })
-        })
+    documents: &SchemaDocuments<'a>,
+    path: &[String],
+) -> Result<bool, SemanticFailure> {
+    let mut targets: Vec<&Value> = Vec::new();
+    let mut open = vec![(node, document)];
+    while let Some((node, document)) = open.pop() {
+        if node.get(PROPERTY_FIELD_REFERENCE).is_some() {
+            return Ok(true);
+        }
+        if let Some((schema, target)) = documents.referenced(node, document, path)? {
+            if !targets.iter().any(|known| std::ptr::eq(*known, schema)) {
+                targets.push(schema);
+                open.push((schema, target));
+            }
+        }
+        for keyword in READ_KEYWORDS.iter().chain(&UNREAD_KEYWORDS) {
+            let schemas = keyword_schemas(node, keyword).into_iter();
+            open.extend(schemas.map(|schema| (schema, document)));
+        }
+    }
+    Ok(false)
 }
 
+/// The member that holds the alternative in the copy of its document.
+const CONDITION_MEMBER: &str = "x-quire-alternative";
+
+/// Compile one `anyOf` or `oneOf` alternative inside a copy of its whole
+/// document, so that every `$ref` in it keeps its meaning.
 fn compile_branch_condition(
     branch: &Value,
     document: &Value,
-    documents: &std::collections::BTreeMap<String, Value>,
+    documents: &SchemaDocuments,
 ) -> Result<Arc<Validator>, SemanticFailure> {
-    let mut condition = serde_json::Map::new();
-    for key in ["$schema", "$id", "$defs", "definitions"] {
-        if let Some(value) = document.get(key) {
-            condition.insert(key.to_string(), value.clone());
-        }
-    }
-    condition.insert("allOf".to_string(), Value::Array(vec![branch.clone()]));
-    let validator =
-        crate::semantic::resolver::compile_with_imports(&Value::Object(condition), documents, &[])?;
-    Ok(Arc::new(validator))
-}
-
-const REFERENCE_KEYWORDS: [&str; 3] = ["$ref", "$dynamicRef", "$recursiveRef"];
-
-struct SchemaReferenceTarget<'a> {
-    schema: &'a Value,
-    document: &'a Value,
-    /// The marker is read through a `$ref` to a document or a JSON Pointer in
-    /// one, and not through an anchor, an `$id` inside a document or a dynamic
-    /// reference.
-    is_read: bool,
-}
-
-/// The schema `node` references through `keyword`; `None` when there is none
-/// or it belongs to an imported package.
-fn schema_reference_target<'a>(
-    node: &Value,
-    keyword: &str,
-    document: &'a Value,
-    documents: &'a std::collections::BTreeMap<String, Value>,
-) -> Option<SchemaReferenceTarget<'a>> {
-    let reference = node.get(keyword)?.as_str()?;
-    let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-    let whole = if url.is_empty() || document.get("$id").and_then(Value::as_str) == Some(url) {
-        Some(document)
+    let id = document.get("$id").and_then(Value::as_str);
+    let id = id.map_or("", |id| id.trim_end_matches('#'));
+    let id = if id.is_empty() {
+        "https://schemas.agent-ix.org/x-quire-alternative.json"
     } else {
-        documents.get(reference).or_else(|| documents.get(url))
+        id
     };
-    let target_document = whole.or_else(|| schema_named(document, "$id", url))?;
-    let fragment = percent_decode_str(fragment).decode_utf8().ok()?;
-    // The empty pointer is the document itself.
-    let pointed = target_document.pointer(&fragment);
-    Some(SchemaReferenceTarget {
-        schema: pointed
-            .or_else(|| schema_named(target_document, "$anchor", &fragment))
-            .or_else(|| schema_named(target_document, "$dynamicAnchor", &fragment))?,
-        document: target_document,
-        is_read: keyword == "$ref" && whole.is_some() && pointed.is_some(),
-    })
+    let mut holder = document.clone();
+    holder[CONDITION_MEMBER] = branch.clone();
+    let mut resolved = documents.resolved.clone();
+    resolved.insert(id.to_string(), holder);
+    let condition = serde_json::json!({"$ref": format!("{id}#/{CONDITION_MEMBER}")});
+    compile_with_imports(&condition, &resolved, documents.imports).map(Arc::new)
 }
 
-/// The schema in `node` whose `keyword` is `name`.
-fn schema_named<'a>(node: &'a Value, keyword: &str, name: &str) -> Option<&'a Value> {
-    match node {
-        Value::Object(map) if map.get(keyword).and_then(Value::as_str) == Some(name) => Some(node),
-        Value::Object(map) => map.values().find_map(|v| schema_named(v, keyword, name)),
-        Value::Array(items) => items.iter().find_map(|v| schema_named(v, keyword, name)),
-        _ => None,
+/// Whether the name of the marker is a key anywhere in `value`.
+fn holds_marker_name(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.contains_key(PROPERTY_FIELD_REFERENCE) || map.values().any(holds_marker_name)
+        }
+        Value::Array(items) => items.iter().any(holds_marker_name),
+        _ => false,
+    }
+}
+
+/// Keywords whose target depends on the evaluation path, or that change it.
+const DYNAMIC_KEYWORDS: [&str; 3] = ["$dynamicRef", "$recursiveRef", "$dynamicAnchor"];
+
+/// The keyword that sets the base URI of a schema in `document`.
+fn id_keyword(document: &Value) -> &'static str {
+    match schema_draft(document) {
+        jsonschema::Draft::Draft4 => "id",
+        _ => "$id",
+    }
+}
+
+/// What the references of a data schema resolve against.
+struct SchemaDocuments<'a> {
+    resolved: &'a std::collections::BTreeMap<String, Value>,
+    imports: &'a [String],
+}
+
+impl<'a> SchemaDocuments<'a> {
+    /// The schema that the `$ref` of `node` applies, and its document. `None`
+    /// is no `$ref`, or one to a declared import, which accepts any value.
+    /// A reference that cannot be followed for certain is refused: skipping it
+    /// could turn a marker off.
+    #[implements("FR-069-AC-57")]
+    fn referenced(
+        &self,
+        node: &Value,
+        document: &'a Value,
+        path: &[String],
+    ) -> Result<Option<(&'a Value, &'a Value)>, SemanticFailure> {
+        let refusal =
+            |keyword: &str| unread_marker(&format!("under {keyword} {} of", node[keyword]), path);
+        let nested_id = (!std::ptr::eq(node, document)).then(|| id_keyword(document));
+        let mut unsafe_keywords = DYNAMIC_KEYWORDS.into_iter().chain(nested_id);
+        if let Some(keyword) = unsafe_keywords.find(|keyword| node.get(keyword).is_some()) {
+            return Err(refusal(keyword));
+        }
+        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        let is_own = document.get("$id").and_then(Value::as_str) == Some(url);
+        let target = match self.resolved.get(url) {
+            _ if url.is_empty() || is_own => document,
+            Some(target) => target,
+            None if import_package(url, self.imports).is_some() => return Ok(None),
+            None => return Err(refusal("$ref")),
+        };
+        let pointer = percent_decode_str(fragment).decode_utf8_lossy();
+        // A relative URL resolves against the base URI, and so does a
+        // reference in a schema that the pointer reaches through an `$id`.
+        let is_relative = !url.is_empty() && !url.contains("://");
+        let passes_id = pointer.match_indices('/').skip(1).any(|(end, _)| {
+            let passed = target.pointer(&pointer[..end]);
+            passed.is_some_and(|schema| schema[id_keyword(target)].is_string())
+        });
+        match target.pointer(&pointer) {
+            Some(schema) if !is_relative && !passes_id => Ok(Some((schema, target))),
+            _ => Err(refusal("$ref")),
+        }
     }
 }
 

@@ -519,7 +519,7 @@ fn compile_object_type_snapshots(
                         let validator = crate::semantic::compile_documents(root, &documents)?;
                         Ok((
                             validator,
-                            property_field_reference_paths(&schema, &documents)?,
+                            property_field_reference_paths(&schema, &documents, &[])?,
                         ))
                     });
             match compiled {

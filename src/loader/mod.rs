@@ -1284,6 +1284,13 @@ fn finish_compiled(
             ));
         }
     }
+    let imports: Vec<_> = semantic.map_or_else(Vec::new, |module| {
+        let names = module.imports.keys();
+        names
+            .filter(|name| **name != module.package)
+            .cloned()
+            .collect()
+    });
     // A data schema also serves as the artifact JSON root when there is
     // no frontmatter schema. Never expand the separate yield validator.
     let record_schema = data_schema
@@ -1291,13 +1298,7 @@ fn finish_compiled(
         .filter(|_| semantic.is_some() || frontmatter.validator.is_none());
     if let Some(expanded) = record_schema.and_then(crate::concept::closed_record_root) {
         let compiled = match (&data_schema_documents, semantic) {
-            (Some(documents), Some(module)) => {
-                let imports: Vec<_> = module
-                    .imports
-                    .keys()
-                    .filter(|name| **name != module.package)
-                    .cloned()
-                    .collect();
+            (Some(documents), Some(_)) => {
                 crate::semantic::resolver::compile_with_imports(&expanded, documents, &imports)
                     .map_err(|e| e.reason())?
             }
@@ -1310,6 +1311,7 @@ fn finish_compiled(
         Some(schema) => crate::loader::compile::property_field_reference_paths(
             schema,
             data_schema_documents.as_deref().unwrap_or(&empty_documents),
+            &imports,
         )
         .map_err(|mut error| {
             error.path = format!("{}[{}].data_schema", manifest.section_of(a), a.name);

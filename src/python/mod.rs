@@ -1034,6 +1034,7 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
             crate::loader::compile::property_field_reference_paths(
                 &raw,
                 &std::collections::BTreeMap::new(),
+                &[],
             )
             .map_err(|error| {
                 QuireSchemaError::new_err(format!(

@@ -69,7 +69,7 @@ pub fn type_name_of(url: &str) -> String {
 
 /// The package a `$ref` URL belongs to, when it is under the schema base of
 /// one of `imports`.
-fn import_package<'a>(url: &str, imports: &'a [String]) -> Option<&'a str> {
+pub(crate) fn import_package<'a>(url: &str, imports: &'a [String]) -> Option<&'a str> {
     let rest = url.strip_prefix(embedded::MODULE_SCHEMA_BASE)?;
     imports
         .iter()
