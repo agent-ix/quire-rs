@@ -1,0 +1,12 @@
+{
+  "issue_ref": "PLAT-1445",
+  "requirement": "FR-069-AC-52",
+  "comment": "A schema-marked nested member must name one of the record's typed Properties rows, including when the marked shape is reached through a local schema reference.",
+  "document": "---\nid: AUDIT-001\ntitle: Records access\ntype: entity\nobject: entity\nrecords_access:\n  actor_field: actor_reference\n  item_field: item_reference\n  action_field: action\n  unmarked_field: free-form note\n---\n# Records access\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| occurred_at | Timestamp | 1..1 | |\n| actor_reference | String | 1..1 | |\n| item_reference | String | 1..1 | |\n| action | String | 1..1 | |\n",
+  "valid_absent_optional_document": "---\nid: AUDIT-002\ntitle: Unbound event\ntype: entity\nobject: entity\n---\n# Unbound event\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| occurred_at | Timestamp | 1..1 | |\n| actor_reference | String | 1..1 | |\n",
+  "invalid_values": {
+    "actor_field": "missing_actor",
+    "item_field": "missing_item",
+    "action_field": "missing_action"
+  }
+}

@@ -505,9 +505,26 @@ fn semantic_findings(
                         ));
                     }
                 }
+                let field_reference_findings =
+                    arch.data_schema.as_deref().map_or_else(Vec::new, |schema| {
+                        let empty_documents = BTreeMap::new();
+                        let documents = arch
+                            .data_schema_documents
+                            .as_deref()
+                            .unwrap_or(&empty_documents);
+                        property_field_reference_findings(
+                            schema,
+                            documents,
+                            &declaration,
+                            ctx,
+                            &record,
+                            doc_text,
+                        )
+                    });
                 first_other
                     .into_iter()
                     .chain(additional_properties)
+                    .chain(field_reference_findings)
                     .collect()
             }
         };
@@ -518,6 +535,196 @@ fn semantic_findings(
                 reason: ValidationReason::Semantic,
             });
         }
+    }
+}
+
+/// Validate schema-marked string members against the declared Properties rows
+/// in one composed record. The extension is opt-in so unrelated string data is
+/// never interpreted as a field reference.
+#[implements("FR-069-AC-52")]
+fn property_field_reference_findings(
+    schema: &Value,
+    documents: &BTreeMap<String, Value>,
+    declaration: &Value,
+    ctx: &crate::semantic::SemanticContext,
+    record: &crate::semantic::SemanticExtraction,
+    doc_text: &str,
+) -> Vec<(String, usize)> {
+    let mut paths = BTreeSet::new();
+    collect_property_field_reference_paths(
+        schema,
+        schema,
+        documents,
+        &mut Vec::new(),
+        &mut BTreeSet::new(),
+        &mut paths,
+        0,
+    );
+    if paths.is_empty() {
+        return Vec::new();
+    }
+
+    let field_names: BTreeSet<&str> = declaration
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|field| field.get("name").and_then(Value::as_str))
+        .collect();
+    let mut findings = Vec::new();
+    for path in paths {
+        let Some(first) = path.first() else {
+            continue;
+        };
+        let mut values = Vec::new();
+        collect_instance_values(declaration, &path, 0, first, &mut values);
+        for (instance_path, value) in values {
+            let Some(name) = value.as_str() else {
+                continue;
+            };
+            if !field_names.contains(name) {
+                findings.push((
+                    format!(
+                        "semantic.record-invalid: declaration record property {instance_path} value {name:?} does not name a Properties row"
+                    ),
+                    finding_line(ctx, record, doc_text, &instance_path),
+                ));
+            }
+        }
+    }
+    findings
+}
+
+/// Collect instance paths whose property schemas opt into Properties-row
+/// references, following the already-resolved schema documents.
+fn collect_property_field_reference_paths(
+    node: &Value,
+    document: &Value,
+    documents: &BTreeMap<String, Value>,
+    path: &mut Vec<String>,
+    references: &mut BTreeSet<String>,
+    found: &mut BTreeSet<Vec<String>>,
+    depth: u8,
+) {
+    if depth > 32 {
+        return;
+    }
+    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
+        if references.insert(reference.to_string()) {
+            if let Some((target, target_document)) =
+                schema_reference_target(reference, document, documents)
+            {
+                collect_property_field_reference_paths(
+                    target,
+                    target_document,
+                    documents,
+                    path,
+                    references,
+                    found,
+                    depth + 1,
+                );
+            }
+            references.remove(reference);
+        }
+    }
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (name, property) in properties {
+            path.push(name.clone());
+            if property.get("x-quire-property-field-reference") == Some(&Value::Bool(true)) {
+                found.insert(path.clone());
+            }
+            collect_property_field_reference_paths(
+                property,
+                document,
+                documents,
+                path,
+                references,
+                found,
+                depth + 1,
+            );
+            path.pop();
+        }
+    }
+    if let Some(items) = node.get("items") {
+        path.push("*".to_string());
+        collect_property_field_reference_paths(
+            items,
+            document,
+            documents,
+            path,
+            references,
+            found,
+            depth + 1,
+        );
+        path.pop();
+    }
+    for keyword in ["allOf", "anyOf", "oneOf"] {
+        if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
+            for branch in branches {
+                collect_property_field_reference_paths(
+                    branch,
+                    document,
+                    documents,
+                    path,
+                    references,
+                    found,
+                    depth + 1,
+                );
+            }
+        }
+    }
+}
+
+fn schema_reference_target<'a>(
+    reference: &str,
+    document: &'a Value,
+    documents: &'a BTreeMap<String, Value>,
+) -> Option<(&'a Value, &'a Value)> {
+    let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    let target_document = if document.get("$id").and_then(Value::as_str) == Some(url) {
+        document
+    } else {
+        documents.get(reference).or_else(|| documents.get(url))?
+    };
+    let target = if fragment.is_empty() {
+        target_document
+    } else {
+        target_document.pointer(fragment)?
+    };
+    Some((target, target_document))
+}
+
+fn collect_instance_values<'a>(
+    value: &'a Value,
+    path: &[String],
+    index: usize,
+    instance_path: &str,
+    found: &mut Vec<(String, &'a Value)>,
+) {
+    if index == path.len() {
+        found.push((instance_path.to_string(), value));
+        return;
+    }
+    if path[index] == "*" {
+        if let Some(items) = value.as_array() {
+            for (item_index, item) in items.iter().enumerate() {
+                collect_instance_values(
+                    item,
+                    path,
+                    index + 1,
+                    &format!("{instance_path}[{item_index}]"),
+                    found,
+                );
+            }
+        }
+    } else if let Some(child) = value.get(&path[index]) {
+        collect_instance_values(
+            child,
+            path,
+            index + 1,
+            &format!("{instance_path}.{}", path[index]),
+            found,
+        );
     }
 }
 
@@ -706,7 +913,17 @@ fn finding_line(
     let key = path.split(['.', '/', '[']).next().unwrap_or_default();
     ctx.frontmatter_owned
         .path_of(key)
-        .and_then(|owned| crate::extract::frontmatter_key_line(doc_text, owned))
+        .and_then(|owned| {
+            let mut source_path = owned.to_vec();
+            source_path.extend(
+                path.split(['.', '/', '[', ']'])
+                    .skip(1)
+                    .filter(|segment| !segment.is_empty())
+                    .map(str::to_string),
+            );
+            crate::extract::frontmatter_key_line(doc_text, &source_path)
+                .or_else(|| crate::extract::frontmatter_key_line(doc_text, owned))
+        })
         .unwrap_or_else(|| record_key_line(record, doc_text, path))
 }
 

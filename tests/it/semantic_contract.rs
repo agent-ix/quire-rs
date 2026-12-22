@@ -83,6 +83,91 @@ fn load(root: &Path) -> Registry {
     Registry::load_module(root).unwrap()
 }
 
+#[trace("FR-069-AC-52")]
+// opt-in nested field references are checked against the extracted Properties rows.
+#[test]
+fn schema_marked_nested_field_references_name_existing_properties_rows() {
+    let case: Value = serde_json::from_slice(include_bytes!(
+        "../fixtures/corpus_cases/plat-1445-property-field-reference.json"
+    ))
+    .expect("PLAT-1445 declarative corpus case");
+    assert_eq!(case["issue_ref"], "PLAT-1445");
+    assert_eq!(case["requirement"], "FR-069-AC-52");
+
+    let tmp = TempDir::new().unwrap();
+    let root = module(&tmp, "field-reference", |manifest, root| {
+        let locator: serde_yaml::Value = serde_yaml::from_str(
+            "from: frontmatter_field\npath: [records_access]\nrequired: false\n",
+        )
+        .unwrap();
+        manifest["object_types"][0]["body_extraction"]["yield_pattern"]["match"]
+            .as_mapping_mut()
+            .unwrap()
+            .insert("records_access".into(), locator);
+        edit_entity(root, |schema| {
+            schema["properties"]["records_access"] = json!({
+                "$ref": "https://schemas.agent-ix.org/agent-ix/spec-objects-fixture/0.1.0/RecordsAccess.json"
+            });
+        });
+        let records_access = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://schemas.agent-ix.org/agent-ix/spec-objects-fixture/0.1.0/RecordsAccess.json",
+            "type": "object",
+            "properties": {
+                "actor_field": {"type": "string", "x-quire-property-field-reference": true},
+                "item_field": {"type": "string", "x-quire-property-field-reference": true},
+                "action_field": {"type": "string", "x-quire-property-field-reference": true},
+                "unmarked_field": {"type": "string"}
+            },
+            "required": ["actor_field", "item_field", "action_field"],
+            "additionalProperties": false
+        });
+        fs::write(
+            root.join("schemas/RecordsAccess.json"),
+            serde_json::to_vec_pretty(&records_access).unwrap(),
+        )
+        .unwrap();
+    });
+    let registry = load(&root);
+    assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+    let entity = registry.archetype("entity").unwrap();
+
+    let valid = case["document"].as_str().unwrap();
+    let result = quire_rs::validate_document_in_registry(&registry, entity, valid);
+    assert!(result.is_valid, "{:?}", result.errors);
+
+    let absent = case["valid_absent_optional_document"].as_str().unwrap();
+    let result = quire_rs::validate_document_in_registry(&registry, entity, absent);
+    assert!(result.is_valid, "{:?}", result.errors);
+
+    for (member, value) in case["invalid_values"].as_object().unwrap() {
+        let needle = match member.as_str() {
+            "actor_field" => "actor_field: actor_reference",
+            "item_field" => "item_field: item_reference",
+            "action_field" => "action_field: action",
+            _ => panic!("unrecognized corpus member {member}"),
+        };
+        let document = valid.replace(needle, &format!("{member}: {}", value.as_str().unwrap()));
+        let result = quire_rs::validate_document_in_registry(&registry, entity, &document);
+        let finding = result
+            .errors
+            .iter()
+            .find(|finding| finding.message.starts_with("semantic.record-invalid"))
+            .unwrap_or_else(|| panic!("{member}: {:?}", result.errors));
+        assert!(finding.message.contains(member), "{}", finding.message);
+        assert!(
+            finding.message.contains(value.as_str().unwrap()),
+            "{}",
+            finding.message
+        );
+        let member_line = document
+            .lines()
+            .position(|line| line.trim_start().starts_with(&format!("{member}:")))
+            .map(|line| line + 1);
+        assert_eq!(finding.line, member_line, "{}", finding.message);
+    }
+}
+
 fn reasons(registry: &Registry) -> Vec<String> {
     registry
         .failures()
