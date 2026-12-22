@@ -1011,9 +1011,11 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
             .remove("schema")
             .or_else(|| map.remove("data_schema"))
             .unwrap_or_else(|| serde_json::json!({"type": "object"}));
-        let validator = crate::loader::compile::compile_schema(&schema).map_err(|m| {
-            QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}"))
-        })?;
+        let retrieved = Default::default();
+        let validator = crate::loader::compile::compile_schema_recording(&schema, &retrieved)
+            .map_err(|m| {
+                QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}"))
+            })?;
         let body_extraction = match map.remove("body_extraction") {
             Some(Value::Null) | None => None,
             Some(value) => {
@@ -1030,6 +1032,20 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
         };
         let raw = Arc::new(schema);
         let v = Arc::new(validator);
+        let property_field_references = Arc::new(
+            crate::loader::compile::property_field_reference_paths(
+                &raw,
+                &std::collections::BTreeMap::new(),
+                &[],
+                &retrieved,
+            )
+            .map_err(|error| {
+                QuireSchemaError::new_err(format!(
+                    "{name}: property-reference schema compile failed: {}",
+                    error.reason()
+                ))
+            })?,
+        );
         out.insert(
             name.clone(),
             Arc::new(CompiledArchetype {
@@ -1045,6 +1061,7 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
                 data_schema: Some(Arc::clone(&raw)),
                 data_validator: Some(Arc::clone(&v)),
                 data_schema_documents: None,
+                property_field_references,
                 body_extraction,
                 record_validation: None,
                 carry_over: Default::default(),

@@ -128,7 +128,7 @@ fn block_validator() -> Validator {
     let schema: Value = serde_json::from_str(embedded::MODULE_MANIFEST_SCHEMA)
         .expect("embedded module-manifest schema is JSON");
     let block = schema["properties"]["semantic"].clone();
-    schema_options(&block)
+    schema_options(&block, &Default::default())
         .build(&block)
         .expect("embedded semantic block schema compiles")
 }

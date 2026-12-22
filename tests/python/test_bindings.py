@@ -767,6 +767,46 @@ def test_extract_frontmatter_body_matches_rust_bom_and_crlf_parity():
     assert crlf["body"] == "# H\r\n"
 
 
+@pytest.mark.trace("FR-069-AC-54", "FR-069-AC-55")
+def test_object_type_with_an_unusable_field_reference_marker_is_refused():
+    """An unknown or misplaced marker raises; the same schema with a known one compiles."""
+
+    def compile_type(marker, keyword="properties"):
+        marked = {"type": "string", "x-quire-property-field-reference": marker}
+        member = {"properties": {"row": marked}} if keyword == "properties" else {keyword: marked}
+        schema = {"type": "object", "properties": {"binding": member}}
+        return quire.ExtractionContext.from_object_types([{"name": "event", "schema": schema}])
+
+    for known in (True, "list"):
+        assert compile_type(known).object_type_names() == ["event"]
+    for marker, keyword, named in [
+        ("lst", "properties", "binding.row"),
+        (True, "additionalProperties", "additionalProperties"),
+    ]:
+        with pytest.raises(quire.QuireSchemaError) as exc:
+            compile_type(marker, keyword)
+        assert "semantic.invalid-value" in str(exc.value)
+        assert named in str(exc.value)
+
+
+@pytest.mark.trace("FR-069-AC-57")
+def test_object_type_with_a_field_reference_marker_in_a_file_is_refused(tmp_path):
+    """The validator reads a `file:` URL that the marker search does not."""
+    row = tmp_path / "row.json"
+    schema = {"type": "object", "properties": {"row": {"$ref": row.as_uri()}}}
+    object_types = [{"name": "event", "schema": schema}]
+
+    row.write_text('{"type": "string"}')
+    context = quire.ExtractionContext.from_object_types(object_types)
+    assert context.object_type_names() == ["event"]
+    for marker in ("true", '"list"', '"lst"'):
+        row.write_text(f'{{"type": "string", "x-quire-property-field-reference": {marker}}}')
+        with pytest.raises(quire.QuireSchemaError) as exc:
+            quire.ExtractionContext.from_object_types(object_types)
+        assert "semantic.invalid-value" in str(exc.value)
+        assert row.as_uri() in str(exc.value)
+
+
 @pytest.mark.trace("FR-028-AC-8")
 def test_new_module_functions_release_the_gil_under_concurrent_calls(tmp_path):
     """The five FR-028 module functions overlap their Rust work across two Python threads."""

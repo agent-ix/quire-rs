@@ -1066,6 +1066,7 @@ dependencies = [
  "jsonschema",
  "loom",
  "num-bigint",
+ "percent-encoding",
  "proptest",
  "pyo3",
  "qa-corpus",

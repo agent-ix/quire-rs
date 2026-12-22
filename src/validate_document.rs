@@ -24,13 +24,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jsonschema::error::ValidationErrorKind;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::ast::{QuireDocument, QuireSection};
 use crate::extract::assert_eval::{evaluate_assert, AssertReason};
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
-use crate::loader::compile::CompiledArchetype;
+use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
 
 /// Why a [`ValidationError`] was raised. Mirrors the FR-032 reason
@@ -505,9 +506,19 @@ fn semantic_findings(
                         ));
                     }
                 }
+                let field_reference_findings = property_field_reference_findings(
+                    &arch.property_field_references,
+                    &declaration,
+                    ctx,
+                    &record,
+                    doc_text,
+                );
                 first_other
                     .into_iter()
                     .chain(additional_properties)
+                    .chain(field_reference_findings.into_iter().map(|(message, line)| {
+                        (format!("semantic.record-invalid: {message}"), line)
+                    }))
                     .collect()
             }
         };
@@ -518,6 +529,116 @@ fn semantic_findings(
                 reason: ValidationReason::Semantic,
             });
         }
+    }
+}
+
+/// Validate schema-marked string members against the declared Properties rows
+/// in one composed record. The extension is opt-in so unrelated string data is
+/// never interpreted as a field reference. Each finding is a
+/// `semantic.record-invalid` message and its line.
+#[implements("FR-069-AC-52", "FR-069-AC-53")]
+pub(crate) fn property_field_reference_findings(
+    paths: &[crate::loader::compile::CompiledPropertyFieldReference],
+    declaration: &Value,
+    ctx: &crate::semantic::SemanticContext,
+    record: &crate::semantic::SemanticExtraction,
+    doc_text: &str,
+) -> Vec<(String, usize)> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+
+    // Each row name, and whether the row holds a list.
+    let rows: BTreeMap<&str, bool> = declaration
+        .get("fields")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|field| {
+            let is_list = field
+                .pointer("/type/multiplicity")
+                .and_then(|value| crate::semantic::Multiplicity::deserialize(value).ok())
+                .is_some_and(|multiplicity| multiplicity.is_collection());
+            Some((field.get("name")?.as_str()?, is_list))
+        })
+        .collect();
+    let mut findings = Vec::new();
+    for reference in paths {
+        if reference.path.is_empty() {
+            continue;
+        }
+        let mut values = Vec::new();
+        collect_instance_values(declaration, &reference.path, 0, "", &mut values);
+        for (instance_path, value) in values {
+            let applicable = reference.conditions.iter().all(|condition| {
+                let mut values = Vec::new();
+                collect_instance_values(declaration, &condition.path, 0, "", &mut values);
+                values.iter().any(|(condition_path, condition_value)| {
+                    instance_path_is_within(&instance_path, condition_path)
+                        && condition.validator.is_valid(condition_value)
+                })
+            });
+            if !applicable {
+                continue;
+            }
+            let problem = match value.as_str().and_then(|name| rows.get(name)) {
+                None => "does not name a Properties row",
+                Some(false) if reference.row == PropertyFieldRow::List => {
+                    "names a Properties row that is not a list"
+                }
+                Some(_) => continue,
+            };
+            let finding = (
+                format!("declaration record property {instance_path} value {value} {problem}"),
+                finding_line(ctx, record, doc_text, &instance_path),
+            );
+            // Two markers on one member report one cause once.
+            if !findings.contains(&finding) {
+                findings.push(finding);
+            }
+        }
+    }
+    findings
+}
+
+fn instance_path_is_within(instance_path: &str, parent_path: &str) -> bool {
+    if parent_path.is_empty() || instance_path == parent_path {
+        return true;
+    }
+    instance_path
+        .strip_prefix(parent_path)
+        .is_some_and(|suffix| suffix.starts_with('.') || suffix.starts_with('['))
+}
+
+fn collect_instance_values<'a>(
+    value: &'a Value,
+    path: &[String],
+    index: usize,
+    instance_path: &str,
+    found: &mut Vec<(String, &'a Value)>,
+) {
+    if index == path.len() {
+        found.push((instance_path.to_string(), value));
+        return;
+    }
+    if path[index] == "*" {
+        if let Some(items) = value.as_array() {
+            for (item_index, item) in items.iter().enumerate() {
+                let item_path = if instance_path.is_empty() {
+                    format!("[{item_index}]")
+                } else {
+                    format!("{instance_path}[{item_index}]")
+                };
+                collect_instance_values(item, path, index + 1, &item_path, found);
+            }
+        }
+    } else if let Some(child) = value.get(&path[index]) {
+        let child_path = if instance_path.is_empty() {
+            path[index].clone()
+        } else {
+            format!("{instance_path}.{}", path[index])
+        };
+        collect_instance_values(child, path, index + 1, &child_path, found);
     }
 }
 
@@ -685,6 +806,17 @@ pub(crate) fn document_record(
     if !validator.is_valid(&declaration) {
         return None;
     }
+    if !property_field_reference_findings(
+        &arch.property_field_references,
+        &declaration,
+        &ctx,
+        &extraction,
+        doc_text,
+    )
+    .is_empty()
+    {
+        return None;
+    }
     let Value::Object(values) = extraction.declaration_record().ok()? else {
         return None;
     };
@@ -706,7 +838,17 @@ fn finding_line(
     let key = path.split(['.', '/', '[']).next().unwrap_or_default();
     ctx.frontmatter_owned
         .path_of(key)
-        .and_then(|owned| crate::extract::frontmatter_key_line(doc_text, owned))
+        .and_then(|owned| {
+            let mut source_path = owned.to_vec();
+            source_path.extend(
+                path.split(['.', '/', '[', ']'])
+                    .skip(1)
+                    .filter(|segment| !segment.is_empty())
+                    .map(str::to_string),
+            );
+            crate::extract::frontmatter_key_line(doc_text, &source_path)
+                .or_else(|| crate::extract::frontmatter_key_line(doc_text, owned))
+        })
         .unwrap_or_else(|| record_key_line(record, doc_text, path))
 }
 
@@ -1526,6 +1668,7 @@ mod tests {
             data_schema: None,
             data_validator: None,
             data_schema_documents: None,
+            property_field_references: Arc::new(Vec::new()),
             body_extraction,
             record_validation: None,
             carry_over: ArchetypeCarryOver::default(),
