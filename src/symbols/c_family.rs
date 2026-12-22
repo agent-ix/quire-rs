@@ -24,13 +24,14 @@ pub(crate) struct Parsed {
 }
 
 impl Parsed {
+    fn report(&mut self, node: Node<'_>, reason: &'static str, text: String) {
+        self.unread
+            .push((node.start_position().row + 1, reason, text));
+    }
+
     fn report_unnamed(&mut self, node: Node<'_>) {
         let text = "no name can be read for this definition; it yields no symbol";
-        self.unread.push((
-            node.start_position().row + 1,
-            "unnamed-declaration",
-            text.to_owned(),
-        ));
+        self.report(node, "unnamed-declaration", text.to_owned());
     }
 }
 
@@ -189,24 +190,79 @@ fn declaring_scope(node: Node<'_>) -> Option<Node<'_>> {
     Some(scope)
 }
 
-/// Whether `definition` is a macro call with a block inside a function body,
-/// `TRACE(TLS) { }`, which both grammars read as a definition.
+/// Whether `definition` stands in the body of a function or lambda, where C and
+/// C++ define none. A method of a local class stands in the class, and a member
+/// of a CppUTest group in the group.
+fn is_in_body(definition: Node<'_>, source: &str) -> bool {
+    declaring_scope(definition).is_some_and(|scope| {
+        let group = scope
+            .parent()
+            .and_then(|owner| owner.child_by_field_name("declarator"))
+            .and_then(|declarator| function_macro_name(declarator, source))
+            .is_some_and(is_group_macro);
+        !group
+            && !matches!(
+                scope.kind(),
+                "translation_unit" | "declaration_list" | "field_declaration_list"
+            )
+    })
+}
+
+fn is_group_macro(name: &str) -> bool {
+    matches!(name, "TEST_GROUP" | "TEST_GROUP_BASE")
+}
+
+/// Whether `definition`, which stands in a body, is a macro call with a block,
+/// `TRACE(TLS) { }`: it lacks a type, or a parameter list after the name.
 fn is_block_call(definition: Node<'_>, source: &str) -> bool {
-    let in_body = declaring_scope(definition).is_some_and(|scope| {
-        !matches!(
-            scope.kind(),
-            "translation_unit" | "declaration_list" | "field_declaration_list"
-        )
-    });
-    let declarator = definition.child_by_field_name("declarator");
-    in_body
-        && definition
-            .child_by_field_name("type")
-            .is_none_or(|declared| {
-                node_text(declared, source) == "else"
-                    || matches!(declared.kind(), "type_identifier" | "macro_type_specifier")
-                        && !declarator.is_some_and(has_parameters)
+    let Some(declarator) = definition.child_by_field_name("declarator") else {
+        return true;
+    };
+    match definition.child_by_field_name("type") {
+        None => declarator
+            .child_by_field_name("declarator")
+            .is_none_or(|head| head.kind() != "qualified_identifier"),
+        Some(declared) => {
+            node_text(declared, source) == "else"
+                || matches!(declared.kind(), "type_identifier" | "macro_type_specifier")
+                    && (declarator.kind() == "parenthesized_declarator"
+                        || !has_parameters(declarator))
+        }
+    }
+}
+
+/// Whether `node` is the head of an enum behind a macro that the C++ grammar
+/// reads as a variable: `enum class EXPORT Color { Red, Green };`. No variable
+/// of an enum is written so: `enum class` declares none, and an enum variable
+/// takes one value.
+fn is_enum_head(node: Node<'_>) -> bool {
+    let declarator = node.child_by_field_name("declarator");
+    let (name, values) = match node.kind() {
+        "declaration" => (
+            declarator.and_then(|init| init.child_by_field_name("declarator")),
+            declarator.and_then(|init| init.child_by_field_name("value")),
+        ),
+        "field_declaration" => (declarator, node.child_by_field_name("default_value")),
+        _ => return false,
+    };
+    let count = |list: Node<'_>| {
+        let mut cursor = list.walk();
+        let count = list
+            .named_children(&mut cursor)
+            .filter(|child| child.kind() != "comment")
+            .count();
+        count
+    };
+    node.child_by_field_name("type").is_some_and(|declared| {
+        declared.kind() == "enum_specifier"
+            && name.is_some_and(|name| matches!(name.kind(), "identifier" | "field_identifier"))
+            && values.is_some_and(|list| {
+                let scoped = declared
+                    .child(1)
+                    .is_some_and(|word| matches!(word.kind(), "class" | "struct"));
+                list.kind() == "initializer_list" && (scoped || count(list) > 1)
             })
+    })
 }
 
 /// A line without its closing comment and optional spacing, or `None` where the
@@ -321,16 +377,20 @@ fn walk(
         }
     }
 
+    let mut group = None;
     if node.kind() == "function_definition" {
+        let in_body = is_in_body(node, source);
+        let untyped = node.child_by_field_name("type").is_none();
         let test_macro = node
             .child_by_field_name("declarator")
             .filter(|_| matches!(family, Family::Cpp))
-            .filter(|_| node.child_by_field_name("type").is_none())
-            .and_then(|d| Some((d, function_macro_name(d, source)?)));
+            .and_then(|d| Some((d, function_macro_name(d, source)?)))
+            .filter(|(_, name)| untyped || framework_enabled(name, includes));
         if let Some((declarator, macro_name)) = test_macro {
             let enabled = framework_enabled(macro_name, includes);
             let read = framework_definition(node, declarator, source, includes);
             if let Some((kind, name, ignored)) = read.filter(|_| enabled) {
+                group = (kind == SymbolKind::Container).then(|| name.clone());
                 out.symbols.push(make_symbol(
                     node,
                     source,
@@ -342,8 +402,8 @@ fn walk(
                 ));
             } else {
                 let cause = if enabled {
-                    "it needs its own arguments and a place at file or namespace level, \
-                     outside any conditional"
+                    "it needs its own arguments, no return type and a place at file or \
+                     namespace level, outside any conditional"
                 } else if includes.redefined.contains(macro_name) {
                     "this file defines or undefines the macro itself"
                 } else {
@@ -351,8 +411,10 @@ fn walk(
                      whichever defines the macro, and not both"
                 };
                 let text = format!("{macro_name} counts as no test here: {cause}");
-                out.unread
-                    .push((node.start_position().row + 1, "uncounted-test", text));
+                out.report(node, "uncounted-test", text);
+                if is_group_macro(macro_name) {
+                    return;
+                }
             }
         } else if let Some(identity) = function_name(node, source, container) {
             let kind = if unity.contains(&identity) {
@@ -369,19 +431,25 @@ fn walk(
                 false,
                 kind == SymbolKind::TestFunction && has_error(node),
             ));
-        } else if !is_block_call(node, source) {
-            out.report_unnamed(node);
-            // A misread class head: the names of its members lack the class.
-            if !node
+        } else if !(in_body && is_block_call(node, source)) {
+            let parameters = node
                 .child_by_field_name("declarator")
-                .is_some_and(has_parameters)
-            {
+                .is_some_and(has_parameters);
+            if in_body && parameters {
+                let text = "this reads as a function definition inside a function body, \
+                            where C and C++ have none; it yields no symbol";
+                out.report(node, "definition-in-body", text.to_owned());
+            } else {
+                out.report_unnamed(node);
+            }
+            // A misread class head: the names of its members lack the class.
+            if !parameters {
                 return;
             }
         }
     }
 
-    if is_loose_body(node) {
+    if is_loose_body(node) || is_enum_head(node) {
         out.report_unnamed(node);
     }
 
@@ -390,7 +458,7 @@ fn walk(
             .map(|name| container.map_or(name.clone(), |c| format!("{c}.{name}")))
             .or_else(|| container.map(str::to_owned))
     } else {
-        container.map(str::to_owned)
+        group.or_else(|| container.map(str::to_owned))
     };
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -563,9 +631,12 @@ fn make_symbol(
 /// The name of the function that `definition` defines, `class` being the
 /// container it stands in. `None` where the grammar offers a name that is not
 /// the function's own: a macro made it, or the text is a macro call or a class
-/// head and declares no function.
+/// head and declares no function. `None` for every definition in a body too.
 #[implements("FR-051-AC-67")]
 fn function_name(definition: Node<'_>, source: &str, class: Option<&str>) -> Option<String> {
+    if is_in_body(definition, source) {
+        return None;
+    }
     let declarator = definition.child_by_field_name("declarator")?;
     let head = match declarator.kind() {
         "function_declarator" => declarator.child_by_field_name("declarator")?,
@@ -574,11 +645,16 @@ fn function_name(definition: Node<'_>, source: &str, class: Option<&str>) -> Opt
     let macro_made = match definition.child_by_field_name("type") {
         // `FN(name)(int x) { }`, which C reads as `FN (name)(int x) { }`.
         Some(declared) => {
-            node_text(declared, source) == "else"
-                || declared.kind() == "type_identifier"
-                    && head.kind() == "parenthesized_declarator"
-                    && inner_declarator(head)
-                        .is_some_and(|inner| inner.kind() != "pointer_declarator")
+            declared.kind() == "type_identifier"
+                && head.kind() == "parenthesized_declarator"
+                && inner_declarator(head).is_some_and(|inner| {
+                    // `T (*pick(int x))(int y) { }` returns a pointer, and so on.
+                    declarator.kind() != "function_declarator"
+                        || !matches!(
+                            inner.kind(),
+                            "pointer_declarator" | "reference_declarator" | "qualified_identifier"
+                        )
+                })
         }
         // Only a constructor inside its class has a plain name and no type.
         None => {
