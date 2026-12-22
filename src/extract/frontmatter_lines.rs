@@ -288,7 +288,8 @@ mod tests {
 
     #[test]
     fn inline_sequence_mapping_uses_actual_key_column_after_dash() {
-        let raw = "---\nrecords:\n  -   binding:\n        name: first\n    other:\n        value: sibling\n  -   binding:\n        value: own\n---\n";
+        let raw = "---\nrecords:\n  -   binding:\n        name: first\n      other:\n        value: sibling\n  -   binding:\n        value: own\n---\n";
+        assert_eq!(key_line(raw, &path(&["records", "0", "binding"])), Some(3));
         assert_eq!(
             key_line(raw, &path(&["records", "0", "binding", "value"])),
             None
