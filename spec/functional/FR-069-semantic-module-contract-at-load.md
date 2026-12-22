@@ -55,7 +55,7 @@ as it does today.
 
 > **CR-425 note (PLAT-1874):** Reserve top-level `owner` frontmatter as note-level metadata from generic record projection, alongside the existing metadata keys. An explicit `frontmatter_field` locator may still project a nested frontmatter value into the typed record's `owner` property. The scalar note metadata and typed record property are distinct; validation failures for the typed property point to the mapped leaf.
 
-> **CR-431 note (PLAT-1445, PLAT-1562):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type. The value `"list"` asks the same and also requires the named row to hold a list. Any other value refuses the archetype at load, so a misspelled value cannot turn the check off. Affected criteria: FR-069-AC-52, FR-069-AC-53, FR-069-AC-54.
+> **CR-431 note (PLAT-1445, PLAT-1562):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type. The value `"list"` asks the same and also requires the named row to hold a list. Any other value refuses the archetype at load, and so does any value in a schema position the check does not read, so neither a misspelling nor a misplaced marker can turn the check off. The Filament extraction API applies the same check and the same refusals. Affected criteria: FR-069-AC-52 to FR-069-AC-56.
 
 ## Inputs
 
@@ -176,8 +176,27 @@ Record field-reference validation:
 
 - A schema property marked `x-quire-property-field-reference: true` declares
   that its instance value is a field name in the same composed record's
-  `fields` array. The marker applies at any nested property schema location,
-  including through a resolved `$ref`.
+  `fields` array.
+- The marker is read on the schemas reached from the root of the `data_schema`
+  through `properties`, an `items` schema, `allOf`, `anyOf` and `oneOf`, at any
+  depth, and through a `$ref` to a whole document or to a JSON Pointer in it.
+- If the extension is present, with any value, at another position that
+  applies to the record, then the loader SHALL refuse the archetype with
+  `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the
+  position. The other positions are:
+  - the schema root, which describes the record and not a member;
+  - a schema under another applicator keyword, such as `additionalProperties`,
+    `patternProperties`, `prefixItems`, an `items` list, `if`, `then`, `else`,
+    `not`, `contains`, `dependentSchemas` or `unevaluatedProperties`, and every
+    schema below it;
+  - a schema reached through `$dynamicRef`, through `$recursiveRef`, or through
+    a `$ref` that names an `$anchor`, or an `$id` inside the document;
+  - a schema that a recursive `$ref` applies again below itself, because the
+    marker is read at the first level only.
+- A property whose name is `x-quire-property-field-reference`, and data under
+  `default`, `const`, `enum` or `examples`, is not a marker. A definition that
+  nothing in the `data_schema` references does not apply to the record, so a
+  marker in it has no effect and is not refused.
 - For every present marked instance member, validation SHALL require a string
   equal to the `name` of an entry in `fields`. An absent member remains subject
   to the ordinary schema's presence constraints; the marker does not require
@@ -197,11 +216,16 @@ Record field-reference validation:
   names the member and the value and says that the row is not a list.
 - When more than one marker applies to a member through `$ref` or `allOf`, the
   validator SHALL apply each marker, reporting one finding for one cause.
-- If the extension has a value other than `true` and `"list"` at a schema
-  location where the marker applies, then the loader SHALL refuse the archetype
+- If the extension has a value other than `true` and `"list"` at a position
+  where the marker is read, then the loader SHALL refuse the archetype
   with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the
   schema member and the value. `false` is refused too: a member that is not a
   reference omits the extension.
+- For an object type with a `semantic` context, `extract_filament_core` SHALL
+  apply the same check to the declaration record, reporting each finding as an
+  `error` diagnostic `semantic.record-invalid` with the member's authored line
+  as its locus. It SHALL refuse the object type, with no node, where the loader
+  refuses the archetype.
 - A schema property without this marker SHALL NOT be treated as a field-name
   reference based on its name or value shape.
 
@@ -577,6 +601,8 @@ stricter of the two.
 | FR-069-AC-52 | For any module record schema with a nested property marked `x-quire-property-field-reference: true`, a present string value equal to a `fields[].name` validates, while a non-string or nonexistent value fails with `semantic.record-invalid` naming that property and value; an absent optional marked property and an unmarked property do not raise this finding. The same behavior holds when the marked schema is reached through a local or module `$ref` or an `allOf` branch. Markers in inactive `anyOf` or `oneOf` alternatives do not apply. Findings identify the authored array element line when the marked property is an array item. | Test |
 | FR-069-AC-53 | A member marked `x-quire-property-field-reference: "list"` validates when it names a row whose multiplicity has no `upper` bound or one greater than 1, in the table form and in the fence form. It fails with one `semantic.record-invalid` at the member's authored line, naming the member and the value and saying that the row is not a list, when the row's `upper` bound is 1 or less. A value that names no row fails with the AC-52 message instead. A member marked `true` accepts the same scalar row. | Test |
 | FR-069-AC-54 | A `data_schema` whose `x-quire-property-field-reference` value is neither `true` nor `"list"` (another string, `false`, `null`, a number, an array or an object), on a nested property or in an `anyOf` or `oneOf` alternative, fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the schema member and the value. The same schema with `true` or `"list"` loads. | Test |
+| FR-069-AC-55 | The extension with `true`, `"list"` or an unknown value fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the position, at the schema root, under each applicator keyword the check does not read, below such a keyword through a `$ref`, through a `$ref` to an `$anchor`, and in a schema that a recursive `$ref` applies again. The same positions without the extension load, and so do a property with the name of the extension, the name inside `default`, `const`, `enum` and `examples`, and a marked definition that nothing references. | Test |
+| FR-069-AC-56 | For an object type with a `semantic` context, `extract_filament_core` reports a value that names no row, and a `"list"` member that names a scalar row, as an `error` diagnostic `semantic.record-invalid` naming the member and the value, with the member's authored line as its locus. A value that names a suitable row gives no diagnostic. An unknown value of the extension, and the extension at a position the check does not read, refuse the object type with `semantic.invalid-value` and no node. | Test |
 
 ## Dependencies
 
