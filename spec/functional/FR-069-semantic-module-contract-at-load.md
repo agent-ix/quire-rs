@@ -209,12 +209,19 @@ Record field-reference validation:
   - a `$ref` with a relative URL, to an anchor, to an `$id` inside a document, or
     with a pointer that passes through a schema that has its own `$id`;
   - `$dynamicRef`, `$recursiveRef` and `$dynamicAnchor`;
-  - an `$id` below the root of a document (`id` in a draft-04 document);
-  - a resolved document whose `$id` is not the URL that references name it by.
+  - an `$id` of any schema below the root of a document (`id` in a draft-04
+    document), also of a schema that does not apply to the record, because it can
+    give that schema the URL of another document. Every keyword other than
+    `const`, `default`, `enum` and `examples` can hold a schema;
+  - a resolved document whose `$id` is not the URL that references name it by;
+  - a document that is not resolved and that the compiled validator reads itself,
+    such as the target of a `file:` URL in an inline `data_schema`. This holds
+    when that document, and not only a resolved one, has the name of the extension.
 - The two preceding rules hold for the whole of such documents. The name of the
   extension counts wherever it is a key, also as the name of a property or in a
   definition that nothing references. A reference to an anchor is refused on an
-  unmarked member too.
+  unmarked member too. For a construct that is not on a schema that applies to
+  the record, the refusal names the schema root as its position.
 - In a module without a `semantic` block there is no declaration record, so the
   loader accepts `true` and `"list"` and no value is checked, while an unknown
   value of the extension is refused as below.
@@ -628,7 +635,7 @@ stricter of the two.
 | FR-069-AC-54 | A `data_schema` whose `x-quire-property-field-reference` value is neither `true` nor `"list"` (another string, `false`, `null`, a number, an array or an object), on a nested property or in an `anyOf` or `oneOf` alternative, fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the schema member and the value. The same schema with `true` or `"list"` loads. | Test |
 | FR-069-AC-55 | The extension with `true`, `"list"` or an unknown value fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the position, at the schema root, under each applicator keyword the check does not read, below such a keyword through a `$ref`, and in a schema that a recursive `$ref` applies again. The same positions without the extension load, and so do a property with the name of the extension, the name inside `default`, `const`, `enum` and `examples`, and a marked definition that nothing references. | Test |
 | FR-069-AC-56 | For an object type with a `semantic` context, `extract_filament_core` reports a value that names no row, and a `"list"` member that names a scalar row, as an `error` diagnostic `semantic.record-invalid` naming the member and the value, with the member's authored line as its locus. A value that names a suitable row gives no diagnostic. An unknown value of the extension, and the extension at a position the check does not read, refuse the object type with `semantic.invalid-value` and no node. | Test |
-| FR-069-AC-57 | When a document of a `data_schema` holds the name of the extension, each of these on a schema that applies to the record fails the archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the extension, the nearest member and the reference: a `$ref` with a relative URL, to an anchor, to an `$id` inside the document, or with a pointer through a schema that has its own `$id`; `$dynamicRef`, `$recursiveRef` and `$dynamicAnchor`; an `$id` below the document root, also when the root document has a definition of the same name; and a referenced document whose `$id` is another URL. The result is the same for `true`, `"list"` and an unknown value. The name counts wherever it is a key, also as the name of a property or in a definition that nothing references, and an unmarked member with a `$ref` to an anchor is refused in such a document. The same schemas without the extension load. A `$ref` by the document's own absolute `$id`, a semantic-core `$ref` with another version segment and a declared-import `$ref` load beside a marked member, which is checked. | Test |
+| FR-069-AC-57 | When a document of a `data_schema` holds the name of the extension, each of these on a schema that applies to the record fails the archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the extension, the nearest member and the reference: a `$ref` with a relative URL, to an anchor, to an `$id` inside the document, or with a pointer through a schema that has its own `$id`; `$dynamicRef`, `$recursiveRef` and `$dynamicAnchor`; an `$id` of any schema below the document root, applied or not, also when the root document has a definition of the same name or the `$id` is the URL of a shipped file; a referenced document whose `$id` is another URL; and a `file:` URL that the validator reads, also when only the file it names, or a file behind that one, has the extension. An `$id` that is the name of a property, or inside `const`, `default`, `enum` or `examples`, is not refused. The result is the same for `true`, `"list"` and an unknown value. The name counts wherever it is a key, also as the name of a property or in a definition that nothing references, and an unmarked member with a `$ref` to an anchor is refused in such a document. The same schemas without the extension load. A `$ref` by the document's own absolute `$id`, a semantic-core `$ref` with another version segment and a declared-import `$ref` load beside a marked member, which is checked. | Test |
 
 ## Dependencies
 
