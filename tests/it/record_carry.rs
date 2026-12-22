@@ -24,6 +24,46 @@ fn fixture() -> Registry {
     registry
 }
 
+fn fixture_with_marked_field() -> (TempDir, Registry) {
+    let root = TempDir::new().expect("temp module");
+    let source =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/record-keys");
+    copy_dir(&source, root.path());
+
+    let manifest_path = root.path().join("manifest.yaml");
+    let mut manifest: serde_yaml::Value =
+        serde_yaml::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["artifact_types"][1]["body_extraction"]["yield_pattern"]["match"]["bound_field"] =
+        serde_yaml::from_str("from: frontmatter_field\npath: [bound_field]\nrequired: false\n")
+            .unwrap();
+    fs::write(&manifest_path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
+
+    let schema_path = root.path().join("schemas/Classification.json");
+    let mut schema: Value = serde_json::from_slice(&fs::read(&schema_path).unwrap()).unwrap();
+    schema["properties"]["bound_field"] = json!({
+        "type": "string",
+        "x-quire-property-field-reference": true
+    });
+    fs::write(&schema_path, serde_json::to_vec_pretty(&schema).unwrap()).unwrap();
+
+    let registry = Registry::load_module(root.path()).expect("marked fixture module loads");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    (root, registry)
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn write(root: &Path, rel: &str, body: &str) {
     let path = root.join(rel);
     fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -201,6 +241,30 @@ fn tc_record_is_omitted_without_schema_when_invalid_or_dangling() {
         .find(|l| l["resolution"] == "dangling")
         .expect("dangling entry");
     assert!(dangling.get("record").is_none(), "{dangling}");
+}
+
+#[trace("FR-084-AC-24", "FR-069-AC-52")]
+#[test]
+fn tc_relation_report_omits_rejected_composed_record() {
+    let (_module, registry) = fixture_with_marked_field();
+    let dir = corpus();
+    write(
+        dir.path(),
+        "spec/CONN-010.md",
+        &connection("CONN-010", &["CLS-010"]),
+    );
+    write(
+        dir.path(),
+        "spec/CLS-010.md",
+        &classification("CLS-010", "bound_field: missing_field\n"),
+    );
+
+    let report = report(&dir, &registry);
+    let outgoing = row(section(&report, "conn-classified"), "CONN-010");
+    assert!(
+        linked(outgoing, "CLS-010").get("record").is_none(),
+        "a rejected composed record must not appear in the relation report: {outgoing}"
+    );
 }
 
 #[trace("FR-084-AC-25")]
