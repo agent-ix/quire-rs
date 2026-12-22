@@ -386,11 +386,16 @@ fn cpputest_shapes_and_out_of_line_methods_keep_framework_identity() {
         "void ordinary() { TEST(Fake, NotADeclaration); }\n"
     );
     let extracted = extract_file("tests/lamp.cpp", SourceLanguage::Cpp, source);
-    assert!(
-        extracted.diagnostics.is_empty(),
+    // The group with an argument too many is the only report.
+    assert_eq!(
+        extracted.diagnostics.len(),
+        1,
         "{:#?}",
         extracted.diagnostics
     );
+    assert!(extracted.diagnostics[0]
+        .reason
+        .starts_with("uncounted-test: tests/lamp.cpp:6 TEST_GROUP "));
     assert!(extracted
         .symbols
         .iter()
@@ -1169,10 +1174,10 @@ fn cpp_definitions_at_file_scope_are_listed_under_their_own_names() {
     );
 }
 
-/// A file whose symbols are `names`, with one `unnamed-declaration` warning for
-/// each of `lines` and nothing else.
+/// The symbols of a file as `(name, line)` and its reports, each a warning, as
+/// `reason:line`.
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
-fn assert_unnamed(path: &str, source: &str, names: &[(&str, usize)], lines: &[usize]) {
+fn assert_read(path: &str, source: &str, names: &[(&str, usize)], reports: &[&str]) {
     let language = language_of(Path::new(path)).expect("a supported extension");
     let extracted = extract_file(path, language, source);
     let read = extracted
@@ -1180,8 +1185,8 @@ fn assert_unnamed(path: &str, source: &str, names: &[(&str, usize)], lines: &[us
         .iter()
         .map(|symbol| (symbol.qualified_name.as_str(), symbol.line))
         .collect::<Vec<_>>();
-    assert_eq!(read, names);
-    let reports = extracted
+    assert_eq!(read, names, "{path}");
+    let found = extracted
         .diagnostics
         .iter()
         .map(|diagnostic| {
@@ -1190,25 +1195,19 @@ fn assert_unnamed(path: &str, source: &str, names: &[(&str, usize)], lines: &[us
                 diagnostic.severity,
                 quire_rs::symbols::DiagnosticSeverity::Warning
             );
-            let (head, _) = diagnostic
-                .reason
-                .split_once(" no function name")
-                .expect("an unnamed-declaration reason");
-            head.to_owned()
+            let (reason, place) = diagnostic.reason.split_once(": ").expect("a reason token");
+            let place = place.strip_prefix(path).expect("the path");
+            format!("{reason}{}", place.split(' ').next().expect("the line"))
         })
         .collect::<Vec<_>>();
-    let expected = lines
-        .iter()
-        .map(|line| format!("unnamed-declaration: {path}:{line}"))
-        .collect::<Vec<_>>();
-    assert_eq!(reports, expected);
+    assert_eq!(found, reports, "{path}");
 }
 
 #[cfg(feature = "cpp-symbols")]
 #[trace("FR-051-AC-67")]
 #[test]
 fn a_cpp_definition_without_a_name_is_reported_and_the_rest_is_read() {
-    assert_unnamed(
+    assert_read(
         "src/unnamed.cpp",
         concat!(
             "int before(int id) { return id; }\n",
@@ -1217,7 +1216,7 @@ fn a_cpp_definition_without_a_name_is_reported_and_the_rest_is_read() {
             "int after(int id) { return id; }\n",
         ),
         &[("before", 1), ("after", 4)],
-        &[2, 3],
+        &["unnamed-declaration:2", "unnamed-declaration:3"],
     );
 }
 
@@ -1225,7 +1224,7 @@ fn a_cpp_definition_without_a_name_is_reported_and_the_rest_is_read() {
 #[trace("FR-051-AC-67")]
 #[test]
 fn a_c_body_without_a_definition_is_reported_and_the_rest_is_read() {
-    assert_unnamed(
+    assert_read(
         "src/old.h",
         concat!(
             "#ifndef OLD_H\n",
@@ -1236,7 +1235,7 @@ fn a_c_body_without_a_definition_is_reported_and_the_rest_is_read() {
             "#endif\n",
         ),
         &[("after", 5)],
-        &[4],
+        &["unnamed-declaration:4"],
     );
 }
 
@@ -1436,4 +1435,491 @@ fn a_guarded_header_that_stays_unreadable_is_reported_at_the_remaining_cause() {
             extracted.diagnostics
         );
     }
+}
+
+/// The trace model of the coverage fixture module with a comment form for C and
+/// C++, `// trace: ID` and `// implements: ID`.
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn comment_model(registry: &quire_rs::Registry) -> quire_rs::traceability::TraceabilityModel {
+    use serde_json::json;
+    let mut value = serde_json::to_value(registry.traceability().expect("trace model exists"))
+        .expect("trace model JSON");
+    for (list, word) in [("markers", "trace"), ("implements", "implements")] {
+        let forms = &mut value["trace_tags"][list];
+        if forms.is_null() {
+            *forms = json!([]);
+        }
+        let forms = forms.as_array_mut().expect("a list of forms");
+        for language in ["c", "cpp"] {
+            forms.push(json!({
+                "name": format!("{language}-{word}"), "language": language, "syntax": "comment",
+                "pattern": format!(r"//\s*{word}:\s*(FR-[0-9]+-AC-[0-9]+)$")
+            }));
+        }
+    }
+    serde_json::from_value(value).expect("extended model")
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn coverage_registry() -> quire_rs::Registry {
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    quire_rs::Registry::load_module(&module).expect("coverage registry")
+}
+
+/// The `implements` claims one file binds, as `(id, symbol)`.
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn claims(path: &str, source: &str) -> Vec<(String, String)> {
+    let language = language_of(Path::new(path)).expect("a supported extension");
+    let extracted = extract_file(path, language, source);
+    let graph = quire_rs::symbols::trace::bind(&extracted, &comment_model(&coverage_registry()));
+    let mut claims = graph
+        .implements
+        .into_iter()
+        .map(|relation| (relation.trace_id, relation.symbol))
+        .collect::<Vec<_>>();
+    claims.sort();
+    claims
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn expected_claims(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|(id, symbol)| ((*id).to_owned(), (*symbol).to_owned()))
+        .collect()
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-62", "FR-051-AC-67")]
+#[test]
+fn a_macro_block_in_a_c_body_backs_no_criterion() {
+    use quire_rs::coverage::{compute, CoverageMatrixStatus};
+    use std::fs;
+
+    let root = tempfile::tempdir().expect("coverage fixture root");
+    let write = |path: &str, text: &str| {
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().expect("a directory")).expect("fixture directory");
+        fs::write(path, text).expect("fixture file");
+    };
+    write(
+        "spec/FR-001.md",
+        "---\nid: FR-001\ntype: FR\ntitle: C test evidence\n---\n\n\
+         ## Acceptance Criteria\n\n\
+         | ID | Criteria | Verification |\n|---|---|---|\n\
+         | FR-001-AC-1 | No test exists for this row. | Test (TC-001) |\n\
+         | FR-001-AC-2 | A registered test backs this row. | Test (TC-002) |\n",
+    );
+    write(
+        "spec/tests.md",
+        "---\nid: TM-001\ntype: TestMatrix\ntitle: C tests\n---\n\n\
+         ## Test Cases\n\n| ID | Traces To | Type | Status |\n|---|---|---|---|\n\
+         | TC-001 | FR-001-AC-1 | Unit | 🚧 |\n| TC-002 | FR-001-AC-2 | Unit | 🚧 |\n",
+    );
+    // `check_led` is declared and registered, and no file of the tree defines it.
+    let absent = concat!(
+        "#include \"unity.h\"\n",
+        "void check_led(void);\n",
+        "void helper(void) {\n",
+        "  // trace: FR-001-AC-1\n",
+        "  LOG_BLOCK(check_led) { go(); }\n",
+        "}\n",
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_led); return UNITY_END(); }\n",
+    );
+    // The same block beside the real test leaves that test alone.
+    let present = concat!(
+        "#include \"unity.h\"\n",
+        "// trace: FR-001-AC-2\n",
+        "void check_fan(void) { }\n",
+        "void helper(void) {\n",
+        "  WITH_CASE(check_fan) { go(); }\n",
+        "  if (ready) FOREACH(row) { go(); } else WITH_CASE(check_fan) { go(); }\n",
+        "}\n",
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_fan); return UNITY_END(); }\n",
+    );
+    write("tests/absent.c", absent);
+    write("tests/present.c", present);
+
+    let registry = coverage_registry();
+    let tree = quire_rs::symbols::extract_tree(&root.path().join("tests"));
+    let graph = quire_rs::symbols::trace::bind(&tree, &comment_model(&registry));
+
+    let spec = quire_rs::Spec::from_path(&root.path().join("spec"));
+    let report = compute(&spec, &registry, &graph, root.path()).expect("coverage report");
+    let status = |id: &str| {
+        report
+            .coverage_matrix
+            .iter()
+            .flat_map(|requirement| &requirement.criteria)
+            .find(|criterion| criterion.id == id)
+            .unwrap_or_else(|| panic!("coverage row {id} missing"))
+            .status
+    };
+    assert_eq!(status("FR-001-AC-1"), CoverageMatrixStatus::Untagged);
+    assert_eq!(status("FR-001-AC-2"), CoverageMatrixStatus::Tagged);
+    assert_read(
+        "tests/present.c",
+        present,
+        &[("check_fan", 3), ("helper", 4), ("main", 8)],
+        &[],
+    );
+    assert_eq!(tree.diagnostics.len(), 1, "{:#?}", tree.diagnostics);
+    assert!(tree.diagnostics[0]
+        .reason
+        .contains("'check_led' does not resolve to exactly one same-file definition"));
+    let bound = graph
+        .verifies
+        .iter()
+        .map(|relation| (relation.trace_id.as_str(), relation.symbol.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(bound, [("FR-001-AC-2", "check_fan")]);
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-61", "FR-051-AC-67")]
+#[test]
+fn a_comment_above_a_macro_block_in_a_c_body_claims_nothing() {
+    let source = concat!(
+        "// implements: FR-001-AC-1\n",
+        "int send(int id) {\n",
+        "  // implements: FR-001-AC-2\n",
+        "  OSSL_TRACE_BEGIN(TLS) { log_it(id); } OSSL_TRACE_END(TLS);\n",
+        "  OSSL_TRACE_BEGIN(TLS) { log_it(id); } OSSL_TRACE_END(TLS);\n",
+        "  WITH(struct room) { log_it(id); }\n",
+        "  return id;\n",
+        "}\n",
+    );
+    assert_read("src/send.c", source, &[("send", 2)], &[]);
+    assert_eq!(
+        claims("src/send.c", source),
+        expected_claims(&[("FR-001-AC-1", "send")])
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-67")]
+#[test]
+fn a_macro_block_in_a_cpp_body_is_no_function() {
+    assert_read(
+        "src/walk.cpp",
+        concat!(
+            "void walk(List xs) {\n",
+            "  Q_FOREACH(x, xs) { go(x); }\n",
+            "  LOG_BLOCK(walk) { go(1); }\n",
+            "  if (xs) LOOP(x) { go(x); } else LOOP(x) { go(x); }\n",
+            "  struct Local { Local(int id) { } int level() { return 1; } };\n",
+            "}\n",
+            "class Lamp { void on() { Q_FOREACH(x, xs) { go(x); } } };\n",
+        ),
+        &[
+            ("walk", 1),
+            ("Local", 5),
+            ("Local.Local", 5),
+            ("Local.level", 5),
+            ("Lamp", 7),
+            ("Lamp.on", 7),
+        ],
+        &[],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-66", "FR-051-AC-67")]
+#[test]
+fn a_c_name_that_a_macro_makes_is_reported() {
+    assert_read(
+        "src/store.c",
+        concat!(
+            "int PRIV(ckd_smul)(size_t *r, int a, int b) { return 0; }\n",
+            "static int FN(Store)(int x) { return x; }\n",
+            "FN(Load)(int x) { return x; }\n",
+            "static char *FN(Name)(int x) { return 0; }\n",
+            "int (FN(wrapped))(int x) { return x; }\n",
+            "DEFINE_ONCE(setup) { return 1; }\n",
+            "WRAP(call(x)) { return 1; }\n",
+            "size_t (plain)(int x) { return x; }\n",
+            "action (*pick(int x))(int y) { return 0; }\n",
+            "EXPORT(int) shown(int x) { return x; }\n",
+            "struct lamp (made)(int x) { return lamp; }\n",
+        ),
+        &[("plain", 8), ("pick", 9), ("shown", 10), ("made", 11)],
+        &[
+            "unnamed-declaration:1",
+            "unnamed-declaration:2",
+            "unnamed-declaration:3",
+            "unnamed-declaration:4",
+            "unnamed-declaration:5",
+            "unnamed-declaration:6",
+            "unnamed-declaration:7",
+        ],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-66", "FR-051-AC-67")]
+#[test]
+fn a_cpp_name_that_a_macro_makes_is_reported() {
+    assert_read(
+        "src/store.cpp",
+        concat!(
+            "static int FN(Store)(int x) { return x; }\n",
+            "FN(Load)(int x) { return x; }\n",
+            "BENCHMARK(speed) { }\n",
+            "namespace room { room() { } }\n",
+            "class Lamp { Lamp() { } SLOT(level) { } operator int() { return 1; } };\n",
+            "action (*pick(int x))(int y) { return 0; }\n",
+            "const Lamp &(plain)(const Lamp &x) { return x; }\n",
+        ),
+        &[
+            ("room", 4),
+            ("Lamp", 5),
+            ("Lamp.Lamp", 5),
+            ("Lamp.operator int", 5),
+            ("pick", 6),
+            ("plain", 7),
+        ],
+        &[
+            "unnamed-declaration:1",
+            "unnamed-declaration:2",
+            "unnamed-declaration:3",
+            "unnamed-declaration:4",
+            "unnamed-declaration:5",
+        ],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-67")]
+#[test]
+fn a_misread_cpp_class_head_is_reported_and_no_function() {
+    let class = |head: &str| {
+        format!(
+            "{head} {{\n  int *f(int b) {{ return 0; }}\n  \
+             bool operator==(const X &o) const {{ return 0; }}\n}};\n\
+             class LIB_API Fan {{\npublic:\n  int f(int b) {{ return b; }}\n}};\n\
+             int after(int b) {{ return b; }}\n"
+        )
+    };
+    assert_read(
+        "src/export.hpp",
+        &class("struct LIB_API X"),
+        &[("after", 9)],
+        &["unnamed-declaration:1", "unnamed-declaration:5"],
+    );
+    assert_read(
+        "src/plain.hpp",
+        &class("struct X"),
+        &[("X", 1), ("X.f", 2), ("X.operator==", 3), ("after", 9)],
+        &["unnamed-declaration:5"],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-67")]
+#[test]
+fn a_cpp_class_in_a_c_header_is_reported_and_no_function() {
+    assert_read(
+        "src/lamp.h",
+        concat!(
+            "class Name { int level; };\n",
+            "namespace ns { int f(int b) { return b; } }\n",
+            "class Fan {\npublic:\n  int f(int b) { return b; }\n};\n",
+            "struct LIB_API Shelf { int rows; };\n",
+            "struct plain { int rows; };\n",
+            "int after(int b) { return b; }\n",
+        ),
+        &[("plain", 8), ("after", 9)],
+        &[
+            "unnamed-declaration:1",
+            "unnamed-declaration:2",
+            "unnamed-declaration:3",
+            "unnamed-declaration:7",
+        ],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-60")]
+#[test]
+fn a_c_container_is_a_definition_and_no_mention() {
+    let source = concat!(
+        "// implements: FR-001-AC-1\n",
+        "struct lamp;\n",
+        "enum colour paint(struct lamp *p, union cell *q) {\n",
+        "  struct lamp *r = p;\n",
+        "  return sizeof(struct lamp);\n",
+        "}\n",
+        "struct lamp { struct lamp *next; enum colour { red } c; };\n",
+        "union cell { int a; };\n",
+    );
+    assert_eq!(
+        names_and_lines("src/lamp.c", source),
+        expected(&[("paint", 3), ("lamp", 7), ("lamp.colour", 7), ("cell", 8)])
+    );
+    assert_eq!(claims("src/lamp.c", source), expected_claims(&[]));
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-60")]
+#[test]
+fn a_cpp_container_is_a_definition_and_no_mention() {
+    assert_eq!(
+        names_and_lines(
+            "src/lamp.cpp",
+            concat!(
+                "class Lamp;\n",
+                "enum class Mode : int;\n",
+                "int use(struct Lamp *p, class Fan &q) { return sizeof(struct Lamp); }\n",
+                "class Lamp final { friend class Fan; Lamp() = default; };\n",
+                "union Cell { int a; int get() { return a; } };\n",
+                "enum class Mode : int { off };\n",
+            )
+        ),
+        expected(&[
+            ("use", 3),
+            ("Lamp", 4),
+            ("Lamp.Lamp", 4),
+            ("Cell", 5),
+            ("Cell.get", 5),
+            ("Mode", 6),
+        ])
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-61")]
+#[test]
+fn a_comment_above_an_enclosing_c_declaration_binds_the_struct() {
+    let source = concat!(
+        "// implements: FR-001-AC-1\n",
+        "typedef struct lamp { int a; } lamp_t;\n",
+        "// implements: FR-001-AC-2\n",
+        "static struct fan { int a; } the_fan;\n",
+        "// implements: FR-001-AC-3\n",
+        "struct bulb { int a; };\n",
+        "// implements: FR-001-AC-4\n",
+        "\n",
+        "typedef struct far { int a; } far_t;\n",
+        "// implements: FR-001-AC-5\n",
+        "int count(struct inner { int a; } *p) { return sizeof(struct cast { int b; }); }\n",
+    );
+    assert_eq!(
+        claims("src/lamp.c", source),
+        expected_claims(&[
+            ("FR-001-AC-1", "lamp"),
+            ("FR-001-AC-2", "fan"),
+            ("FR-001-AC-3", "bulb"),
+            ("FR-001-AC-5", "count"),
+        ])
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-61")]
+#[test]
+fn a_comment_above_an_enclosing_cpp_declaration_binds_the_definition() {
+    let source = concat!(
+        "// implements: FR-001-AC-1\n",
+        "template <class T> class Shelf { T a; };\n",
+        "// implements: FR-001-AC-2\n",
+        "template <class T>\n",
+        "T *pick(T *a) { return a; }\n",
+        "// implements: FR-001-AC-3\n",
+        "extern \"C\" int linked(int a) { return a; }\n",
+        "// implements: FR-001-AC-4\n",
+        "int plain(int a) { return a; }\n",
+        "class X {\n",
+        "  // implements: FR-001-AC-5\n",
+        "  template <class T> T *member(T *a) { return a; }\n",
+        "  // implements: FR-001-AC-6\n",
+        "  friend int pal(int a) { return a; }\n",
+        "  // implements: FR-001-AC-7\n",
+        "  struct In { int q; } in;\n",
+        "};\n",
+        "// implements: FR-001-AC-8\n",
+        "extern \"C\" {\n",
+        "int listed(int a) { return a; }\n",
+        "}\n",
+        "template <class T>\n",
+        "// implements: FR-001-AC-9\n",
+        "T *close(T *a) { return a; }\n",
+    );
+    assert_eq!(
+        claims("src/shelf.cpp", source),
+        expected_claims(&[
+            ("FR-001-AC-1", "Shelf"),
+            ("FR-001-AC-2", "pick"),
+            ("FR-001-AC-3", "linked"),
+            ("FR-001-AC-4", "plain"),
+            ("FR-001-AC-5", "X.member"),
+            ("FR-001-AC-6", "X.pal"),
+            ("FR-001-AC-7", "X.In"),
+            ("FR-001-AC-9", "close"),
+        ])
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-62", "FR-051-AC-69")]
+#[test]
+fn a_framework_test_that_does_not_count_says_why() {
+    const PATH: &str = "tests/suite.cpp";
+    let report = |source: &str| {
+        let extracted = extract_file(PATH, SourceLanguage::Cpp, source);
+        assert!(extracted.symbols.is_empty(), "{:#?}", extracted.symbols);
+        assert_eq!(extracted.diagnostics.len(), 1, "{source}");
+        extracted.diagnostics[0].reason.clone()
+    };
+    let missing = "counts as no test here: this file must itself include gtest/gtest.h";
+    for (source, start, cause) in [
+        (
+            "#include <gmock/gmock.h>\n// trace: FR-001-AC-7\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:3 TEST ",
+            missing,
+        ),
+        (
+            "TEST_F(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:1 TEST_F ",
+            missing,
+        ),
+        (
+            "#include <gtest/gtest.h>\n#include <CppUTest/TestHarness.h>\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:3 TEST ",
+            "and not both",
+        ),
+        (
+            "#include <gtest/gtest.h>\n#undef TEST\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:3 TEST ",
+            "this file defines or undefines the macro itself",
+        ),
+        (
+            "#include <gtest/gtest.h>\n#ifdef SLOW\nTEST(Suite, Case) { }\n#endif\n",
+            "uncounted-test: tests/suite.cpp:3 TEST ",
+            "at file or namespace level",
+        ),
+    ] {
+        let reason = report(source);
+        assert!(reason.starts_with(start), "{reason}");
+        assert!(reason.contains(cause), "{reason}");
+    }
+    assert_eq!(
+        names_and_lines(PATH, "#include <gtest/gtest.h>\nTEST(Suite, Case) { }\n"),
+        expected(&[("Suite.Case", 2)])
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-9")]
+#[test]
+fn a_brace_split_inside_a_c_body_leaves_the_file_readable() {
+    let body = "int f(int a) { if (a) {\n#ifdef X\n }\n#endif\n return 0; }\n";
+    let after = "char *g(int a) { return 0; }\n";
+    assert_eq!(
+        names_and_lines("src/split.c", &format!("{body}{after}")),
+        expected(&[("f", 1), ("g", 6)])
+    );
+    let around = format!("#ifdef X\nstruct room {{\n#endif\n{after}#ifdef X\n}};\n#endif\n");
+    let extracted = extract_file("src/around.c", SourceLanguage::C, &around);
+    assert!(extracted.symbols.is_empty(), "{:#?}", extracted.symbols);
+    assert_eq!(extracted.diagnostics.len(), 1);
 }

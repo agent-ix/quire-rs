@@ -18,9 +18,20 @@ enum Family {
 /// What one C or C++ file yields.
 pub(crate) struct Parsed {
     pub symbols: Vec<RawSymbol>,
-    /// The line of every function body without a readable name: its declarator
-    /// names nothing, or the grammar attached the body to no definition.
-    pub unnamed: Vec<usize>,
+    /// Every definition that yields no symbol: its line, the reason token and
+    /// the cause in words.
+    pub unread: Vec<(usize, &'static str, String)>,
+}
+
+impl Parsed {
+    fn report_unnamed(&mut self, node: Node<'_>) {
+        let text = "no name can be read for this definition; it yields no symbol";
+        self.unread.push((
+            node.start_position().row + 1,
+            "unnamed-declaration",
+            text.to_owned(),
+        ));
+    }
 }
 
 #[implements(
@@ -31,7 +42,8 @@ pub(crate) struct Parsed {
     "FR-051-AC-62",
     "FR-051-AC-64",
     "FR-051-AC-67",
-    "FR-051-AC-68"
+    "FR-051-AC-68",
+    "FR-051-AC-69"
 )]
 pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
@@ -79,7 +91,7 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parse
     }
     let mut out = Parsed {
         symbols: Vec::new(),
-        unnamed: Vec::new(),
+        unread: Vec::new(),
     };
     walk(root, source, family, &includes, &unity, None, &mut out);
     Ok(out)
@@ -163,6 +175,38 @@ fn is_loose_body(node: Node<'_>) -> bool {
             .parent()
             .and_then(outside_conditionals)
             .is_some_and(|scope| matches!(scope.kind(), "translation_unit" | "declaration_list"))
+}
+
+/// The scope that holds `node`, seen through what may enclose a definition.
+fn declaring_scope(node: Node<'_>) -> Option<Node<'_>> {
+    let mut scope = outside_conditionals(node.parent()?)?;
+    while matches!(
+        scope.kind(),
+        "ERROR" | "template_declaration" | "linkage_specification" | "friend_declaration"
+    ) {
+        scope = outside_conditionals(scope.parent()?)?;
+    }
+    Some(scope)
+}
+
+/// Whether `definition` is a macro call with a block inside a function body,
+/// `TRACE(TLS) { }`, which both grammars read as a definition.
+fn is_block_call(definition: Node<'_>, source: &str) -> bool {
+    let in_body = declaring_scope(definition).is_some_and(|scope| {
+        !matches!(
+            scope.kind(),
+            "translation_unit" | "declaration_list" | "field_declaration_list"
+        )
+    });
+    let declarator = definition.child_by_field_name("declarator");
+    in_body
+        && definition
+            .child_by_field_name("type")
+            .is_none_or(|declared| {
+                node_text(declared, source) == "else"
+                    || matches!(declared.kind(), "type_identifier" | "macro_type_specifier")
+                        && !declarator.is_some_and(has_parameters)
+            })
 }
 
 /// A line without its closing comment and optional spacing, or `None` where the
@@ -257,8 +301,12 @@ fn walk(
 ) {
     let is_container = matches!(
         node.kind(),
-        "class_specifier" | "struct_specifier" | "namespace_definition"
-    );
+        "class_specifier"
+            | "struct_specifier"
+            | "union_specifier"
+            | "enum_specifier"
+            | "namespace_definition"
+    ) && node.child_by_field_name("body").is_some();
     if is_container {
         if let Some(name) = declaration_name(node, source) {
             out.symbols.push(make_symbol(
@@ -274,14 +322,15 @@ fn walk(
     }
 
     if node.kind() == "function_definition" {
-        let declarator = node.child_by_field_name("declarator");
-        let macro_name = declarator.and_then(|d| function_macro_name(d, source));
-        let framework_macro = matches!(family, Family::Cpp)
-            && macro_name.is_some_and(|name| framework_enabled(name, includes));
-        if framework_macro && node.child_by_field_name("type").is_none() {
-            if let Some((kind, name, ignored)) =
-                declarator.and_then(|d| framework_definition(node, d, source, includes))
-            {
+        let test_macro = node
+            .child_by_field_name("declarator")
+            .filter(|_| matches!(family, Family::Cpp))
+            .filter(|_| node.child_by_field_name("type").is_none())
+            .and_then(|d| Some((d, function_macro_name(d, source)?)));
+        if let Some((declarator, macro_name)) = test_macro {
+            let enabled = framework_enabled(macro_name, includes);
+            let read = framework_definition(node, declarator, source, includes);
+            if let Some((kind, name, ignored)) = read.filter(|_| enabled) {
                 out.symbols.push(make_symbol(
                     node,
                     source,
@@ -291,16 +340,20 @@ fn walk(
                     ignored,
                     has_error(node),
                 ));
+            } else {
+                let cause = if enabled {
+                    "it needs its own arguments and a place at file or namespace level"
+                } else if includes.redefined.contains(macro_name) {
+                    "this file defines or undefines the macro itself"
+                } else {
+                    "this file must itself include gtest/gtest.h or CppUTest/TestHarness.h, \
+                     whichever defines the macro, and not both"
+                };
+                let text = format!("{macro_name} counts as no test here: {cause}");
+                out.unread
+                    .push((node.start_position().row + 1, "uncounted-test", text));
             }
-        } else if declarator
-            .and_then(|d| d.child_by_field_name("declarator"))
-            .is_some_and(|name| function_macro_token(name, source).is_some())
-            && matches!(family, Family::Cpp)
-            && node.child_by_field_name("type").is_none()
-        {
-            // An untyped framework-looking declaration with the wrong shape is not
-            // a production function or framework test.
-        } else if let Some(identity) = declarator.and_then(|d| declaration_name(d, source)) {
+        } else if let Some(identity) = function_name(node, source, container) {
             let kind = if unity.contains(&identity) {
                 SymbolKind::TestFunction
             } else {
@@ -315,13 +368,20 @@ fn walk(
                 false,
                 matches!(family, Family::C) && has_error(node),
             ));
-        } else {
-            out.unnamed.push(node.start_position().row + 1);
+        } else if !is_block_call(node, source) {
+            out.report_unnamed(node);
+            // A misread class head: the names of its members lack the class.
+            if !node
+                .child_by_field_name("declarator")
+                .is_some_and(has_parameters)
+            {
+                return;
+            }
         }
     }
 
     if is_loose_body(node) {
-        out.unnamed.push(node.start_position().row + 1);
+        out.report_unnamed(node);
     }
 
     let nested = if is_container {
@@ -499,6 +559,85 @@ fn make_symbol(
     }
 }
 
+/// The name of the function that `definition` defines, `class` being the
+/// container it stands in. `None` where the grammar offers a name that is not
+/// the function's own: a macro made it, or the text is a macro call or a class
+/// head and declares no function.
+#[implements("FR-051-AC-67")]
+fn function_name(definition: Node<'_>, source: &str, class: Option<&str>) -> Option<String> {
+    let declarator = definition.child_by_field_name("declarator")?;
+    let head = match declarator.kind() {
+        "function_declarator" => declarator.child_by_field_name("declarator")?,
+        _ => declarator,
+    };
+    let macro_made = match definition.child_by_field_name("type") {
+        // `FN(name)(int x) { }`, which C reads as `FN (name)(int x) { }`.
+        Some(declared) => {
+            node_text(declared, source) == "else"
+                || declared.kind() == "type_identifier"
+                    && head.kind() == "parenthesized_declarator"
+                    && inner_declarator(head)
+                        .is_some_and(|inner| inner.kind() != "pointer_declarator")
+        }
+        // Only a constructor inside its class has a plain name and no type.
+        None => {
+            let in_class = declaring_scope(definition)
+                .is_some_and(|scope| scope.kind() == "field_declaration_list");
+            let class = class.and_then(|class| class.rsplit('.').next());
+            head.kind() == "identifier" && !(in_class && class == Some(node_text(head, source)))
+        }
+    };
+    if macro_made || !has_parameters(declarator) {
+        return None;
+    }
+    declaration_name(declarator, source)
+}
+
+/// Whether a parameter list follows the name `declarator` declares. Without one
+/// the body belongs to a macro call or a class head.
+fn has_parameters(declarator: Node<'_>) -> bool {
+    match declarator.kind() {
+        "function_declarator" | "operator_cast" => true,
+        "qualified_identifier" => qualified_name(declarator).is_some_and(has_parameters),
+        _ => inner_declarator(declarator).is_some_and(has_parameters),
+    }
+}
+
+/// The declarator that `node`, itself a declarator, holds.
+fn inner_declarator(node: Node<'_>) -> Option<Node<'_>> {
+    match node.kind() {
+        "function_declarator"
+        | "pointer_declarator"
+        | "pointer_type_declarator"
+        | "array_declarator" => node.child_by_field_name("declarator"),
+        // These declarators hold the inner one as a child without a field name.
+        "parenthesized_declarator"
+        | "reference_declarator"
+        | "attributed_declarator"
+        | "dependent_name" => {
+            let mut cursor = node.walk();
+            let inner = node.named_children(&mut cursor).find(|child| {
+                !matches!(
+                    child.kind(),
+                    "comment" | "attribute_declaration" | "ms_call_modifier"
+                )
+            });
+            inner
+        }
+        _ => None,
+    }
+}
+
+/// What a qualified name qualifies.
+fn qualified_name(node: Node<'_>) -> Option<Node<'_>> {
+    // The field also covers a `template` keyword before the name.
+    let mut cursor = node.walk();
+    let name = node
+        .children_by_field_name("name", &mut cursor)
+        .find(Node::is_named);
+    name
+}
+
 /// The name a declarator, class or namespace declares, read down the grammar's
 /// `declarator` and `name` fields only. `None` where they end in no name; no
 /// other identifier of the declaration stands in for it.
@@ -515,27 +654,22 @@ fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
         }
         "class_specifier"
         | "struct_specifier"
+        | "union_specifier"
+        | "enum_specifier"
         | "namespace_definition"
         | "template_function"
         | "template_method"
         | "template_type" => declaration_name(node.child_by_field_name("name")?, source),
-        "function_declarator"
-        | "pointer_declarator"
-        | "pointer_type_declarator"
-        | "array_declarator" => declaration_name(node.child_by_field_name("declarator")?, source),
-        // These declarators hold the inner one as a child without a field name.
-        "parenthesized_declarator"
-        | "reference_declarator"
-        | "attributed_declarator"
-        | "dependent_name" => {
-            let mut cursor = node.walk();
-            let inner = node.named_children(&mut cursor).find(|child| {
-                !matches!(
-                    child.kind(),
-                    "comment" | "attribute_declaration" | "ms_call_modifier"
-                )
-            })?;
-            declaration_name(inner, source)
+        "function_declarator" => {
+            let mut inner = inner_declarator(node)?;
+            while inner.kind() == "parenthesized_declarator" {
+                inner = inner_declarator(inner)?;
+            }
+            // `int FN(name)(int x)`: no function returns a function, so `FN`
+            // is a macro that makes the name.
+            (inner.kind() != "function_declarator")
+                .then(|| declaration_name(inner, source))
+                .flatten()
         }
         "nested_namespace_specifier" => {
             let mut cursor = node.walk();
@@ -551,12 +685,7 @@ fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
             let mut declared = node;
             while declared.kind() == "qualified_identifier" {
                 scopes.extend(declared.child_by_field_name("scope"));
-                // The field also covers a `template` keyword before the name.
-                let mut cursor = declared.walk();
-                let name = declared
-                    .children_by_field_name("name", &mut cursor)
-                    .find(Node::is_named)?;
-                declared = name;
+                declared = qualified_name(declared)?;
             }
             // `(room::Lamp::*pick(int))`: the scopes belong to the return type.
             if declared.kind() == "pointer_type_declarator" {
@@ -569,7 +698,7 @@ fn declaration_name(node: Node<'_>, source: &str) -> Option<String> {
                 .collect::<Option<Vec<_>>>()?;
             Some(parts.join("."))
         }
-        _ => None,
+        _ => declaration_name(inner_declarator(node)?, source),
     }
 }
 
@@ -608,7 +737,25 @@ fn has_error(node: Node<'_>) -> bool {
     found
 }
 
+/// The comment block directly above a definition, or else directly above the
+/// declaration that encloses it.
+#[implements("FR-051-AC-61")]
 fn comments(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
+    let own = comments_above(node, source);
+    let enclosing = node.parent().filter(|outer| match outer.kind() {
+        "template_declaration" | "linkage_specification" | "friend_declaration" => true,
+        "type_definition" | "declaration" | "field_declaration" => {
+            outer.child_by_field_name("type") == Some(node)
+        }
+        _ => false,
+    });
+    match enclosing {
+        Some(outer) if own.is_empty() => comments(outer, source),
+        _ => own,
+    }
+}
+
+fn comments_above(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
     let Some(parent) = node.parent() else {
         return Vec::new();
     };
@@ -734,10 +881,7 @@ fn find_main_definition<'a>(root: Node<'a>, source: &'a str) -> Option<Node<'a>>
         && root
             .parent()
             .is_some_and(|parent| parent.kind() == "translation_unit")
-        && root
-            .child_by_field_name("declarator")
-            .and_then(|declarator| declaration_name(declarator, source))
-            .is_some_and(|name| name == "main")
+        && function_name(root, source, None).is_some_and(|name| name == "main")
     {
         return Some(root);
     }
@@ -815,10 +959,7 @@ fn collect_c_definitions(
     duplicate: &mut BTreeSet<String>,
 ) {
     if node.kind() == "function_definition" {
-        if let Some(name) = node
-            .child_by_field_name("declarator")
-            .and_then(|declarator| declaration_name(declarator, source))
-        {
+        if let Some(name) = function_name(node, source, None) {
             if !definitions.insert(name.clone()) {
                 duplicate.insert(name);
             }

@@ -723,7 +723,7 @@ impl SymbolExtraction {
             not(any(feature = "c-symbols", feature = "cpp-symbols")),
             allow(unused_mut)
         )]
-        let mut unnamed_lines: Vec<usize> = Vec::new();
+        let mut unread: Vec<(usize, &str, String)> = Vec::new();
         let mut unbalanced_braces = false;
         let parsed: Option<Result<Vec<RawSymbol>, String>> = match language {
             SourceLanguage::Qsl => {
@@ -779,7 +779,7 @@ impl SymbolExtraction {
             }
             #[cfg(feature = "c-symbols")]
             SourceLanguage::C => Some(c::parse(&source).map(|parsed| {
-                unnamed_lines = parsed.unnamed;
+                unread = parsed.unread;
                 parsed.symbols
             })),
             #[cfg(not(feature = "c-symbols"))]
@@ -789,7 +789,7 @@ impl SymbolExtraction {
             }
             #[cfg(feature = "cpp-symbols")]
             SourceLanguage::Cpp => Some(cpp::parse(&source).map(|parsed| {
-                unnamed_lines = parsed.unnamed;
+                unread = parsed.unread;
                 parsed.symbols
             })),
             #[cfg(not(feature = "cpp-symbols"))]
@@ -814,16 +814,16 @@ impl SymbolExtraction {
                 return;
             }
         };
-        // FR-051-AC-67: the rest of the file is read, so this is a warning.
-        self.diagnostics
-            .extend(unnamed_lines.into_iter().map(|line| SymbolDiagnostic {
-                path: path.to_string(),
-                reason: format!(
-                    "unnamed-declaration: {path}:{line} no function name can be read for \
-                     this definition; it yields no symbol"
-                ),
-                severity: DiagnosticSeverity::Warning,
-            }));
+        // FR-051-AC-67, AC-69: the rest of the file is read, so this is a warning.
+        self.diagnostics.extend(
+            unread
+                .into_iter()
+                .map(|(line, reason, text)| SymbolDiagnostic {
+                    path: path.to_string(),
+                    reason: format!("{reason}: {path}:{line} {text}"),
+                    severity: DiagnosticSeverity::Warning,
+                }),
+        );
         let mut file_symbols: Vec<Symbol> = Vec::with_capacity(raw.len());
         for r in raw {
             file_symbols.push(Symbol {
