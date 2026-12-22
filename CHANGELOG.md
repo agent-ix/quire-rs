@@ -50,8 +50,8 @@ bumps; once 1.0 ships, semver is strict.
   stood in for the name before, or the body was left out without a word.
 - A GoogleTest or CppUTest body that does not count as a test, for example because
   the file does not itself include the framework header or because the test stands
-  inside an `#if`, gives an `uncounted-test`
-  warning with its file, line and cause (FR-051-AC-69).
+  inside an `#if`, gives an `uncounted-test` warning with its file, line and cause
+  (FR-051-AC-69).
 - The risk ratings of FR-100 to FR-103 (FRR-003, FRR-004) are now decided: by an
   AI agent, the program's coordinator, as delegate of the owner. No person has
   reviewed them, and the owner can change any of them. FR-101 and FR-102 are
@@ -97,7 +97,8 @@ of 0.73.0 again.
 - When a C++ test macro counts as a test: the file itself includes
   `gtest/gtest.h` (`TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST`, `TYPED_TEST_P`) or
   `CppUTest/TestHarness.h` (`TEST`, `IGNORE_TEST`). An include through another
-  header, `gmock/gmock.h` included, does not count.
+  header, `gmock/gmock.h` included, does not count, and neither does a test inside
+  an `#if` or `#ifdef`.
 
 ## [0.73.0] — 2026-12-22
 
