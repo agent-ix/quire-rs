@@ -3,9 +3,9 @@
 use ix_trace_rs::implements;
 use quire_code_extraction::Language;
 
-use super::RawSymbol;
+use super::c_family::Parsed;
 
 #[implements("FR-051-AC-1", "FR-051-AC-9", "FR-051-AC-60", "FR-051-AC-61")]
-pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
+pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
     super::c_family::parse(source, Language::C, false)
 }
