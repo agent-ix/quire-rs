@@ -633,6 +633,64 @@ fn field_reference_marker_nested_below_an_alternative_is_enforced() {
     }
 }
 
+/// Assert that `records_sink.sink_field` is checked: a row loads and
+/// validates, a missing row is the one finding.
+fn assert_sink_field_is_checked(root: &Path) {
+    let case = list_reference_case();
+    let registry = load(root);
+    assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+    let entity = registry.archetype("entity").unwrap();
+    let valid = case["document"]
+        .as_str()
+        .unwrap()
+        .replace("{multiplicity}", "0..*");
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &valid);
+    assert!(result.is_valid, "{:?}", result.errors);
+    let missing = valid.replace("sink_field: data_categories", "sink_field: gone");
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &missing);
+    assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+    let message = &result.errors[0].message;
+    assert!(
+        message.contains("records_sink.sink_field value") && message.contains("does not name"),
+        "{message}"
+    );
+}
+
+#[trace("FR-069-AC-52")]
+// `%24` is `$`: the pointer names the same definition.
+#[test]
+fn field_reference_marker_behind_a_percent_encoded_pointer_is_enforced() {
+    let tmp = TempDir::new().unwrap();
+    let root = records_sink_module(&tmp, "encoded-pointer", &json!("list"));
+    edit_entity(&root, |entity| {
+        entity["properties"]["records_sink"]["properties"]["sink_field"] =
+            json!({"$ref": "#/%24defs/rowName"});
+    });
+    assert_sink_field_is_checked(&root);
+}
+
+#[trace("FR-069-AC-52")]
+// one `$ref` text names a different schema in each of two files.
+#[test]
+fn field_reference_marker_behind_equal_ref_texts_in_two_files_is_enforced() {
+    let sink = "https://schemas.agent-ix.org/agent-ix/spec-objects-fixture/0.1.0/Sink.json";
+    let tmp = TempDir::new().unwrap();
+    let root = records_sink_module(&tmp, "equal-ref-texts", &json!("list"));
+    edit_entity(&root, |entity| {
+        entity["$defs"]["block"] = json!({"$ref": sink});
+        entity["properties"]["records_sink"] = json!({"$ref": "#/$defs/block"});
+    });
+    let marked = json!({"type": "string", "x-quire-property-field-reference": true});
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": sink,
+        "$ref": "#/$defs/block",
+        "$defs": {"block": {"type": "object", "properties": {"sink_field": marked}}}
+    });
+    fs::write(root.join("schemas/Sink.json"), schema.to_string()).unwrap();
+    assert_sink_field_is_checked(&root);
+}
+
 #[trace("FR-069-AC-56")]
 // Filament extraction applies the same check and the same refusals.
 #[test]

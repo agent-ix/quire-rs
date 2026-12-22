@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use ix_trace_rs::implements;
 use jsonschema::Validator;
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
@@ -426,12 +427,13 @@ fn schema_reference_target<'a>(
         documents.get(reference).or_else(|| documents.get(url))
     };
     let target_document = whole.or_else(|| schema_named(document, "$id", url))?;
+    let fragment = percent_decode_str(fragment).decode_utf8().ok()?;
     // The empty pointer is the document itself.
-    let pointed = target_document.pointer(fragment);
+    let pointed = target_document.pointer(&fragment);
     Some(SchemaReferenceTarget {
         schema: pointed
-            .or_else(|| schema_named(target_document, "$anchor", fragment))
-            .or_else(|| schema_named(target_document, "$dynamicAnchor", fragment))?,
+            .or_else(|| schema_named(target_document, "$anchor", &fragment))
+            .or_else(|| schema_named(target_document, "$dynamicAnchor", &fragment))?,
         document: target_document,
         is_read: keyword == "$ref" && whole.is_some() && pointed.is_some(),
     })

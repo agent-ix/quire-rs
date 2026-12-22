@@ -127,6 +127,7 @@ fn corpus_cases_hold() {
         }
     }
 
+    eprintln!("{} corpus case(s) read.", cases.len());
     if pending > 0 {
         // Reported, not hidden — and on STDERR, which libtest does not capture
         // on a passing run. As a `println!` this line never reached anyone on a
