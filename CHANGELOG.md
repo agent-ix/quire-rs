@@ -64,8 +64,9 @@ bumps; once 1.0 ships, semver is strict.
   GNU nested function, gives a `definition-in-body` warning with its file and line
   and no symbol (FR-051-AC-67).
 - A GoogleTest or CppUTest body that does not count as a test, for example because
-  the file does not itself include the framework header or because the test stands
-  inside an `#if`, gives an `uncounted-test` warning with its file, line and cause
+  the file does not itself include the framework header, because the test stands
+  inside an `#if`, or because a return type or a macro without a semicolon stands
+  before it, gives an `uncounted-test` warning with its file, line and cause
   (FR-051-AC-69).
 - The risk ratings of FR-100 to FR-103 (FRR-003, FRR-004) are now decided: by an
   AI agent, the program's coordinator, as delegate of the owner. No person has

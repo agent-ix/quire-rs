@@ -197,6 +197,7 @@ fn is_in_body(definition: Node<'_>, source: &str) -> bool {
     declaring_scope(definition).is_some_and(|scope| {
         let group = scope
             .parent()
+            .filter(|owner| owner.child_by_field_name("type").is_none())
             .and_then(|owner| owner.child_by_field_name("declarator"))
             .and_then(|declarator| function_macro_name(declarator, source))
             .is_some_and(is_group_macro);
@@ -385,7 +386,11 @@ fn walk(
             .child_by_field_name("declarator")
             .filter(|_| matches!(family, Family::Cpp))
             .and_then(|d| Some((d, function_macro_name(d, source)?)))
-            .filter(|(_, name)| untyped || framework_enabled(name, includes));
+            .filter(|(d, name)| {
+                untyped
+                    || framework_enabled(name, includes)
+                        && framework_arguments(*d, source).is_some()
+            });
         if let Some((declarator, macro_name)) = test_macro {
             let enabled = framework_enabled(macro_name, includes);
             let read = framework_definition(node, declarator, source, includes);
@@ -402,8 +407,8 @@ fn walk(
                 ));
             } else {
                 let cause = if enabled {
-                    "it needs its own arguments, no return type and a place at file or \
-                     namespace level, outside any conditional"
+                    "it needs its own arguments, no type or macro before it and a place \
+                     at file or namespace level, outside any conditional"
                 } else if includes.redefined.contains(macro_name) {
                     "this file defines or undefines the macro itself"
                 } else {
@@ -512,18 +517,9 @@ fn framework_enabled(name: &str, includes: &Includes) -> bool {
     }
 }
 
-fn framework_definition(
-    definition: Node<'_>,
-    declarator: Node<'_>,
-    source: &str,
-    includes: &Includes,
-) -> Option<(SymbolKind, String, bool)> {
-    if !is_scope_level_definition(definition)
-        || definition.child_by_field_name("type").is_some()
-        || definition.child_by_field_name("body")?.kind() != "compound_statement"
-    {
-        return None;
-    }
+/// The arguments of a test or group macro, or `None` where their number or form
+/// is not the macro's own.
+fn framework_arguments<'a>(declarator: Node<'a>, source: &'a str) -> Option<Vec<&'a str>> {
     let name = function_macro_name(declarator, source)?;
     let parameters = declarator.child_by_field_name("parameters")?;
     if parameters.kind() != "parameter_list" {
@@ -539,10 +535,25 @@ fn framework_definition(
     if args.len() != expected {
         return None;
     }
-    let names = args
-        .iter()
+    args.iter()
         .map(|arg| single_identifier_parameter(*arg, source))
-        .collect::<Option<Vec<_>>>()?;
+        .collect::<Option<Vec<_>>>()
+}
+
+fn framework_definition(
+    definition: Node<'_>,
+    declarator: Node<'_>,
+    source: &str,
+    includes: &Includes,
+) -> Option<(SymbolKind, String, bool)> {
+    if !is_scope_level_definition(definition)
+        || definition.child_by_field_name("type").is_some()
+        || definition.child_by_field_name("body")?.kind() != "compound_statement"
+    {
+        return None;
+    }
+    let name = function_macro_name(declarator, source)?;
+    let names = framework_arguments(declarator, source)?;
     let (kind, qualified, ignored) = match name {
         "TEST_GROUP" | "TEST_GROUP_BASE" => (SymbolKind::Container, names[0].to_owned(), false),
         "IGNORE_TEST" => (

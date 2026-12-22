@@ -1935,7 +1935,12 @@ fn a_framework_test_that_does_not_count_says_why() {
         (
             "#include <gtest/gtest.h>\nvoid TEST(Suite, Case) { }\n",
             "uncounted-test: tests/suite.cpp:2 TEST ",
-            "no return type",
+            "no type or macro before it",
+        ),
+        (
+            "#include <gtest/gtest.h>\nBEGIN_OLD_API\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:2 TEST ",
+            "no type or macro before it",
         ),
     ] {
         let reason = report(source);
@@ -2020,6 +2025,10 @@ fn nothing_in_a_cpp_body_is_listed_and_a_definition_there_is_reported() {
         ("int nested(int b) { return b; }", &["definition-in-body:4"]),
         ("Lamp::Lamp(int b) { }", &["definition-in-body:4"]),
         (
+            "void TEST_GROUP(int b) { int nested(int c) { return c; } }",
+            &["definition-in-body:4", "definition-in-body:4"],
+        ),
+        (
             "auto run = [](int b) { int nested(int c) { return c; } };",
             &["definition-in-body:4"],
         ),
@@ -2060,40 +2069,25 @@ fn nothing_in_a_cpp_body_is_listed_and_a_definition_there_is_reported() {
 #[test]
 fn a_definition_that_a_misread_brace_moves_into_a_body_is_reported() {
     // The macros hold a brace each, so `check` seems to stand in `host`.
-    let source = concat!(
-        "#include \"unity.h\"\n",
-        "void host(int x) {\n  WHEN(x) {\n  go();\n  END_WHEN\n}\n",
-        "void check(void) { }\n",
-        "}\n",
-        "int after(int a) { return a; }\n",
-        "int main(void) { UNITY_BEGIN(); RUN_TEST(check); return UNITY_END(); }\n",
+    let host = "void host(int x) {\n  WHEN(x) {\n  go();\n  END_WHEN\n}\n";
+    let source = format!("{host}void check(void) {{ }}\n}}\nint after(int a) {{ return a; }}\n");
+    assert_read(
+        "src/host.c",
+        &source,
+        &[("host", 1), ("after", 8)],
+        &["definition-in-body:6"],
     );
-    let extracted = extract_file("tests/host.c", SourceLanguage::C, source);
-    let names = extracted
-        .symbols
-        .iter()
-        .map(|symbol| (symbol.qualified_name.as_str(), symbol.kind))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        names,
-        [
-            ("host", SymbolKind::Function),
-            ("after", SymbolKind::Function),
-            ("main", SymbolKind::Function)
-        ]
+    // A registration of such a definition resolves to nothing.
+    let source = format!(
+        "#include \"unity.h\"\n{source}\
+         int main(void) {{ UNITY_BEGIN(); RUN_TEST(check); return UNITY_END(); }}\n"
     );
-    let reasons = extracted
-        .diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.reason.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(reasons.len(), 2, "{reasons:#?}");
-    assert!(reasons
-        .iter()
-        .any(|reason| reason.starts_with("definition-in-body: tests/host.c:7 ")));
-    assert!(reasons
-        .iter()
-        .any(|reason| reason.contains("'check' does not resolve")));
+    let extracted = extract_file("tests/host.c", SourceLanguage::C, &source);
+    assert!(extracted.symbols.is_empty(), "{:#?}", extracted.symbols);
+    assert_eq!(extracted.diagnostics.len(), 1);
+    assert!(extracted.diagnostics[0]
+        .reason
+        .contains("'check' does not resolve to exactly one same-file definition"));
 }
 
 #[cfg(feature = "cpp-symbols")]
