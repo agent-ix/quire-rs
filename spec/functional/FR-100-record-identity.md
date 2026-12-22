@@ -86,3 +86,15 @@ both postures unless [FR-057](./FR-057-corpus-check-severity.md) configures
 | FR-100-AC-3 | Control: a bundle whose documents have plain ids, including ids that contain `:` or `/` but do not begin with `ix://`, and a document with no `id`, yields no `id-is-address` finding. | Test |
 | FR-100-AC-4 | FR-057 configuration of `bundle:id-is-address` to `error` moves the finding to the bundle report's errors. | Test |
 | FR-100-AC-5 | A reference `ix://acme/handbook/POL-007` resolves to the record whose local id is `POL-007` in member `acme/handbook`, and its target kind is checked against that record's `object` or `type`, as FR-085 and FR-076 already require. | Inspection |
+
+## Dependencies
+
+- **Upstream**: [FR-024](./FR-024-parallel-repo-walk.md),
+  [FR-025](./FR-025-spec-corpus-model.md),
+  [FR-026](./FR-026-intra-spec-reference-resolution.md),
+  [FR-038](./FR-038-okf-bundle-validation.md),
+  [FR-057](./FR-057-corpus-check-severity.md),
+  [FR-076](./FR-076-relationships-extraction.md) and
+  [FR-085](./FR-085-cross-repository-edge-resolution.md).
+- **Downstream**: [FR-103](./FR-103-versioned-path-queries.md), and the module
+  specifications, skeletons and schemas that point here for record identity.
