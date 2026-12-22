@@ -1037,7 +1037,8 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
             )
             .map_err(|error| {
                 QuireSchemaError::new_err(format!(
-                    "{name}: property-reference schema compile failed: {error}"
+                    "{name}: property-reference schema compile failed: {}",
+                    error.reason()
                 ))
             })?,
         );

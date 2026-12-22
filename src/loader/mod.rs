@@ -1310,7 +1310,11 @@ fn finish_compiled(
         Some(schema) => crate::loader::compile::property_field_reference_paths(
             schema,
             data_schema_documents.as_deref().unwrap_or(&empty_documents),
-        )?,
+        )
+        .map_err(|mut error| {
+            error.path = format!("{}[{}].data_schema", manifest.section_of(a), a.name);
+            error.reason()
+        })?,
         None => Vec::new(),
     });
     let mut carry_over = a.carry_over();

@@ -261,6 +261,180 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
     );
 }
 
+/// The PLAT-1562 case: list-valued references and unknown marker values.
+fn list_reference_case() -> Value {
+    serde_json::from_slice(include_bytes!(
+        "../fixtures/corpus_cases/plat-1562-property-field-list-reference.json"
+    ))
+    .expect("PLAT-1562 declarative corpus case")
+}
+
+/// module-ok with a `records_sink` block whose two members are marked `true`
+/// and `categories`. The second marker also sits beside a `$ref` to a shape
+/// marked `true`, so both apply to one member.
+fn records_sink_module(tmp: &TempDir, name: &str, categories: &Value) -> PathBuf {
+    module(tmp, name, |manifest, root| {
+        let locator: serde_yaml::Value = serde_yaml::from_str(
+            "from: frontmatter_field\npath: [records_sink]\nrequired: false\n",
+        )
+        .unwrap();
+        manifest["object_types"][0]["body_extraction"]["yield_pattern"]["match"]
+            .as_mapping_mut()
+            .unwrap()
+            .insert("records_sink".into(), locator);
+        edit_entity(root, |schema| {
+            schema["$defs"]["rowName"] =
+                json!({"type": "string", "x-quire-property-field-reference": true});
+            schema["properties"]["records_sink"] = json!({
+                "type": "object",
+                "properties": {
+                    "sink_field": {"$ref": "#/$defs/rowName"},
+                    "categories_field": {
+                        "$ref": "#/$defs/rowName",
+                        "x-quire-property-field-reference": categories
+                    }
+                },
+                "additionalProperties": false
+            });
+        });
+    })
+}
+
+/// The one finding on `document`, asserted to sit at `categories_field`.
+fn only_categories_finding(registry: &Registry, document: &str) -> String {
+    let entity = registry.archetype("entity").unwrap();
+    let result = quire_rs::validate_document_in_registry(registry, entity, document);
+    assert_eq!(result.errors.len(), 1, "{document}\n{:?}", result.errors);
+    let finding = &result.errors[0];
+    let line = document
+        .lines()
+        .position(|line| line.trim_start().starts_with("categories_field:"))
+        .map(|line| line + 1);
+    assert_eq!(finding.line, line, "{}", finding.message);
+    assert!(
+        finding
+            .message
+            .starts_with("semantic.record-invalid: declaration record property records_sink.categories_field value"),
+        "{}",
+        finding.message
+    );
+    finding.message.clone()
+}
+
+#[trace("FR-069-AC-53")]
+// a "list" marker accepts a list row and refuses a scalar row, in both
+// Properties forms; `true` on the same row is the control.
+#[test]
+fn list_marked_field_reference_names_a_list_valued_properties_row() {
+    let case = list_reference_case();
+    assert_eq!(case["issue_ref"], "PLAT-1562");
+    let tmp = TempDir::new().unwrap();
+    let registry = load(&records_sink_module(&tmp, "list-reference", &json!("list")));
+    assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+    let entity = registry.archetype("entity").unwrap();
+
+    for form in ["document", "fence_document"] {
+        let template = case[form].as_str().unwrap();
+        for multiplicity in case["list_multiplicities"].as_array().unwrap() {
+            let document = template.replace("{multiplicity}", multiplicity.as_str().unwrap());
+            let result = quire_rs::validate_document_in_registry(&registry, entity, &document);
+            assert!(
+                result.is_valid,
+                "{form} {multiplicity}: {:?}",
+                result.errors
+            );
+        }
+        for multiplicity in case["scalar_multiplicities"].as_array().unwrap() {
+            let document = template.replace("{multiplicity}", multiplicity.as_str().unwrap());
+            let message = only_categories_finding(&registry, &document);
+            assert!(message.contains("\"data_categories\""), "{message}");
+            assert!(message.contains("is not a list"), "{message}");
+        }
+        let missing = case["missing_row"].as_str().unwrap();
+        let document = template.replace("{multiplicity}", "0..*").replace(
+            "categories_field: data_categories",
+            &format!("categories_field: {missing}"),
+        );
+        let message = only_categories_finding(&registry, &document);
+        assert!(message.contains(missing), "{message}");
+        assert!(
+            message.contains("does not name a Properties row"),
+            "{message}"
+        );
+        assert!(!message.contains("is not a list"), "{message}");
+    }
+
+    // The control: with both members marked `true`, a scalar row is enough.
+    let registry = load(&records_sink_module(&tmp, "row-reference", &json!(true)));
+    let entity = registry.archetype("entity").unwrap();
+    let document = case["document"]
+        .as_str()
+        .unwrap()
+        .replace("{multiplicity}", "1..1");
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &document);
+    assert!(result.is_valid, "{:?}", result.errors);
+}
+
+#[trace("FR-069-AC-54")]
+// an unknown marker value refuses the archetype at load instead of turning the
+// check off, on a property and in an alternative nothing else marks.
+#[test]
+fn unknown_field_reference_marker_value_is_refused_at_load() {
+    let case = list_reference_case();
+    let tmp = TempDir::new().unwrap();
+    let alternative = |name: &str, marker: &Value| {
+        let root = records_sink_module(&tmp, name, &json!("list"));
+        edit_entity(&root, |schema| {
+            schema["properties"]["records_sink"]["properties"]["region_field"] = json!({
+                "anyOf": [
+                    {"type": "integer"},
+                    {"type": "string", "x-quire-property-field-reference": marker}
+                ]
+            });
+        });
+        root
+    };
+    for (index, marker) in [json!(true), json!("list")].iter().enumerate() {
+        for root in [
+            records_sink_module(&tmp, &format!("known-{index}"), marker),
+            alternative(&format!("known-alternative-{index}"), marker),
+        ] {
+            let registry = load(&root);
+            assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+        }
+    }
+
+    let unknown = case["unknown_marker_values"].as_array().unwrap();
+    assert!(!unknown.is_empty());
+    for (index, marker) in unknown.iter().enumerate() {
+        for (root, member) in [
+            (
+                records_sink_module(&tmp, &format!("unknown-{index}"), marker),
+                "records_sink.categories_field",
+            ),
+            (
+                alternative(&format!("unknown-alternative-{index}"), marker),
+                "records_sink.region_field",
+            ),
+        ] {
+            let registry = load(&root);
+            let reasons = reasons(&registry);
+            assert_eq!(reasons.len(), 1, "{marker}: {reasons:?}");
+            assert!(
+                reasons[0]
+                    .starts_with("semantic.invalid-value: object_types[entity].data_schema: "),
+                "{marker}: {reasons:?}"
+            );
+            assert!(reasons[0].contains(member), "{marker}: {reasons:?}");
+            assert!(
+                reasons[0].contains(&marker.to_string()),
+                "{marker}: {reasons:?}"
+            );
+            assert!(registry.archetype("entity").is_none());
+        }
+    }
+}
+
 fn reasons(registry: &Registry) -> Vec<String> {
     registry
         .failures()

@@ -195,8 +195,8 @@ Record field-reference validation:
   list. For a row that is not a list, validation SHALL emit
   `semantic.record-invalid` at the member's source line, with a diagnostic that
   names the member and the value and says that the row is not a list.
-- When `$ref` or `allOf` puts more than one marker on a member, validation
-  SHALL apply each and report one finding for one cause.
+- When more than one marker applies to a member through `$ref` or `allOf`, the
+  validator SHALL apply each marker, reporting one finding for one cause.
 - If the extension has a value other than `true` and `"list"` at a schema
   location where the marker applies, then the loader SHALL refuse the archetype
   with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the

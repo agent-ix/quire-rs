@@ -13,11 +13,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ix_trace_rs::implements;
 use jsonschema::Validator;
 use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+use crate::semantic::SemanticFailure;
 
 /// Carry-over fields that the unified archetype shape (FR-031, ADR
 /// 0003) retains but which have no DSL representation. Defaults are all
@@ -133,7 +135,42 @@ pub struct CompiledArchetype {
 #[derive(Clone)]
 pub struct CompiledPropertyFieldReference {
     pub path: Vec<String>,
+    pub row: PropertyFieldRow,
     pub conditions: Vec<CompiledPropertyFieldCondition>,
+}
+
+/// The Properties row a marked member has to name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropertyFieldRow {
+    /// `true`: any row.
+    Any,
+    /// `"list"`: a row whose multiplicity admits more than one value.
+    List,
+}
+
+/// The schema extension that marks a member as naming a Properties row.
+const PROPERTY_FIELD_REFERENCE: &str = "x-quire-property-field-reference";
+
+/// Read the marker of the schema at `path`. An unknown value is an error: a
+/// marker that is silently ignored turns the check off.
+#[implements("FR-069-AC-54")]
+fn property_field_row(
+    node: &Value,
+    path: &[String],
+) -> Result<Option<PropertyFieldRow>, SemanticFailure> {
+    match node.get(PROPERTY_FIELD_REFERENCE) {
+        None => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(PropertyFieldRow::Any)),
+        Some(Value::String(value)) if value == "list" => Ok(Some(PropertyFieldRow::List)),
+        Some(other) => Err(SemanticFailure::error(
+            "semantic.invalid-value",
+            "",
+            format!(
+                "{PROPERTY_FIELD_REFERENCE} of schema member {:?} is {other}; it must be true or \"list\"",
+                path.join(".")
+            ),
+        )),
+    }
 }
 
 #[derive(Clone)]
@@ -148,7 +185,7 @@ pub struct CompiledPropertyFieldCondition {
 pub(crate) fn property_field_reference_paths(
     schema: &Value,
     documents: &std::collections::BTreeMap<String, Value>,
-) -> Result<Vec<CompiledPropertyFieldReference>, String> {
+) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
     let mut found = Vec::new();
     collect_property_field_reference_paths(
         schema,
@@ -170,11 +207,11 @@ fn collect_property_field_reference_paths(
     references: &mut std::collections::BTreeSet<String>,
     conditions: &mut Vec<CompiledPropertyFieldCondition>,
     found: &mut Vec<CompiledPropertyFieldReference>,
-) -> Result<(), String> {
-    if !path.is_empty() && node.get("x-quire-property-field-reference") == Some(&Value::Bool(true))
-    {
+) -> Result<(), SemanticFailure> {
+    if let Some(row) = property_field_row(node, path)?.filter(|_| !path.is_empty()) {
         found.push(CompiledPropertyFieldReference {
             path: path.clone(),
+            row,
             conditions: conditions.clone(),
         });
     }
@@ -251,7 +288,7 @@ fn schema_has_property_field_marker(
     documents: &std::collections::BTreeMap<String, Value>,
     references: &mut std::collections::BTreeSet<String>,
 ) -> bool {
-    if node.get("x-quire-property-field-reference") == Some(&Value::Bool(true)) {
+    if node.get(PROPERTY_FIELD_REFERENCE).is_some() {
         return true;
     }
     if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
@@ -288,7 +325,7 @@ fn compile_branch_condition(
     branch: &Value,
     document: &Value,
     documents: &std::collections::BTreeMap<String, Value>,
-) -> Result<Arc<Validator>, String> {
+) -> Result<Arc<Validator>, SemanticFailure> {
     let mut condition = serde_json::Map::new();
     for key in ["$schema", "$id", "$defs", "definitions"] {
         if let Some(value) = document.get(key) {
@@ -297,8 +334,7 @@ fn compile_branch_condition(
     }
     condition.insert("allOf".to_string(), Value::Array(vec![branch.clone()]));
     let validator =
-        crate::semantic::resolver::compile_with_imports(&Value::Object(condition), documents, &[])
-            .map_err(|error| error.reason())?;
+        crate::semantic::resolver::compile_with_imports(&Value::Object(condition), documents, &[])?;
     Ok(Arc::new(validator))
 }
 
