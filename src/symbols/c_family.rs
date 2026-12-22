@@ -260,8 +260,9 @@ fn is_block_call(definition: Node<'_>, source: &str) -> bool {
     match definition.child_by_field_name("type") {
         // A macro has a plain name; `X::X() { }` and `operator int() { }` do not.
         None => !matches!(
-            declarator
-                .child_by_field_name("declarator")
+            Some(declarator)
+                .filter(|outer| outer.kind() == "function_declarator")
+                .and_then(inner_declarator)
                 .unwrap_or(declarator)
                 .kind(),
             "qualified_identifier" | "operator_cast" | "destructor_name"
