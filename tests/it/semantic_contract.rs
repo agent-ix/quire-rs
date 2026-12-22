@@ -697,6 +697,21 @@ fn field_reference_marker_behind_equal_ref_texts_in_two_files_is_enforced() {
     assert_sink_field_is_checked(&root);
 }
 
+/// The problem with `root`, which must be refused for its marker with
+/// `expected` in the one reason.
+fn marker_problem(root: &Path, expected: &str) -> Option<String> {
+    let registry = load(root);
+    let reasons = reasons(&registry);
+    let is_refused = reasons.len() == 1
+        && registry.archetype("entity").is_none()
+        && reasons[0].starts_with(
+            "semantic.invalid-value: object_types[entity].data_schema: \
+             x-quire-property-field-reference ",
+        )
+        && reasons[0].contains(expected);
+    (!is_refused).then(|| format!("{reasons:?}"))
+}
+
 /// Assert that `build` loads for an unmarked member schema and that it is
 /// refused, with `expected` in the reason, for each value of the marker.
 fn assert_only_marked_is_refused(
@@ -704,32 +719,33 @@ fn assert_only_marked_is_refused(
     expected: &str,
     build: impl Fn(&str, &Value) -> PathBuf,
 ) {
-    let registry = load(&build(
-        &format!("{label}-plain"),
-        &json!({"type": "string"}),
-    ));
+    assert_each_marked_is_refused(label, &[expected; 3], build);
+}
+
+/// [`assert_only_marked_is_refused`] with a reason for each value.
+fn assert_each_marked_is_refused(
+    label: &str,
+    expected: &[&str; 3],
+    build: impl Fn(&str, &Value) -> PathBuf,
+) {
+    let plain = json!({"type": "string"});
+    let registry = load(&build(&format!("{label}-plain"), &plain));
     assert!(
         registry.failures().is_empty(),
         "{label}: {:?}",
         reasons(&registry)
     );
+    let mut problems = Vec::new();
     for (index, marker) in [json!(true), json!("list"), json!("lst")]
         .iter()
         .enumerate()
     {
         let marked = json!({"type": "string", "x-quire-property-field-reference": marker});
-        let registry = load(&build(&format!("{label}-{index}"), &marked));
-        let reasons = reasons(&registry);
-        assert_eq!(reasons.len(), 1, "{label} {marker}: {reasons:?}");
-        assert!(
-            reasons[0].starts_with(
-                "semantic.invalid-value: object_types[entity].data_schema: \
-                 x-quire-property-field-reference is not read "
-            ) && reasons[0].contains(expected),
-            "{label} {marker}: {reasons:?}"
-        );
-        assert!(registry.archetype("entity").is_none());
+        let root = build(&format!("{label}-{index}"), &marked);
+        let problem = marker_problem(&root, expected[index]);
+        problems.extend(problem.map(|problem| format!("{label} {marker}: {problem}")));
     }
+    assert!(problems.is_empty(), "{problems:#?}");
 }
 
 #[trace("FR-069-AC-57")]
@@ -911,6 +927,13 @@ fn inline_reference_the_marker_search_does_not_follow_is_refused_at_load() {
             }),
         )
     });
+    let unused = json!({
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "definitions": {"unused": {"id": id}},
+        "properties": {"sink_field": {"x-quire-property-field-reference": true}}
+    });
+    let expected = format!("under id \"{id}\" below the schema root");
+    assert_marker_is_refused("draft-04", &inline("draft-04", unused), &expected);
     // `id` has no meaning after draft-04.
     let mut row = json!({"type": "string", "x-quire-property-field-reference": true});
     row["id"] = json!(id);
@@ -919,6 +942,213 @@ fn inline_reference_the_marker_search_does_not_follow_is_refused_at_load() {
         json!({"properties": {"sink_field": row}}),
     ));
     assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
+}
+
+/// Assert that `root` is refused for its marker, with `expected` in the reason.
+fn assert_marker_is_refused(label: &str, root: &Path, expected: &str) {
+    assert_eq!(marker_problem(root, expected), None, "{label}");
+}
+
+/// module-ok whose `sink_field` refers to the shipped file Sink.json, holding
+/// `file`, beside a definition with the `$id` `id`, holding `definition`.
+fn shadowed_file_module(
+    tmp: &TempDir,
+    name: &str,
+    id: &str,
+    definition: &Value,
+    file: &Value,
+) -> PathBuf {
+    let url = format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Sink.json");
+    let root = records_sink_module(tmp, name, &json!("list"));
+    let mut definition = definition.clone();
+    definition["$id"] = json!(id);
+    edit_entity(&root, |entity| {
+        entity["$defs"] = json!({"Sink": definition});
+        entity["properties"]["records_sink"] = json!({"properties": {"sink_field": {"$ref": url}}});
+    });
+    let mut file = file.clone();
+    file["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+    file["$id"] = json!(url);
+    fs::write(root.join("schemas/Sink.json"), file.to_string()).unwrap();
+    root
+}
+
+/// The two ways to give a definition the URL of the shipped file Sink.json.
+fn sink_ids() -> [(&'static str, String); 2] {
+    [
+        (
+            "absolute",
+            format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Sink.json"),
+        ),
+        ("relative", "Sink.json".to_string()),
+    ]
+}
+
+#[trace("FR-069-AC-57")]
+// the validator reads the definition and the search would read the file.
+#[test]
+fn marker_in_a_definition_with_the_url_of_a_shipped_file_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let string = json!({"type": "string"});
+    for (kind, id) in &sink_ids() {
+        let expected = format!("is not read under $id \"{id}\" below the schema root");
+        assert_only_marked_is_refused(kind, &expected, |name, schema| {
+            shadowed_file_module(&tmp, name, id, schema, &string)
+        });
+    }
+}
+
+#[trace("FR-069-AC-57")]
+// the search would read the marker in the file, which the validator does not use.
+#[test]
+fn marker_in_a_shipped_file_behind_a_definition_with_its_url_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let string = json!({"type": "string"});
+    for (kind, id) in &sink_ids() {
+        let expected = format!("is not read under $id \"{id}\" below the schema root");
+        let expected = [expected.as_str(), &expected, "is \"lst\""];
+        assert_each_marked_is_refused(kind, &expected, |name, schema| {
+            shadowed_file_module(&tmp, name, id, &string, schema)
+        });
+    }
+}
+
+#[trace("FR-069-AC-57")]
+// every `$id` of a schema below the root is refused beside a marker, used or
+// not; a name or data that looks like one is not.
+#[test]
+fn id_below_the_root_is_refused_wherever_it_is_a_schema() {
+    let tmp = TempDir::new().unwrap();
+    let id = "https://example.org/s/Inner.json";
+    let inner = json!({"$id": id, "type": "string"});
+    let build = |name: &str, definitions: &Value| {
+        let root = records_sink_module(&tmp, name, &json!("list"));
+        edit_entity(&root, |entity| {
+            entity["$defs"]["more"] = definitions.clone();
+        });
+        root
+    };
+    for (name, definitions) in [
+        ("definition", json!({"$defs": {"default": inner}})),
+        ("old-definition", json!({"definitions": {"enum": inner}})),
+        ("property", json!({"properties": {"const": inner}})),
+        ("list", json!({"allOf": [{"type": "string"}, inner]})),
+        ("unread", json!({"not": inner})),
+    ] {
+        let expected = format!("is not read under $id \"{id}\" below the schema root");
+        assert_marker_is_refused(name, &build(name, &definitions), &expected);
+    }
+    let root = build(
+        "not-an-id",
+        &json!({
+            "properties": {"$id": {"type": "string"}, "id": {"type": "string"}},
+            "id": id, "const": inner, "default": inner, "enum": [inner], "examples": [inner]
+        }),
+    );
+    assert_sink_field_is_checked(&root);
+
+    // In another file of the module.
+    let url = format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Sink.json");
+    let root = build("other-file", &json!({"$ref": url}));
+    let file = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": url,
+        "$defs": {"inner": inner}
+    });
+    fs::write(root.join("schemas/Sink.json"), file.to_string()).unwrap();
+    assert_marker_is_refused("other-file", &root, &format!("under $id \"{id}\""));
+}
+
+/// module-ok with `schema` as the inline `data_schema` of its entity.
+#[cfg(feature = "resolve-file")]
+fn inline_module(tmp: &TempDir, name: &str, schema: &Value) -> PathBuf {
+    module(tmp, name, |manifest, _| {
+        manifest["object_types"][0]["data_schema"] = serde_yaml::to_value(schema).unwrap();
+    })
+}
+
+/// Write `schema` to a file outside the module and return its `file:` URL.
+#[cfg(feature = "resolve-file")]
+fn write_file_url(tmp: &TempDir, name: &str, schema: &Value) -> String {
+    let path = tmp.path().join(name);
+    fs::write(&path, schema.to_string()).unwrap();
+    format!("file://{}", path.display())
+}
+
+#[cfg(feature = "resolve-file")]
+#[trace("FR-069-AC-57")]
+// the validator reads a `file:` URL and the search does not, so the marker may
+// be neither in that file nor beside it.
+#[test]
+fn marker_in_or_beside_a_file_that_only_the_validator_reads_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let row = format!("file://{}", tmp.path().join("row.json").display());
+    let member = json!({"properties": {"sink_field": {"$ref": row}}});
+    let expected = format!("under $ref \"{row}\" of schema member \"sink_field\"");
+    assert_only_marked_is_refused("in-file", &expected, |name, schema| {
+        write_file_url(&tmp, "row.json", schema);
+        inline_module(&tmp, name, &member)
+    });
+    write_file_url(&tmp, "row.json", &json!({"type": "integer"}));
+    assert_only_marked_is_refused("beside-file", &expected, |name, schema| {
+        let mut member = member.clone();
+        member["properties"]["zone_field"] = schema.clone();
+        inline_module(&tmp, name, &member)
+    });
+}
+
+#[cfg(feature = "resolve-file")]
+#[trace("FR-069-AC-57")]
+// the marker is in a file that another file names, behind a definition that
+// nothing references: the search does not come near it.
+#[test]
+fn marker_in_a_file_behind_another_file_is_refused() {
+    let tmp = TempDir::new().unwrap();
+    let first = format!("file://{}", tmp.path().join("first.json").display());
+    let expected = format!("is not read in \"{first}\", referenced below the schema root");
+    assert_only_marked_is_refused("behind-file", &expected, |name, schema| {
+        let second = write_file_url(&tmp, "second.json", schema);
+        write_file_url(&tmp, "first.json", &json!({"$ref": second}));
+        let unused = json!({"definitions": {"row": {"$ref": first}}});
+        inline_module(&tmp, name, &unused)
+    });
+}
+
+#[cfg(feature = "resolve-file")]
+#[trace("FR-069-AC-57")]
+// without the name of the extension, what the loader accepts does not change.
+#[test]
+fn inline_schema_without_a_marker_keeps_its_files_and_ids() {
+    let tmp = TempDir::new().unwrap();
+    let integer = write_file_url(&tmp, "integer.json", &json!({"type": "integer"}));
+    let meta = write_file_url(
+        &tmp,
+        "meta.json",
+        &json!({"$id": "https://example.org/meta"}),
+    );
+    let member = json!({"sink_field": {"$ref": integer}});
+    let inner = json!({"$id": "https://example.org/s/Inner.json", "type": "integer"});
+    for (index, schema) in [
+        json!({"properties": member}),
+        json!({"$schema": meta, "properties": member}),
+        json!({"$id": "Root.json", "properties": member}),
+        json!({"$id": "https://example.org/s/Root.json", "definitions": {"row": inner},
+            "properties": {"sink_field": {"$ref": "Inner.json"}}}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let registry = load(&inline_module(&tmp, &format!("inline-{index}"), schema));
+        assert!(
+            registry.failures().is_empty(),
+            "{schema}: {:?}",
+            reasons(&registry)
+        );
+        let entity = registry.archetype("entity").unwrap();
+        let validator = entity.data_validator().unwrap();
+        assert!(validator.is_valid(&json!({"sink_field": 7})), "{schema}");
+        assert!(!validator.is_valid(&json!({"sink_field": "x"})), "{schema}");
+    }
 }
 
 const IMPORTED: &str = "https://schemas.agent-ix.org/agent-ix/other/1.0.0/RowName.json";

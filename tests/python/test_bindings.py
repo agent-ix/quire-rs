@@ -789,6 +789,24 @@ def test_object_type_with_an_unusable_field_reference_marker_is_refused():
         assert named in str(exc.value)
 
 
+@pytest.mark.trace("FR-069-AC-57")
+def test_object_type_with_a_field_reference_marker_in_a_file_is_refused(tmp_path):
+    """The validator reads a `file:` URL that the marker search does not."""
+    row = tmp_path / "row.json"
+    schema = {"type": "object", "properties": {"row": {"$ref": row.as_uri()}}}
+    object_types = [{"name": "event", "schema": schema}]
+
+    row.write_text('{"type": "string"}')
+    context = quire.ExtractionContext.from_object_types(object_types)
+    assert context.object_type_names() == ["event"]
+    for marker in ("true", '"list"', '"lst"'):
+        row.write_text(f'{{"type": "string", "x-quire-property-field-reference": {marker}}}')
+        with pytest.raises(quire.QuireSchemaError) as exc:
+            quire.ExtractionContext.from_object_types(object_types)
+        assert "semantic.invalid-value" in str(exc.value)
+        assert row.as_uri() in str(exc.value)
+
+
 @pytest.mark.trace("FR-028-AC-8")
 def test_new_module_functions_release_the_gil_under_concurrent_calls(tmp_path):
     """The five FR-028 module functions overlap their Rust work across two Python threads."""

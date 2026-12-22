@@ -17,7 +17,9 @@ use serde_json::Value;
 
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
-use crate::loader::compile::{check_number_range, schema_draft, schema_options};
+use crate::loader::compile::{
+    check_number_range, schema_draft, schema_options, RetrievedDocuments,
+};
 
 /// Where a module's files come from.
 pub enum SchemaSource<'a> {
@@ -393,7 +395,7 @@ pub(crate) fn compile_frontmatter_documents(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, &[], false)
+    compile_with_settings(schema, documents, &[], false, &Default::default())
 }
 
 /// [`compile_documents`] where a `$ref` under the schema base of a package in
@@ -404,14 +406,17 @@ pub(crate) fn compile_with_imports(
     documents: &BTreeMap<String, Value>,
     imports: &[String],
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, imports, true)
+    compile_with_settings(schema, documents, imports, true, &Default::default())
 }
 
-fn compile_with_settings(
+/// Each document that the validator reads besides `documents` is added to
+/// `retrieved`.
+pub(crate) fn compile_with_settings(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
     imports: &[String],
     validate_formats: bool,
+    retrieved: &RetrievedDocuments,
 ) -> Result<Validator, SemanticFailure> {
     let strip = |v: &Value| {
         if imports.is_empty() {
@@ -444,7 +449,7 @@ fn compile_with_settings(
         registry = registry.add(id, resource).map_err(|e| not_schema(&e))?;
     }
     let registry = registry.prepare().map_err(|e| not_schema(&e))?;
-    let options = schema_options(schema).with_registry(&registry);
+    let options = schema_options(schema, retrieved).with_registry(&registry);
     if validate_formats {
         options
             .should_validate_formats(true)

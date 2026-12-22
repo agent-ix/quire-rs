@@ -11,7 +11,7 @@
 //! default file resolver only walks the document supplied at compile.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ix_trace_rs::implements;
 use jsonschema::Validator;
@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
-use crate::semantic::resolver::{compile_with_imports, import_package};
+use crate::semantic::resolver::{compile_with_imports, compile_with_settings, import_package};
 use crate::semantic::SemanticFailure;
 
 /// Carry-over fields that the unified archetype shape (FR-031, ADR
@@ -176,13 +176,14 @@ const UNREAD_KEYWORDS: [&str; 15] = [
     "unevaluatedProperties",
 ];
 
-/// The subschemas `node` applies through `keyword`.
+/// The subschemas `node` applies or defines through `keyword`.
 fn keyword_schemas<'a>(node: &'a Value, keyword: &str) -> Vec<&'a Value> {
     match (keyword, node.get(keyword)) {
         (_, None) => Vec::new(),
         (_, Some(Value::Array(schemas))) => schemas.iter().collect(),
         (
-            "properties" | "patternProperties" | "dependentSchemas" | "dependencies",
+            "properties" | "patternProperties" | "dependentSchemas" | "dependencies" | "$defs"
+            | "definitions",
             Some(Value::Object(schemas)),
         ) => schemas.values().collect(),
         (_, Some(schema)) => vec![schema],
@@ -240,7 +241,11 @@ pub(crate) fn property_field_reference_paths(
     imports: &[String],
 ) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
     let mut found = Vec::new();
-    if !holds_marker_name(schema) && !documents.values().any(holds_marker_name) {
+    let retrieved = RetrievedDocuments::default();
+    compile_with_settings(schema, documents, imports, true, &retrieved)?;
+    let retrieved = retrieved.lock().expect("no retriever panics");
+    let mut others = documents.values().chain(retrieved.values());
+    if !holds_marker_name(schema) && !others.any(holds_marker_name) {
         return Ok(found);
     }
     // The references in a document resolve against its `$id`. A semantic-core
@@ -265,7 +270,33 @@ pub(crate) fn property_field_reference_paths(
         &mut Vec::new(),
         &mut found,
     )?;
+    // An `$id` can give a definition the URL of another document, and a file
+    // that only the validator reads is not searched.
+    for document in std::iter::once(schema).chain(documents.resolved.values()) {
+        let keyword = id_keyword(document);
+        if let Some(id) = id_below_root(document, keyword) {
+            return Err(unread_marker(&format!("under {keyword} {id} below"), &[]));
+        }
+    }
+    if let Some(url) = retrieved.keys().next() {
+        return Err(unread_marker(&format!("in {url:?}, referenced below"), &[]));
+    }
     Ok(found)
+}
+
+/// The keywords whose value is data and not a schema.
+const DATA_KEYWORDS: [&str; 4] = ["const", "default", "enum", "examples"];
+
+/// The first `$id` (`keyword`) of a schema below `node`.
+fn id_below_root<'a>(node: &'a Value, keyword: &str) -> Option<&'a Value> {
+    let keys = node.as_object()?.keys();
+    let mut schemas = keys
+        .filter(|key| !DATA_KEYWORDS.contains(&key.as_str()))
+        .flat_map(|key| keyword_schemas(node, key));
+    schemas.find_map(|schema| {
+        let id = schema.get(keyword).filter(|id| id.is_string());
+        id.or_else(|| id_below_root(schema, keyword))
+    })
 }
 
 /// `targets` holds the `$ref` targets that contain `node`.
@@ -565,7 +596,7 @@ pub fn read_schema(path: &Path) -> Result<Value, String> {
 /// holding a number outside the finite `f64` range is refused.
 pub fn compile_schema(schema: &Value) -> Result<Validator, String> {
     check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
-    schema_options(schema)
+    schema_options(schema, &Default::default())
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
 }
@@ -617,18 +648,26 @@ pub(crate) fn schema_draft(schema: &Value) -> jsonschema::Draft {
     }
 }
 
-/// Validation options for `schema` under [`schema_draft`].
-pub(crate) fn schema_options(schema: &Value) -> jsonschema::ValidationOptions<'static> {
+/// The documents a retriever has read, by URL.
+pub(crate) type RetrievedDocuments = Arc<Mutex<std::collections::BTreeMap<String, Value>>>;
+
+/// Validation options for `schema` under [`schema_draft`]. Each document that
+/// the validator reads itself is added to `retrieved`.
+#[cfg_attr(not(feature = "resolve-file"), allow(unused_variables))]
+pub(crate) fn schema_options(
+    schema: &Value,
+    retrieved: &RetrievedDocuments,
+) -> jsonschema::ValidationOptions<'static> {
     let options = jsonschema::options().with_draft(schema_draft(schema));
     #[cfg(feature = "resolve-file")]
-    let options = options.with_retriever(CheckedFileRetriever);
+    let options = options.with_retriever(CheckedFileRetriever(Arc::clone(retrieved)));
     options
 }
 
 /// `jsonschema`'s `file:` retrieval with [`check_number_range`] applied to the
 /// document read, which would otherwise reach the validator unchecked.
 #[cfg(feature = "resolve-file")]
-struct CheckedFileRetriever;
+struct CheckedFileRetriever(RetrievedDocuments);
 
 #[cfg(feature = "resolve-file")]
 impl jsonschema::Retrieve for CheckedFileRetriever {
@@ -645,6 +684,8 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         let path = path.trim_start_matches('/');
         let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
         check_number_range(&document)?;
+        let mut retrieved = self.0.lock().map_err(|e| e.to_string())?;
+        retrieved.insert(uri.to_string(), document.clone());
         Ok(document)
     }
 }
