@@ -83,7 +83,11 @@ fn find_key(lines: &[Line<'_>], scope: Scope, key: &str) -> Option<(usize, Scope
             if let Some(item) = lines[from].text.strip_prefix('-') {
                 if let Some(value) = after_key(item.trim_start(), key) {
                     let value = value.trim_start();
-                    let key_indent = lines[from].indent + 2;
+                    let key_column = lines[from]
+                        .text
+                        .find(item.trim_start())
+                        .expect("sequence item text contains its mapping key");
+                    let key_indent = lines[from].indent + key_column;
                     let next = if value.starts_with('{') {
                         Scope::Flow {
                             line: from,
@@ -272,6 +276,19 @@ mod tests {
     #[test]
     fn inline_sequence_mapping_value_does_not_span_sibling_mapping() {
         let raw = "---\nrecords:\n  - binding:\n      name: first\n    other:\n      value: sibling\n  - binding:\n      value: own\n---\n";
+        assert_eq!(
+            key_line(raw, &path(&["records", "0", "binding", "value"])),
+            None
+        );
+        assert_eq!(
+            key_line(raw, &path(&["records", "1", "binding", "value"])),
+            Some(8)
+        );
+    }
+
+    #[test]
+    fn inline_sequence_mapping_uses_actual_key_column_after_dash() {
+        let raw = "---\nrecords:\n  -   binding:\n        name: first\n    other:\n        value: sibling\n  -   binding:\n        value: own\n---\n";
         assert_eq!(
             key_line(raw, &path(&["records", "0", "binding", "value"])),
             None
