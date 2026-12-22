@@ -26,6 +26,7 @@
     "unevaluatedProperties": {"unevaluatedProperties": "{marked}"},
     "$dynamicRef": {"$dynamicRef": "#rowAnchor"},
     "$ref": {"properties": {"sink_field": {"$ref": "#rowAnchor"}}},
+    "$ref (anchor in a list)": {"properties": {"sink_field": {"$ref": "#listedAnchor"}}},
     "recursive $ref": {"properties": {"parent": {"$ref": "#/$defs/node"}}}
   }
 }

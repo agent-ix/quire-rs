@@ -465,10 +465,13 @@ fn position_module(tmp: &TempDir, name: &str, position: &Value, schema: &Value) 
     edit_entity(&root, |entity| {
         let mut anchored = schema.clone();
         anchored["$anchor"] = json!("rowAnchor");
+        let mut listed = schema.clone();
+        listed["$anchor"] = json!("listedAnchor");
         entity["$defs"] = json!({
             "outer": {"properties": {"inner": {"$ref": "#/$defs/marked"}}},
             "marked": schema,
             "anchored": anchored,
+            "list": {"allOf": [listed]},
             "node": {"properties": {"name": schema, "parent": {"$ref": "#/$defs/node"}}}
         });
         entity["properties"]["records_sink"] = with_schema(position, schema);
@@ -485,7 +488,9 @@ fn field_reference_marker_in_an_unread_position_is_refused_at_load() {
     let positions = case["unread_positions"].as_object().unwrap();
     assert!(!positions.is_empty());
     let tmp = TempDir::new().unwrap();
-    for (index, (keyword, position)) in positions.iter().enumerate() {
+    for (index, (label, position)) in positions.iter().enumerate() {
+        // A label may add a remark in parentheses to the keyword.
+        let keyword = label.split(" (").next().unwrap();
         let plain = json!({"type": "string"});
         let registry = load(&position_module(
             &tmp,
