@@ -55,6 +55,8 @@ as it does today.
 
 > **CR-425 note (PLAT-1874):** Reserve top-level `owner` frontmatter as note-level metadata from generic record projection, alongside the existing metadata keys. An explicit `frontmatter_field` locator may still project a nested frontmatter value into the typed record's `owner` property. The scalar note metadata and typed record property are distinct; validation failures for the typed property point to the mapped leaf.
 
+> **CR-431 note (PLAT-1445):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked string member in the composed declaration record to equal a `name` in that record's typed `fields` array. A missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type.
+
 ## Inputs
 
 - `manifest.yaml` and the files under the module root (filesystem loader,
@@ -96,6 +98,9 @@ as it does today.
   it.
 - Per archetype: the resolved data schema and a compiled validator over the
   extracted record.
+- When an object property of a resolved `data_schema` is marked with
+  `x-quire-property-field-reference: true`, Quire validates its string value
+  against the `name` members of the composed record's `fields` array.
 - One `ArchetypeLoadFailure` per archetype of a refused module whose
   `reason` starts with the `semantic.*` code below, followed by the manifest
   path of the refusal (for example `object_types[entity].data_schema.schema`
@@ -165,6 +170,23 @@ Refusals, in evaluation order:
   ignored for the type name.
 - The loader SHALL NOT rewrite, normalize, or dereference a referenced schema
   before validation.
+
+Record field-reference validation:
+
+- A schema property marked `x-quire-property-field-reference: true` declares
+  that its instance value is a field name in the same composed record's
+  `fields` array. The marker applies at any nested property schema location,
+  including through a resolved `$ref`.
+- For every present marked instance member, validation SHALL require a string
+  equal to the `name` of an entry in `fields`. An absent member remains subject
+  to the ordinary schema's presence constraints; the marker does not require
+  an optional member to be present.
+- When a present member does not name a row, validation SHALL emit an error
+  `semantic.record-invalid` at that member's source line, with a diagnostic
+  naming the member and the value. The check SHALL run after record composition
+  and SHALL NOT change the extracted record or ordinary JSON Schema behavior.
+- A schema property without this marker SHALL NOT be treated as a field-name
+  reference based on its name or value shape.
 
 Duplicate declaration authority, per module after its data schemas resolve:
 
@@ -535,6 +557,7 @@ stricter of the two.
 | FR-069-AC-49 | A selected profile enforces its classification list, reports `audience` with a direction to rename to `classification`, and never rewrites the input. The object's profile wins, then the artifact's, then local string constraints. | Test |
 | FR-069-AC-50 | Closed document and declaration schemas accept core metadata while retaining local requirements, enums, nested closure and unknown-root-key errors. Declaration checks see shared values excluded from AC-34 public projection. Yield records and raw schemas are unchanged. | Test |
 | FR-069-AC-51 | A declared payload classification retains its local constraints and source. When a distinct metadata and payload source each supply classification, validation reports both lines and leaves the ambiguous value out of the composed declaration. | Test |
+| FR-069-AC-52 | For any module record schema with a nested string property marked `x-quire-property-field-reference: true`, a present value equal to a `fields[].name` validates, while a nonexistent value fails with `semantic.record-invalid` naming that property and value; an absent optional marked property and an unmarked string property do not raise this finding. The same behavior holds when the marked schema is reached through `$ref`. | Test |
 
 ## Dependencies
 
