@@ -7,6 +7,47 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522).
+
+### Fixed
+
+- Code that a literal `#if 0` disables, or that stands in the `#else` of a literal
+  `#if 1`, gives no symbols, tests or claims in C and C++ (FR-051-AC-70). A test or
+  an `implements` comment in such code counted before.
+- A C or C++ macro call at file level that reads like a definition is no longer
+  listed under a name inside it, and gives an `unnamed-declaration` warning:
+  `DEFINE(*check_led)(int x) { }`, and in C `GUARD` without a semicolon before
+  `foreach(x, xs) { }` or `if (x) { }` (FR-051-AC-67).
+- A pure virtual destructor, `virtual ~Lamp() = 0;`, is a declaration. It is not
+  listed, and an `implements` comment above it does not count (FR-051-AC-64).
+- `X::operator int() const { }`, `operator int() { }` and `~X() { }` inside a
+  function body give a `definition-in-body` warning. They were dropped without a
+  word (FR-051-AC-67).
+- `new struct lamp{1}` and the return type in `[]() -> struct lamp { }` are no
+  containers (FR-051-AC-60).
+- `int *TEST(S, C) { }` with the framework include gives an `uncounted-test` warning
+  and is not listed as a function named `TEST` (FR-051-AC-69).
+
+### Changed
+
+- `make ci` runs the test suite with `c-symbols` and `cpp-symbols` too
+  (`make test-c-family`).
+
+### Known limits
+
+- `DEFINE(*check_led())(int x) { }` at file level reads the same as a function that
+  returns a function pointer. It is listed as `check_led` and can take a claim or a
+  test registration.
+- `GUARD` without a semicolon before a macro call with a block at file level is still
+  listed under the name of the call in C++, where parameters without names are
+  ordinary, and in C when the call holds one name, as in `BOOL get(VOID) { }`.
+- A C definition with two or more parameters that have neither a type nor a name of
+  their own, `row_t get(a, b) { }`, reads the same as a guard macro before a macro
+  call. It gives a warning and is not listed.
+- Only the literals `0` and `1` are read as conditions. `#if (0)` and `#if FEATURE`
+  leave both branches in place, and a disabled branch that holds text the grammar
+  cannot read still makes the whole file unreadable, which is reported.
+
 ## [0.73.1] — 2026-12-22
 
 ### Fixed
