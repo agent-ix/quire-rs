@@ -1576,7 +1576,7 @@ fn a_macro_block_in_a_c_body_backs_no_criterion() {
 }
 
 #[cfg(feature = "c-symbols")]
-#[trace("FR-051-AC-61", "FR-051-AC-67")]
+#[trace("FR-051-AC-61", "FR-051-AC-64", "FR-051-AC-67")]
 #[test]
 fn a_comment_above_a_macro_block_in_a_c_body_claims_nothing() {
     let source = concat!(
@@ -1589,6 +1589,7 @@ fn a_comment_above_a_macro_block_in_a_c_body_claims_nothing() {
         "  return id;\n",
         "}\n",
     );
+    // The grammar misses a semicolon in this body, and the claim above it stays.
     assert_read("src/send.c", source, &[("send", 2)], &[]);
     assert_eq!(
         claims("src/send.c", source),
@@ -1641,8 +1642,18 @@ fn a_c_name_that_a_macro_makes_is_reported() {
             "action (*pick(int x))(int y) { return 0; }\n",
             "EXPORT(int) shown(int x) { return x; }\n",
             "struct lamp (made)(int x) { return lamp; }\n",
+            "void body(void) {\n",
+            "  struct LIB_API Local { int a; };\n",
+            "  static action FN(Odd)(int x) { }\n",
+            "}\n",
         ),
-        &[("plain", 8), ("pick", 9), ("shown", 10), ("made", 11)],
+        &[
+            ("plain", 8),
+            ("pick", 9),
+            ("shown", 10),
+            ("made", 11),
+            ("body", 12),
+        ],
         &[
             "unnamed-declaration:1",
             "unnamed-declaration:2",
@@ -1651,6 +1662,8 @@ fn a_c_name_that_a_macro_makes_is_reported() {
             "unnamed-declaration:5",
             "unnamed-declaration:6",
             "unnamed-declaration:7",
+            "unnamed-declaration:13",
+            "unnamed-declaration:14",
         ],
     );
 }
@@ -1895,7 +1908,7 @@ fn a_framework_test_that_does_not_count_says_why() {
         (
             "#include <gtest/gtest.h>\n#ifdef SLOW\nTEST(Suite, Case) { }\n#endif\n",
             "uncounted-test: tests/suite.cpp:3 TEST ",
-            "at file or namespace level",
+            "outside any conditional",
         ),
     ] {
         let reason = report(source);

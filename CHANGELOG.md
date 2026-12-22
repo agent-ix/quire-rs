@@ -49,7 +49,8 @@ bumps; once 1.0 ships, semver is strict.
   class in a `.h`), whose members are not listed either. Text of the declaration
   stood in for the name before, or the body was left out without a word.
 - A GoogleTest or CppUTest body that does not count as a test, for example because
-  the file does not itself include the framework header, gives an `uncounted-test`
+  the file does not itself include the framework header or because the test stands
+  inside an `#if`, gives an `uncounted-test`
   warning with its file, line and cause (FR-051-AC-69).
 - The risk ratings of FR-100 to FR-103 (FRR-003, FRR-004) are now decided: by an
   AI agent, the program's coordinator, as delegate of the owner. No person has
@@ -76,7 +77,8 @@ of 0.73.0 again.
   was too high.
 - An `implements` comment above a template, a `typedef struct`, a struct with a
   variable, an `extern "C"` function or a friend function was dropped without a
-  word, and so was a GoogleTest or CppUTest body without its direct include.
+  word. So was one above a C function whose body holds text the grammar cannot
+  read, and a GoogleTest or CppUTest body without its direct include.
 
 ### Missing from the 0.73.0 notes
 

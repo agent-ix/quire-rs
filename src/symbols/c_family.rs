@@ -342,7 +342,8 @@ fn walk(
                 ));
             } else {
                 let cause = if enabled {
-                    "it needs its own arguments and a place at file or namespace level"
+                    "it needs its own arguments and a place at file or namespace level, \
+                     outside any conditional"
                 } else if includes.redefined.contains(macro_name) {
                     "this file defines or undefines the macro itself"
                 } else {
@@ -366,7 +367,7 @@ fn walk(
                 kind,
                 container,
                 false,
-                matches!(family, Family::C) && has_error(node),
+                kind == SymbolKind::TestFunction && has_error(node),
             ));
         } else if !is_block_call(node, source) {
             out.report_unnamed(node);
