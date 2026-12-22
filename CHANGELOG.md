@@ -28,9 +28,10 @@ bumps; once 1.0 ships, semver is strict.
   and that breaks the structure of the declarations, the file is still reported
   by file name and line, and so is a file with a declaration behind a macro the
   grammar cannot read, such as an export macro before the return type. A split
-  inside a function body does not stop the file from being read.
-- A macro call with a block inside a function body, such as `TRACE(TLS) { }`, is no
-  function and no test (FR-051-AC-67). See "What 0.73.0 got wrong" below.
+  inside a function body can do that too, or can leave the file readable.
+- Nothing inside the body of a function or lambda is listed as a function or counts
+  as a test, such as the macro call with a block in `TRACE(TLS) { }`; the methods of
+  a local class are (FR-051-AC-67). See "What 0.73.0 got wrong" below.
 - Only the definition of a class, struct, union, enum or namespace, the declaration
   with the body, is a container (FR-051-AC-60). Each mention (`struct lamp *p`)
   and each forward declaration was listed as one more container with the same id.
@@ -38,6 +39,12 @@ bumps; once 1.0 ships, semver is strict.
 - A comment directly above a template, a `typedef` or variable that defines a
   struct, an `extern "C"` function or a friend function binds the definition in it
   (FR-051-AC-61).
+  A comment that stands above no definition is still dropped without a report: one
+  above a prototype, a forward declaration such as `struct lamp;`, an unnamed
+  `typedef struct { } x_t;` or an `extern "C" { }` block, and one with a blank line
+  before the definition.
+- The members of a CppUTest `TEST_GROUP` carry the name of the group, `Lamps.setup`,
+  so two groups no longer give one id twice.
 
 ### Changed
 
@@ -46,8 +53,16 @@ bumps; once 1.0 ships, semver is strict.
   (FR-051-AC-67). That covers a name that a macro makes (`int PRIV(name)(int x)`),
   a macro call in the place of a definition (`DEFINE(name) { }`), and a class head
   that the grammar reads as a function (`struct EXPORT Lamp { int a; };`, or a C++
-  class in a `.h`), whose members are not listed either. Text of the declaration
-  stood in for the name before, or the body was left out without a word.
+  class in a `.h`), whose members are not listed either. An enum behind an
+  export macro (`enum class EXPORT Colour { red, green };`) is reported too. Text
+  of the declaration stood in for the name before, or the body was left out
+  without a word.
+  Not reported and not listed: an exported C++ class whose body is empty or holds
+  only macro names (`struct EXPORT Lamp { Q_OBJECT };`), and an exported plain enum
+  with one entry. They read the same as a variable with an initialiser.
+- Text inside a function body that has the shape of a function definition, such as a
+  GNU nested function, gives a `definition-in-body` warning with its file and line
+  and no symbol (FR-051-AC-67).
 - A GoogleTest or CppUTest body that does not count as a test, for example because
   the file does not itself include the framework header or because the test stands
   inside an `#if`, gives an `uncounted-test` warning with its file, line and cause
