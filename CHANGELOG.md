@@ -26,9 +26,12 @@ bumps; once 1.0 ships, semver is strict.
 
 - A build without `c-symbols` or `cpp-symbols`, the default build included, now
   records C or C++ as an unavailable language when the scanned tree holds such
-  a file. Coverage, trace search and assurance export then refuse the tree with
-  an error instead of ignoring the file. Enable the matching feature, or
-  exclude the files from the scan (#856).
+  a file. Coverage, trace search, assurance export and the FR-045 symbol graph
+  records (`symbols::trace::graph_records`) then refuse the tree with an error
+  instead of ignoring the file. The symbol table still answers and lists the
+  unavailable language. `.h` is read as C, so a C++ tree with `.h` headers needs
+  `c-symbols` as well as `cpp-symbols`. Enable the matching features, or exclude
+  the files from the scan (#856).
 - A module that already used the name `x-quire-property-field-reference` can
   now fail to load. A mark that cannot be checked is refused: any value other
   than `true` or `"list"`, or a mark in a schema position the check does not
