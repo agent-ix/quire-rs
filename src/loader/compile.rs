@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
-use crate::semantic::resolver::{compile_with_imports, compile_with_settings, import_package};
+use crate::semantic::resolver::{compile_with_imports, import_package};
 use crate::semantic::SemanticFailure;
 
 /// Carry-over fields that the unified archetype shape (FR-031, ADR
@@ -234,17 +234,17 @@ pub struct CompiledPropertyFieldCondition {
 
 /// Compile every schema path whose property opts into Properties-row
 /// reference validation. `documents` and `imports` are those of the data
-/// validator.
+/// validator, and `retrieved` holds what its compilation read besides them.
 pub(crate) fn property_field_reference_paths(
     schema: &Value,
     documents: &std::collections::BTreeMap<String, Value>,
     imports: &[String],
+    retrieved: &RetrievedDocuments,
 ) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
     let mut found = Vec::new();
-    let retrieved = RetrievedDocuments::default();
-    compile_with_settings(schema, documents, imports, true, &retrieved)?;
     let retrieved = retrieved.lock().expect("no retriever panics");
-    let mut others = documents.values().chain(retrieved.values());
+    let read = retrieved.iter().map(|(_, document)| document);
+    let mut others = documents.values().chain(read);
     if !holds_marker_name(schema) && !others.any(holds_marker_name) {
         return Ok(found);
     }
@@ -270,15 +270,16 @@ pub(crate) fn property_field_reference_paths(
         &mut Vec::new(),
         &mut found,
     )?;
-    // An `$id` can give a definition the URL of another document, and a file
-    // that only the validator reads is not searched.
+    // An `$id` can give a definition the URL of another document, a `$schema`
+    // can change how it is read, and a file that only the validator reads is
+    // not searched.
     for document in std::iter::once(schema).chain(documents.resolved.values()) {
-        let keyword = id_keyword(document);
-        if let Some(id) = id_below_root(document, keyword) {
-            return Err(unread_marker(&format!("under {keyword} {id} below"), &[]));
+        if let Some((keyword, value)) = rebased_below_root(document, id_keyword(document)) {
+            let position = format!("under {keyword} {value} below");
+            return Err(unread_marker(&position, &[]));
         }
     }
-    if let Some(url) = retrieved.keys().next() {
+    if let Some((url, _)) = retrieved.first() {
         return Err(unread_marker(&format!("in {url:?}, referenced below"), &[]));
     }
     Ok(found)
@@ -287,15 +288,21 @@ pub(crate) fn property_field_reference_paths(
 /// The keywords whose value is data and not a schema.
 const DATA_KEYWORDS: [&str; 4] = ["const", "default", "enum", "examples"];
 
-/// The first `$id` (`keyword`) of a schema below `node`.
-fn id_below_root<'a>(node: &'a Value, keyword: &str) -> Option<&'a Value> {
+/// The first `$id` (`id_keyword`) or `$schema` of a schema below `node`.
+fn rebased_below_root<'a>(
+    node: &'a Value,
+    id_keyword: &'static str,
+) -> Option<(&'static str, &'a Value)> {
     let keys = node.as_object()?.keys();
     let mut schemas = keys
         .filter(|key| !DATA_KEYWORDS.contains(&key.as_str()))
         .flat_map(|key| keyword_schemas(node, key));
     schemas.find_map(|schema| {
-        let id = schema.get(keyword).filter(|id| id.is_string());
-        id.or_else(|| id_below_root(schema, keyword))
+        let mut own = [id_keyword, "$schema"]
+            .into_iter()
+            .filter_map(|keyword| Some((keyword, schema.get(keyword)?)));
+        own.find(|(_, value)| value.is_string())
+            .or_else(|| rebased_below_root(schema, id_keyword))
     })
 }
 
@@ -595,8 +602,16 @@ pub fn read_schema(path: &Path) -> Result<Value, String> {
 /// Compile a parsed JSON Schema document into a runtime validator. A document
 /// holding a number outside the finite `f64` range is refused.
 pub fn compile_schema(schema: &Value) -> Result<Validator, String> {
+    compile_schema_recording(schema, &Default::default())
+}
+
+/// [`compile_schema`] that adds each document it reads to `retrieved`.
+pub(crate) fn compile_schema_recording(
+    schema: &Value,
+    retrieved: &RetrievedDocuments,
+) -> Result<Validator, String> {
     check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
-    schema_options(schema, &Default::default())
+    schema_options(schema, retrieved)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
 }
@@ -648,8 +663,9 @@ pub(crate) fn schema_draft(schema: &Value) -> jsonschema::Draft {
     }
 }
 
-/// The documents a retriever has read, by URL.
-pub(crate) type RetrievedDocuments = Arc<Mutex<std::collections::BTreeMap<String, Value>>>;
+/// Each document a retriever has read, with its URL. A file that is read twice
+/// is listed twice, because it can change in between.
+pub(crate) type RetrievedDocuments = Arc<Mutex<Vec<(String, Value)>>>;
 
 /// Validation options for `schema` under [`schema_draft`]. Each document that
 /// the validator reads itself is added to `retrieved`.
@@ -685,7 +701,7 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
         check_number_range(&document)?;
         let mut retrieved = self.0.lock().map_err(|e| e.to_string())?;
-        retrieved.insert(uri.to_string(), document.clone());
+        retrieved.push((uri.to_string(), document.clone()));
         Ok(document)
     }
 }

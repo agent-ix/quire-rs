@@ -19,6 +19,7 @@ use crate::loader::compile::{
     compile_schema, property_field_reference_paths, CompiledPropertyFieldReference,
 };
 use crate::parser::FrontmatterStatus;
+use crate::semantic::resolver::compile_with_settings;
 use crate::semantic::{EdgeVerb, RelationVocabulary, RELATIONSHIPS_TOKEN};
 use crate::validate_document::property_field_reference_findings;
 use crate::vocab::AllowedLinks;
@@ -516,10 +517,11 @@ fn compile_object_type_snapshots(
             let compiled =
                 crate::semantic::resolver::module_schema_documents(root, &|_| None, &module_base)
                     .and_then(|documents| {
-                        let validator = crate::semantic::compile_documents(root, &documents)?;
+                        let read = Default::default();
+                        let validator = compile_with_settings(root, &documents, &[], true, &read)?;
                         Ok((
                             validator,
-                            property_field_reference_paths(&schema, &documents, &[])?,
+                            property_field_reference_paths(&schema, &documents, &[], &read)?,
                         ))
                     });
             match compiled {

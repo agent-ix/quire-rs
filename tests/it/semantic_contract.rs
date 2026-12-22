@@ -1014,6 +1014,35 @@ fn marker_in_a_shipped_file_behind_a_definition_with_its_url_is_refused() {
 }
 
 #[trace("FR-069-AC-57")]
+// a `$schema` below the root changes which keywords count: here the draft-04
+// `id` gives the definition the URL of the shipped file.
+#[test]
+fn schema_dialect_below_the_root_is_refused_beside_a_marker() {
+    let draft_04 = "http://json-schema.org/draft-04/schema#";
+    let url = format!("{BASE}/agent-ix/spec-objects-fixture/0.1.0/Sink.json");
+    let tmp = TempDir::new().unwrap();
+    let expected = format!("is not read under $schema \"{draft_04}\" below the schema root");
+    assert_only_marked_is_refused("dialect", &expected, |name, schema| {
+        let root = records_sink_module(&tmp, name, &json!("list"));
+        let mut definition = schema.clone();
+        definition["$schema"] = json!(draft_04);
+        definition["id"] = json!(url);
+        edit_entity(&root, |entity| {
+            entity["$defs"] = json!({"Sink": definition});
+            entity["properties"]["records_sink"] =
+                json!({"properties": {"sink_field": {"$ref": url}}});
+        });
+        let file = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": url,
+            "type": "string"
+        });
+        fs::write(root.join("schemas/Sink.json"), file.to_string()).unwrap();
+        root
+    });
+}
+
+#[trace("FR-069-AC-57")]
 // every `$id` of a schema below the root is refused beside a marker, used or
 // not; a name or data that looks like one is not.
 #[test]
@@ -1041,7 +1070,9 @@ fn id_below_the_root_is_refused_wherever_it_is_a_schema() {
     let root = build(
         "not-an-id",
         &json!({
-            "properties": {"$id": {"type": "string"}, "id": {"type": "string"}},
+            "properties": {
+                "$id": {"type": "string"}, "id": {"type": "string"}, "$schema": {"type": "string"}
+            },
             "id": id, "const": inner, "default": inner, "enum": [inner], "examples": [inner]
         }),
     );

@@ -44,6 +44,8 @@ pub struct ResolvedSchema {
     pub path: String,
     /// Every declared-import `$ref` the schema's module files carry.
     pub import_refs: Vec<ImportRef>,
+    /// Each document the validator read besides `documents`.
+    pub(crate) retrieved: RetrievedDocuments,
 }
 
 /// A `$ref` under the schema base of a declared import (FR-069), admitted
@@ -256,7 +258,9 @@ pub(crate) fn resolve_reference_at(
     };
     let (documents, mut import_refs) =
         walk_documents(&schema, &siblings, &module_base, imports).map_err(relocate)?;
-    let validator = compile_with_imports(&schema, &documents, imports).map_err(relocate)?;
+    let retrieved = RetrievedDocuments::default();
+    let validator =
+        compile_with_settings(&schema, &documents, imports, true, &retrieved).map_err(relocate)?;
     // The root document may carry no `$id`; its file name is the type then.
     let root_name = type_name_of(rel);
     for r in &mut import_refs {
@@ -270,6 +274,7 @@ pub(crate) fn resolve_reference_at(
         documents,
         path: rel.to_string(),
         import_refs,
+        retrieved,
     })
 }
 

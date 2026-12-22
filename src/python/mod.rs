@@ -1011,9 +1011,11 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
             .remove("schema")
             .or_else(|| map.remove("data_schema"))
             .unwrap_or_else(|| serde_json::json!({"type": "object"}));
-        let validator = crate::loader::compile::compile_schema(&schema).map_err(|m| {
-            QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}"))
-        })?;
+        let retrieved = Default::default();
+        let validator = crate::loader::compile::compile_schema_recording(&schema, &retrieved)
+            .map_err(|m| {
+                QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}"))
+            })?;
         let body_extraction = match map.remove("body_extraction") {
             Some(Value::Null) | None => None,
             Some(value) => {
@@ -1035,6 +1037,7 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
                 &raw,
                 &std::collections::BTreeMap::new(),
                 &[],
+                &retrieved,
             )
             .map_err(|error| {
                 QuireSchemaError::new_err(format!(
