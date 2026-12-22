@@ -128,7 +128,11 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
                 "conditional_field": {"oneOf": [
                     {"type": "string", "x-quire-property-field-reference": true},
                     {"type": "integer"}
-                ]}
+                ]},
+                "conditional_values": {"type": "array", "items": {"oneOf": [
+                    {"type": "string", "x-quire-property-field-reference": true},
+                    {"type": "integer"}
+                ]}}
             },
             "required": ["actor_field", "item_field", "action_field", "referenced_fields"],
             "additionalProperties": false
@@ -156,6 +160,23 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
     let valid = case["document"].as_str().unwrap();
     let result = quire_rs::validate_document_in_registry(&registry, entity, valid);
     assert!(result.is_valid, "{:?}", result.errors);
+
+    let mixed_array = valid.replace(
+        "conditional_values: [action, 7]",
+        "conditional_values: [action, 7, missing]",
+    );
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &mixed_array);
+    let finding = result
+        .errors
+        .iter()
+        .find(|finding| finding.message.starts_with("semantic.record-invalid"))
+        .expect("active string alternative in mixed array is enforced");
+    assert!(
+        finding.message.contains("conditional_values[2]"),
+        "{}",
+        finding.message
+    );
+    assert!(finding.message.contains("missing"), "{}", finding.message);
 
     let absent = case["valid_absent_optional_document"].as_str().unwrap();
     let result = quire_rs::validate_document_in_registry(&registry, entity, absent);

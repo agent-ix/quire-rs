@@ -553,19 +553,23 @@ fn property_field_reference_findings(
         .collect();
     let mut findings = Vec::new();
     for reference in paths {
-        let applicable = reference.conditions.iter().all(|condition| {
-            let mut values = Vec::new();
-            collect_instance_values(declaration, &condition.path, 0, "", &mut values);
-            values
-                .iter()
-                .any(|(_, value)| condition.validator.is_valid(value))
-        });
-        if !applicable || reference.path.is_empty() {
+        if reference.path.is_empty() {
             continue;
         }
         let mut values = Vec::new();
         collect_instance_values(declaration, &reference.path, 0, "", &mut values);
         for (instance_path, value) in values {
+            let applicable = reference.conditions.iter().all(|condition| {
+                let mut values = Vec::new();
+                collect_instance_values(declaration, &condition.path, 0, "", &mut values);
+                values.iter().any(|(condition_path, condition_value)| {
+                    instance_path_is_within(&instance_path, condition_path)
+                        && condition.validator.is_valid(condition_value)
+                })
+            });
+            if !applicable {
+                continue;
+            }
             let name = value.as_str();
             if name.map_or(true, |name| !field_names.contains(name)) {
                 findings.push((
@@ -578,6 +582,15 @@ fn property_field_reference_findings(
         }
     }
     findings
+}
+
+fn instance_path_is_within(instance_path: &str, parent_path: &str) -> bool {
+    if parent_path.is_empty() || instance_path == parent_path {
+        return true;
+    }
+    instance_path
+        .strip_prefix(parent_path)
+        .is_some_and(|suffix| suffix.starts_with('.') || suffix.starts_with('['))
 }
 
 fn collect_instance_values<'a>(

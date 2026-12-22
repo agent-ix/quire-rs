@@ -83,13 +83,19 @@ fn find_key(lines: &[Line<'_>], scope: Scope, key: &str) -> Option<(usize, Scope
             if let Some(item) = lines[from].text.strip_prefix('-') {
                 if let Some(value) = after_key(item.trim_start(), key) {
                     let value = value.trim_start();
+                    let key_indent = lines[from].indent + 2;
                     let next = if value.starts_with('{') {
                         Scope::Flow {
                             line: from,
                             col: lines[from].text.len() - value.len(),
                         }
                     } else {
-                        Scope::Block { from: from + 1, to }
+                        Scope::Block {
+                            from: from + 1,
+                            to: (from + 1..to)
+                                .find(|&index| lines[index].indent <= key_indent)
+                                .unwrap_or(to),
+                        }
                     };
                     return Some((lines[from].number, next));
                 }
@@ -261,5 +267,18 @@ mod tests {
     fn numeric_mapping_keys_are_not_sequence_indices() {
         let raw = "---\nvalues:\n  0: first\n  1: second\n---\n";
         assert_eq!(key_line(raw, &path(&["values", "1"])), Some(4));
+    }
+
+    #[test]
+    fn inline_sequence_mapping_value_does_not_span_sibling_mapping() {
+        let raw = "---\nrecords:\n  - binding:\n      name: first\n    other:\n      value: sibling\n  - binding:\n      value: own\n---\n";
+        assert_eq!(
+            key_line(raw, &path(&["records", "0", "binding", "value"])),
+            None
+        );
+        assert_eq!(
+            key_line(raw, &path(&["records", "1", "binding", "value"])),
+            Some(8)
+        );
     }
 }
