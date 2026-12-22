@@ -55,7 +55,7 @@ as it does today.
 
 > **CR-425 note (PLAT-1874):** Reserve top-level `owner` frontmatter as note-level metadata from generic record projection, alongside the existing metadata keys. An explicit `frontmatter_field` locator may still project a nested frontmatter value into the typed record's `owner` property. The scalar note metadata and typed record property are distinct; validation failures for the typed property point to the mapped leaf.
 
-> **CR-431 note (PLAT-1445):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type.
+> **CR-431 note (PLAT-1445, PLAT-1562):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type. The value `"list"` asks the same and also requires the named row to hold a list. Any other value refuses the archetype at load, so a misspelled value cannot turn the check off. Affected criteria: FR-069-AC-52, FR-069-AC-53, FR-069-AC-54.
 
 ## Inputs
 
@@ -100,7 +100,8 @@ as it does today.
   extracted record.
 - When an object property of a resolved `data_schema` is marked with
   `x-quire-property-field-reference: true`, Quire validates its string value
-  against the `name` members of the composed record's `fields` array.
+  against the `name` members of the composed record's `fields` array. The
+  value `"list"` also requires the named entry to hold a list.
 - One `ArchetypeLoadFailure` per archetype of a refused module whose
   `reason` starts with the `semantic.*` code below, followed by the manifest
   path of the refusal (for example `object_types[entity].data_schema.schema`
@@ -185,6 +186,22 @@ Record field-reference validation:
   `semantic.record-invalid` at that member's source line, with a diagnostic
   naming the member and the value. The check SHALL run after record composition
   and SHALL NOT change the extracted record or ordinary JSON Schema behavior.
+- A property marked `x-quire-property-field-reference: "list"` SHALL meet every
+  rule above, and the entry it names SHALL hold a list: the `upper` bound of
+  that entry's `type.multiplicity` is absent or greater than 1
+  ([FR-070](./FR-070-typed-properties-extraction.md)). The `Multiplicity` cell
+  of a table row and the bracket of a fence row both extract to that member,
+  so both forms are read the same way. The type name does not make a row a
+  list. For a row that is not a list, validation SHALL emit
+  `semantic.record-invalid` at the member's source line, with a diagnostic that
+  names the member and the value and says that the row is not a list.
+- When `$ref` or `allOf` puts more than one marker on a member, validation
+  SHALL apply each and report one finding for one cause.
+- If the extension has a value other than `true` and `"list"` at a schema
+  location where the marker applies, then the loader SHALL refuse the archetype
+  with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the
+  schema member and the value. `false` is refused too: a member that is not a
+  reference omits the extension.
 - A schema property without this marker SHALL NOT be treated as a field-name
   reference based on its name or value shape.
 
@@ -558,6 +575,8 @@ stricter of the two.
 | FR-069-AC-50 | Closed document and declaration schemas accept core metadata while retaining local requirements, enums, nested closure and unknown-root-key errors. Declaration checks see shared values excluded from AC-34 public projection. Yield records and raw schemas are unchanged. | Test |
 | FR-069-AC-51 | A declared payload classification retains its local constraints and source. When a distinct metadata and payload source each supply classification, validation reports both lines and leaves the ambiguous value out of the composed declaration. | Test |
 | FR-069-AC-52 | For any module record schema with a nested property marked `x-quire-property-field-reference: true`, a present string value equal to a `fields[].name` validates, while a non-string or nonexistent value fails with `semantic.record-invalid` naming that property and value; an absent optional marked property and an unmarked property do not raise this finding. The same behavior holds when the marked schema is reached through a local or module `$ref` or an `allOf` branch. Markers in inactive `anyOf` or `oneOf` alternatives do not apply. Findings identify the authored array element line when the marked property is an array item. | Test |
+| FR-069-AC-53 | A member marked `x-quire-property-field-reference: "list"` validates when it names a row whose multiplicity has no `upper` bound or one greater than 1, in the table form and in the fence form. It fails with one `semantic.record-invalid` at the member's authored line, naming the member and the value and saying that the row is not a list, when the row's `upper` bound is 1 or less. A value that names no row fails with the AC-52 message instead. A member marked `true` accepts the same scalar row. | Test |
+| FR-069-AC-54 | A `data_schema` whose `x-quire-property-field-reference` value is neither `true` nor `"list"` (another string, `false`, `null`, a number, an array or an object), on a nested property or in an `anyOf` or `oneOf` alternative, fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the schema member and the value. The same schema with `true` or `"list"` loads. | Test |
 
 ## Dependencies
 
