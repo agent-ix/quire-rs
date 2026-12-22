@@ -210,6 +210,12 @@ test-fr051-e10:
 test:
 	$(CARGO) test --locked
 
+# The C and C++ adapters are opt-in (FR-051-AC-63), so `make test` compiles
+# neither them nor their tests.
+.PHONY: test-c-family
+test-c-family:
+	$(CARGO) test --locked --features c-symbols,cpp-symbols
+
 .PHONY: build
 build:
 	$(CARGO) build --locked --release
@@ -495,7 +501,7 @@ check-wasm:
 	CARGO_TARGET_DIR=target/wasm-check $(CARGO) check --locked --target wasm32-unknown-unknown --no-default-features --features wasm --quiet
 	$(CARGO) test --locked --no-default-features --features wasm --quiet --test it -- semantic_contract:: semantic_properties:: semantic_clauses:: semantic_surface:: semantic_relations::
 
-ci: release-evidence-preflight fmt-check lint check-python check-python-symbols check-typescript-symbols check-shell-symbols check-no-adapters check-wasm check-tools test deny deny-grammars audit-property audit-static validate
+ci: release-evidence-preflight fmt-check lint check-python check-python-symbols check-typescript-symbols check-shell-symbols check-no-adapters check-wasm check-tools test test-c-family deny deny-grammars audit-property audit-static validate
 
 # =============================================================================
 # Python wheel / sdist

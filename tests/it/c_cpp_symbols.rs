@@ -1938,6 +1938,21 @@ fn a_framework_test_that_does_not_count_says_why() {
             "no type or macro before it",
         ),
         (
+            "#include <gtest/gtest.h>\nint *TEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:2 TEST ",
+            "no type or macro before it",
+        ),
+        (
+            "#if 0\n#include <gtest/gtest.h>\n#endif\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:4 TEST ",
+            missing,
+        ),
+        (
+            "#include <gtest/gtest.h>\n#if 1\nTEST(Suite, Case) { }\n#else\nTEST(Suite, Off) { }\n#endif\n",
+            "uncounted-test: tests/suite.cpp:3 TEST ",
+            "outside any conditional",
+        ),
+        (
             "#include <gtest/gtest.h>\nBEGIN_OLD_API\nTEST(Suite, Case) { }\n",
             "uncounted-test: tests/suite.cpp:2 TEST ",
             "no type or macro before it",
@@ -2024,6 +2039,9 @@ fn nothing_in_a_cpp_body_is_listed_and_a_definition_there_is_reported() {
         ),
         ("int nested(int b) { return b; }", &["definition-in-body:4"]),
         ("Lamp::Lamp(int b) { }", &["definition-in-body:4"]),
+        ("Lamp::operator int() const { }", &["definition-in-body:4"]),
+        ("operator int() { }", &["definition-in-body:4"]),
+        ("~Lamp() { }", &["definition-in-body:4"]),
         (
             "void TEST_GROUP(int b) { int nested(int c) { return c; } }",
             &["definition-in-body:4", "definition-in-body:4"],
@@ -2135,4 +2153,245 @@ fn a_comment_above_a_linkage_block_binds_nothing() {
         claims("src/lamp.cpp", source),
         expected_claims(&[("FR-001-AC-2", "level")])
     );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-70")]
+#[test]
+fn a_c_branch_that_a_literal_condition_disables_gives_nothing() {
+    let source = concat!(
+        "#if 0 // off\n",
+        "// implements: FR-001-AC-1\nint a(void) { }\n",
+        "#elif X\nint b(void) { }\n",
+        "#else\n",
+        "// implements: FR-001-AC-2\nint c(void) { }\n",
+        "#endif\n",
+        "#if 1 /* on */\n",
+        "// implements: FR-001-AC-3\nint d(void) { }\n",
+        "#elif X\nint e(void) { }\n",
+        "#else\n",
+        "// implements: FR-001-AC-4\nint f(void) { }\nFN(odd)(int x) { }\n",
+        "#endif\n",
+        "#if (0)\nint g(void) { }\n#endif\n",
+        "#if FEATURE\nint h(void) { }\n#else\nint i(void) { }\n#endif\n",
+        "void body(void) {\n#if 0\n  struct off { int a; };\n#else\n  struct on { int a; };\n#endif\n}\n",
+    );
+    assert_read(
+        "src/branch.c",
+        source,
+        &[
+            ("b", 5),
+            ("c", 8),
+            ("d", 12),
+            ("g", 21),
+            ("h", 24),
+            ("i", 26),
+            ("body", 28),
+            ("on", 32),
+        ],
+        &[],
+    );
+    assert_eq!(
+        claims("src/branch.c", source),
+        expected_claims(&[("FR-001-AC-2", "c"), ("FR-001-AC-3", "d")])
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-62", "FR-051-AC-70")]
+#[test]
+fn a_unity_registration_reads_no_disabled_branch() {
+    const MAIN: &str = "int main(void) { UNITY_BEGIN(); RUN_TEST(check); return UNITY_END(); }\n";
+    let read = |source: String| extract_file("tests/check.c", SourceLanguage::C, &source);
+    let absent = read(format!(
+        "#include \"unity.h\"\nvoid check(void);\n#if 0\nvoid check(void) {{ }}\n#endif\n{MAIN}"
+    ));
+    assert!(absent.symbols.is_empty(), "{:#?}", absent.symbols);
+    assert_eq!(absent.diagnostics.len(), 1);
+    assert!(absent.diagnostics[0]
+        .reason
+        .contains("'check' does not resolve to exactly one same-file definition"));
+    for (source, kind, line) in [
+        (
+            format!("#include \"unity.h\"\n#if 0\nvoid check(void) {{ }}\n#else\nvoid check(void) {{ }}\n#endif\n{MAIN}"),
+            SymbolKind::TestFunction,
+            5,
+        ),
+        (
+            format!("#if 0\n#include \"unity.h\"\n#endif\nvoid check(void) {{ }}\n{MAIN}"),
+            SymbolKind::Function,
+            4,
+        ),
+    ] {
+        let extracted = read(source);
+        assert!(extracted.diagnostics.is_empty(), "{:#?}", extracted.diagnostics);
+        let check = extracted
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.qualified_name == "check")
+            .map(|symbol| (symbol.kind, symbol.line))
+            .collect::<Vec<_>>();
+        assert_eq!(check, [(kind, line)]);
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-70")]
+#[test]
+fn a_cpp_branch_that_a_literal_condition_disables_gives_nothing() {
+    let source = concat!(
+        "#include <gtest/gtest.h>\n",
+        "#if 0\n#define TEST(a, b) fake(a, b)\nTEST(Suite, Off) { }\n#endif\n",
+        "TEST(Suite, On) { }\n",
+        "class Lamp {\n",
+        "#if 0\n  // implements: FR-001-AC-1\n  void off() { }\n",
+        "#else\n  // implements: FR-001-AC-2\n  void on() { }\n#endif\n",
+        "};\n",
+        "#if 0\nenum class EXPORT Colour { red, green };\n#endif\n",
+    );
+    assert_read(
+        "tests/branch.cpp",
+        source,
+        &[("Suite.On", 6), ("Lamp", 7), ("Lamp.on", 13)],
+        &[],
+    );
+    assert_eq!(
+        claims("tests/branch.cpp", source),
+        expected_claims(&[("FR-001-AC-2", "Lamp.on")])
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-61", "FR-051-AC-62", "FR-051-AC-67")]
+#[test]
+fn a_c_macro_call_that_reads_like_a_definition_is_reported() {
+    for definition in [
+        "DEFINE(*check)(int x) { go(); }",
+        "int (*check)(int x) { go(); }",
+        "row_t (*check[2])(int x) { go(); }",
+        "GUARD check(x, xs) { go(); }",
+        "UNUSED(a) check(x, xs) { go(); }",
+        "GUARD if (x) { go(); }",
+    ] {
+        let source = format!("// implements: FR-001-AC-1\n{definition}\nint live(void) {{ }}\n");
+        assert_read(
+            "src/guard.c",
+            &source,
+            &[("live", 3)],
+            &["unnamed-declaration:2"],
+        );
+        assert!(claims("src/guard.c", &source).is_empty(), "{definition}");
+    }
+    let registered = extract_file(
+        "tests/guard.c",
+        SourceLanguage::C,
+        concat!(
+            "#include \"unity.h\"\nvoid check(void);\nDEFINE(*check)(int x) { go(); }\n",
+            "int main(void) { UNITY_BEGIN(); RUN_TEST(check); return UNITY_END(); }\n",
+        ),
+    );
+    assert!(registered.symbols.is_empty(), "{:#?}", registered.symbols);
+    assert_eq!(registered.diagnostics.len(), 1);
+    // These are definitions, or read the same as one.
+    assert_eq!(
+        names_and_lines(
+            "src/plain.c",
+            concat!(
+                "row_t (*pick(int x))(int y) { }\n",
+                "row_t old(a, b) int a, b; { }\n",
+                "BOOL get(VOID) { }\n",
+                "row_t put(row_t a, row_t b) { }\n",
+                "int bare(a, b) { }\n",
+                "DEFINE(*made())(int x) { }\n",
+            )
+        ),
+        expected(&[
+            ("pick", 1),
+            ("old", 2),
+            ("get", 3),
+            ("put", 4),
+            ("bare", 5),
+            ("made", 6)
+        ])
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-66", "FR-051-AC-67")]
+#[test]
+fn a_cpp_pointer_with_a_body_is_reported_and_no_function() {
+    assert_read(
+        "src/guard.cpp",
+        concat!(
+            "DEFINE(*check)(int x) { go(); }\n",
+            "row_t (&check)(int x) { go(); }\n",
+            "row_t (Lamp::*check)(int x) { go(); }\n",
+            "int (Lamp::plain)(int x) { go(); }\n",
+            "row_t (room::Lamp::*pick(int x))(int y) { go(); }\n",
+            "Status on(Event, Context) { }\n",
+        ),
+        &[("Lamp.plain", 4), ("pick", 5), ("on", 6)],
+        &[
+            "unnamed-declaration:1",
+            "unnamed-declaration:2",
+            "unnamed-declaration:3",
+        ],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-64", "FR-062-AC-1")]
+#[test]
+fn a_pure_virtual_member_is_a_declaration_and_takes_no_claim() {
+    let source = concat!(
+        "struct Lamp {\n",
+        "  // implements: FR-001-AC-1\n  virtual ~Lamp() = 0;\n",
+        "  // implements: FR-001-AC-2\n  virtual void on() = 0;\n",
+        "  // implements: FR-001-AC-3\n  virtual Lamp &operator=(int) = 0;\n",
+        "  // implements: FR-001-AC-4\n  virtual operator int() const = 0;\n",
+        "  // implements: FR-001-AC-5\n  Lamp() = default;\n",
+        "};\n",
+        "// implements: FR-001-AC-6\nLamp::~Lamp() { }\n",
+    );
+    assert_read(
+        "src/lamp.cpp",
+        source,
+        &[("Lamp", 1), ("Lamp.Lamp", 11), ("Lamp.~Lamp", 14)],
+        &[],
+    );
+    assert_eq!(
+        claims("src/lamp.cpp", source),
+        expected_claims(&[("FR-001-AC-5", "Lamp.Lamp"), ("FR-001-AC-6", "Lamp.~Lamp")])
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-60")]
+#[test]
+fn the_type_of_a_new_expression_or_a_lambda_result_is_no_container() {
+    assert_read(
+        "src/make.cpp",
+        concat!(
+            "void make() {\n",
+            "  auto run = []() -> struct lamp { return {}; };\n",
+            "  use(new struct lamp{});\n",
+            "  use(new struct lamp{1});\n",
+            "  struct local { int a; };\n",
+            "}\n",
+        ),
+        &[("make", 1), ("local", 5)],
+        &[],
+    );
+}
+
+#[trace("FR-051-AC-63")]
+#[test]
+fn make_ci_runs_the_suite_with_both_c_family_features() {
+    let makefile = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Makefile"))
+        .expect("the Makefile");
+    assert!(makefile
+        .lines()
+        .any(|line| line.starts_with("ci:") && line.contains(" test-c-family ")));
+    assert!(makefile
+        .contains("test-c-family:\n\t$(CARGO) test --locked --features c-symbols,cpp-symbols\n"));
 }

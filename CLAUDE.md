@@ -9,6 +9,7 @@ make fmt            # format with rustfmt
 make fmt-check      # verify formatting (CI gate)
 make lint           # clippy with -D warnings
 make test           # cargo test
+make test-c-family  # cargo test --features c-symbols,cpp-symbols (the opt-in C and C++ adapters)
 make build          # release build
 make clean          # cargo clean
 make deny           # cargo deny check licenses; all-feature dependency bans
@@ -17,7 +18,7 @@ make audit-static   # run every scripts/audits/*.sh
 make check-python   # type-check --features python (own CARGO_TARGET_DIR)
 make check-python-symbols # cargo check --no-default-features --features python-symbols (own CARGO_TARGET_DIR)
 make deny-grammars  # cargo deny --features typescript-symbols check licenses (covers the grammar dep not yet in default)
-make ci             # fmt-check + lint + check-python + check-python-symbols + test + deny + deny-grammars + audit-property + audit-static
+make ci             # fmt-check + lint + check-python + check-python-symbols + test + test-c-family + deny + deny-grammars + audit-property + audit-static
 make ci-python      # build the wheel + run the PyO3 binding suite
 ```
 

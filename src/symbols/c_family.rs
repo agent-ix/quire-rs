@@ -44,7 +44,8 @@ impl Parsed {
     "FR-051-AC-64",
     "FR-051-AC-67",
     "FR-051-AC-68",
-    "FR-051-AC-69"
+    "FR-051-AC-69",
+    "FR-051-AC-70"
 )]
 pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
@@ -209,6 +210,43 @@ fn is_in_body(definition: Node<'_>, source: &str) -> bool {
     })
 }
 
+/// Whether `child` stands in the branch of `conditional` that a literal `#if 0`
+/// or `#if 1` disables. No other condition is evaluated.
+#[implements("FR-051-AC-70")]
+fn is_disabled(conditional: Node<'_>, child: Node<'_>, source: &str) -> bool {
+    if conditional.kind() != "preproc_if" {
+        return false;
+    }
+    let is_alternative = conditional.child_by_field_name("alternative") == Some(child);
+    match conditional
+        .child_by_field_name("condition")
+        .map(|condition| node_text(condition, source))
+    {
+        Some("0") => !is_alternative,
+        Some("1") => is_alternative,
+        _ => false,
+    }
+}
+
+/// Whether `node` names the type of a `new` expression or a trailing return
+/// type. C++ defines no type there; the braces hold an initialiser or a body.
+fn is_type_mention(node: Node<'_>) -> bool {
+    let mut outer = node.parent();
+    while let Some(descriptor) = outer.filter(|outer| outer.kind() == "type_descriptor") {
+        outer = descriptor.parent();
+    }
+    outer.is_some_and(|outer| matches!(outer.kind(), "new_expression" | "trailing_return_type"))
+}
+
+/// Whether `definition` is a declaration without a body, `virtual ~Lamp() = 0;`.
+fn is_pure_virtual(definition: Node<'_>) -> bool {
+    let mut cursor = definition.walk();
+    let found = definition
+        .named_children(&mut cursor)
+        .any(|child| child.kind() == "pure_virtual_clause");
+    found
+}
+
 fn is_group_macro(name: &str) -> bool {
     matches!(name, "TEST_GROUP" | "TEST_GROUP_BASE")
 }
@@ -220,9 +258,14 @@ fn is_block_call(definition: Node<'_>, source: &str) -> bool {
         return true;
     };
     match definition.child_by_field_name("type") {
-        None => declarator
-            .child_by_field_name("declarator")
-            .is_none_or(|head| head.kind() != "qualified_identifier"),
+        // A macro has a plain name; `X::X() { }` and `operator int() { }` do not.
+        None => !matches!(
+            declarator
+                .child_by_field_name("declarator")
+                .unwrap_or(declarator)
+                .kind(),
+            "qualified_identifier" | "operator_cast" | "destructor_name"
+        ),
         Some(declared) => {
             node_text(declared, source) == "else"
                 || matches!(declared.kind(), "type_identifier" | "macro_type_specifier")
@@ -339,7 +382,9 @@ impl Includes {
             }
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                visit(child, source, includes);
+                if !is_disabled(node, child, source) {
+                    visit(child, source, includes);
+                }
             }
         }
         visit(root, source, &mut includes);
@@ -363,7 +408,8 @@ fn walk(
             | "union_specifier"
             | "enum_specifier"
             | "namespace_definition"
-    ) && node.child_by_field_name("body").is_some();
+    ) && node.child_by_field_name("body").is_some()
+        && !is_type_mention(node);
     if is_container {
         if let Some(name) = declaration_name(node, source) {
             out.symbols.push(make_symbol(
@@ -379,12 +425,13 @@ fn walk(
     }
 
     let mut group = None;
-    if node.kind() == "function_definition" {
+    if node.kind() == "function_definition" && !is_pure_virtual(node) {
         let in_body = is_in_body(node, source);
         let untyped = node.child_by_field_name("type").is_none();
         let test_macro = node
             .child_by_field_name("declarator")
             .filter(|_| matches!(family, Family::Cpp))
+            .map(without_indirection)
             .and_then(|d| Some((d, function_macro_name(d, source)?)))
             .filter(|(d, name)| {
                 untyped
@@ -421,7 +468,7 @@ fn walk(
                     return;
                 }
             }
-        } else if let Some(identity) = function_name(node, source, container) {
+        } else if let Some(identity) = function_name(node, source, family, container) {
             let kind = if unity.contains(&identity) {
                 SymbolKind::TestFunction
             } else {
@@ -467,6 +514,9 @@ fn walk(
     };
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
+        if is_disabled(node, child, source) {
+            continue;
+        }
         walk(
             child,
             source,
@@ -644,7 +694,12 @@ fn make_symbol(
 /// the function's own: a macro made it, or the text is a macro call or a class
 /// head and declares no function. `None` for every definition in a body too.
 #[implements("FR-051-AC-67")]
-fn function_name(definition: Node<'_>, source: &str, class: Option<&str>) -> Option<String> {
+fn function_name(
+    definition: Node<'_>,
+    source: &str,
+    family: Family,
+    class: Option<&str>,
+) -> Option<String> {
     if is_in_body(definition, source) {
         return None;
     }
@@ -675,20 +730,86 @@ fn function_name(definition: Node<'_>, source: &str, class: Option<&str>) -> Opt
             head.kind() == "identifier" && !(in_class && class == Some(node_text(head, source)))
         }
     };
-    if macro_made || !has_parameters(declarator) {
+    if macro_made
+        || !has_parameters(declarator)
+        || matches!(family, Family::C) && is_guarded_call(definition, source)
+    {
         return None;
     }
+    // `GUARD` before `if (a) { }` reads as a function of that name.
     declaration_name(declarator, source)
+        .filter(|name| !matches!(name.as_str(), "if" | "for" | "while" | "switch"))
+}
+
+/// Whether the C `definition` is a macro without a semicolon and then a macro
+/// call with a block: `GUARD` before `foreach(x, xs) { }`. A C definition names
+/// its parameters or declares them before its body. One bare name stays a
+/// definition, because it can be a typedef of `void`.
+fn is_guarded_call(definition: Node<'_>, source: &str) -> bool {
+    let is_macro_like = definition
+        .child_by_field_name("type")
+        .is_some_and(|declared| {
+            matches!(declared.kind(), "type_identifier" | "macro_type_specifier")
+        });
+    let parameters = definition
+        .child_by_field_name("declarator")
+        .filter(|declarator| declarator.kind() == "function_declarator")
+        .and_then(|declarator| declarator.child_by_field_name("parameters"));
+    is_macro_like
+        && parameters.is_some_and(|list| {
+            let mut cursor = list.walk();
+            let bare = list
+                .named_children(&mut cursor)
+                .map(|parameter| single_identifier_parameter(parameter, source))
+                .collect::<Option<Vec<_>>>();
+            bare.is_some_and(|names| names.len() > 1)
+        })
 }
 
 /// Whether a parameter list follows the name `declarator` declares. Without one
 /// the body belongs to a macro call or a class head.
 fn has_parameters(declarator: Node<'_>) -> bool {
     match declarator.kind() {
-        "function_declarator" | "operator_cast" => true,
+        "operator_cast" => true,
+        // `T (*name)(int x)` declares a pointer, and `T (*name(int x))(int y)`
+        // a function that returns one.
+        "function_declarator" => {
+            let mut inner = inner_declarator(declarator);
+            while let Some(group) = inner.filter(|inner| {
+                matches!(
+                    inner.kind(),
+                    "parenthesized_declarator" | "qualified_identifier"
+                )
+            }) {
+                inner = match group.kind() {
+                    "qualified_identifier" => qualified_name(group),
+                    _ => inner_declarator(group),
+                };
+            }
+            inner.is_none_or(|inner| {
+                !matches!(
+                    inner.kind(),
+                    "pointer_declarator"
+                        | "pointer_type_declarator"
+                        | "reference_declarator"
+                        | "array_declarator"
+                ) || has_parameters(inner)
+            })
+        }
         "qualified_identifier" => qualified_name(declarator).is_some_and(has_parameters),
         _ => inner_declarator(declarator).is_some_and(has_parameters),
     }
+}
+
+/// `declarator` without the pointers and references of the return type.
+fn without_indirection(mut declarator: Node<'_>) -> Node<'_> {
+    while let Some(inner) = Some(declarator)
+        .filter(|outer| matches!(outer.kind(), "pointer_declarator" | "reference_declarator"))
+        .and_then(inner_declarator)
+    {
+        declarator = inner;
+    }
+    declarator
 }
 
 /// The declarator that `node`, itself a declarator, holds.
@@ -969,7 +1090,7 @@ fn find_main_definition<'a>(root: Node<'a>, source: &'a str) -> Option<Node<'a>>
         && root
             .parent()
             .is_some_and(|parent| parent.kind() == "translation_unit")
-        && function_name(root, source, None).is_some_and(|name| name == "main")
+        && function_name(root, source, Family::C, None).is_some_and(|name| name == "main")
     {
         return Some(root);
     }
@@ -1047,7 +1168,7 @@ fn collect_c_definitions(
     duplicate: &mut BTreeSet<String>,
 ) {
     if node.kind() == "function_definition" {
-        if let Some(name) = function_name(node, source, None) {
+        if let Some(name) = function_name(node, source, Family::C, None) {
             if !definitions.insert(name.clone()) {
                 duplicate.insert(name);
             }
@@ -1055,6 +1176,8 @@ fn collect_c_definitions(
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_c_definitions(child, source, definitions, duplicate);
+        if !is_disabled(node, child, source) {
+            collect_c_definitions(child, source, definitions, duplicate);
+        }
     }
 }
