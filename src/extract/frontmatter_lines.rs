@@ -80,7 +80,50 @@ fn find_key(lines: &[Line<'_>], scope: Scope, key: &str) -> Option<(usize, Scope
     match scope {
         Scope::Block { from, to } => {
             let level = lines.get(from)?.indent;
-            if let Ok(item_index) = key.parse::<usize>() {
+            if let Some(item) = lines[from].text.strip_prefix('-') {
+                if let Some(value) = after_key(item.trim_start(), key) {
+                    let value = value.trim_start();
+                    let next = if value.starts_with('{') {
+                        Scope::Flow {
+                            line: from,
+                            col: lines[from].text.len() - value.len(),
+                        }
+                    } else {
+                        Scope::Block { from: from + 1, to }
+                    };
+                    return Some((lines[from].number, next));
+                }
+                let item_indent = lines[from].indent;
+                if let Some(child_indent) = (from + 1..to)
+                    .find(|&index| lines[index].indent > item_indent)
+                    .map(|index| lines[index].indent)
+                {
+                    if let Some(index) = (from + 1..to).rev().find(|&index| {
+                        lines[index].indent == child_indent
+                            && after_key(lines[index].text, key).is_some()
+                    }) {
+                        let line = &lines[index];
+                        let value = after_key(line.text, key)?.trim_start();
+                        let next = if value.starts_with('{') {
+                            Scope::Flow {
+                                line: index,
+                                col: line.text.len() - value.len(),
+                            }
+                        } else {
+                            Scope::Block {
+                                from: index + 1,
+                                to: (index + 1..to)
+                                    .find(|&next| lines[next].indent <= line.indent)
+                                    .unwrap_or(to),
+                            }
+                        };
+                        return Some((line.number, next));
+                    }
+                }
+            }
+            let is_sequence_scope = (from..to)
+                .any(|index| lines[index].indent == level && lines[index].text.starts_with('-'));
+            if let (Ok(item_index), true) = (key.parse::<usize>(), is_sequence_scope) {
                 let index = (from..to)
                     .filter(|&i| lines[i].indent == level && lines[i].text.starts_with('-'))
                     .nth(item_index)?;
@@ -93,15 +136,12 @@ fn find_key(lines: &[Line<'_>], scope: Scope, key: &str) -> Option<(usize, Scope
                             .find(|&i| lines[i].indent <= line.indent)
                             .unwrap_or(to),
                     }
-                } else if after_key(value, key).is_some() {
-                    Scope::Flow {
-                        line: index,
-                        col: line.text.len() - value.len(),
-                    }
                 } else {
                     Scope::Block {
                         from: index,
-                        to: index + 1,
+                        to: (index + 1..to)
+                            .find(|&i| lines[i].indent <= line.indent)
+                            .unwrap_or(to),
                     }
                 };
                 return Some((line.number, next));
@@ -208,5 +248,18 @@ mod tests {
     fn sequence_indices_resolve_nested_member_lines() {
         let raw = "---\nrecords:\n  - name: first\n    value: ok\n  - name: second\n    value: bad\n---\n";
         assert_eq!(key_line(raw, &path(&["records", "1", "value"])), Some(6));
+    }
+
+    #[test]
+    fn sequence_mapping_first_key_keeps_its_continuation_scope() {
+        let raw = "---\nrecords:\n  - name: first\n    value: ok\n  - name: second\n    value: bad\n---\n";
+        assert_eq!(key_line(raw, &path(&["records", "1", "name"])), Some(5));
+        assert_eq!(key_line(raw, &path(&["records", "1", "value"])), Some(6));
+    }
+
+    #[test]
+    fn numeric_mapping_keys_are_not_sequence_indices() {
+        let raw = "---\nvalues:\n  0: first\n  1: second\n---\n";
+        assert_eq!(key_line(raw, &path(&["values", "1"])), Some(4));
     }
 }

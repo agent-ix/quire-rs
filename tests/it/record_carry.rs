@@ -256,7 +256,7 @@ fn tc_relation_report_omits_rejected_composed_record() {
     write(
         dir.path(),
         "spec/CLS-010.md",
-        &classification("CLS-010", "bound_field: missing_field\n"),
+        &classification("CLS-010", "cats: [a]\nbound_field: missing_field\n"),
     );
 
     let report = report(&dir, &registry);

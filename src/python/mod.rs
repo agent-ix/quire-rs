@@ -1030,11 +1030,17 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
         };
         let raw = Arc::new(schema);
         let v = Arc::new(validator);
-        let property_field_references =
-            Arc::new(crate::loader::compile::property_field_reference_paths(
+        let property_field_references = Arc::new(
+            crate::loader::compile::property_field_reference_paths(
                 &raw,
                 &std::collections::BTreeMap::new(),
-            ));
+            )
+            .map_err(|error| {
+                QuireSchemaError::new_err(format!(
+                    "{name}: property-reference schema compile failed: {error}"
+                ))
+            })?,
+        );
         out.insert(
             name.clone(),
             Arc::new(CompiledArchetype {

@@ -124,6 +124,10 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
                 "unmarked_field": {"oneOf": [
                     {"type": "integer", "x-quire-property-field-reference": true},
                     {"type": "string"}
+                ]},
+                "conditional_field": {"oneOf": [
+                    {"type": "string", "x-quire-property-field-reference": true},
+                    {"type": "integer"}
                 ]}
             },
             "required": ["actor_field", "item_field", "action_field", "referenced_fields"],
@@ -138,16 +142,16 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
     let registry = load(&root);
     assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
     let entity = registry.archetype("entity").unwrap();
-    assert!(entity.property_field_references.iter().any(|path| path
-        == &[
+    assert!(entity.property_field_references.iter().any(|plan| plan.path
+        == [
             "records_access".to_string(),
             "referenced_fields".to_string(),
             "*".to_string()
         ]));
-    assert!(!entity
-        .property_field_references
-        .iter()
-        .any(|path| path == &["records_access".to_string(), "unmarked_field".to_string()]));
+    assert!(entity.property_field_references.iter().any(|plan| {
+        plan.path == ["records_access".to_string(), "unmarked_field".to_string()]
+            && !plan.conditions.is_empty()
+    }));
 
     let valid = case["document"].as_str().unwrap();
     let result = quire_rs::validate_document_in_registry(&registry, entity, valid);
@@ -218,6 +222,22 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
         finding.message
     );
     assert_eq!(finding.line, Some(12), "{}", finding.message);
+
+    let selected_branch = valid.replace(
+        "  conditional_field: action",
+        "  conditional_field: missing_branch",
+    );
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &selected_branch);
+    let finding = result
+        .errors
+        .iter()
+        .find(|finding| finding.message.starts_with("semantic.record-invalid"))
+        .expect("active alternative marker is enforced");
+    assert!(
+        finding.message.contains("conditional_field"),
+        "{}",
+        finding.message
+    );
 }
 
 fn reasons(registry: &Registry) -> Vec<String> {

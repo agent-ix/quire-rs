@@ -119,7 +119,7 @@ pub struct CompiledArchetype {
     pub data_schema_documents: Option<Arc<std::collections::BTreeMap<String, Value>>>,
     /// Instance paths marked as references to the declaration's Properties
     /// rows. Compiled once with the data schema, never rediscovered per note.
-    pub property_field_references: Arc<Vec<Vec<String>>>,
+    pub property_field_references: Arc<Vec<CompiledPropertyFieldReference>>,
     /// Parsed `body_extraction` DSL (FR-011), `None` when absent.
     /// Drives both `extract()` and `validate_document()` (FR-032).
     pub body_extraction: Option<ExtractionDsl>,
@@ -130,23 +130,36 @@ pub struct CompiledArchetype {
     pub carry_over: ArchetypeCarryOver,
 }
 
+#[derive(Clone)]
+pub struct CompiledPropertyFieldReference {
+    pub path: Vec<String>,
+    pub conditions: Vec<CompiledPropertyFieldCondition>,
+}
+
+#[derive(Clone)]
+pub struct CompiledPropertyFieldCondition {
+    pub path: Vec<String>,
+    pub validator: Arc<Validator>,
+}
+
 /// Compile every schema path whose property opts into Properties-row
 /// reference validation. Local `$ref`s are resolved against the same schema
 /// documents used by the data validator.
 pub(crate) fn property_field_reference_paths(
     schema: &Value,
     documents: &std::collections::BTreeMap<String, Value>,
-) -> Vec<Vec<String>> {
-    let mut found = std::collections::BTreeSet::new();
+) -> Result<Vec<CompiledPropertyFieldReference>, String> {
+    let mut found = Vec::new();
     collect_property_field_reference_paths(
         schema,
         schema,
         documents,
         &mut Vec::new(),
         &mut std::collections::BTreeSet::new(),
+        &mut Vec::new(),
         &mut found,
-    );
-    found.into_iter().collect()
+    )?;
+    Ok(found)
 }
 
 fn collect_property_field_reference_paths(
@@ -155,11 +168,15 @@ fn collect_property_field_reference_paths(
     documents: &std::collections::BTreeMap<String, Value>,
     path: &mut Vec<String>,
     references: &mut std::collections::BTreeSet<String>,
-    found: &mut std::collections::BTreeSet<Vec<String>>,
-) {
+    conditions: &mut Vec<CompiledPropertyFieldCondition>,
+    found: &mut Vec<CompiledPropertyFieldReference>,
+) -> Result<(), String> {
     if !path.is_empty() && node.get("x-quire-property-field-reference") == Some(&Value::Bool(true))
     {
-        found.insert(path.clone());
+        found.push(CompiledPropertyFieldReference {
+            path: path.clone(),
+            conditions: conditions.clone(),
+        });
     }
     if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
         if references.insert(reference.to_string()) {
@@ -172,8 +189,9 @@ fn collect_property_field_reference_paths(
                     documents,
                     path,
                     references,
+                    conditions,
                     found,
-                );
+                )?;
             }
             references.remove(reference);
         }
@@ -182,23 +200,106 @@ fn collect_property_field_reference_paths(
         for (name, property) in properties {
             path.push(name.clone());
             collect_property_field_reference_paths(
-                property, document, documents, path, references, found,
-            );
+                property, document, documents, path, references, conditions, found,
+            )?;
             path.pop();
         }
     }
     if let Some(items) = node.get("items") {
         path.push("*".to_string());
-        collect_property_field_reference_paths(items, document, documents, path, references, found);
+        collect_property_field_reference_paths(
+            items, document, documents, path, references, conditions, found,
+        )?;
         path.pop();
     }
     if let Some(branches) = node.get("allOf").and_then(Value::as_array) {
         for branch in branches {
             collect_property_field_reference_paths(
-                branch, document, documents, path, references, found,
-            );
+                branch, document, documents, path, references, conditions, found,
+            )?;
         }
     }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
+            for branch in branches {
+                if !schema_has_property_field_marker(
+                    branch,
+                    document,
+                    documents,
+                    &mut std::collections::BTreeSet::new(),
+                ) {
+                    continue;
+                }
+                let validator = compile_branch_condition(branch, document, documents)?;
+                conditions.push(CompiledPropertyFieldCondition {
+                    path: path.clone(),
+                    validator,
+                });
+                collect_property_field_reference_paths(
+                    branch, document, documents, path, references, conditions, found,
+                )?;
+                conditions.pop();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn schema_has_property_field_marker(
+    node: &Value,
+    document: &Value,
+    documents: &std::collections::BTreeMap<String, Value>,
+    references: &mut std::collections::BTreeSet<String>,
+) -> bool {
+    if node.get("x-quire-property-field-reference") == Some(&Value::Bool(true)) {
+        return true;
+    }
+    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
+        if references.insert(reference.to_string()) {
+            let found = schema_reference_target(reference, document, documents).is_some_and(
+                |(target, target_document)| {
+                    schema_has_property_field_marker(target, target_document, documents, references)
+                },
+            );
+            references.remove(reference);
+            if found {
+                return true;
+            }
+        }
+    }
+    node.get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| {
+            properties.values().any(|child| {
+                schema_has_property_field_marker(child, document, documents, references)
+            })
+        })
+        || node.get("items").is_some_and(|items| {
+            schema_has_property_field_marker(items, document, documents, references)
+        })
+        || ["allOf", "anyOf", "oneOf"]
+            .into_iter()
+            .filter_map(|keyword| node.get(keyword).and_then(Value::as_array))
+            .flatten()
+            .any(|branch| schema_has_property_field_marker(branch, document, documents, references))
+}
+
+fn compile_branch_condition(
+    branch: &Value,
+    document: &Value,
+    documents: &std::collections::BTreeMap<String, Value>,
+) -> Result<Arc<Validator>, String> {
+    let mut condition = serde_json::Map::new();
+    for key in ["$schema", "$id", "$defs", "definitions"] {
+        if let Some(value) = document.get(key) {
+            condition.insert(key.to_string(), value.clone());
+        }
+    }
+    condition.insert("allOf".to_string(), Value::Array(vec![branch.clone()]));
+    let validator =
+        crate::semantic::resolver::compile_with_imports(&Value::Object(condition), documents, &[])
+            .map_err(|error| error.reason())?;
+    Ok(Arc::new(validator))
 }
 
 fn schema_reference_target<'a>(

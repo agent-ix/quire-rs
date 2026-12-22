@@ -1306,13 +1306,13 @@ fn finish_compiled(
         data_validator = Some(Arc::new(compiled));
     }
     let empty_documents = BTreeMap::new();
-    let property_field_references =
-        Arc::new(data_schema.as_deref().map_or_else(Vec::new, |schema| {
-            crate::loader::compile::property_field_reference_paths(
-                schema,
-                data_schema_documents.as_deref().unwrap_or(&empty_documents),
-            )
-        }));
+    let property_field_references = Arc::new(match data_schema.as_deref() {
+        Some(schema) => crate::loader::compile::property_field_reference_paths(
+            schema,
+            data_schema_documents.as_deref().unwrap_or(&empty_documents),
+        )?,
+        None => Vec::new(),
+    });
     let mut carry_over = a.carry_over();
     carry_over.core_record = manifest.core_record;
     Ok(CompiledArchetype {

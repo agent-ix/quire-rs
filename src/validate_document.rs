@@ -534,7 +534,7 @@ fn semantic_findings(
 /// never interpreted as a field reference.
 #[implements("FR-069-AC-52")]
 fn property_field_reference_findings(
-    paths: &[Vec<String>],
+    paths: &[crate::loader::compile::CompiledPropertyFieldReference],
     declaration: &Value,
     ctx: &crate::semantic::SemanticContext,
     record: &crate::semantic::SemanticExtraction,
@@ -552,12 +552,19 @@ fn property_field_reference_findings(
         .filter_map(|field| field.get("name").and_then(Value::as_str))
         .collect();
     let mut findings = Vec::new();
-    for path in paths {
-        if path.is_empty() {
+    for reference in paths {
+        let applicable = reference.conditions.iter().all(|condition| {
+            let mut values = Vec::new();
+            collect_instance_values(declaration, &condition.path, 0, "", &mut values);
+            values
+                .iter()
+                .any(|(_, value)| condition.validator.is_valid(value))
+        });
+        if !applicable || reference.path.is_empty() {
             continue;
         }
         let mut values = Vec::new();
-        collect_instance_values(declaration, &path, 0, "", &mut values);
+        collect_instance_values(declaration, &reference.path, 0, "", &mut values);
         for (instance_path, value) in values {
             let name = value.as_str();
             if name.map_or(true, |name| !field_names.contains(name)) {
