@@ -7,14 +7,46 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.73.0] — 2026-12-22
+
 ### Added
 
-- Record identity is one rule, FR-100: a record's `id` is its local id, its
-  address is `ix://<org>/<repo>/<id>`, and its type comes from `object` or
-  `type`, never from the address. `quire validate` reports a document whose
-  `id` is written as an `ix://` address (`bundle:id-is-address`), which no
-  reference could reach, and names the local id to write instead. Warning in
-  both postures unless configured.
+- C and C++ symbol extraction, behind the opt-in `c-symbols` and `cpp-symbols`
+  features; neither is a default (#856, SWM-981). C reads `.c` and `.h`; C++
+  reads `.cc`, `.cpp`, `.cxx`, `.hh`, `.hpp` and `.hxx`. A trace marker form
+  for either language must declare `syntax: comment`.
+- A data-schema member can be marked `x-quire-property-field-reference`
+  (#857). With `true`, a present value must be a string naming a row of the
+  same record's `fields`; with `"list"`, that row must also hold a list. A
+  failure is a `semantic.record-invalid` error, both in validation and in
+  Filament extraction. A module without a `semantic` block has no record, so
+  its values are not checked.
+
+### Changed — can refuse input that loaded or ran before
+
+- A build without `c-symbols` or `cpp-symbols`, the default build included, now
+  records C or C++ as an unavailable language when the scanned tree holds such
+  a file. Coverage, trace search and assurance export then refuse the tree with
+  an error instead of ignoring the file. Enable the matching feature, or
+  exclude the files from the scan (#856).
+- A module that already used the name `x-quire-property-field-reference` can
+  now fail to load. A mark that cannot be checked is refused: any value other
+  than `true` or `"list"`, or a mark in a schema position the check does not
+  read. A schema document that holds the name is also refused when it uses a
+  reference or identifier construct the loader cannot follow (FR-069-AC-57).
+  A document that loaded and validated before can now report a marked value
+  that names no suitable row (#857).
+- `SourceLanguage` has two new variants, `C` and `Cpp`, so an exhaustive
+  `match` on it in Rust code no longer compiles without them (#856).
+
+### Fixed
+
+- `make ci` and `make validate` defects on main: the coverage payload test now
+  carries `skipped_status_assessments`, and FR-100 has its `Dependencies`
+  section (PLAT-2519).
+- FR-100 to FR-103 have process-risk ratings that an agent proposed (FRR-003,
+  FRR-004, `status: proposed`). No person has accepted them, although
+  `make validate` counts them as ratings.
 
 ## [0.72.0] — 2026-12-21
 
@@ -22,6 +54,12 @@ bumps; once 1.0 ships, semver is strict.
 
 - Versioned path queries enumerate bounded declaration witnesses across resolved
   corpus members and join exact-bound producer evidence (FR-103, PLAT-2445).
+- Record identity is one rule, FR-100: a record's `id` is its local id, its
+  address is `ix://<org>/<repo>/<id>`, and its type comes from `object` or
+  `type`, never from the address. `quire validate` reports a document whose
+  `id` is written as an `ix://` address (`bundle:id-is-address`), which no
+  reference could reach, and names the local id to write instead. Warning in
+  both postures unless configured.
 
 ## [0.71.0] — 2026-12-20
 
