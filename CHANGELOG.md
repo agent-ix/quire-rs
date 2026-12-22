@@ -41,9 +41,14 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522).
 - `GUARD` without a semicolon before a macro call with a block at file level is still
   listed under the name of the call in C++, where parameters without names are
   ordinary, and in C when the call holds one name, as in `BOOL get(VOID) { }`.
-- A C definition with two or more parameters that have neither a type nor a name of
-  their own, `row_t get(a, b) { }`, reads the same as a guard macro before a macro
-  call. It gives a warning and is not listed.
+- A definition in a `.c` or `.h` file reads the same as a guard macro before a macro
+  call when it returns a bare type name by value and has two or more parameters that
+  are all one bare name. It gives an `unnamed-declaration` warning and is not listed.
+  That is `row_t get(row_t, col_t) { return 0; }`, which C23 allows and gcc accepted
+  before, `inline Status on(Event, Context) { return Status(); }` in a C++ header
+  named `.h`, and the old form `row_t get(a, b) { }` that declares no parameter. A
+  name for one parameter avoids it. A function that returns a built-in type,
+  `size_t` or a pointer is listed.
 - Only the literals `0` and `1` are read as conditions. `#if (0)` and `#if FEATURE`
   leave both branches in place, and a disabled branch that holds text the grammar
   cannot read still makes the whole file unreadable, which is reported.

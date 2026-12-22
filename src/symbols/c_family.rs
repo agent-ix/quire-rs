@@ -743,8 +743,9 @@ fn function_name(
 }
 
 /// Whether the C `definition` is a macro without a semicolon and then a macro
-/// call with a block: `GUARD` before `foreach(x, xs) { }`. A C definition names
-/// its parameters or declares them before its body. One bare name stays a
+/// call with a block: `GUARD` before `foreach(x, xs) { }`. A C definition usually
+/// names its parameters or declares them before its body. C23 no longer requires
+/// it, so `row_t get(row_t, col_t) { }` is refused too. One bare name stays a
 /// definition, because it can be a typedef of `void`.
 fn is_guarded_call(definition: Node<'_>, source: &str) -> bool {
     let is_macro_like = definition
