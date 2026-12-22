@@ -113,13 +113,20 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "https://schemas.agent-ix.org/agent-ix/spec-objects-fixture/0.1.0/RecordsAccess.json",
             "type": "object",
-            "properties": {
-                "actor_field": {"type": "string", "x-quire-property-field-reference": true},
-                "item_field": {"type": "string", "x-quire-property-field-reference": true},
-                "action_field": {"type": "string", "x-quire-property-field-reference": true},
-                "unmarked_field": {"type": "string"}
+            "$defs": {
+                "propertyName": {"type": ["string", "integer"], "x-quire-property-field-reference": true}
             },
-            "required": ["actor_field", "item_field", "action_field"],
+            "properties": {
+                "actor_field": {"$ref": "#/$defs/propertyName"},
+                "item_field": {"$ref": "#/$defs/propertyName"},
+                "action_field": {"$ref": "#/$defs/propertyName"},
+                "referenced_fields": {"type": "array", "items": {"$ref": "#/$defs/propertyName"}},
+                "unmarked_field": {"oneOf": [
+                    {"type": "integer", "x-quire-property-field-reference": true},
+                    {"type": "string"}
+                ]}
+            },
+            "required": ["actor_field", "item_field", "action_field", "referenced_fields"],
             "additionalProperties": false
         });
         fs::write(
@@ -131,6 +138,16 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
     let registry = load(&root);
     assert!(registry.failures().is_empty(), "{:?}", reasons(&registry));
     let entity = registry.archetype("entity").unwrap();
+    assert!(entity.property_field_references.iter().any(|path| path
+        == &[
+            "records_access".to_string(),
+            "referenced_fields".to_string(),
+            "*".to_string()
+        ]));
+    assert!(!entity
+        .property_field_references
+        .iter()
+        .any(|path| path == &["records_access".to_string(), "unmarked_field".to_string()]));
 
     let valid = case["document"].as_str().unwrap();
     let result = quire_rs::validate_document_in_registry(&registry, entity, valid);
@@ -166,6 +183,41 @@ fn schema_marked_nested_field_references_name_existing_properties_rows() {
             .map(|line| line + 1);
         assert_eq!(finding.line, member_line, "{}", finding.message);
     }
+
+    let non_string = valid.replace(
+        "actor_field: actor_reference",
+        &format!("actor_field: {}", case["non_string_value"]),
+    );
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &non_string);
+    let finding = result
+        .errors
+        .iter()
+        .find(|finding| finding.message.starts_with("semantic.record-invalid"))
+        .expect("non-string marked values are refused");
+    assert!(
+        finding.message.contains("actor_field"),
+        "{}",
+        finding.message
+    );
+    assert!(finding.message.contains("17"), "{}", finding.message);
+    assert_eq!(finding.line, Some(7), "{}", finding.message);
+
+    let array_invalid = valid.replace(
+        "    - item_reference",
+        &format!("    - {}", case["array_invalid_value"].as_str().unwrap()),
+    );
+    let result = quire_rs::validate_document_in_registry(&registry, entity, &array_invalid);
+    let finding = result
+        .errors
+        .iter()
+        .find(|finding| finding.message.starts_with("semantic.record-invalid"))
+        .expect("invalid array member is refused");
+    assert!(
+        finding.message.contains("referenced_fields[1]"),
+        "{}",
+        finding.message
+    );
+    assert_eq!(finding.line, Some(12), "{}", finding.message);
 }
 
 fn reasons(registry: &Registry) -> Vec<String> {

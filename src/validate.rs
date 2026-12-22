@@ -300,6 +300,7 @@ mod tests {
             data_schema: None,
             data_validator: None,
             data_schema_documents: None,
+            property_field_references: Arc::new(Vec::new()),
             body_extraction: None,
             record_validation: None,
             carry_over: Default::default(),

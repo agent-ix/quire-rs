@@ -117,6 +117,9 @@ pub struct CompiledArchetype {
     /// `$ref`s, keyed by the URL the `$ref` names; `None` for an inline
     /// schema. FR-081 reads property types through them.
     pub data_schema_documents: Option<Arc<std::collections::BTreeMap<String, Value>>>,
+    /// Instance paths marked as references to the declaration's Properties
+    /// rows. Compiled once with the data schema, never rediscovered per note.
+    pub property_field_references: Arc<Vec<Vec<String>>>,
     /// Parsed `body_extraction` DSL (FR-011), `None` when absent.
     /// Drives both `extract()` and `validate_document()` (FR-032).
     pub body_extraction: Option<ExtractionDsl>,
@@ -125,6 +128,97 @@ pub struct CompiledArchetype {
     pub record_validation: Option<CompiledRecordValidation>,
     /// Carry-over fields with no DSL representation (FR-031-AC-3).
     pub carry_over: ArchetypeCarryOver,
+}
+
+/// Compile every schema path whose property opts into Properties-row
+/// reference validation. Local `$ref`s are resolved against the same schema
+/// documents used by the data validator.
+pub(crate) fn property_field_reference_paths(
+    schema: &Value,
+    documents: &std::collections::BTreeMap<String, Value>,
+) -> Vec<Vec<String>> {
+    let mut found = std::collections::BTreeSet::new();
+    collect_property_field_reference_paths(
+        schema,
+        schema,
+        documents,
+        &mut Vec::new(),
+        &mut std::collections::BTreeSet::new(),
+        &mut found,
+    );
+    found.into_iter().collect()
+}
+
+fn collect_property_field_reference_paths(
+    node: &Value,
+    document: &Value,
+    documents: &std::collections::BTreeMap<String, Value>,
+    path: &mut Vec<String>,
+    references: &mut std::collections::BTreeSet<String>,
+    found: &mut std::collections::BTreeSet<Vec<String>>,
+) {
+    if !path.is_empty() && node.get("x-quire-property-field-reference") == Some(&Value::Bool(true))
+    {
+        found.insert(path.clone());
+    }
+    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
+        if references.insert(reference.to_string()) {
+            if let Some((target, target_document)) =
+                schema_reference_target(reference, document, documents)
+            {
+                collect_property_field_reference_paths(
+                    target,
+                    target_document,
+                    documents,
+                    path,
+                    references,
+                    found,
+                );
+            }
+            references.remove(reference);
+        }
+    }
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (name, property) in properties {
+            path.push(name.clone());
+            collect_property_field_reference_paths(
+                property, document, documents, path, references, found,
+            );
+            path.pop();
+        }
+    }
+    if let Some(items) = node.get("items") {
+        path.push("*".to_string());
+        collect_property_field_reference_paths(items, document, documents, path, references, found);
+        path.pop();
+    }
+    if let Some(branches) = node.get("allOf").and_then(Value::as_array) {
+        for branch in branches {
+            collect_property_field_reference_paths(
+                branch, document, documents, path, references, found,
+            );
+        }
+    }
+}
+
+fn schema_reference_target<'a>(
+    reference: &str,
+    document: &'a Value,
+    documents: &'a std::collections::BTreeMap<String, Value>,
+) -> Option<(&'a Value, &'a Value)> {
+    let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    let target_document =
+        if url.is_empty() || document.get("$id").and_then(Value::as_str) == Some(url) {
+            document
+        } else {
+            documents.get(reference).or_else(|| documents.get(url))?
+        };
+    let target = if fragment.is_empty() {
+        target_document
+    } else {
+        target_document.pointer(fragment)?
+    };
+    Some((target, target_document))
 }
 
 impl CompiledArchetype {

@@ -1305,6 +1305,14 @@ fn finish_compiled(
         };
         data_validator = Some(Arc::new(compiled));
     }
+    let empty_documents = BTreeMap::new();
+    let property_field_references =
+        Arc::new(data_schema.as_deref().map_or_else(Vec::new, |schema| {
+            crate::loader::compile::property_field_reference_paths(
+                schema,
+                data_schema_documents.as_deref().unwrap_or(&empty_documents),
+            )
+        }));
     let mut carry_over = a.carry_over();
     carry_over.core_record = manifest.core_record;
     Ok(CompiledArchetype {
@@ -1320,6 +1328,7 @@ fn finish_compiled(
         data_schema,
         data_validator,
         data_schema_documents,
+        property_field_references,
         body_extraction: a.body_extraction.clone(),
         record_validation,
         carry_over,

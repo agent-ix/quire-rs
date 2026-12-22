@@ -505,22 +505,13 @@ fn semantic_findings(
                         ));
                     }
                 }
-                let field_reference_findings =
-                    arch.data_schema.as_deref().map_or_else(Vec::new, |schema| {
-                        let empty_documents = BTreeMap::new();
-                        let documents = arch
-                            .data_schema_documents
-                            .as_deref()
-                            .unwrap_or(&empty_documents);
-                        property_field_reference_findings(
-                            schema,
-                            documents,
-                            &declaration,
-                            ctx,
-                            &record,
-                            doc_text,
-                        )
-                    });
+                let field_reference_findings = property_field_reference_findings(
+                    &arch.property_field_references,
+                    &declaration,
+                    ctx,
+                    &record,
+                    doc_text,
+                );
                 first_other
                     .into_iter()
                     .chain(additional_properties)
@@ -543,23 +534,12 @@ fn semantic_findings(
 /// never interpreted as a field reference.
 #[implements("FR-069-AC-52")]
 fn property_field_reference_findings(
-    schema: &Value,
-    documents: &BTreeMap<String, Value>,
+    paths: &[Vec<String>],
     declaration: &Value,
     ctx: &crate::semantic::SemanticContext,
     record: &crate::semantic::SemanticExtraction,
     doc_text: &str,
 ) -> Vec<(String, usize)> {
-    let mut paths = BTreeSet::new();
-    collect_property_field_reference_paths(
-        schema,
-        schema,
-        documents,
-        &mut Vec::new(),
-        &mut BTreeSet::new(),
-        &mut paths,
-        0,
-    );
     if paths.is_empty() {
         return Vec::new();
     }
@@ -579,13 +559,11 @@ fn property_field_reference_findings(
         let mut values = Vec::new();
         collect_instance_values(declaration, &path, 0, "", &mut values);
         for (instance_path, value) in values {
-            let Some(name) = value.as_str() else {
-                continue;
-            };
-            if !field_names.contains(name) {
+            let name = value.as_str();
+            if name.map_or(true, |name| !field_names.contains(name)) {
                 findings.push((
                     format!(
-                        "semantic.record-invalid: declaration record property {instance_path} value {name:?} does not name a Properties row"
+                        "semantic.record-invalid: declaration record property {instance_path} value {value:?} does not name a Properties row"
                     ),
                     finding_line(ctx, record, doc_text, &instance_path),
                 ));
@@ -593,105 +571,6 @@ fn property_field_reference_findings(
         }
     }
     findings
-}
-
-/// Collect instance paths whose property schemas opt into Properties-row
-/// references, following the already-resolved schema documents.
-fn collect_property_field_reference_paths(
-    node: &Value,
-    document: &Value,
-    documents: &BTreeMap<String, Value>,
-    path: &mut Vec<String>,
-    references: &mut BTreeSet<String>,
-    found: &mut BTreeSet<Vec<String>>,
-    depth: u8,
-) {
-    if depth > 32 {
-        return;
-    }
-    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
-        if references.insert(reference.to_string()) {
-            if let Some((target, target_document)) =
-                schema_reference_target(reference, document, documents)
-            {
-                collect_property_field_reference_paths(
-                    target,
-                    target_document,
-                    documents,
-                    path,
-                    references,
-                    found,
-                    depth + 1,
-                );
-            }
-            references.remove(reference);
-        }
-    }
-    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
-        for (name, property) in properties {
-            path.push(name.clone());
-            if property.get("x-quire-property-field-reference") == Some(&Value::Bool(true)) {
-                found.insert(path.clone());
-            }
-            collect_property_field_reference_paths(
-                property,
-                document,
-                documents,
-                path,
-                references,
-                found,
-                depth + 1,
-            );
-            path.pop();
-        }
-    }
-    if let Some(items) = node.get("items") {
-        path.push("*".to_string());
-        collect_property_field_reference_paths(
-            items,
-            document,
-            documents,
-            path,
-            references,
-            found,
-            depth + 1,
-        );
-        path.pop();
-    }
-    for keyword in ["allOf", "anyOf", "oneOf"] {
-        if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
-            for branch in branches {
-                collect_property_field_reference_paths(
-                    branch,
-                    document,
-                    documents,
-                    path,
-                    references,
-                    found,
-                    depth + 1,
-                );
-            }
-        }
-    }
-}
-
-fn schema_reference_target<'a>(
-    reference: &str,
-    document: &'a Value,
-    documents: &'a BTreeMap<String, Value>,
-) -> Option<(&'a Value, &'a Value)> {
-    let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-    let target_document = if document.get("$id").and_then(Value::as_str) == Some(url) {
-        document
-    } else {
-        documents.get(reference).or_else(|| documents.get(url))?
-    };
-    let target = if fragment.is_empty() {
-        target_document
-    } else {
-        target_document.pointer(fragment)?
-    };
-    Some((target, target_document))
 }
 
 fn collect_instance_values<'a>(
@@ -888,6 +767,17 @@ pub(crate) fn document_record(
         .validation_record(fields, &BTreeSet::new())
         .ok()?;
     if !validator.is_valid(&declaration) {
+        return None;
+    }
+    if !property_field_reference_findings(
+        &arch.property_field_references,
+        &declaration,
+        &ctx,
+        &extraction,
+        doc_text,
+    )
+    .is_empty()
+    {
         return None;
     }
     let Value::Object(values) = extraction.declaration_record().ok()? else {
@@ -1741,6 +1631,7 @@ mod tests {
             data_schema: None,
             data_validator: None,
             data_schema_documents: None,
+            property_field_references: Arc::new(Vec::new()),
             body_extraction,
             record_validation: None,
             carry_over: ArchetypeCarryOver::default(),

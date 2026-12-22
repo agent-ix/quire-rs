@@ -55,7 +55,7 @@ as it does today.
 
 > **CR-425 note (PLAT-1874):** Reserve top-level `owner` frontmatter as note-level metadata from generic record projection, alongside the existing metadata keys. An explicit `frontmatter_field` locator may still project a nested frontmatter value into the typed record's `owner` property. The scalar note metadata and typed record property are distinct; validation failures for the typed property point to the mapped leaf.
 
-> **CR-431 note (PLAT-1445):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked string member in the composed declaration record to equal a `name` in that record's typed `fields` array. A missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type.
+> **CR-431 note (PLAT-1445):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type.
 
 ## Inputs
 
@@ -557,7 +557,7 @@ stricter of the two.
 | FR-069-AC-49 | A selected profile enforces its classification list, reports `audience` with a direction to rename to `classification`, and never rewrites the input. The object's profile wins, then the artifact's, then local string constraints. | Test |
 | FR-069-AC-50 | Closed document and declaration schemas accept core metadata while retaining local requirements, enums, nested closure and unknown-root-key errors. Declaration checks see shared values excluded from AC-34 public projection. Yield records and raw schemas are unchanged. | Test |
 | FR-069-AC-51 | A declared payload classification retains its local constraints and source. When a distinct metadata and payload source each supply classification, validation reports both lines and leaves the ambiguous value out of the composed declaration. | Test |
-| FR-069-AC-52 | For any module record schema with a nested string property marked `x-quire-property-field-reference: true`, a present value equal to a `fields[].name` validates, while a nonexistent value fails with `semantic.record-invalid` naming that property and value; an absent optional marked property and an unmarked string property do not raise this finding. The same behavior holds when the marked schema is reached through `$ref`. | Test |
+| FR-069-AC-52 | For any module record schema with a nested property marked `x-quire-property-field-reference: true`, a present string value equal to a `fields[].name` validates, while a non-string or nonexistent value fails with `semantic.record-invalid` naming that property and value; an absent optional marked property and an unmarked property do not raise this finding. The same behavior holds when the marked schema is reached through a local or module `$ref` or an `allOf` branch. Markers in inactive `anyOf` or `oneOf` alternatives do not apply. Findings identify the authored array element line when the marked property is an array item. | Test |
 
 ## Dependencies
 

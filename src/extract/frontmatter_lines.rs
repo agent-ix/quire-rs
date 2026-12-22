@@ -80,6 +80,32 @@ fn find_key(lines: &[Line<'_>], scope: Scope, key: &str) -> Option<(usize, Scope
     match scope {
         Scope::Block { from, to } => {
             let level = lines.get(from)?.indent;
+            if let Ok(item_index) = key.parse::<usize>() {
+                let index = (from..to)
+                    .filter(|&i| lines[i].indent == level && lines[i].text.starts_with('-'))
+                    .nth(item_index)?;
+                let line = &lines[index];
+                let value = line.text.strip_prefix('-')?.trim_start();
+                let next = if value.is_empty() {
+                    Scope::Block {
+                        from: index + 1,
+                        to: (index + 1..to)
+                            .find(|&i| lines[i].indent <= line.indent)
+                            .unwrap_or(to),
+                    }
+                } else if after_key(value, key).is_some() {
+                    Scope::Flow {
+                        line: index,
+                        col: line.text.len() - value.len(),
+                    }
+                } else {
+                    Scope::Block {
+                        from: index,
+                        to: index + 1,
+                    }
+                };
+                return Some((line.number, next));
+            }
             // The last occurrence: a duplicated key keeps its last value.
             let index = (from..to)
                 .rev()
@@ -176,5 +202,11 @@ mod tests {
             key_line("\u{FEFF}---\nid: A\n---\n", &path(&["id"])),
             Some(2)
         );
+    }
+
+    #[test]
+    fn sequence_indices_resolve_nested_member_lines() {
+        let raw = "---\nrecords:\n  - name: first\n    value: ok\n  - name: second\n    value: bad\n---\n";
+        assert_eq!(key_line(raw, &path(&["records", "1", "value"])), Some(6));
     }
 }

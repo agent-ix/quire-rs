@@ -1030,6 +1030,11 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
         };
         let raw = Arc::new(schema);
         let v = Arc::new(validator);
+        let property_field_references =
+            Arc::new(crate::loader::compile::property_field_reference_paths(
+                &raw,
+                &std::collections::BTreeMap::new(),
+            ));
         out.insert(
             name.clone(),
             Arc::new(CompiledArchetype {
@@ -1045,6 +1050,7 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
                 data_schema: Some(Arc::clone(&raw)),
                 data_validator: Some(Arc::clone(&v)),
                 data_schema_documents: None,
+                property_field_references,
                 body_extraction,
                 record_validation: None,
                 carry_over: Default::default(),
