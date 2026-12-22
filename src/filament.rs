@@ -15,9 +15,13 @@ use serde_json::{json, Map, Value};
 
 use crate::error::QuireError;
 use crate::extract::dsl::{validate_dsl, ExtractionDsl};
-use crate::loader::compile::compile_schema;
+use crate::loader::compile::{
+    compile_schema, property_field_reference_paths, CompiledPropertyFieldReference,
+};
 use crate::parser::FrontmatterStatus;
+use crate::semantic::resolver::compile_with_settings;
 use crate::semantic::{EdgeVerb, RelationVocabulary, RELATIONSHIPS_TOKEN};
+use crate::validate_document::property_field_reference_findings;
 use crate::vocab::AllowedLinks;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +225,7 @@ struct CompiledObjectType {
     /// semantic-core bundle (FR-069); otherwise compiled on use.
     validator: Option<std::sync::Arc<jsonschema::Validator>>,
     body_extraction: Option<ExtractionDsl>,
+    property_field_references: Vec<CompiledPropertyFieldReference>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -484,6 +489,7 @@ fn compile_object_type_snapshots(
             }
         }
         let mut validator = None;
+        let mut property_field_references = Vec::new();
         if let Some(semantic) = &snapshot.semantic {
             if semantic.contract_version != crate::semantic::embedded::CONTRACT_VERSION {
                 diagnostics.push(diagnostic(
@@ -507,12 +513,22 @@ fn compile_object_type_snapshots(
             );
             let schema = snapshot.data_schema();
             let expanded = crate::concept::closed_record_root(&schema);
-            match crate::semantic::compile_module_schema(
-                expanded.as_ref().unwrap_or(&schema),
-                &|_| None,
-                &module_base,
-            ) {
-                Ok(v) => validator = Some(std::sync::Arc::new(v)),
+            let root = expanded.as_ref().unwrap_or(&schema);
+            let compiled =
+                crate::semantic::resolver::module_schema_documents(root, &|_| None, &module_base)
+                    .and_then(|documents| {
+                        let read = Default::default();
+                        let validator = compile_with_settings(root, &documents, &[], true, &read)?;
+                        Ok((
+                            validator,
+                            property_field_reference_paths(&schema, &documents, &[], &read)?,
+                        ))
+                    });
+            match compiled {
+                Ok((v, references)) => {
+                    validator = Some(std::sync::Arc::new(v));
+                    property_field_references = references;
+                }
                 Err(f) => {
                     diagnostics.push(diagnostic(
                         &f.code,
@@ -570,6 +586,7 @@ fn compile_object_type_snapshots(
                 schema: snapshot.data_schema(),
                 validator,
                 body_extraction,
+                property_field_references,
             },
         );
     }
@@ -1201,7 +1218,7 @@ fn stable_id(parts: &[&str]) -> String {
 /// Build the FR-072 record for one document and put it on every node of
 /// `object_name` under `dataJson.semantic`; mirror its diagnostics into the
 /// core result with a locus and the existing severity set.
-#[implements("FR-045-AC-7", "FR-069-AC-50", "FR-076-AC-29")]
+#[implements("FR-045-AC-7", "FR-069-AC-50", "FR-069-AC-56", "FR-076-AC-29")]
 fn attach_semantic(
     input: &FilamentExtractionInput,
     frontmatter: &Map<String, Value>,
@@ -1289,6 +1306,28 @@ fn attach_semantic(
                 Some(object_name.to_string()),
             ));
         }
+    }
+    // An unreadable kind has its own diagnostic, and its rows are unknown.
+    let omitted = record.duplicate_record_keys();
+    let declaration = (!record.any_kind_unavailable_except(&omitted))
+        .then(|| record.validation_record(frontmatter, &omitted).ok())
+        .flatten();
+    let findings = declaration.map(|declaration| {
+        let references = &object_type.property_field_references;
+        property_field_reference_findings(references, &declaration, &ctx, &record, &input.markdown)
+    });
+    for (message, line) in findings.unwrap_or_default() {
+        diagnostics.push(CoreExtractionDiagnostic {
+            code: "semantic.record-invalid".to_string(),
+            message: format!("{object_name}: {message}"),
+            severity: "error".to_string(),
+            object_type: Some(object_name.to_string()),
+            locus: Some(DiagnosticLocus {
+                path: input.rel_path.clone(),
+                line,
+                column: 1,
+            }),
+        });
     }
     for d in &record.diagnostics {
         let severity = match d.severity {

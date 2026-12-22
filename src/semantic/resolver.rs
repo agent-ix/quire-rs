@@ -17,7 +17,9 @@ use serde_json::Value;
 
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
-use crate::loader::compile::{check_number_range, schema_draft, schema_options};
+use crate::loader::compile::{
+    check_number_range, schema_draft, schema_options, RetrievedDocuments,
+};
 
 /// Where a module's files come from.
 pub enum SchemaSource<'a> {
@@ -42,6 +44,8 @@ pub struct ResolvedSchema {
     pub path: String,
     /// Every declared-import `$ref` the schema's module files carry.
     pub import_refs: Vec<ImportRef>,
+    /// Each document the validator read besides `documents`.
+    pub(crate) retrieved: RetrievedDocuments,
 }
 
 /// A `$ref` under the schema base of a declared import (FR-069), admitted
@@ -69,7 +73,7 @@ pub fn type_name_of(url: &str) -> String {
 
 /// The package a `$ref` URL belongs to, when it is under the schema base of
 /// one of `imports`.
-fn import_package<'a>(url: &str, imports: &'a [String]) -> Option<&'a str> {
+pub(crate) fn import_package<'a>(url: &str, imports: &'a [String]) -> Option<&'a str> {
     let rest = url.strip_prefix(embedded::MODULE_SCHEMA_BASE)?;
     imports
         .iter()
@@ -254,7 +258,9 @@ pub(crate) fn resolve_reference_at(
     };
     let (documents, mut import_refs) =
         walk_documents(&schema, &siblings, &module_base, imports).map_err(relocate)?;
-    let validator = compile_with_imports(&schema, &documents, imports).map_err(relocate)?;
+    let retrieved = RetrievedDocuments::default();
+    let validator =
+        compile_with_settings(&schema, &documents, imports, true, &retrieved).map_err(relocate)?;
     // The root document may carry no `$id`; its file name is the type then.
     let root_name = type_name_of(rel);
     for r in &mut import_refs {
@@ -268,6 +274,7 @@ pub(crate) fn resolve_reference_at(
         documents,
         path: rel.to_string(),
         import_refs,
+        retrieved,
     })
 }
 
@@ -393,7 +400,7 @@ pub(crate) fn compile_frontmatter_documents(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, &[], false)
+    compile_with_settings(schema, documents, &[], false, &Default::default())
 }
 
 /// [`compile_documents`] where a `$ref` under the schema base of a package in
@@ -404,14 +411,17 @@ pub(crate) fn compile_with_imports(
     documents: &BTreeMap<String, Value>,
     imports: &[String],
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, imports, true)
+    compile_with_settings(schema, documents, imports, true, &Default::default())
 }
 
-fn compile_with_settings(
+/// Each document that the validator reads besides `documents` is added to
+/// `retrieved`.
+pub(crate) fn compile_with_settings(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
     imports: &[String],
     validate_formats: bool,
+    retrieved: &RetrievedDocuments,
 ) -> Result<Validator, SemanticFailure> {
     let strip = |v: &Value| {
         if imports.is_empty() {
@@ -444,7 +454,7 @@ fn compile_with_settings(
         registry = registry.add(id, resource).map_err(|e| not_schema(&e))?;
     }
     let registry = registry.prepare().map_err(|e| not_schema(&e))?;
-    let options = schema_options(schema).with_registry(&registry);
+    let options = schema_options(schema, retrieved).with_registry(&registry);
     if validate_formats {
         options
             .should_validate_formats(true)

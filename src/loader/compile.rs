@@ -11,13 +11,17 @@
 //! default file resolver only walks the document supplied at compile.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use ix_trace_rs::implements;
 use jsonschema::Validator;
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+use crate::semantic::resolver::{compile_with_imports, import_package};
+use crate::semantic::SemanticFailure;
 
 /// Carry-over fields that the unified archetype shape (FR-031, ADR
 /// 0003) retains but which have no DSL representation. Defaults are all
@@ -117,6 +121,9 @@ pub struct CompiledArchetype {
     /// `$ref`s, keyed by the URL the `$ref` names; `None` for an inline
     /// schema. FR-081 reads property types through them.
     pub data_schema_documents: Option<Arc<std::collections::BTreeMap<String, Value>>>,
+    /// Instance paths marked as references to the declaration's Properties
+    /// rows. Compiled once with the data schema, never rediscovered per note.
+    pub property_field_references: Arc<Vec<CompiledPropertyFieldReference>>,
     /// Parsed `body_extraction` DSL (FR-011), `None` when absent.
     /// Drives both `extract()` and `validate_document()` (FR-032).
     pub body_extraction: Option<ExtractionDsl>,
@@ -125,6 +132,391 @@ pub struct CompiledArchetype {
     pub record_validation: Option<CompiledRecordValidation>,
     /// Carry-over fields with no DSL representation (FR-031-AC-3).
     pub carry_over: ArchetypeCarryOver,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompiledPropertyFieldReference {
+    pub path: Vec<String>,
+    pub row: PropertyFieldRow,
+    pub conditions: Vec<CompiledPropertyFieldCondition>,
+}
+
+/// The Properties row a marked member has to name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PropertyFieldRow {
+    /// `true`: any row.
+    Any,
+    /// `"list"`: a row whose multiplicity admits more than one value.
+    List,
+}
+
+/// The schema extension that marks a member as naming a Properties row.
+const PROPERTY_FIELD_REFERENCE: &str = "x-quire-property-field-reference";
+
+/// The applicator keywords the marker is read under. `items` is read as one
+/// schema and not as a list.
+const READ_KEYWORDS: [&str; 5] = ["properties", "items", "allOf", "anyOf", "oneOf"];
+
+/// The other keywords that apply a subschema to the instance or a part of it.
+const UNREAD_KEYWORDS: [&str; 15] = [
+    "additionalItems",
+    "additionalProperties",
+    "contains",
+    "contentSchema",
+    "dependencies",
+    "dependentSchemas",
+    "else",
+    "if",
+    "not",
+    "patternProperties",
+    "prefixItems",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+];
+
+/// The subschemas `node` applies or defines through `keyword`.
+fn keyword_schemas<'a>(node: &'a Value, keyword: &str) -> Vec<&'a Value> {
+    match (keyword, node.get(keyword)) {
+        (_, None) => Vec::new(),
+        (_, Some(Value::Array(schemas))) => schemas.iter().collect(),
+        (
+            "properties" | "patternProperties" | "dependentSchemas" | "dependencies" | "$defs"
+            | "definitions",
+            Some(Value::Object(schemas)),
+        ) => schemas.values().collect(),
+        (_, Some(schema)) => vec![schema],
+    }
+}
+
+/// The refusal of a marker at a position the check does not read. A marker
+/// that is silently ignored turns the check off.
+fn unread_marker(position: &str, path: &[String]) -> SemanticFailure {
+    let member = if path.is_empty() {
+        "the schema root".to_string()
+    } else {
+        format!("schema member {:?}", path.join("."))
+    };
+    SemanticFailure::error(
+        "semantic.invalid-value",
+        "",
+        format!("{PROPERTY_FIELD_REFERENCE} is not read {position} {member}"),
+    )
+}
+
+/// Read the marker of the schema at `path`. An unknown value is an error.
+#[implements("FR-069-AC-54")]
+fn property_field_row(
+    node: &Value,
+    path: &[String],
+) -> Result<Option<PropertyFieldRow>, SemanticFailure> {
+    match node.get(PROPERTY_FIELD_REFERENCE) {
+        None => Ok(None),
+        Some(Value::Bool(true)) => Ok(Some(PropertyFieldRow::Any)),
+        Some(Value::String(value)) if value == "list" => Ok(Some(PropertyFieldRow::List)),
+        Some(other) => Err(SemanticFailure::error(
+            "semantic.invalid-value",
+            "",
+            format!(
+                "{PROPERTY_FIELD_REFERENCE} of schema member {:?} is {other}; it must be true or \"list\"",
+                path.join(".")
+            ),
+        )),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CompiledPropertyFieldCondition {
+    pub path: Vec<String>,
+    pub validator: Arc<Validator>,
+}
+
+/// Compile every schema path whose property opts into Properties-row
+/// reference validation. `documents` and `imports` are those of the data
+/// validator, and `retrieved` holds what its compilation read besides them.
+pub(crate) fn property_field_reference_paths(
+    schema: &Value,
+    documents: &std::collections::BTreeMap<String, Value>,
+    imports: &[String],
+    retrieved: &RetrievedDocuments,
+) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
+    let mut found = Vec::new();
+    let retrieved = retrieved.lock().expect("no retriever panics");
+    let read = retrieved.iter().map(|(_, document)| document);
+    let mut others = documents.values().chain(read);
+    if !holds_marker_name(schema) && !others.any(holds_marker_name) {
+        return Ok(found);
+    }
+    // The references in a document resolve against its `$id`. A semantic-core
+    // document is also resolved under the URLs that give another version.
+    for (url, document) in documents {
+        let id = document.get("$id").and_then(Value::as_str).unwrap_or(url);
+        if id != url && documents.get(id) != Some(document) {
+            let position = format!("in {url:?} with $id {id:?}, referenced from");
+            return Err(unread_marker(&position, &[]));
+        }
+    }
+    let documents = &SchemaDocuments {
+        resolved: documents,
+        imports,
+    };
+    collect_property_field_reference_paths(
+        schema,
+        schema,
+        documents,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut found,
+    )?;
+    // An `$id` can give a definition the URL of another document, a `$schema`
+    // can change how it is read, and a file that only the validator reads is
+    // not searched.
+    for document in std::iter::once(schema).chain(documents.resolved.values()) {
+        if let Some((keyword, value)) = rebased_below_root(document, id_keyword(document)) {
+            let position = format!("under {keyword} {value} below");
+            return Err(unread_marker(&position, &[]));
+        }
+    }
+    if let Some((url, _)) = retrieved.first() {
+        return Err(unread_marker(&format!("in {url:?}, referenced below"), &[]));
+    }
+    Ok(found)
+}
+
+/// The keywords whose value is data and not a schema.
+const DATA_KEYWORDS: [&str; 4] = ["const", "default", "enum", "examples"];
+
+/// The first `$id` (`id_keyword`) or `$schema` of a schema below `node`.
+fn rebased_below_root<'a>(
+    node: &'a Value,
+    id_keyword: &'static str,
+) -> Option<(&'static str, &'a Value)> {
+    let keys = node.as_object()?.keys();
+    let mut schemas = keys
+        .filter(|key| !DATA_KEYWORDS.contains(&key.as_str()))
+        .flat_map(|key| keyword_schemas(node, key));
+    schemas.find_map(|schema| {
+        let mut own = [id_keyword, "$schema"]
+            .into_iter()
+            .filter_map(|keyword| Some((keyword, schema.get(keyword)?)));
+        own.find(|(_, value)| value.is_string())
+            .or_else(|| rebased_below_root(schema, id_keyword))
+    })
+}
+
+/// `targets` holds the `$ref` targets that contain `node`.
+#[implements("FR-069-AC-55")]
+fn collect_property_field_reference_paths<'a>(
+    node: &'a Value,
+    document: &'a Value,
+    documents: &SchemaDocuments<'a>,
+    path: &mut Vec<String>,
+    targets: &mut Vec<&'a Value>,
+    conditions: &mut Vec<CompiledPropertyFieldCondition>,
+    found: &mut Vec<CompiledPropertyFieldReference>,
+) -> Result<(), SemanticFailure> {
+    if path.is_empty() && node.get(PROPERTY_FIELD_REFERENCE).is_some() {
+        return Err(unread_marker("at", path));
+    }
+    if let Some(row) = property_field_row(node, path)? {
+        found.push(CompiledPropertyFieldReference {
+            path: path.clone(),
+            row,
+            conditions: conditions.clone(),
+        });
+    }
+    if let Some((schema, target)) = documents.referenced(node, document, path)? {
+        if !targets.iter().any(|open| std::ptr::eq(*open, schema)) {
+            targets.push(schema);
+            collect_property_field_reference_paths(
+                schema, target, documents, path, targets, conditions, found,
+            )?;
+            targets.pop();
+        } else if has_marker(schema, target, documents, path)? {
+            return Err(unread_marker("under recursive $ref of", path));
+        }
+    }
+    let item_list = node.get("items").filter(|items| items.is_array());
+    for keyword in UNREAD_KEYWORDS
+        .into_iter()
+        .chain(item_list.map(|_| "items"))
+    {
+        for schema in keyword_schemas(node, keyword) {
+            if has_marker(schema, document, documents, path)? {
+                return Err(unread_marker(&format!("under {keyword} of"), path));
+            }
+        }
+    }
+    if let Some(properties) = node.get("properties").and_then(Value::as_object) {
+        for (name, property) in properties {
+            path.push(name.clone());
+            collect_property_field_reference_paths(
+                property, document, documents, path, targets, conditions, found,
+            )?;
+            path.pop();
+        }
+    }
+    if let Some(items) = node.get("items") {
+        path.push("*".to_string());
+        collect_property_field_reference_paths(
+            items, document, documents, path, targets, conditions, found,
+        )?;
+        path.pop();
+    }
+    if let Some(branches) = node.get("allOf").and_then(Value::as_array) {
+        for branch in branches {
+            collect_property_field_reference_paths(
+                branch, document, documents, path, targets, conditions, found,
+            )?;
+        }
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
+            for branch in branches {
+                if !has_marker(branch, document, documents, path)? {
+                    continue;
+                }
+                let validator = compile_branch_condition(branch, document, documents)?;
+                conditions.push(CompiledPropertyFieldCondition {
+                    path: path.clone(),
+                    validator,
+                });
+                collect_property_field_reference_paths(
+                    branch, document, documents, path, targets, conditions, found,
+                )?;
+                conditions.pop();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `node` or a subschema it applies, at any position, has the marker.
+/// `path` is the nearest member that is read.
+fn has_marker<'a>(
+    node: &'a Value,
+    document: &'a Value,
+    documents: &SchemaDocuments<'a>,
+    path: &[String],
+) -> Result<bool, SemanticFailure> {
+    let mut targets: Vec<&Value> = Vec::new();
+    let mut open = vec![(node, document)];
+    while let Some((node, document)) = open.pop() {
+        if node.get(PROPERTY_FIELD_REFERENCE).is_some() {
+            return Ok(true);
+        }
+        if let Some((schema, target)) = documents.referenced(node, document, path)? {
+            if !targets.iter().any(|known| std::ptr::eq(*known, schema)) {
+                targets.push(schema);
+                open.push((schema, target));
+            }
+        }
+        for keyword in READ_KEYWORDS.iter().chain(&UNREAD_KEYWORDS) {
+            let schemas = keyword_schemas(node, keyword).into_iter();
+            open.extend(schemas.map(|schema| (schema, document)));
+        }
+    }
+    Ok(false)
+}
+
+/// The member that holds the alternative in the copy of its document.
+const CONDITION_MEMBER: &str = "x-quire-alternative";
+
+/// Compile one `anyOf` or `oneOf` alternative inside a copy of its whole
+/// document, so that every `$ref` in it keeps its meaning.
+fn compile_branch_condition(
+    branch: &Value,
+    document: &Value,
+    documents: &SchemaDocuments,
+) -> Result<Arc<Validator>, SemanticFailure> {
+    let id = document.get("$id").and_then(Value::as_str);
+    let id = id.map_or("", |id| id.trim_end_matches('#'));
+    let id = if id.is_empty() {
+        "https://schemas.agent-ix.org/x-quire-alternative.json"
+    } else {
+        id
+    };
+    let mut holder = document.clone();
+    holder[CONDITION_MEMBER] = branch.clone();
+    let mut resolved = documents.resolved.clone();
+    resolved.insert(id.to_string(), holder);
+    let condition = serde_json::json!({"$ref": format!("{id}#/{CONDITION_MEMBER}")});
+    compile_with_imports(&condition, &resolved, documents.imports).map(Arc::new)
+}
+
+/// Whether the name of the marker is a key anywhere in `value`.
+fn holds_marker_name(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.contains_key(PROPERTY_FIELD_REFERENCE) || map.values().any(holds_marker_name)
+        }
+        Value::Array(items) => items.iter().any(holds_marker_name),
+        _ => false,
+    }
+}
+
+/// Keywords whose target depends on the evaluation path, or that change it.
+const DYNAMIC_KEYWORDS: [&str; 3] = ["$dynamicRef", "$recursiveRef", "$dynamicAnchor"];
+
+/// The keyword that sets the base URI of a schema in `document`.
+fn id_keyword(document: &Value) -> &'static str {
+    match schema_draft(document) {
+        jsonschema::Draft::Draft4 => "id",
+        _ => "$id",
+    }
+}
+
+/// What the references of a data schema resolve against.
+struct SchemaDocuments<'a> {
+    resolved: &'a std::collections::BTreeMap<String, Value>,
+    imports: &'a [String],
+}
+
+impl<'a> SchemaDocuments<'a> {
+    /// The schema that the `$ref` of `node` applies, and its document. `None`
+    /// is no `$ref`, or one to a declared import, which accepts any value.
+    /// A reference that cannot be followed for certain is refused: skipping it
+    /// could turn a marker off.
+    #[implements("FR-069-AC-57")]
+    fn referenced(
+        &self,
+        node: &Value,
+        document: &'a Value,
+        path: &[String],
+    ) -> Result<Option<(&'a Value, &'a Value)>, SemanticFailure> {
+        let refusal =
+            |keyword: &str| unread_marker(&format!("under {keyword} {} of", node[keyword]), path);
+        let nested_id = (!std::ptr::eq(node, document)).then(|| id_keyword(document));
+        let mut unsafe_keywords = DYNAMIC_KEYWORDS.into_iter().chain(nested_id);
+        if let Some(keyword) = unsafe_keywords.find(|keyword| node.get(keyword).is_some()) {
+            return Err(refusal(keyword));
+        }
+        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        let is_own = document.get("$id").and_then(Value::as_str) == Some(url);
+        let target = match self.resolved.get(url) {
+            _ if url.is_empty() || is_own => document,
+            Some(target) => target,
+            None if import_package(url, self.imports).is_some() => return Ok(None),
+            None => return Err(refusal("$ref")),
+        };
+        let pointer = percent_decode_str(fragment).decode_utf8_lossy();
+        // A relative URL resolves against the base URI, and so does a
+        // reference in a schema that the pointer reaches through an `$id`.
+        let is_relative = !url.is_empty() && !url.contains("://");
+        let passes_id = pointer.match_indices('/').skip(1).any(|(end, _)| {
+            let passed = target.pointer(&pointer[..end]);
+            passed.is_some_and(|schema| schema[id_keyword(target)].is_string())
+        });
+        match target.pointer(&pointer) {
+            Some(schema) if !is_relative && !passes_id => Ok(Some((schema, target))),
+            _ => Err(refusal("$ref")),
+        }
+    }
 }
 
 impl CompiledArchetype {
@@ -210,8 +602,16 @@ pub fn read_schema(path: &Path) -> Result<Value, String> {
 /// Compile a parsed JSON Schema document into a runtime validator. A document
 /// holding a number outside the finite `f64` range is refused.
 pub fn compile_schema(schema: &Value) -> Result<Validator, String> {
+    compile_schema_recording(schema, &Default::default())
+}
+
+/// [`compile_schema`] that adds each document it reads to `retrieved`.
+pub(crate) fn compile_schema_recording(
+    schema: &Value,
+    retrieved: &RetrievedDocuments,
+) -> Result<Validator, String> {
     check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
-    schema_options(schema)
+    schema_options(schema, retrieved)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
 }
@@ -263,18 +663,27 @@ pub(crate) fn schema_draft(schema: &Value) -> jsonschema::Draft {
     }
 }
 
-/// Validation options for `schema` under [`schema_draft`].
-pub(crate) fn schema_options(schema: &Value) -> jsonschema::ValidationOptions<'static> {
+/// Each document a retriever has read, with its URL. A file that is read twice
+/// is listed twice, because it can change in between.
+pub(crate) type RetrievedDocuments = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Validation options for `schema` under [`schema_draft`]. Each document that
+/// the validator reads itself is added to `retrieved`.
+#[cfg_attr(not(feature = "resolve-file"), allow(unused_variables))]
+pub(crate) fn schema_options(
+    schema: &Value,
+    retrieved: &RetrievedDocuments,
+) -> jsonschema::ValidationOptions<'static> {
     let options = jsonschema::options().with_draft(schema_draft(schema));
     #[cfg(feature = "resolve-file")]
-    let options = options.with_retriever(CheckedFileRetriever);
+    let options = options.with_retriever(CheckedFileRetriever(Arc::clone(retrieved)));
     options
 }
 
 /// `jsonschema`'s `file:` retrieval with [`check_number_range`] applied to the
 /// document read, which would otherwise reach the validator unchecked.
 #[cfg(feature = "resolve-file")]
-struct CheckedFileRetriever;
+struct CheckedFileRetriever(RetrievedDocuments);
 
 #[cfg(feature = "resolve-file")]
 impl jsonschema::Retrieve for CheckedFileRetriever {
@@ -291,6 +700,8 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         let path = path.trim_start_matches('/');
         let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
         check_number_range(&document)?;
+        let mut retrieved = self.0.lock().map_err(|e| e.to_string())?;
+        retrieved.push((uri.to_string(), document.clone()));
         Ok(document)
     }
 }

@@ -1,0 +1,32 @@
+{
+  "issue_ref": "PLAT-1562",
+  "requirement": "FR-069-AC-53",
+  "comment": "A member marked \"list\" must name a Properties row that holds a list, whichever Properties form and multiplicity spelling the author uses. A member marked true is the control: it accepts the same scalar row. An unknown marker value is refused when the module loads.",
+  "document": "---\nid: AUDIT-003\ntitle: Records sink\ntype: entity\nobject: entity\nrecords_sink:\n  sink_field: data_categories\n  categories_field: data_categories\n---\n# Records sink\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| occurred_at | Timestamp | 1..1 | |\n| data_categories | String | {multiplicity} | |\n",
+  "fence_document": "---\nid: AUDIT-004\ntitle: Records sink\ntype: entity\nobject: entity\nrecords_sink:\n  sink_field: data_categories\n  categories_field: data_categories\n---\n# Records sink\n\n## Properties\n\n```sysml\nattribute occurred_at : Timestamp[1]\nattribute data_categories : String[{multiplicity}]\n```\n",
+  "list_multiplicities": ["*", "0..*", "1..*", "0..5", "3", "1..* ordered unique"],
+  "scalar_multiplicities": ["", "1", "1..1", "0..1"],
+  "missing_row": "missing_categories",
+  "unknown_marker_values": ["array", "List", "", false, null, 1, ["list"], {"list": true}],
+  "unread_positions": {
+    "additionalItems": {"additionalItems": "{marked}"},
+    "additionalProperties": {"additionalProperties": "{marked}"},
+    "contains": {"contains": "{marked}"},
+    "contentSchema": {"contentSchema": "{marked}"},
+    "dependencies": {"dependencies": {"sink_field": "{marked}", "region_field": ["sink_field"]}},
+    "dependentSchemas": {"dependentSchemas": {"sink_field": "{marked}"}},
+    "else": {"if": true, "else": "{marked}"},
+    "if": {"if": "{marked}"},
+    "not": {"not": "{marked}"},
+    "patternProperties": {"patternProperties": {"_field$": {"properties": {"name": "{marked}"}}}},
+    "prefixItems": {"prefixItems": ["{marked}"]},
+    "propertyNames": {"propertyNames": {"anyOf": ["{marked}"]}},
+    "then": {"if": true, "then": {"$ref": "#/$defs/outer"}},
+    "unevaluatedItems": {"unevaluatedItems": "{marked}"},
+    "unevaluatedProperties": {"unevaluatedProperties": "{marked}"},
+    "$dynamicRef": {"$dynamicRef": "#rowAnchor"},
+    "$ref": {"properties": {"sink_field": {"$ref": "#rowAnchor"}}},
+    "$ref (anchor in a list)": {"properties": {"sink_field": {"$ref": "#listedAnchor"}}},
+    "recursive $ref": {"properties": {"parent": {"$ref": "#/$defs/node"}}}
+  }
+}

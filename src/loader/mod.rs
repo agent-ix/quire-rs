@@ -35,11 +35,15 @@ pub(crate) static HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 
 use crate::diagnostic::Diagnostic;
 use crate::error::{ArchetypeLoadFailure, QuireError};
-use crate::loader::compile::{compile_schema, failure, read_schema, CompiledArchetype};
+use crate::loader::compile::{
+    compile_schema, compile_schema_recording, failure, read_schema, CompiledArchetype,
+    RetrievedDocuments,
+};
 use crate::loader::manifest::{load_manifest_with_origins, Archetype, Manifest, ManifestOrigins};
 use crate::loader::paths::{
     default_module_root, module_path_env, resolve_search_paths, PathDiagnostic,
 };
+use crate::semantic::resolver::compile_with_settings;
 use crate::vocab::{EdgeTypeDef, LexiconTermDef, RoleDef};
 
 /// A declared-import `$ref` and the object type whose `data_schema` carries
@@ -1149,6 +1153,7 @@ type DataSchemaParts = (
     Option<Arc<Value>>,
     Option<Arc<jsonschema::Validator>>,
     Option<Arc<BTreeMap<String, Value>>>,
+    RetrievedDocuments,
 );
 
 /// Resolve an archetype's `data_schema` (FR-069 Behavior): the reference
@@ -1166,7 +1171,7 @@ fn resolve_data_schema(
 ) -> Result<DataSchemaParts, ArchetypeLoadFailure> {
     use crate::semantic::contract::DataSchemaForm;
     let Some(schema) = &a.data_schema else {
-        return Ok((None, None, None));
+        return Ok(DataSchemaParts::default());
     };
     match crate::semantic::reference_form(schema) {
         DataSchemaForm::Ambiguous => Err(failure(
@@ -1218,6 +1223,7 @@ fn resolve_data_schema(
                 Some(Arc::new(resolved.schema)),
                 Some(Arc::new(resolved.validator)),
                 Some(Arc::new(resolved.documents)),
+                resolved.retrieved,
             ))
         }
         DataSchemaForm::Inline => {
@@ -1232,12 +1238,14 @@ fn resolve_data_schema(
                     ),
                 });
             }
-            let validator =
-                compile_schema(schema).map_err(|r| failure(module, &a.name, manifest_path, r))?;
+            let retrieved = Default::default();
+            let validator = compile_schema_recording(schema, &retrieved)
+                .map_err(|r| failure(module, &a.name, manifest_path, r))?;
             Ok((
                 Some(Arc::new(schema.clone())),
                 Some(Arc::new(validator)),
                 None,
+                retrieved,
             ))
         }
     }
@@ -1266,7 +1274,7 @@ fn finish_compiled(
     record_validation: Option<crate::loader::compile::CompiledRecordValidation>,
     semantic: Option<&crate::semantic::SemanticModule>,
 ) -> Result<CompiledArchetype, String> {
-    let (data_schema, mut data_validator, data_schema_documents) = data;
+    let (data_schema, mut data_validator, data_schema_documents, retrieved) = data;
     let (raw_schema, validator) = match (&frontmatter.schema, &frontmatter.validator) {
         (Some(s), Some(v)) => (Arc::clone(s), Arc::clone(v)),
         _ => match (&data_schema, &data_validator) {
@@ -1284,6 +1292,13 @@ fn finish_compiled(
             ));
         }
     }
+    let imports: Vec<_> = semantic.map_or_else(Vec::new, |module| {
+        let names = module.imports.keys();
+        names
+            .filter(|name| **name != module.package)
+            .cloned()
+            .collect()
+    });
     // A data schema also serves as the artifact JSON root when there is
     // no frontmatter schema. Never expand the separate yield validator.
     let record_schema = data_schema
@@ -1291,20 +1306,28 @@ fn finish_compiled(
         .filter(|_| semantic.is_some() || frontmatter.validator.is_none());
     if let Some(expanded) = record_schema.and_then(crate::concept::closed_record_root) {
         let compiled = match (&data_schema_documents, semantic) {
-            (Some(documents), Some(module)) => {
-                let imports: Vec<_> = module
-                    .imports
-                    .keys()
-                    .filter(|name| **name != module.package)
-                    .cloned()
-                    .collect();
-                crate::semantic::resolver::compile_with_imports(&expanded, documents, &imports)
+            (Some(documents), Some(_)) => {
+                compile_with_settings(&expanded, documents, &imports, true, &retrieved)
                     .map_err(|e| e.reason())?
             }
-            (None, _) | (Some(_), None) => compile_schema(&expanded)?,
+            (None, _) | (Some(_), None) => compile_schema_recording(&expanded, &retrieved)?,
         };
         data_validator = Some(Arc::new(compiled));
     }
+    let empty_documents = BTreeMap::new();
+    let property_field_references = Arc::new(match data_schema.as_deref() {
+        Some(schema) => crate::loader::compile::property_field_reference_paths(
+            schema,
+            data_schema_documents.as_deref().unwrap_or(&empty_documents),
+            &imports,
+            &retrieved,
+        )
+        .map_err(|mut error| {
+            error.path = format!("{}[{}].data_schema", manifest.section_of(a), a.name);
+            error.reason()
+        })?,
+        None => Vec::new(),
+    });
     let mut carry_over = a.carry_over();
     carry_over.core_record = manifest.core_record;
     Ok(CompiledArchetype {
@@ -1320,6 +1343,7 @@ fn finish_compiled(
         data_schema,
         data_validator,
         data_schema_documents,
+        property_field_references,
         body_extraction: a.body_extraction.clone(),
         record_validation,
         carry_over,
