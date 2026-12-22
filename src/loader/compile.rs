@@ -132,7 +132,7 @@ pub struct CompiledArchetype {
     pub carry_over: ArchetypeCarryOver,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CompiledPropertyFieldReference {
     pub path: Vec<String>,
     pub row: PropertyFieldRow,
@@ -151,8 +151,58 @@ pub enum PropertyFieldRow {
 /// The schema extension that marks a member as naming a Properties row.
 const PROPERTY_FIELD_REFERENCE: &str = "x-quire-property-field-reference";
 
-/// Read the marker of the schema at `path`. An unknown value is an error: a
-/// marker that is silently ignored turns the check off.
+/// The applicator keywords the marker is read under. `items` is read as one
+/// schema and not as a list.
+const READ_KEYWORDS: [&str; 5] = ["properties", "items", "allOf", "anyOf", "oneOf"];
+
+/// The other keywords that apply a subschema to the instance or a part of it.
+const UNREAD_KEYWORDS: [&str; 15] = [
+    "additionalItems",
+    "additionalProperties",
+    "contains",
+    "contentSchema",
+    "dependencies",
+    "dependentSchemas",
+    "else",
+    "if",
+    "not",
+    "patternProperties",
+    "prefixItems",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+];
+
+/// The subschemas `node` applies through `keyword`.
+fn keyword_schemas<'a>(node: &'a Value, keyword: &str) -> Vec<&'a Value> {
+    match (keyword, node.get(keyword)) {
+        (_, None) => Vec::new(),
+        (_, Some(Value::Array(schemas))) => schemas.iter().collect(),
+        (
+            "properties" | "patternProperties" | "dependentSchemas" | "dependencies",
+            Some(Value::Object(schemas)),
+        ) => schemas.values().collect(),
+        (_, Some(schema)) => vec![schema],
+    }
+}
+
+/// The refusal of a marker at a position the check does not read. A marker
+/// that is silently ignored turns the check off.
+fn unread_marker(position: &str, path: &[String]) -> SemanticFailure {
+    let member = if path.is_empty() {
+        "the schema root".to_string()
+    } else {
+        format!("schema member {:?}", path.join("."))
+    };
+    SemanticFailure::error(
+        "semantic.invalid-value",
+        "",
+        format!("{PROPERTY_FIELD_REFERENCE} is not read {position} {member}"),
+    )
+}
+
+/// Read the marker of the schema at `path`. An unknown value is an error.
 #[implements("FR-069-AC-54")]
 fn property_field_row(
     node: &Value,
@@ -173,7 +223,7 @@ fn property_field_row(
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct CompiledPropertyFieldCondition {
     pub path: Vec<String>,
     pub validator: Arc<Validator>,
@@ -187,57 +237,84 @@ pub(crate) fn property_field_reference_paths(
     documents: &std::collections::BTreeMap<String, Value>,
 ) -> Result<Vec<CompiledPropertyFieldReference>, SemanticFailure> {
     let mut found = Vec::new();
+    if !schema_has_property_field_marker(schema, schema, documents, &mut Vec::new()) {
+        return Ok(found);
+    }
     collect_property_field_reference_paths(
         schema,
         schema,
         documents,
         &mut Vec::new(),
-        &mut std::collections::BTreeSet::new(),
+        &mut Vec::new(),
         &mut Vec::new(),
         &mut found,
     )?;
     Ok(found)
 }
 
-fn collect_property_field_reference_paths(
-    node: &Value,
-    document: &Value,
-    documents: &std::collections::BTreeMap<String, Value>,
+/// `targets` holds the `$ref` targets that contain `node`.
+#[implements("FR-069-AC-55")]
+fn collect_property_field_reference_paths<'a>(
+    node: &'a Value,
+    document: &'a Value,
+    documents: &'a std::collections::BTreeMap<String, Value>,
     path: &mut Vec<String>,
-    references: &mut std::collections::BTreeSet<String>,
+    targets: &mut Vec<&'a Value>,
     conditions: &mut Vec<CompiledPropertyFieldCondition>,
     found: &mut Vec<CompiledPropertyFieldReference>,
 ) -> Result<(), SemanticFailure> {
-    if let Some(row) = property_field_row(node, path)?.filter(|_| !path.is_empty()) {
+    if path.is_empty() && node.get(PROPERTY_FIELD_REFERENCE).is_some() {
+        return Err(unread_marker("at", path));
+    }
+    if let Some(row) = property_field_row(node, path)? {
         found.push(CompiledPropertyFieldReference {
             path: path.clone(),
             row,
             conditions: conditions.clone(),
         });
     }
-    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
-        if references.insert(reference.to_string()) {
-            if let Some((target, target_document)) =
-                schema_reference_target(reference, document, documents)
-            {
-                collect_property_field_reference_paths(
-                    target,
-                    target_document,
-                    documents,
-                    path,
-                    references,
-                    conditions,
-                    found,
-                )?;
-            }
-            references.remove(reference);
+    let has_marker = |schema: &'a Value, document: &'a Value| {
+        schema_has_property_field_marker(schema, document, documents, &mut Vec::new())
+    };
+    for keyword in REFERENCE_KEYWORDS {
+        let Some(target) = schema_reference_target(node, keyword, document, documents) else {
+            continue;
+        };
+        let recursive = targets
+            .iter()
+            .any(|open| std::ptr::eq(*open, target.schema));
+        if target.is_read && !recursive {
+            targets.push(target.schema);
+            collect_property_field_reference_paths(
+                target.schema,
+                target.document,
+                documents,
+                path,
+                targets,
+                conditions,
+                found,
+            )?;
+            targets.pop();
+        } else if has_marker(target.schema, target.document) {
+            let kind = if recursive { "recursive " } else { "" };
+            return Err(unread_marker(&format!("under {kind}{keyword} of"), path));
+        }
+    }
+    let item_list = node.get("items").filter(|items| items.is_array());
+    for keyword in UNREAD_KEYWORDS
+        .into_iter()
+        .chain(item_list.map(|_| "items"))
+    {
+        let mut schemas = keyword_schemas(node, keyword).into_iter();
+        if schemas.any(|schema| has_marker(schema, document)) {
+            return Err(unread_marker(&format!("under {keyword} of"), path));
         }
     }
     if let Some(properties) = node.get("properties").and_then(Value::as_object) {
         for (name, property) in properties {
             path.push(name.clone());
             collect_property_field_reference_paths(
-                property, document, documents, path, references, conditions, found,
+                property, document, documents, path, targets, conditions, found,
             )?;
             path.pop();
         }
@@ -245,26 +322,21 @@ fn collect_property_field_reference_paths(
     if let Some(items) = node.get("items") {
         path.push("*".to_string());
         collect_property_field_reference_paths(
-            items, document, documents, path, references, conditions, found,
+            items, document, documents, path, targets, conditions, found,
         )?;
         path.pop();
     }
     if let Some(branches) = node.get("allOf").and_then(Value::as_array) {
         for branch in branches {
             collect_property_field_reference_paths(
-                branch, document, documents, path, references, conditions, found,
+                branch, document, documents, path, targets, conditions, found,
             )?;
         }
     }
     for keyword in ["anyOf", "oneOf"] {
         if let Some(branches) = node.get(keyword).and_then(Value::as_array) {
             for branch in branches {
-                if !schema_has_property_field_marker(
-                    branch,
-                    document,
-                    documents,
-                    &mut std::collections::BTreeSet::new(),
-                ) {
+                if !has_marker(branch, document) {
                     continue;
                 }
                 let validator = compile_branch_condition(branch, document, documents)?;
@@ -273,7 +345,7 @@ fn collect_property_field_reference_paths(
                     validator,
                 });
                 collect_property_field_reference_paths(
-                    branch, document, documents, path, references, conditions, found,
+                    branch, document, documents, path, targets, conditions, found,
                 )?;
                 conditions.pop();
             }
@@ -282,43 +354,32 @@ fn collect_property_field_reference_paths(
     Ok(())
 }
 
-fn schema_has_property_field_marker(
-    node: &Value,
-    document: &Value,
-    documents: &std::collections::BTreeMap<String, Value>,
-    references: &mut std::collections::BTreeSet<String>,
+/// Whether `node` or a subschema it applies, at any position, has the marker.
+/// `seen` holds the reference targets already searched.
+fn schema_has_property_field_marker<'a>(
+    node: &'a Value,
+    document: &'a Value,
+    documents: &'a std::collections::BTreeMap<String, Value>,
+    seen: &mut Vec<&'a Value>,
 ) -> bool {
-    if node.get(PROPERTY_FIELD_REFERENCE).is_some() {
-        return true;
-    }
-    if let Some(reference) = node.get("$ref").and_then(Value::as_str) {
-        if references.insert(reference.to_string()) {
-            let found = schema_reference_target(reference, document, documents).is_some_and(
-                |(target, target_document)| {
-                    schema_has_property_field_marker(target, target_document, documents, references)
-                },
-            );
-            references.remove(reference);
-            if found {
-                return true;
-            }
-        }
-    }
-    node.get("properties")
-        .and_then(Value::as_object)
-        .is_some_and(|properties| {
-            properties.values().any(|child| {
-                schema_has_property_field_marker(child, document, documents, references)
+    node.get(PROPERTY_FIELD_REFERENCE).is_some()
+        || READ_KEYWORDS
+            .iter()
+            .chain(&UNREAD_KEYWORDS)
+            .flat_map(|keyword| keyword_schemas(node, keyword))
+            .any(|schema| schema_has_property_field_marker(schema, document, documents, seen))
+        || REFERENCE_KEYWORDS.iter().any(|keyword| {
+            schema_reference_target(node, keyword, document, documents).is_some_and(|target| {
+                if seen
+                    .iter()
+                    .any(|schema| std::ptr::eq(*schema, target.schema))
+                {
+                    return false;
+                }
+                seen.push(target.schema);
+                schema_has_property_field_marker(target.schema, target.document, documents, seen)
             })
         })
-        || node.get("items").is_some_and(|items| {
-            schema_has_property_field_marker(items, document, documents, references)
-        })
-        || ["allOf", "anyOf", "oneOf"]
-            .into_iter()
-            .filter_map(|keyword| node.get(keyword).and_then(Value::as_array))
-            .flatten()
-            .any(|branch| schema_has_property_field_marker(branch, document, documents, references))
 }
 
 fn compile_branch_condition(
@@ -338,24 +399,52 @@ fn compile_branch_condition(
     Ok(Arc::new(validator))
 }
 
+const REFERENCE_KEYWORDS: [&str; 3] = ["$ref", "$dynamicRef", "$recursiveRef"];
+
+struct SchemaReferenceTarget<'a> {
+    schema: &'a Value,
+    document: &'a Value,
+    /// The marker is read through a `$ref` to a document or a JSON Pointer in
+    /// one, and not through an anchor, an `$id` inside a document or a dynamic
+    /// reference.
+    is_read: bool,
+}
+
+/// The schema `node` references through `keyword`; `None` when there is none
+/// or it belongs to an imported package.
 fn schema_reference_target<'a>(
-    reference: &str,
+    node: &Value,
+    keyword: &str,
     document: &'a Value,
     documents: &'a std::collections::BTreeMap<String, Value>,
-) -> Option<(&'a Value, &'a Value)> {
+) -> Option<SchemaReferenceTarget<'a>> {
+    let reference = node.get(keyword)?.as_str()?;
     let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-    let target_document =
-        if url.is_empty() || document.get("$id").and_then(Value::as_str) == Some(url) {
-            document
-        } else {
-            documents.get(reference).or_else(|| documents.get(url))?
-        };
-    let target = if fragment.is_empty() {
-        target_document
+    let whole = if url.is_empty() || document.get("$id").and_then(Value::as_str) == Some(url) {
+        Some(document)
     } else {
-        target_document.pointer(fragment)?
+        documents.get(reference).or_else(|| documents.get(url))
     };
-    Some((target, target_document))
+    let target_document = whole.or_else(|| schema_named(document, "$id", url))?;
+    // The empty pointer is the document itself.
+    let pointed = target_document.pointer(fragment);
+    Some(SchemaReferenceTarget {
+        schema: pointed
+            .or_else(|| schema_named(target_document, "$anchor", fragment))
+            .or_else(|| schema_named(target_document, "$dynamicAnchor", fragment))?,
+        document: target_document,
+        is_read: keyword == "$ref" && whole.is_some() && pointed.is_some(),
+    })
+}
+
+/// The schema in `node` whose `keyword` is `name`.
+fn schema_named<'a>(node: &'a Value, keyword: &str, name: &str) -> Option<&'a Value> {
+    match node {
+        Value::Object(map) if map.get(keyword).and_then(Value::as_str) == Some(name) => Some(node),
+        Value::Object(map) => map.values().find_map(|v| schema_named(v, keyword, name)),
+        Value::Array(items) => items.iter().find_map(|v| schema_named(v, keyword, name)),
+        _ => None,
+    }
 }
 
 impl CompiledArchetype {

@@ -516,7 +516,9 @@ fn semantic_findings(
                 first_other
                     .into_iter()
                     .chain(additional_properties)
-                    .chain(field_reference_findings)
+                    .chain(field_reference_findings.into_iter().map(|(message, line)| {
+                        (format!("semantic.record-invalid: {message}"), line)
+                    }))
                     .collect()
             }
         };
@@ -532,9 +534,10 @@ fn semantic_findings(
 
 /// Validate schema-marked string members against the declared Properties rows
 /// in one composed record. The extension is opt-in so unrelated string data is
-/// never interpreted as a field reference.
+/// never interpreted as a field reference. Each finding is a
+/// `semantic.record-invalid` message and its line.
 #[implements("FR-069-AC-52", "FR-069-AC-53")]
-fn property_field_reference_findings(
+pub(crate) fn property_field_reference_findings(
     paths: &[crate::loader::compile::CompiledPropertyFieldReference],
     declaration: &Value,
     ctx: &crate::semantic::SemanticContext,
@@ -586,9 +589,7 @@ fn property_field_reference_findings(
                 Some(_) => continue,
             };
             let finding = (
-                format!(
-                    "semantic.record-invalid: declaration record property {instance_path} value {value:?} {problem}"
-                ),
+                format!("declaration record property {instance_path} value {value} {problem}"),
                 finding_line(ctx, record, doc_text, &instance_path),
             );
             // Two markers on one member report one cause once.

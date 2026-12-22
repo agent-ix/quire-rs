@@ -7,5 +7,25 @@
   "list_multiplicities": ["*", "0..*", "1..*", "0..5", "3", "1..* ordered unique"],
   "scalar_multiplicities": ["", "1", "1..1", "0..1"],
   "missing_row": "missing_categories",
-  "unknown_marker_values": ["array", "List", "", false, null, 1, ["list"], {"list": true}]
+  "unknown_marker_values": ["array", "List", "", false, null, 1, ["list"], {"list": true}],
+  "unread_positions": {
+    "additionalItems": {"additionalItems": "{marked}"},
+    "additionalProperties": {"additionalProperties": "{marked}"},
+    "contains": {"contains": "{marked}"},
+    "contentSchema": {"contentSchema": "{marked}"},
+    "dependencies": {"dependencies": {"sink_field": "{marked}", "region_field": ["sink_field"]}},
+    "dependentSchemas": {"dependentSchemas": {"sink_field": "{marked}"}},
+    "else": {"if": true, "else": "{marked}"},
+    "if": {"if": "{marked}"},
+    "not": {"not": "{marked}"},
+    "patternProperties": {"patternProperties": {"_field$": {"properties": {"name": "{marked}"}}}},
+    "prefixItems": {"prefixItems": ["{marked}"]},
+    "propertyNames": {"propertyNames": {"anyOf": ["{marked}"]}},
+    "then": {"if": true, "then": {"$ref": "#/$defs/outer"}},
+    "unevaluatedItems": {"unevaluatedItems": "{marked}"},
+    "unevaluatedProperties": {"unevaluatedProperties": "{marked}"},
+    "$dynamicRef": {"$dynamicRef": "#rowAnchor"},
+    "$ref": {"properties": {"sink_field": {"$ref": "#rowAnchor"}}},
+    "recursive $ref": {"properties": {"parent": {"$ref": "#/$defs/node"}}}
+  }
 }
