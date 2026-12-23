@@ -786,6 +786,7 @@ const fn binding_if(satisfied: bool) -> BindingOutcome {
 }
 
 /// The context value that decided a term.
+#[implements("FR-073-AC-13")]
 fn value_reason(dimension: &str, actual: &str) -> BindingReason {
     BindingReason {
         code: "context_value".into(),
@@ -794,6 +795,7 @@ fn value_reason(dimension: &str, actual: &str) -> BindingReason {
     }
 }
 
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn combine_all(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
 ) -> (BindingOutcome, Vec<BindingReason>) {
@@ -804,6 +806,7 @@ fn combine_all(
     )
 }
 
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn combine_any(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
 ) -> (BindingOutcome, Vec<BindingReason>) {
@@ -817,6 +820,7 @@ fn combine_any(
 /// Combine terms of which one with the outcome `decisive` decides alone. Without
 /// one, an unresolved term leaves the result open, with the reasons of every
 /// unresolved term; else it is `otherwise`, naming each reason of the terms once.
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn combine(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
     decisive: BindingOutcome,
@@ -1006,16 +1010,23 @@ mod tests {
                 .map(|(dimension, value)| ((*dimension).into(), (*value).into()))
                 .collect();
             let clause = fixture.evaluate(&context).clauses.remove(0);
-            let messages: Vec<String> = clause
+            let reasons: Vec<(String, Option<String>, String)> = clause
                 .reasons
                 .into_iter()
-                .map(|reason| reason.message)
+                .map(|reason| (reason.code, reason.dimension, reason.message))
                 .collect();
-            (clause.outcome, messages)
+            (clause.outcome, reasons)
         };
         let low_office = [("impact", "low"), ("site", "office")];
-        let impact = "impact is \"low\"";
-        let site = "site is \"office\"";
+        let reason = |code: &str, dimension: &str, message: &str| {
+            (
+                code.to_owned(),
+                Some(dimension.to_owned()),
+                message.to_owned(),
+            )
+        };
+        let impact = || reason("context_value", "impact", "impact is \"low\"");
+        let site = || reason("context_value", "site", "site is \"office\"");
         let at_least = ApplicabilityExpr::AtLeast {
             dimension: "impact".into(),
             value: "medium".into(),
@@ -1027,35 +1038,40 @@ mod tests {
         let all = |terms| ApplicabilityExpr::All { terms };
         let any = |terms| ApplicabilityExpr::Any { terms };
         for (expr, expected) in [
-            (impact_is_high(), vec![impact]),
-            (at_least, vec![impact]),
-            (one_of, vec![impact]),
-            (not(eq("impact", "low")), vec![impact]),
-            (all(vec![eq("impact", "low"), site_is_field()]), vec![site]),
+            (impact_is_high(), vec![impact()]),
+            (at_least, vec![impact()]),
+            (one_of, vec![impact()]),
+            (not(eq("impact", "low")), vec![impact()]),
+            (
+                all(vec![eq("impact", "low"), site_is_field()]),
+                vec![site()],
+            ),
+            (all(vec![impact_is_high(), site_is_field()]), vec![impact()]),
             (
                 any(vec![impact_is_high(), site_is_field()]),
-                vec![impact, site],
+                vec![impact(), site()],
             ),
             (
                 any(vec![impact_is_high(), eq("impact", "medium")]),
-                vec![impact],
+                vec![impact()],
             ),
             (
                 not(all(vec![eq("impact", "low"), eq("site", "office")])),
-                vec![impact, site],
+                vec![impact(), site()],
             ),
             (
                 not(any(vec![site_is_field(), eq("impact", "low")])),
-                vec![impact],
+                vec![impact()],
+            ),
+            (
+                not(any(vec![eq("impact", "low"), eq("site", "office")])),
+                vec![impact()],
             ),
         ] {
             let label = format!("{expr:?}");
             assert_eq!(
                 evaluate(expr, &low_office),
-                (
-                    BindingOutcome::NotBinding,
-                    expected.into_iter().map(str::to_owned).collect()
-                ),
+                (BindingOutcome::NotBinding, expected),
                 "{label}"
             );
         }
@@ -1079,7 +1095,11 @@ mod tests {
             ),
             (
                 BindingOutcome::Unresolved,
-                vec!["context does not declare site".to_owned()]
+                vec![reason(
+                    "missing_dimension",
+                    "site",
+                    "context does not declare site"
+                )]
             )
         );
     }
@@ -1177,6 +1197,18 @@ mod tests {
             .with_draft(jsonschema::Draft::Draft202012)
             .build(&binding_schema)
             .unwrap();
+        assert!(binding_validator
+            .validate(&serde_json::to_value(report).unwrap())
+            .is_ok());
+
+        let mut not_binding = set("1.0.0");
+        not_binding.clauses[0].applicability = Some(ApplicabilityExpr::Eq {
+            dimension: "impact".into(),
+            value: "high".into(),
+        });
+        let report = not_binding.evaluate(&BTreeMap::from([("impact".into(), "low".into())]));
+        assert_eq!(report.clauses[0].outcome, BindingOutcome::NotBinding);
+        assert!(!report.clauses[0].reasons.is_empty());
         assert!(binding_validator
             .validate(&serde_json::to_value(report).unwrap())
             .is_ok());
