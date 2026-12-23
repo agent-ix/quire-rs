@@ -815,8 +815,8 @@ fn combine_any(
 }
 
 /// Combine terms of which one with the outcome `decisive` decides alone. Without
-/// one, an unresolved term leaves the result open; else it is `otherwise`, for the
-/// reasons of every term.
+/// one, an unresolved term leaves the result open, with the reasons of every
+/// unresolved term; else it is `otherwise`, naming each reason of the terms once.
 fn combine(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
     decisive: BindingOutcome,
@@ -828,14 +828,13 @@ fn combine(
         if outcome == decisive {
             return (outcome, reasons);
         }
-        let known = if outcome == BindingOutcome::Unresolved {
-            &mut unresolved
-        } else {
-            &mut resolved
-        };
+        if outcome == BindingOutcome::Unresolved {
+            unresolved.extend(reasons);
+            continue;
+        }
         for reason in reasons {
-            if !known.contains(&reason) {
-                known.push(reason);
+            if !resolved.contains(&reason) {
+                resolved.push(reason);
             }
         }
     }
@@ -952,6 +951,31 @@ mod tests {
         assert_eq!(high.clauses[0].outcome, BindingOutcome::Binding);
         let incomparable = set.evaluate(&BTreeMap::from([("impact".into(), "special".into())]));
         assert_eq!(incomparable.clauses[0].outcome, BindingOutcome::Unresolved);
+    }
+
+    #[test]
+    #[trace("FR-073-AC-3")]
+    fn every_unresolved_term_gives_its_reason_even_when_two_are_identical() {
+        let terms = || {
+            ["high", "low"]
+                .map(|value| ApplicabilityExpr::Eq {
+                    dimension: "impact".into(),
+                    value: value.into(),
+                })
+                .to_vec()
+        };
+        for expr in [
+            ApplicabilityExpr::All { terms: terms() },
+            ApplicabilityExpr::Any { terms: terms() },
+        ] {
+            let label = format!("{expr:?}");
+            let mut fixture = set("1.0.0");
+            fixture.clauses[0].applicability = Some(expr);
+            let clause = fixture.evaluate(&BTreeMap::new()).clauses.remove(0);
+            assert_eq!(clause.outcome, BindingOutcome::Unresolved, "{label}");
+            let codes: Vec<&str> = clause.reasons.iter().map(|r| r.code.as_str()).collect();
+            assert_eq!(codes, ["missing_dimension"; 2], "{label}");
+        }
     }
 
     #[test]
