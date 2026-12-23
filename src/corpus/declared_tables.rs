@@ -815,7 +815,8 @@ pub(crate) fn mint(
 /// legend grid that names only minted ids yields none.
 ///
 /// The series of a document are those of the ids it mints. One that mints none
-/// has every id that begins with its own, `FR-001-AC-1` in `FR-001`.
+/// has every id that begins with its own, `FR-001-AC-1` in `FR-001`. A short
+/// criterion id, `AC-2`, stands for the document's own `FR-001-AC-2`.
 #[implements("FR-049-AC-34")]
 fn ids_outside<'r>(
     spec: &Spec,
@@ -859,7 +860,12 @@ fn ids_outside<'r>(
             let Some(id) = row.cell(column).map(undecorated) else {
                 continue;
             };
-            if is_own(id) && !minted.contains(id) {
+            let whole = documents
+                .get(path)
+                .filter(|document| !document.is_empty() && is_short_criterion_id(id))
+                .map(|document| format!("{document}-{id}"));
+            let whole = whole.as_deref().unwrap_or(id);
+            if (is_own(id) || is_own(whole)) && !minted.contains(id) && !minted.contains(whole) {
                 out.push((row, id));
             }
         }
@@ -867,9 +873,29 @@ fn ids_outside<'r>(
     out
 }
 
-/// An id cell without the Markdown emphasis or code marks around it.
+/// An id cell without the Markdown emphasis or code marks around it, and
+/// without a link around it: `FR-001-AC-2` of `**[FR-001-AC-2](#x)**`.
 pub(crate) fn undecorated(cell: &str) -> &str {
+    let bare = trim_marks(cell);
+    let linked = bare
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .filter(|(_, target)| {
+            (target.starts_with('(') && target.ends_with(')'))
+                || (target.starts_with('[') && target.ends_with(']'))
+        });
+    linked.map_or(bare, |(text, _)| trim_marks(text))
+}
+
+fn trim_marks(cell: &str) -> &str {
     cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace())
+}
+
+/// True for `AC-2` and `VC-2`, a criterion id without its document's.
+fn is_short_criterion_id(id: &str) -> bool {
+    id.strip_prefix("AC-")
+        .or_else(|| id.strip_prefix("VC-"))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The text of an id before its last number: `FR-001-AC-` of `FR-001-AC-1`.

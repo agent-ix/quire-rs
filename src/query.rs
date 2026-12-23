@@ -410,10 +410,11 @@ pub(crate) fn tables_under(doc: &QuireDocument, heading: &str) -> Vec<LocatedTab
     out
 }
 
-/// The lines of the section's own text that begin with a pipe and belong to no
+/// The lines of the section's own text that hold a pipe and belong to no
 /// table, as after a blank line in a table, with their cells and body lines. A
-/// line in a fenced code block, an indented one and one in an HTML comment is
-/// none.
+/// line that does not begin with a pipe has its first cell only: only that one
+/// can tell a row from a sentence. A line in a fenced code block, an indented
+/// one and one in an HTML comment is none.
 #[implements("FR-047-AC-21", "FR-049-AC-34")]
 pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)> {
     let fenced = fenced_lines(&section.content);
@@ -430,8 +431,9 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
         if fenced[index] || in_table(index) {
             continue;
         }
+        let piped = line.trim_start().starts_with('|');
         let is_row = !in_comment
-            && line.trim_start().starts_with('|')
+            && line.contains('|')
             && !line.starts_with("    ")
             && !line.starts_with('\t');
         let mut rest = line;
@@ -440,7 +442,10 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
             in_comment = !in_comment;
         }
         if is_row {
-            let cells = split_row_unescaped(line);
+            let mut cells = split_row_unescaped(line);
+            if !piped {
+                cells.truncate(1);
+            }
             // The content begins on the line after the heading.
             out.push((cells, section.start_line + 1 + index));
         }

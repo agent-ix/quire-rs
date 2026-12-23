@@ -646,3 +646,64 @@ fn a_bold_or_code_marked_id_without_text_is_named() {
         assert_eq!(grammar_lines(&text, "unread-criterion"), [line], "{id}");
     }
 }
+
+/// The criterion `AC-2` in a place that no table reader takes, after a table
+/// that gives `AC-1`, is named by line in coverage, properties and the grammar.
+fn assert_second_criterion_is_named(rest: &str, id: &str) {
+    let text = format!("{HEAD}## Acceptance Criteria\n\n{}\n{rest}", criteria(&[1]));
+    let line = line_of(&text, "AC-2");
+    let report = Bundle::new(&text).coverage();
+    assert_eq!(
+        diagnostics(&report, "id-outside-id-column"),
+        [(id.to_string(), line)],
+        "{rest}"
+    );
+    let found = records(&text);
+    assert_eq!(found.len(), 2, "{rest}: {found:?}");
+    assert_eq!((found[1].0.as_str(), found[1].1), (id, line), "{rest}");
+    assert_eq!(grammar_lines(&text, "unread-criterion"), [line], "{rest}");
+}
+
+/// A table without the id column that names `cell`.
+fn without_id_column(cell: &str) -> String {
+    format!("| Id no. | Text |\n|----|----|\n| {cell} | The rotor stops. |\n")
+}
+
+#[trace("FR-047-AC-21", "FR-049-AC-34")]
+#[test]
+fn a_short_id_in_a_table_without_an_id_column_is_named() {
+    assert_second_criterion_is_named(&without_id_column("AC-2"), "AC-2");
+}
+
+#[trace("FR-047-AC-21", "FR-049-AC-34")]
+#[test]
+fn a_linked_id_in_a_table_without_an_id_column_is_named() {
+    assert_second_criterion_is_named(&without_id_column("[FR-001-AC-2](#x)"), "FR-001-AC-2");
+}
+
+#[trace("FR-047-AC-21", "FR-049-AC-34")]
+#[test]
+fn a_row_without_outer_pipes_after_a_blank_line_is_named() {
+    assert_second_criterion_is_named("FR-001-AC-2 | The rotor stops. | Test\n", "FR-001-AC-2");
+}
+
+#[trace("FR-047-AC-21", "FR-049-AC-34")]
+#[test]
+fn a_mention_of_a_criterion_that_is_read_is_silent_in_every_form() {
+    for rest in [
+        without_id_column("AC-1"),
+        without_id_column("[AC-1](#x)"),
+        without_id_column("[FR-001-AC-1](#x)"),
+        without_id_column("UTF-8"),
+        "AC-1 | The rotor stops. | Test\n".to_string(),
+        "FR-001-AC-1 | The rotor stops. | Test\n".to_string(),
+        "Set the pitch with a | b, as AC-2 says.\n".to_string(),
+    ] {
+        let text = format!("{HEAD}## Acceptance Criteria\n\n{}\n{rest}", criteria(&[1]));
+        assert_nothing_is_unread(&Bundle::new(&text).coverage(), &rest);
+        assert!(
+            grammar_lines(&text, "unread-criterion").is_empty(),
+            "{rest}"
+        );
+    }
+}

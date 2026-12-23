@@ -169,19 +169,29 @@ pub(super) fn statements(archetype: &str, doc: &QuireDocument, line_offset: usiz
         stmts.extend(supplement_statements(section, line_offset, sub_id_kind));
     }
     // An id without a text is a criterion of its own only when nothing else in
-    // the document states the criterion of that id.
+    // the document states the criterion of that id, in its short form or its
+    // whole one.
+    let own_id = own_id(doc);
+    let whole = |id: &str| {
+        let id = undecorated(id);
+        if id.starts_with(sub_id_kind) && !own_id.is_empty() {
+            format!("{own_id}-{id}")
+        } else {
+            id.to_string()
+        }
+    };
     let mut stated: BTreeSet<String> = stmts
         .iter()
         .filter(|stmt| !stmt.text.is_empty())
         .filter_map(|stmt| stmt.row_id.as_deref())
-        .map(|id| undecorated(id).to_string())
+        .map(&whole)
         .collect();
     stmts.retain(|stmt| {
         !stmt.text.is_empty()
             || stmt
                 .row_id
                 .as_ref()
-                .is_some_and(|id| stated.insert(undecorated(id).to_string()))
+                .is_some_and(|id| stated.insert(whole(id)))
     });
     stmts
 }
@@ -568,6 +578,15 @@ fn outcome_clause(statement: &str, shape: AcShape) -> &str {
 
 // ─── Statement extraction ───────────────────────────────────────────────────
 
+/// The `id` of the document's frontmatter, blank when it gives none.
+fn own_id(doc: &QuireDocument) -> &str {
+    doc.frontmatter
+        .as_ref()
+        .and_then(|frontmatter| frontmatter.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+}
+
 /// The criteria of every table under the criteria section (FR-010-AC-12), in
 /// document order. Every non-empty `Criteria` cell is one statement — no
 /// modal-verb filter (FR-047-AC-2) — with the id of the row's `ID` cell, when
@@ -581,12 +600,7 @@ fn criteria_rows(
     kind: &str,
     line_offset: usize,
 ) -> Vec<Stmt> {
-    let own_id = doc
-        .frontmatter
-        .as_ref()
-        .and_then(|frontmatter| frontmatter.get("id"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
+    let own_id = own_id(doc);
     let mut out = Vec::new();
     for table in query::tables_under(doc, criteria_section) {
         let text_column = table.column_ignoring_case(CRITERIA_COLUMN);
@@ -599,11 +613,7 @@ fn criteria_rows(
             let row_id = if text.is_empty() {
                 id.map(undecorated)
                     .filter(|id| is_criterion_id(id, kind))
-                    .or_else(|| {
-                        row.iter()
-                            .map(|cell| undecorated(cell))
-                            .find(|cell| is_own_criterion_id(cell, own_id, kind))
-                    })
+                    .or_else(|| named_criterion(row, own_id, kind))
             } else {
                 id
             };
@@ -618,19 +628,7 @@ fn criteria_rows(
         }
     }
     for (cells, line) in query::stray_rows_under(doc, criteria_section) {
-        // Without a header the first cell stands for the id column.
-        let first = cells.first().map(|cell| undecorated(cell));
-        let id = first
-            .filter(|id| {
-                is_criterion_id(id, kind)
-                    && (id.starts_with(kind) || is_own_criterion_id(id, own_id, kind))
-            })
-            .or_else(|| {
-                cells
-                    .iter()
-                    .map(|cell| undecorated(cell))
-                    .find(|cell| is_own_criterion_id(cell, own_id, kind))
-            });
+        let id = named_criterion(&cells, own_id, kind);
         if let Some(id) = id {
             out.push(Stmt {
                 text: String::new(),
@@ -643,7 +641,15 @@ fn criteria_rows(
     out
 }
 
-/// An id cell without the Markdown emphasis or code marks around it.
+/// The first cell of `row` that is a criterion id of this document: the short
+/// form (`AC-3`) or the whole one with the document's own id.
+fn named_criterion<'r>(row: &'r [String], own_id: &str, kind: &str) -> Option<&'r str> {
+    row.iter().map(|cell| undecorated(cell)).find(|cell| {
+        is_criterion_id(cell, kind)
+            && (cell.starts_with(kind) || is_own_criterion_id(cell, own_id, kind))
+    })
+}
+
 /// True for `AC-3` and `FR-001-AC-3` when `kind` is `AC`.
 fn is_criterion_id(cell: &str, kind: &str) -> bool {
     let Some((head, number)) = cell.rsplit_once('-') else {

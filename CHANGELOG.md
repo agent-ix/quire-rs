@@ -112,6 +112,11 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   (FR-049-AC-35), and an `assert` error for a table that no locator reads
   (FR-033-AC-24). `strict_decision` fails on such a report with the cause `unread-rows`
   (FR-050-AC-84).
+  An id in its short form (`AC-2`) or with a link around it is read as the id it is,
+  and a row without outer pipes that stands in no table is named by the id in its
+  first cell.
+- `quire properties` gives the line of the row of each criterion. It could give an
+  earlier line that holds the same text.
 - A criterion row after the end of its table, as after a blank line, a sentence or a
   comment, is named with its line (`unread-criterion`, `id-outside-id-column`), and an
   id in emphasis or code marks without criterion text is named too (FR-047-AC-21,
