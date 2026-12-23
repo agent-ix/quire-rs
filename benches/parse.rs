@@ -68,7 +68,7 @@ fn build_five_megabytes() -> String {
     s
 }
 
-#[trace("NFR-002-AC-1", "NFR-002-M-1", "NFR-002-M-2")]
+#[trace("NFR-002-AC-1", "NFR-002-M-1", "NFR-002-M-2", "NFR-009-AC-9")]
 fn bench_parse(c: &mut Criterion) {
     let medium = build_medium();
     let big = build_five_megabytes();
