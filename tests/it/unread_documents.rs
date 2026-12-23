@@ -10,12 +10,17 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
+use quire_rs::corpus::glossary::glossary_terms_from_path_with_diagnostics;
 use quire_rs::corpus::{
-    design_matrix, relation_report, validate_bundle_at, RelationReportMember, Spec,
+    design_matrix, relation_report, validate_bundle_at, DesignMatrix, RelationReport,
+    RelationReportMember, Spec,
 };
-use quire_rs::coverage::compute;
-use quire_rs::symbols::{extract_tree, trace as sym_trace, DiagnosticSeverity};
-use quire_rs::{parse_document, update_block, update_section, BundlePosture, Registry};
+use quire_rs::coverage::{compute, CoverageReport};
+use quire_rs::evidence::{strict_decision, StrictCause, WaiverPolicy};
+use quire_rs::symbols::{
+    extract_tree, extract_tree_scoped, trace as sym_trace, DiagnosticSeverity,
+};
+use quire_rs::{parse_document, update_block, update_section, BundlePosture, Diagnostic, Registry};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -56,8 +61,8 @@ fn repository(change: impl FnOnce(&Path)) -> TempDir {
     dir
 }
 
-/// The `unread_documents` of the coverage, relation and design matrix reports.
-fn unread(root: &Path) -> [(&'static str, Value); 3] {
+/// The coverage, relation and design matrix reports.
+fn reports(root: &Path) -> (CoverageReport, RelationReport, DesignMatrix) {
     let registry = registry();
     let spec = Spec::from_path(&root.join("spec"));
     let model = registry.traceability().expect("model");
@@ -69,17 +74,17 @@ fn unread(root: &Path) -> [(&'static str, Value); 3] {
     }];
     let relations = relation_report(&spec, &registry, &members, &[]).expect("relations");
     let matrix = design_matrix(&spec, &registry, &members).expect("matrix");
-    let of = |report: Value| report["unread_documents"].clone();
+    (coverage, relations, matrix)
+}
+
+/// The `unread_documents` of each report, `null` when it has no such key.
+fn unread(root: &Path) -> [(&'static str, Value); 3] {
+    let (coverage, relations, matrix) = reports(root);
+    let of = |report: serde_json::Result<Value>| report.expect("json")["unread_documents"].clone();
     [
-        (
-            "coverage",
-            of(serde_json::to_value(&coverage).expect("json")),
-        ),
-        (
-            "relations",
-            of(serde_json::to_value(relations).expect("json")),
-        ),
-        ("matrix", of(serde_json::to_value(matrix).expect("json"))),
+        ("coverage", of(serde_json::to_value(coverage))),
+        ("relations", of(serde_json::to_value(relations))),
+        ("matrix", of(serde_json::to_value(matrix))),
     ]
 }
 
@@ -408,6 +413,74 @@ fn a_file_that_was_never_meant_as_a_document_is_not_unread() {
     }
 }
 
+/// The strict verdict fails on an unread document although the counts pass, and
+/// each report's own check names it.
+#[trace("FR-050-AC-81", "FR-024-AC-17", "FR-084-AC-33", "FR-092-AC-21")]
+#[test]
+fn no_strict_check_passes_a_result_with_an_unread_document() {
+    let good = reports(repository(|_| {}).path());
+    assert_eq!(
+        strict_decision(&good.0, &[], WaiverPolicy::Reject).map_err(|e| e.inherited),
+        Ok(())
+    );
+    good.0.require_all_read().expect("coverage");
+    good.1.require_all_read().expect("relations");
+    good.2.require_all_read().expect("matrix");
+
+    let bad = reports(repository(|root| write(root, "spec/RULE-002.md", [0xff])).path());
+    assert_eq!(good.0.totals, bad.0.totals, "the counts do not show it");
+    assert_eq!(
+        strict_decision(&bad.0, &[], WaiverPolicy::Reject).map_err(|e| e.inherited),
+        Err(vec![StrictCause::UnreadDocuments])
+    );
+    for refused in [
+        bad.0.require_all_read(),
+        bad.1.require_all_read(),
+        bad.2.require_all_read(),
+    ] {
+        let refused = refused.expect_err("an unread document").to_string();
+        assert!(
+            refused.starts_with("1 document(s) were not read: spec/RULE-002.md ("),
+            "{refused}"
+        );
+    }
+}
+
+/// The published schema reads a report with the new key.
+#[trace("FR-050-AC-80")]
+#[test]
+fn the_published_schema_has_the_unread_documents() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../schemas/output/coverage-v1.schema.json"))
+            .expect("schema");
+    let schema = jsonschema::validator_for(&schema).expect("schema compiles");
+    let dir = repository(|root| write(root, "spec/RULE-002.md", [0xff]));
+    let report = serde_json::to_value(reports(dir.path()).0).expect("json");
+    assert!(report["unread_documents"].is_array());
+    let errors: Vec<_> = schema.iter_errors(&report).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// The glossary walk names what it could not read, as the corpus walk does.
+#[trace("FR-024-AC-13")]
+#[test]
+fn the_glossary_walk_names_what_it_could_not_read() {
+    let dir = repository(|root| {
+        write(root, "spec/terms.md", [0xff]);
+        symlink("gone.md", root.join("spec/linked.md")).expect("symlink");
+    });
+    let (_, diagnostics) = glossary_terms_from_path_with_diagnostics(&dir.path().join("spec"));
+    let named: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| match diagnostic {
+            Diagnostic::DocumentUnreadable { path, .. } => path.clone(),
+            other => panic!("{other}"),
+        })
+        .collect();
+    let spec = dir.path().join("spec");
+    assert_eq!(named, [spec.join("linked.md"), spec.join("terms.md")]);
+}
+
 /// A source directory that cannot be listed is named, and the rest is read.
 #[trace("FR-051-AC-80")]
 #[test]
@@ -432,6 +505,15 @@ fn a_source_directory_that_cannot_be_listed_is_named() {
         "{}",
         extraction.diagnostics[0].reason
     );
+    // Outside the declared scope nothing is missed.
+    chmod(&dir.path().join("src/closed"), 0o000);
+    let globs = ["src/closed".to_string()];
+    let excluded = extract_tree_scoped(dir.path(), &[Path::new("spec")], &globs);
+    write(dir.path(), ".gitignore", "closed/\n");
+    let ignored = extract_tree_scoped(dir.path(), &[Path::new("spec")], &[]);
+    chmod(&dir.path().join("src/closed"), 0o755);
+    assert_eq!(excluded.diagnostics, []);
+    assert_eq!(ignored.diagnostics, []);
 }
 
 /// A block that is no YAML mapping belongs to the body, for the parser and for
@@ -514,4 +596,28 @@ fn an_unread_file_that_the_model_excludes_is_not_named() {
         .map(|entry| entry["path"].clone())
         .collect();
     assert_eq!(paths, ["spec/RULE-003.md"]);
+}
+
+/// A module that cannot be read is an error, not a module that is not there:
+/// what it declares would be missing from every result.
+#[trace("FR-013-AC-22")]
+#[test]
+fn a_module_directory_that_cannot_be_read_is_an_error() {
+    let dir = TempDir::new().expect("tempdir");
+    let module = |name: &str| format!("name: {name}\nversion: 0.1.0\n");
+    write(dir.path(), "modules/one/manifest.yaml", module("one"));
+    write(dir.path(), "modules/two/manifest.yaml", module("two"));
+    write(dir.path(), "modules/notes/README.md", "text");
+    let root = dir.path().join("modules");
+    let load = || Registry::load_from(&[&root]);
+    let registry = load().expect("both load");
+    assert_eq!(registry.module_names().collect::<Vec<_>>(), ["one", "two"]);
+
+    for closed in [root.join("two"), root.clone()] {
+        chmod(&closed, 0o000);
+        let refused = load();
+        chmod(&closed, 0o755);
+        let refused = refused.expect_err("a directory is closed").to_string();
+        assert!(refused.contains(&closed.display().to_string()), "{refused}");
+    }
 }
