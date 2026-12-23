@@ -15,14 +15,30 @@ use ix_trace_rs::implements;
 pub(crate) struct Tracked {
     /// Relative to that directory.
     pub(crate) path: PathBuf,
-    /// The entry is a submodule: a directory with an index of its own.
-    pub(crate) submodule: bool,
+    pub(crate) kind: Kind,
 }
 
-const GITLINK: u32 = 0o160_000;
-/// The kinds of entry: file, link, submodule, and the directory of a sparse
-/// index.
-const KINDS: [u32; 4] = [0o100_000, 0o120_000, GITLINK, 0o040_000];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    File,
+    Link,
+    /// A directory with an index of its own.
+    Submodule,
+    /// A directory of a sparse index: none of it is in the work tree.
+    Absent,
+}
+
+impl Kind {
+    fn of_mode(mode: u32) -> Option<Self> {
+        match mode & 0o170_000 {
+            0o100_000 => Some(Self::File),
+            0o120_000 => Some(Self::Link),
+            0o160_000 => Some(Self::Submodule),
+            0o040_000 => Some(Self::Absent),
+            _ => None,
+        }
+    }
+}
 
 /// What git tracks below `root`: nothing outside a work tree or before the
 /// first `git add`. The error says why the index could not be read.
@@ -50,12 +66,9 @@ pub(crate) fn tracked_below(root: &Path) -> Result<Vec<Tracked>, String> {
     let below = root.strip_prefix(tree).unwrap_or(Path::new(""));
     Ok(entries
         .into_iter()
-        .filter_map(|(mode, name)| {
+        .filter_map(|(kind, name)| {
             let path = path_of(name)?.strip_prefix(below).ok()?.to_path_buf();
-            Some(Tracked {
-                path,
-                submodule: mode & 0o170_000 == GITLINK,
-            })
+            Some(Tracked { path, kind })
         })
         .collect())
 }
@@ -84,8 +97,7 @@ fn path_of(name: Vec<u8>) -> Option<PathBuf> {
 }
 
 struct Index {
-    /// Mode and name.
-    entries: Vec<(u32, Vec<u8>)>,
+    entries: Vec<(Kind, Vec<u8>)>,
     /// The id of the shared index that a split index adds to.
     shared: Option<String>,
 }
@@ -105,14 +117,11 @@ impl Index {
         if !body.starts_with(b"DIRC") || !(2..=4).contains(&version) {
             return None;
         }
-        let mut entries: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut entries: Vec<(Kind, Vec<u8>)> = Vec::new();
         let mut name: Vec<u8> = Vec::new();
         let mut at = 12;
         for _ in 0..number(body, 8)? {
-            let mode = number(body, at + 24)?;
-            if !KINDS.contains(&(mode & 0o170_000)) {
-                return None;
-            }
+            let kind = Kind::of_mode(number(body, at + 24)?)?;
             let flags = at + 40 + id_length;
             let flag = u16::from_be_bytes(body.get(flags..flags + 2)?.try_into().ok()?);
             let extended = flag & 0x4000 != 0;
@@ -136,7 +145,7 @@ impl Index {
             };
             // A split index leaves out a name that the shared one has.
             if !name.is_empty() {
-                entries.push((mode, name.clone()));
+                entries.push((kind, name.clone()));
             }
         }
         let mut shared = None;
@@ -180,9 +189,10 @@ fn offset(bytes: &[u8], at: &mut usize) -> Option<usize> {
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::{offset, Index};
+    use super::{offset, Index, Kind};
 
     const FILE: u32 = 0o100_644;
+    const SUBMODULE: u32 = 0o160_000;
 
     /// An index as git writes it. A name given with a number is written as
     /// version 4 does: drop that many bytes of the last name, then add these.
@@ -230,7 +240,7 @@ mod tests {
         let entries = [
             (FILE, "a", 0, "a"),
             (FILE, "spec/FR-1.md", 1, "spec/FR-1.md"),
-            (super::GITLINK, "spec/FR-22", 4, "22"),
+            (SUBMODULE, "spec/FR-22", 4, "22"),
             (FILE, "", 10, ""),
             (FILE, long.as_str(), 0, long.as_str()),
         ];
@@ -241,7 +251,9 @@ mod tests {
                 let names: Vec<_> = read.entries.iter().map(|(_, name)| name.clone()).collect();
                 let named = ["a", "spec/FR-1.md", "spec/FR-22", long.as_str()];
                 assert_eq!(names, named.map(|name| name.as_bytes().to_vec()));
-                assert_eq!(read.entries[2].0, super::GITLINK);
+                let kinds = read.entries.iter().map(|(kind, _)| *kind);
+                let file = Kind::File;
+                assert!(kinds.eq([file, file, Kind::Submodule, file]));
                 assert_eq!(read.shared, None);
             }
         }

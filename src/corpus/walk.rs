@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use crate::ast::QuireDocument;
 use crate::corpus::body_cache::LazyBody;
-use crate::corpus::git_index::{tracked_below, Tracked};
+use crate::corpus::git_index::{tracked_below, Kind, Tracked};
 use crate::corpus::unread::{opens_frontmatter, row_ids, stated_ids, StatedId};
 use crate::diagnostic::Diagnostic;
 use crate::parser::Header;
@@ -522,8 +522,9 @@ fn add_tracked(
         .cloned()
         .chain(unopened.iter().map(|entry| entry.path.clone()))
         .collect();
-    for Tracked { path, submodule } in tracked {
-        if !(submodule || has_allowed_extension(&path, &opts.extensions)) {
+    for Tracked { path, kind } in tracked {
+        let is_document = || has_allowed_extension(&path, &opts.extensions);
+        if kind == Kind::Absent || (kind == Kind::File && !is_document()) {
             continue;
         }
         let left_out = |name: &std::ffi::OsStr| {
@@ -546,7 +547,7 @@ fn add_tracked(
             continue;
         }
         let path = full;
-        if submodule {
+        if kind == Kind::Submodule {
             if path.is_dir() && !path.join(".git").exists() {
                 unlisted.push(Diagnostic::SearchPathUnreadable {
                     path,

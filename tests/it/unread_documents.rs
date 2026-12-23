@@ -695,7 +695,9 @@ fn a_tracked_document_under_an_ignore_rule_is_read() {
             write(root, "spec/build/.hidden/RULE-006.md", LOST);
             write(root, "spec/build/{{name}}/RULE-007.md", LOST);
             symlink("../../shared.md", root.join("spec/build/linked.md")).expect("symlink");
+            symlink("../../more", root.join("spec/build/more")).expect("symlink");
             write(root, "shared.md", LOST);
+            write(root, "more/RULE-008.md", LOST);
         });
         let root = dir.path();
         git(root, &[&["init", "-q"][..], init].concat());
@@ -721,7 +723,8 @@ fn a_tracked_document_under_an_ignore_rule_is_read() {
 
         // A tracked document that cannot be read is named, and so is a link.
         write(root, "spec/RULE-002.md", [0xff]);
-        git(root, &["add", "-f", "spec/build/linked.md"]);
+        let links = ["spec/build/linked.md", "spec/build/more"];
+        git(root, &["add", "-f", links[0], links[1]]);
         for (report, entries) in self::unread(root) {
             let paths: Vec<_> = entries
                 .as_array()
@@ -731,13 +734,15 @@ fn a_tracked_document_under_an_ignore_rule_is_read() {
                 .collect();
             assert_eq!(
                 paths,
-                ["spec/RULE-002.md", "spec/build/linked.md"],
+                ["spec/RULE-002.md", links[0], links[1]],
                 "{name}: {report}"
             );
         }
         // A tracked file that is gone from the work tree is no document.
         fs::remove_file(root.join("spec/RULE-002.md")).expect("remove");
-        fs::remove_file(root.join("spec/build/linked.md")).expect("remove");
+        for link in links {
+            fs::remove_file(root.join(link)).expect("remove");
+        }
         assert_eq!(self::unread(root)[0].1, Value::Null, "{name}");
     }
 }
