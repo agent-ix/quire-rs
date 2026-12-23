@@ -3329,6 +3329,56 @@ fn a_macro_among_the_specifiers_of_a_member_is_not_its_name() {
     );
 }
 
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-73")]
+#[test]
+fn macros_with_arguments_after_another_macro_on_a_line_are_read() {
+    let mut paths = header_paths();
+    if cfg!(feature = "c-symbols") {
+        paths.push("src/lamp.c");
+    }
+    for path in paths {
+        assert_read(
+            path,
+            concat!(
+                "LAMP_API LAMP_DEPRECATED(\"use g\") int f(int a) { return a; }\n",
+                "API(1) OLD(2) int g(int a) { return a; }\n",
+            ),
+            &[("f", 1), ("g", 2)],
+            &[],
+        );
+    }
+    if cfg!(feature = "cpp-symbols") {
+        assert_read(
+            "src/lamp.hpp",
+            concat!(
+                "class Lamp {\n",
+                "  LAMP_API LAMP_DEPRECATED(\"use g\") Lamp(int a) { }\n",
+                "  LAMP_API LAMP_DEPRECATED(\"use g\") int f(int a) { return a; }\n",
+                "};\n",
+            ),
+            &[("Lamp", 1), ("Lamp.Lamp", 2), ("Lamp.f", 3)],
+            &[],
+        );
+    }
+}
+
+/// The second reading of this file does not parse, so the first one stands.
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-74")]
+#[test]
+fn a_second_reading_that_does_not_parse_is_not_taken() {
+    assert_read(
+        "src/lamp.hpp",
+        concat!(
+            "struct EXPORT LAMP { int a; };\n",
+            "struct lamp MAKE(int a) { switch (a) { default: return a; } }\n",
+        ),
+        &[("MAKE", 2)],
+        &["unnamed-declaration:1"],
+    );
+}
+
 #[cfg(feature = "c-symbols")]
 #[trace("FR-051-AC-73")]
 #[test]

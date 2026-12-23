@@ -36,7 +36,6 @@ struct Token<'a> {
 pub(crate) fn find(source: &str) -> Vec<Range<usize>> {
     let tokens = tokens(source);
     let mut scan = Scan {
-        source,
         ends: group_ends(&tokens),
         body_starts: (0..tokens.len())
             .filter(|&at| matches!(tokens[at].kind, Kind::Mark(b'{' | b';' | b'(')))
@@ -371,7 +370,6 @@ enum Head {
 }
 
 struct Scan<'a> {
-    source: &'a str,
     tokens: Vec<Token<'a>>,
     ends: Vec<Option<usize>>,
     /// The tokens that end the bases of a class or show that there is no class.
@@ -655,7 +653,6 @@ impl<'a> Scan<'a> {
                 Form::Word => true,
                 Form::Call => {
                     type_at.is_none_or(|type_at| item.from < type_at)
-                        && (index == 0 || self.is_on_own_line(item))
                         && (class.is_some()
                             || is_function
                                 && !(item.from..item.to).any(|at| self.word(at) == declared))
@@ -690,19 +687,6 @@ impl<'a> Scan<'a> {
         macros.iter().any(|&(from, to)| {
             to == from + 1 && (has_double || is_spelled && !is_spelled_as_macro(self.word(from)))
         })
-    }
-
-    /// Whether no other token stands on the lines of `item`.
-    fn is_on_own_line(&self, item: &Item) -> bool {
-        let ends_line = |at: usize| {
-            self.tokens
-                .get(at)
-                .zip(self.tokens.get(at + 1))
-                .is_none_or(|(one, next)| {
-                    self.source[one.start + one.text.len()..next.start].contains('\n')
-                })
-        };
-        item.from.checked_sub(1).is_none_or(ends_line) && ends_line(item.to - 1)
     }
 
     /// The index after the declaration whose declarator goes on at `at`.
@@ -1207,9 +1191,10 @@ mod tests {
             ("API(1) int on;", &[]),
             ("class L { API(1) int on; };", &["API(1)"]),
             ("API(1)\nOLD(2)\nint f();", &["API(1)", "OLD(2)"]),
-            ("API(1) OLD(2) int f();", &[]),
-            ("API(1)\nOLD(2) int f();", &[]),
-            ("OLD API(1) int f();", &[]),
+            ("API(1) OLD(2) int f();", &["API(1)", "OLD(2)"]),
+            ("API(1)\nOLD(2) int f();", &["API(1)", "OLD(2)"]),
+            ("OLD API(1) int f();", &["OLD", "API(1)"]),
+            ("class L { API OLD(\"x\") L(); };", &["API", "OLD(\"x\")"]),
             ("f(a) int a; { }", &[]),
             ("f(a, b) char *b; { }", &[]),
             ("f(a) int a(); { }", &[]),
