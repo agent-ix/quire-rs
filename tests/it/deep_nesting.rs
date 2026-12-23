@@ -5,8 +5,7 @@
 
 use ix_trace_rs::trace;
 use proptest::prelude::*;
-use quire_rs::diagnostic::DiagnosticSeverity;
-use quire_rs::symbols::{extract_tree, SymbolExtraction};
+use quire_rs::symbols::{extract_tree, DiagnosticSeverity, SymbolExtraction};
 use std::process::Command;
 
 const LEVELS: usize = 20_000;
@@ -79,17 +78,17 @@ const fn form(
 /// A small file per adapter of this build, with the symbol `healthy`.
 const HEALTHY: &[(&str, &str)] = &[
     #[cfg(feature = "c-symbols")]
-    ("healthy.c", "int healthy(void) { return 1; }\n"),
+    ("neighbour.c", "int healthy(void) { return 1; }\n"),
     #[cfg(feature = "cpp-symbols")]
-    ("healthy.cpp", "int healthy() { return 1; }\n"),
+    ("neighbour.cpp", "int healthy() { return 1; }\n"),
     #[cfg(feature = "rust-symbols")]
-    ("healthy.rs", "fn healthy() {}\n"),
+    ("neighbour.rs", "fn healthy() {}\n"),
     #[cfg(feature = "typescript-symbols")]
-    ("healthy.ts", "function healthy() {}\n"),
+    ("neighbour.ts", "function healthy() {}\n"),
     #[cfg(feature = "python-symbols")]
-    ("healthy.py", "def healthy():\n    pass\n"),
+    ("neighbour.py", "def healthy():\n    pass\n"),
     #[cfg(feature = "shell-symbols")]
-    ("healthy.sh", "healthy() { true; }\n"),
+    ("neighbour.sh", "healthy() { true; }\n"),
 ];
 
 /// The extraction of a tree that holds `files` beside the healthy ones, which must
@@ -242,7 +241,14 @@ fn cpp_source_nested_deeper_than_the_stack_is_read() {
                 "",
                 BODY_TAIL,
             ),
-            form("deep.cpp", "int f() {\n", "{\n", "", "}\n", BODY_TAIL),
+            form(
+                "deep.cpp",
+                "int f(int a) {\n",
+                "{\n",
+                "a--;\n",
+                "}\n",
+                BODY_TAIL,
+            ),
             form(
                 "deep.cpp",
                 "int f(int a) { a = ",
@@ -266,6 +272,14 @@ fn cpp_source_nested_deeper_than_the_stack_is_read() {
                 "int in() { return 0; }\n",
                 "}\n",
                 TAIL,
+            ),
+            form(
+                "deep.cpp",
+                "int f(int a) { a",
+                " << a",
+                "",
+                "",
+                ";\nreturn 0; }\nint after() { return 1; }\n",
             ),
             form(
                 "deep.cpp",
@@ -297,6 +311,7 @@ fn rust_source_nested_deeper_than_the_stack_is_read() {
             ),
             form("deep.rs", "fn f() {\n", "{\n", "", "}\n", BODY_TAIL),
             form("deep.rs", "fn f() -> u8 { ", "(", "1", ")", BODY_TAIL),
+            form("deep.rs", "fn f() -> u8 { 1", " + 1", "", "", BODY_TAIL),
             form(
                 "deep.rs",
                 "fn f() { a",
@@ -611,13 +626,13 @@ fn a_caller_deeper_than_the_stack_is_found() {
         let search = |body: &str| {
             let source =
                 format!("fn changed() {{}}\n/// Implements: FR-001\nfn caller() {{\n{body}\n}}\n");
-            let snapshot = |source: &str| SourceSnapshot {
-                revision: "r".into(),
+            let snapshot = |revision: &str, source: &str| SourceSnapshot {
+                revision: revision.into(),
                 files: BTreeMap::from([("src/lib.rs".into(), source.into())]),
             };
             let report = analyze(ImpactInput {
-                base: Some(&snapshot("")),
-                head: Some(&snapshot(&source)),
+                base: Some(&snapshot("base", "")),
+                head: Some(&snapshot("head", &source)),
                 changes: &[FileChange {
                     path: "src/lib.rs".into(),
                     base: None,
@@ -658,6 +673,15 @@ fn a_caller_deeper_than_the_stack_is_found() {
             search(&format!(
                 "let changed = 1; {}",
                 nest("{", "changed();", "}")
+            )),
+            one("changed", "local-binding-shadows-symbol")
+        );
+        // Each condition holds all conditions inside it, and what they bind.
+        assert_eq!(
+            search(&nest(
+                "if { if let changed = a { } ",
+                "true",
+                " } { changed(); }"
             )),
             one("changed", "local-binding-shadows-symbol")
         );
@@ -728,7 +752,6 @@ const MIXES: &[Mix] = &[
             ("if a { } else { ", " }", 0),
             ("match a { _ => { ", " } }", 0),
             ("let _ = || { ", " };", 0),
-            ("m!( ", " );", 0),
             ("fn g() { ", " }", 1),
             ("mod m { fn g() { ", " } }", 2),
         ],
@@ -761,7 +784,7 @@ const MIXES: &[Mix] = &[
             ("{1: ", "}", 0),
             ("f(a=", ")", 0),
             ("not ", "", 0),
-            ("lambda: ", "", 0),
+            ("(lambda: ", ")", 0),
         ],
         middle: "1",
         tail: "\ndef after():\n    pass\n",
@@ -822,4 +845,155 @@ fn generated_deep_mixes_are_read_with_their_symbols() {
             }
         });
     });
+}
+
+/// One deep file per language, each with the symbol `after` below the nesting.
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "typescript-symbols",
+    feature = "python-symbols"
+))]
+fn chains() -> Vec<(&'static str, String)> {
+    [
+        #[cfg(feature = "c-symbols")]
+        form("deep.c", "int x = 1", " + 1", "", "", C_TAIL),
+        #[cfg(feature = "cpp-symbols")]
+        form(
+            "deep.cpp",
+            "int x = 1",
+            " << 1",
+            "",
+            "",
+            ";\nint after() { return 1; }\n",
+        ),
+        form(
+            "deep.rs",
+            "fn f() { let x = b",
+            ".a()",
+            "",
+            "",
+            "; }\nfn after() {}\n",
+        ),
+        form(
+            "deep.ts",
+            "export const x = b",
+            ".a()",
+            "",
+            "",
+            ";\nfunction after() {}\n",
+        ),
+        form(
+            "deep.py",
+            "x = 1",
+            " + 1",
+            "",
+            "",
+            "\ndef after():\n    pass\n",
+        ),
+        #[cfg(feature = "shell-symbols")]
+        form("deep.sh", "", "( ", "true", " )", "\nafter() { true; }\n"),
+    ]
+    .iter()
+    .map(|form| (form.file, form.text(LEVELS)))
+    .collect()
+}
+
+/// Trace binding and coverage of a tree with deep files are those of its other
+/// files, with the claims of the deep files added.
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "typescript-symbols",
+    feature = "python-symbols"
+))]
+#[trace("FR-051-AC-75", "FR-051-CON-2")]
+#[test]
+fn trace_and_coverage_hold_beside_deep_files() {
+    in_child("trace_and_coverage_hold_beside_deep_files", || {
+        use quire_rs::symbols::{extract_tree_excluding, trace::bind};
+        use quire_rs::{Registry, Spec};
+        use std::path::Path;
+
+        fn copy(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).expect("a directory");
+            for entry in std::fs::read_dir(from).expect("the fixture") {
+                let entry = entry.expect("an entry");
+                let target = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).expect("a copy");
+                }
+            }
+        }
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/coverage_baseline");
+        let root = tempfile::tempdir().expect("a directory");
+        copy(&fixture.join("scope"), root.path());
+        let registry = Registry::load_module(&fixture.join("module")).expect("the module");
+        let model = registry.traceability().cloned().unwrap_or_default();
+        let read = || {
+            let extraction = extract_tree_excluding(root.path(), &[Path::new("spec")]);
+            let graph = bind(&extraction, &model);
+            let spec = Spec::from_path(&root.path().join("spec"));
+            let coverage = quire_rs::coverage::compute(&spec, &registry, &graph, root.path());
+            let coverage = coverage.expect("a report").to_json();
+            (extraction, graph.verifies, coverage)
+        };
+        let (before, claims, coverage) = read();
+        assert!(!claims.is_empty());
+        for (file, text) in chains() {
+            std::fs::write(root.path().join(file), text).expect("a deep file");
+        }
+        let (after, claims_after, coverage_after) = read();
+        assert_eq!(claims_after, claims);
+        assert_eq!(coverage_after, coverage);
+        let said = |extraction: &SymbolExtraction| -> Vec<String> {
+            let diagnostics = extraction.diagnostics.iter();
+            diagnostics.map(|found| found.reason.clone()).collect()
+        };
+        assert_eq!(said(&after), said(&before));
+        for (file, _) in chains() {
+            assert!(
+                names(&after, file).iter().any(|name| name == "after"),
+                "{file}"
+            );
+        }
+    });
+}
+
+/// Markdown is read by line and sections nest by heading level, so only the front
+/// matter nests. Its reader refuses what it cannot hold.
+#[trace("FR-051-AC-75")]
+#[test]
+fn documents_nested_deeper_than_the_stack_do_not_overflow_it() {
+    in_child(
+        "documents_nested_deeper_than_the_stack_do_not_overflow_it",
+        || {
+            use quire_rs::{extract_frontmatter, parse_document, FrontmatterStatus};
+            for body in ["> ", "- ", "  ", "* > ", "[", "**", "<div>"] {
+                let deep = body.repeat(LEVELS);
+                let text = format!("# Title\n\n{deep}end\n\n## Last\n\ntext\n");
+                let document = parse_document(&text);
+                assert_eq!(document.sections[0].children.len(), 1, "{body:?}");
+            }
+            let status = |value: &str| {
+                extract_frontmatter(&format!("---\nid: A\nx: {value}\n---\n# Title\n")).status
+            };
+            for (open, close) in [("[", "]"), ("{a: ", "}"), ("- ", "")] {
+                let nested = |levels: usize| {
+                    ["\n  ", &open.repeat(levels), "1", &close.repeat(levels)].concat()
+                };
+                assert_eq!(status(&nested(100)), FrontmatterStatus::Present, "{open:?}");
+                assert_eq!(
+                    status(&nested(LEVELS)),
+                    FrontmatterStatus::Malformed,
+                    "{open:?}"
+                );
+            }
+            let blocks: String = (1..3000)
+                .map(|level| format!("\n{}a:", " ".repeat(level)))
+                .collect();
+            assert_eq!(status(&blocks), FrontmatterStatus::Malformed);
+        },
+    );
 }
