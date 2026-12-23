@@ -278,7 +278,7 @@ impl<'a> Graph<'a> {
                     url.as_str().split_once('#').unwrap_or((url.as_str(), ""));
                 let fragment = percent_decode_str(fragment).decode_utf8_lossy();
                 let roots = documents.by_url.get(document).into_iter().flatten();
-                let named = roots.flat_map(|root| documents.at(*root, &fragment));
+                let named = roots.flat_map(|root| documents.at(root, &fragment));
                 // The schemas with a dynamic anchor are one body for all who name it.
                 let dynamic = documents.dynamic.get_key_value(fragment.as_ref());
                 let mut parts: Vec<_> = named

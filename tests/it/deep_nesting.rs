@@ -721,16 +721,24 @@ fn a_chain_of_schema_files_is_read_up_to_the_limit_and_reported_beyond_it() {
             use quire_rs::semantic::compile_module_schema;
             use serde_json::{json, Value};
             const BASE: &str = "https://schemas.agent-ix.org/agent-ix/deep/1.0.0/";
+            // A file with one reference adds one level, so the file limit is the one
+            // that is met. A file that names several adds the levels of its list.
             let file = |number: usize, refs: Vec<usize>| {
-                let refs = refs
-                    .iter()
-                    .map(|n| json!({ "$ref": format!("{BASE}{n}.json") }));
-                json!({
+                let mut schema = json!({
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "$id": format!("{BASE}{number}.json"),
                     "type": "string",
-                    "allOf": refs.collect::<Vec<Value>>(),
-                })
+                });
+                let mut refs: Vec<Value> = refs
+                    .iter()
+                    .map(|n| json!({ "$ref": format!("{BASE}{n}.json") }))
+                    .collect();
+                match refs.len() {
+                    0 => {}
+                    1 => schema["$ref"] = refs.remove(0)["$ref"].take(),
+                    _ => schema["allOf"] = Value::Array(refs),
+                }
+                schema
             };
             // File `n` names file `n + 1`. The first one names either only the second,
             // or all others from the last one on, so that each is known before the
