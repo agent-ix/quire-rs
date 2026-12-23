@@ -1124,6 +1124,21 @@ fn quire_error_to_parse_pyerr(e: QuireError) -> PyErr {
 /// string round-trip). Bool is checked before int (Python `bool`
 /// subclasses `int`).
 fn py_to_json(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
+    py_to_json_within(obj, MAX_VALUE_DEPTH)
+}
+
+/// How deep lists and dicts may nest, as in a JSON text. A Python list can also
+/// hold itself.
+const MAX_VALUE_DEPTH: usize = 128;
+
+#[implements("FR-023-AC-8")]
+fn py_to_json_within(obj: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
+    let inner = |obj: &Bound<'_, PyAny>| match depth.checked_sub(1) {
+        Some(depth) => py_to_json_within(obj, depth),
+        None => Err(PyValueError::new_err(format!(
+            "value nested deeper than {MAX_VALUE_DEPTH} levels"
+        ))),
+    };
     if obj.is_none() {
         return Ok(Value::Null);
     }
@@ -1142,14 +1157,14 @@ fn py_to_json(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     if let Ok(list) = obj.cast::<PyList>() {
         let mut arr = Vec::with_capacity(list.len());
         for item in list.iter() {
-            arr.push(py_to_json(&item)?);
+            arr.push(inner(&item)?);
         }
         return Ok(Value::Array(arr));
     }
     if let Ok(dict) = obj.cast::<PyDict>() {
         let mut map = serde_json::Map::new();
         for (k, v) in dict.iter() {
-            map.insert(k.extract::<String>()?, py_to_json(&v)?);
+            map.insert(k.extract::<String>()?, inner(&v)?);
         }
         return Ok(Value::Object(map));
     }
