@@ -23,6 +23,7 @@ mod coverage_matrix;
 mod coverage_rollup;
 mod cross_repo;
 mod declaration_drop;
+mod deep_nesting;
 mod design_join;
 mod design_matrix;
 mod determinism;
