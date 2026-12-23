@@ -17,8 +17,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   whole header unreadable, and a plain class or a namespace was left out with a
   warning. The symbols of such a header have the language `cpp`, so a trace tag in it
   needs a `cpp` tag form. A header that the C grammar reads without a fault gives what
-  it gave before. A valid C header that only the C++ grammar can read, because of its
-  macros, gave no symbols before and is now read as C++ too.
+  it gave before. A valid C header is read as C++ too when only the C++ grammar can
+  read it, because of its macros, or when it holds a class under
+  `#ifdef __cplusplus`.
 - A Unity `RUN_TEST` in `main` of a function that the file does not define, or
   defines more than once, gives an `unbound-registration` warning with its line and
   makes nothing a test (FR-051-AC-72). It made the whole file unreadable before, with
@@ -48,8 +49,10 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 ### Known limits
 
 - An edit that makes a `.h` read as C++ instead of C, such as a class added to a C
-  header, changes the language in the ids of all its symbols (FR-051-AC-57).
-- A Unity `main` in a `.h` that is read as C++ registers no test.
+  header, changes the language in the ids of all its symbols (FR-051-AC-57). A Unity `main`
+  in it then registers no test.
+- A valid C header that the C grammar reads with a fault, and that holds `GUARD`
+  before `foreach(x, xs) { }`, is read as C++ and lists `foreach` as a function.
 - A class inside a function body of a `.h` that the C grammar otherwise follows is not
   listed, as before.
 - `DEFINE(*check_led())(int x) { }` at file level reads the same as a function that

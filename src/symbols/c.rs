@@ -37,10 +37,11 @@ pub(crate) fn parse_file(path: &str, source: &str) -> (SourceLanguage, Result<Pa
     (SourceLanguage::C, c)
 }
 
-/// Whether `cpp` holds a symbol, by kind, name and line, that `c` does not.
+/// Whether `cpp` holds a symbol, by name and line, that `c` does not. A Unity test
+/// is a function to C++, so the kind says nothing about what was found.
 #[cfg(feature = "cpp-symbols")]
 fn finds_more(cpp: &[RawSymbol], c: &[RawSymbol]) -> bool {
-    let key = |symbol: &RawSymbol| (symbol.line, symbol.kind, symbol.qualified_name.clone());
+    let key = |symbol: &RawSymbol| (symbol.line, symbol.qualified_name.clone());
     let known = c.iter().map(key).collect::<BTreeSet<_>>();
     cpp.iter().any(|symbol| !known.contains(&key(symbol)))
 }

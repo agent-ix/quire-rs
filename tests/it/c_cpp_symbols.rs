@@ -1990,8 +1990,41 @@ fn a_header_with_unreadable_cpp_in_disabled_code_is_read_as_cpp() {
     assert_eq!(languages(&extracted), [SourceLanguage::Cpp]);
 }
 
-#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[cfg(feature = "c-symbols")]
 #[trace("FR-051-AC-62", "FR-051-AC-71")]
+#[test]
+fn unity_tests_in_a_header_with_a_fault_in_c_stay_tests() {
+    // C++ reads the same definitions, and no test among them.
+    let source = concat!(
+        "#include \"unity.h\"\n",
+        "// trace: FR-001-AC-1\n",
+        "void check_led(void) { TEST_ASSERT_EQUAL(1, 1); }\n",
+        "// trace: FR-001-AC-2\n",
+        "void check_fan(void) { FOR_ALL(i, 3) go(i); }\n",
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_led); RUN_TEST(check_fan); return UNITY_END(); }\n",
+    );
+    let extracted = extract_file("tests/led.h", SourceLanguage::C, source);
+    assert_eq!(languages(&extracted), [SourceLanguage::C]);
+    assert!(extracted.diagnostics.is_empty());
+    let tests = extracted
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.kind == SymbolKind::TestFunction)
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.line))
+        .collect::<Vec<_>>();
+    assert_eq!(tests, [("check_led", 3), ("check_fan", 5)]);
+    // The fault in `check_fan` withholds its own claim only (AC-64).
+    let graph = quire_rs::symbols::trace::bind(&extracted, &comment_model(&coverage_registry()));
+    let bound = graph
+        .verifies
+        .iter()
+        .map(|relation| (relation.trace_id.as_str(), relation.symbol.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(bound, [("FR-001-AC-1", "check_led")]);
+}
+
+#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-57", "FR-051-AC-62", "FR-051-AC-71")]
 #[test]
 fn a_unity_runner_in_a_header_read_as_cpp_registers_nothing() {
     let runner = concat!(
