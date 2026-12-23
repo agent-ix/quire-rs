@@ -778,10 +778,21 @@ pub struct DeclaredInputError {
 pub enum StrictCause {
     /// No live or retired target exists.
     ZeroTargets,
+    /// At least one table row states a criterion that is in no count.
+    UnreadRows,
+    /// At least one document gives a frontmatter key more than once, so the
+    /// report is computed without the values before the last.
+    RepeatedFrontmatterKeys,
     /// At least one live reference row is unbacked.
     UnbackedRows,
     /// At least one complete status contradicts its backing.
     ContradictedStatus,
+    /// At least one document was not read, so the counts are not of the whole
+    /// corpus.
+    UnreadDocuments,
+    /// At least one source file was not read, so its tests are not in the
+    /// result.
+    UnreadSources,
 }
 
 /// Complete ordered reasons to print before mapping rejection to exit 1.
@@ -817,6 +828,7 @@ pub enum WaiverPolicy {
 #[implements("FR-078-AC-8")]
 #[implements("FR-078-AC-16")]
 #[implements("FR-050-AC-66")]
+#[implements("FR-050-AC-81", "FR-050-AC-82")]
 pub fn strict_decision(
     report: &CoverageReport,
     declared_inputs: &[DeclaredInputError],
@@ -826,6 +838,7 @@ pub fn strict_decision(
     if report.totals.total == 0 && report.totals.retired == 0 {
         inherited.push(StrictCause::ZeroTargets);
     }
+    inherited.extend(left_out(report));
     let accepting = waivers == WaiverPolicy::Accept;
     // FR-050-AC-66: strict-exempt rows (planned/blocked/parked) do not count.
     // FR-078-AC-8: an accepted waiver also leaves its exact row out.
@@ -838,6 +851,12 @@ pub fn strict_decision(
     }
     if !report.status_lies.is_empty() {
         inherited.push(StrictCause::ContradictedStatus);
+    }
+    if !report.unread_documents.is_empty() {
+        inherited.push(StrictCause::UnreadDocuments);
+    }
+    if !report.unread_sources.is_empty() {
+        inherited.push(StrictCause::UnreadSources);
     }
     let evidence: Vec<EvidenceResult> = report
         .evidence_results
@@ -856,6 +875,30 @@ pub fn strict_decision(
             declared_inputs: declared_inputs.to_vec(),
         })
     }
+}
+
+/// Why the counts of `report` leave something out that the documents state.
+#[implements("FR-050-AC-84")]
+fn left_out(report: &CoverageReport) -> impl Iterator<Item = StrictCause> + '_ {
+    let has = |is_cause: fn(&crate::coverage::CoverageDiagnostic) -> bool| {
+        report.diagnostics.iter().any(is_cause)
+    };
+    [
+        (
+            StrictCause::UnreadRows,
+            has(|found| match found.reason.as_str() {
+                "id-outside-id-column" => true,
+                "obligation-row-states-nothing" => found.value.is_some(),
+                _ => false,
+            }),
+        ),
+        (
+            StrictCause::RepeatedFrontmatterKeys,
+            has(|found| found.reason == "repeated-frontmatter-key"),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(cause, is_present)| is_present.then_some(cause))
 }
 
 #[cfg(test)]

@@ -116,11 +116,14 @@
 //! safer identity-preserving choice for this port.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
+use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
-use super::{leading_span, RawSymbol, SymbolKind};
+use super::descent::{descend, Below, Place};
+use super::{annotation_comments, comment_node, leading_span, marker_node, RawSymbol, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 /// Parse `source` into raw symbols, or return a per-file reason to skip it.
@@ -160,6 +163,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
         end_line: lines.len().max(1),
         container: None,
         tag_comments: Vec::new(),
+        body_calls: Vec::new(),
         ignored: false,
     }];
 
@@ -177,11 +181,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
         .any(|statement| is_pytestmark_skip(statement, source));
 
     let mut walker = Walk::new(&lines, source, &module, module_ignored);
-    walker.walk(
-        parsed.root_node(),
-        AtModuleLevel(true),
-        DirectInClassBody(false),
-    );
+    walker.walk(parsed.root_node());
     // The module's own synthetic symbol carries it too, for the same reason
     // a skipped class's own record does.
     out[0].ignored = module_ignored;
@@ -216,29 +216,47 @@ enum TestClass {
     Unittest,
 }
 
-/// Whether the walk is iterating the module node's own direct children —
-/// never true for anything found by recursing into a body. A newtype, not a
-/// bare `bool`: this sits in every call next to [`DirectInClassBody`], and
-/// two adjacent same-typed positional bools compile silently transposed. A
-/// transposition here would change which member reads as a container's
-/// *direct* one — feeding `TestClass::Unittest`'s classification, which
-/// feeds `kind`, which is an identity attribute (`Symbol::compute_id`), not
-/// a diagnostic — so the type system is asked to rule it out rather than a
-/// reviewer.
+/// Which suite a statement stands in directly. A statement of an `if`, a `try`
+/// or a function body is in [`Suite::Other`], however close the class or module
+/// around it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct AtModuleLevel(bool);
+enum Suite {
+    Module,
+    /// A class's own `body`: only its direct members are evidence for
+    /// [`TestClass::Unittest`] (see that variant's own docs).
+    Class,
+    Other,
+}
 
-/// Whether the walk is iterating a class's own `body` block's direct
-/// children — gates whether a member counts as *directly* declared for
-/// [`TestClass::Unittest`] purposes (see that variant's own docs). See
-/// [`AtModuleLevel`] for why this is a newtype rather than a second bare
-/// `bool`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct DirectInClassBody(bool);
+/// What a node of the walk is.
+#[derive(Clone, Copy)]
+enum Position {
+    /// The suite itself, whose named children are its statements.
+    Suite(Suite),
+    Statement(Suite),
+    /// The definition inside a `decorated_definition` that is such a statement.
+    Decorated(Suite),
+}
+
+/// A node's position, and the innermost class whose scope is open there.
+struct Here {
+    position: Position,
+    class: Option<Rc<ClassScope>>,
+}
+
+impl Here {
+    /// `position` in the same class scope.
+    fn at(&self, position: Position) -> Self {
+        Self {
+            position,
+            class: self.class.clone(),
+        }
+    }
+}
 
 /// The walk's threaded state for one file: the per-file inputs that never
 /// change (`lines`/`source`/`module`) and the accumulators that do
-/// (`class_stack`/`unittest`/`out`), held once on `self` instead of passed
+/// (`unittest`/`out`), held once on `self` instead of passed
 /// as up to eight loose parameters through every recursive call — which is
 /// what the two `#[allow(clippy::too_many_arguments)]` this replaces used to
 /// cover.
@@ -246,7 +264,6 @@ struct Walk<'a> {
     lines: &'a [&'a str],
     source: &'a str,
     module: &'a str,
-    class_stack: Vec<ClassScope>,
     unittest: UnittestImports,
     out: Vec<RawSymbol>,
     /// Whether a module-level `pytestmark = pytest.mark.skip(...)` assignment
@@ -261,7 +278,6 @@ impl<'a> Walk<'a> {
             lines,
             source,
             module,
-            class_stack: Vec::new(),
             unittest: UnittestImports::default(),
             out: Vec::new(),
             module_ignored,
@@ -308,49 +324,50 @@ impl<'a> Walk<'a> {
         false
     }
 
-    /// Walk `node`'s named children, minting a [`RawSymbol`] for each
-    /// declaration and recursing to find every nested one — a `class`/`def`
-    /// body, and anywhere else a declaration can legally appear (an `if`, a
-    /// `try`, a `with`, a `for`), the same set the pre-port line-structural
-    /// scanner saw regardless of statement context.
-    ///
-    /// `at_module_level` is true only while iterating the module node's own
-    /// direct children — never for anything found by recursing into a body —
-    /// matching the pre-port scanner's `indent == 0` restriction exactly: it
-    /// gates both the unittest import/rebinding tracking and top-level
-    /// `TestCase`-base detection. `direct_in_class_body` is true only while
-    /// iterating a class's own `body` block's direct children — the AST
-    /// equivalent of the pre-port scanner's recorded body-indent comparison,
-    /// exact because Python requires uniform indentation within one suite.
-    fn walk(
-        &mut self,
-        node: Node,
-        at_module_level: AtModuleLevel,
-        direct_in_class_body: DirectInClassBody,
-    ) {
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "decorated_definition" => {
-                    if at_module_level.0 {
-                        for decorator in decorators_of(child) {
-                            self.observe_line(decorator.start_position().row);
-                        }
+    /// Mint a [`RawSymbol`] for each declaration below the module node `root`,
+    /// every nested one included — a `class`/`def` body, and anywhere else a
+    /// declaration can legally appear (an `if`, a `try`, a `with`, a `for`), the
+    /// same set the pre-port line-structural scanner saw regardless of statement
+    /// context.
+    #[implements("FR-051-AC-75")]
+    fn walk(&mut self, root: Node) {
+        let here = Here {
+            position: Position::Suite(Suite::Module),
+            class: None,
+        };
+        descend(root, here, |place, here| self.visit(place, here));
+    }
+
+    fn visit<'t>(&mut self, place: Place<'_, 't>, here: &Here) -> Below<'t, Here> {
+        let node = place.node();
+        let (suite, span) = match here.position {
+            Position::Suite(suite) => return Below::Named(here.at(Position::Statement(suite))),
+            Position::Statement(suite) => (suite, place),
+            Position::Decorated(suite) => (suite, place.parent().unwrap_or(place)),
+        };
+        match node.kind() {
+            "decorated_definition" => {
+                if suite == Suite::Module {
+                    for decorator in decorators_of(node) {
+                        self.observe_line(decorator.start_position().row);
                     }
-                    let Some(inner) = child.child_by_field_name("definition") else {
-                        continue;
-                    };
-                    self.dispatch_definition(inner, child, at_module_level, direct_in_class_body);
                 }
-                "class_definition" | "function_definition" => {
-                    self.dispatch_definition(child, child, at_module_level, direct_in_class_body);
+                match node.child_by_field_name("definition") {
+                    Some(inner) => Below::Only(inner, here.at(Position::Decorated(suite))),
+                    None => Below::Nothing,
                 }
-                _ => {
-                    if at_module_level.0 {
-                        self.observe_line(child.start_position().row);
-                    }
-                    self.walk(child, AtModuleLevel(false), DirectInClassBody(false));
+            }
+            "class_definition" | "function_definition" => {
+                match self.dispatch_definition(node, span, suite, here) {
+                    Some((body, inside)) => Below::Only(body, inside),
+                    None => Below::Nothing,
                 }
+            }
+            _ => {
+                if suite == Suite::Module {
+                    self.observe_line(node.start_position().row);
+                }
+                Below::Named(here.at(Position::Statement(Suite::Other)))
             }
         }
     }
@@ -358,19 +375,20 @@ impl<'a> Walk<'a> {
     /// Mint a [`RawSymbol`] for a `class_definition` or `function_definition`
     /// (`def_node`), attributing its leading annotation span to `span_node` —
     /// the surrounding `decorated_definition` when decorated, `def_node`
-    /// itself otherwise — and recurse into its body with the
+    /// itself otherwise. Returns its body and what holds there, by the
     /// container/scope rules this module's own docs pin.
-    fn dispatch_definition(
+    fn dispatch_definition<'t>(
         &mut self,
-        def_node: Node,
-        span_node: Node,
-        at_module_level: AtModuleLevel,
-        direct_in_class_body: DirectInClassBody,
-    ) {
-        let Some(name) = field_text(def_node, "name", self.source) else {
-            return;
-        };
-        let (container, qualified_name) = qualify(&self.class_stack, self.module, &name);
+        def_node: Node<'t>,
+        span: Place<'_, 't>,
+        suite: Suite,
+        here: &Here,
+    ) -> Option<(Node<'t>, Here)> {
+        let span_node = span.node();
+        let at_module_level = suite == Suite::Module;
+        let name = field_text(def_node, "name", self.source)?;
+        let class = here.class.as_deref();
+        let (container, qualified_name) = qualify(class, self.module, &name);
         // `@pytest.mark.skip(...)`/`@unittest.skip(...)` on a class or
         // function marks it ignored (CR-187, FR-051-AC-27); `skipif`/`xfail`
         // are controls and never match this predicate.
@@ -380,21 +398,17 @@ impl<'a> Walk<'a> {
             .unwrap_or_default()
             .iter()
             .any(|d| self.is_skip_decorator(*d));
-        // Read directly off the real class-nesting stack (or the module
-        // pre-pass at the outermost level), never by a post-hoc name lookup
+        // Read directly off the enclosing class (or the module pre-pass at the
+        // outermost level), never by a post-hoc name lookup
         // (CR-187, FR-051-AC-27).
-        let enclosing_ignored = self
-            .class_stack
-            .last()
-            .map(|scope| scope.ignored)
-            .unwrap_or(self.module_ignored);
+        let enclosing_ignored = class.map_or(self.module_ignored, |scope| scope.ignored);
 
         match def_node.kind() {
             "class_definition" => {
                 let header_row = def_node.start_position().row;
                 let header_line = self.lines.get(header_row).copied().unwrap_or("").trim();
-                let is_unittest = at_module_level.0 && self.unittest.is_test_case(header_line);
-                if at_module_level.0 {
+                let is_unittest = at_module_level && self.unittest.is_test_case(header_line);
+                if at_module_level {
                     self.observe_line(header_row);
                 }
                 let test_class = if is_unittest {
@@ -417,37 +431,33 @@ impl<'a> Walk<'a> {
                     kind: SymbolKind::Container,
                     line: def_node.start_position().row + 1,
                     column: def_node.start_position().column + 1,
-                    leading_line: leading_span(span_node, is_annotation_node),
+                    leading_line: leading_span(span, is_annotation_node),
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
                     tag_comments: Vec::new(),
+                    body_calls: Vec::new(),
                     ignored: class_ignored && is_suite,
                 });
-                self.class_stack.push(ClassScope {
-                    qualified_name,
-                    test_class,
-                    ignored: class_ignored,
-                });
-                if let Some(body) = def_node.child_by_field_name("body") {
-                    self.walk(body, AtModuleLevel(false), DirectInClassBody(true));
-                }
-                self.class_stack.pop();
+                let inside = Here {
+                    position: Position::Suite(Suite::Class),
+                    class: Some(Rc::new(ClassScope {
+                        qualified_name,
+                        test_class,
+                        ignored: class_ignored,
+                    })),
+                };
+                Some((def_node.child_by_field_name("body")?, inside))
             }
             "function_definition" => {
-                if at_module_level.0 {
+                if at_module_level {
                     self.observe_line(def_node.start_position().row);
                 }
-                let in_test_class =
-                    self.class_stack
-                        .last()
-                        .is_some_and(|scope| match scope.test_class {
-                            TestClass::Pytest => true,
-                            TestClass::Unittest => direct_in_class_body.0,
-                            TestClass::None => false,
-                        });
-                let kind = if name.starts_with("test_")
-                    && (self.class_stack.is_empty() || in_test_class)
-                {
+                let in_test_class = class.is_none_or(|scope| match scope.test_class {
+                    TestClass::Pytest => true,
+                    TestClass::Unittest => suite == Suite::Class,
+                    TestClass::None => false,
+                });
+                let kind = if name.starts_with("test_") && in_test_class {
                     SymbolKind::TestFunction
                 } else {
                     SymbolKind::Function
@@ -459,6 +469,20 @@ impl<'a> Walk<'a> {
                 // evidence AC-27 marks.
                 let ignored =
                     kind == SymbolKind::TestFunction && (own_ignored || enclosing_ignored);
+                let leading_line = leading_span(span, is_annotation_node);
+                // The comments above the definition, then those between its
+                // decorators (FR-051-AC-78).
+                let mut tag_comments =
+                    annotation_comments(self.source, span.before(), leading_line);
+                if let Some(decorated) = decorated {
+                    let mut cursor = decorated.walk();
+                    tag_comments.extend(
+                        decorated
+                            .named_children(&mut cursor)
+                            .filter(|n| n.kind() == "comment")
+                            .map(|n| comment_node(self.source, n)),
+                    );
+                }
                 self.out.push(RawSymbol {
                     attributes: decorator_candidates(decorated, self.source),
                     position: Some(TraceMarkerSyntax::PythonDecorator),
@@ -466,22 +490,22 @@ impl<'a> Walk<'a> {
                     kind,
                     line: def_node.start_position().row + 1,
                     column: def_node.start_position().column + 1,
-                    leading_line: leading_span(span_node, is_annotation_node),
+                    leading_line,
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
-                    tag_comments: Vec::new(),
+                    tag_comments,
+                    body_calls: Vec::new(),
                     ignored,
                 });
                 // A `def` is never a container for its own nested `def`s (see
-                // this module's own docs) — recurse with the *same* class
+                // this module's own docs) — go on with the *same* class
                 // scope, not this function's own name, so a nested helper
                 // qualifies under whatever class (or bare module level) was
                 // already open, matching the pre-port scanner exactly.
-                if let Some(body) = def_node.child_by_field_name("body") {
-                    self.walk(body, AtModuleLevel(false), DirectInClassBody(false));
-                }
+                let inside = here.at(Position::Suite(Suite::Other));
+                Some((def_node.child_by_field_name("body")?, inside))
             }
-            _ => {}
+            _ => None,
         }
     }
 }
@@ -495,15 +519,7 @@ fn decorator_candidates(decorated: Option<Node>, source: &str) -> Vec<super::Sou
         .map(decorators_of)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|decorator| {
-            decorator
-                .utf8_text(source.as_bytes())
-                .ok()
-                .map(|text| super::SourceAttribute {
-                    text: text.to_string(),
-                    line: decorator.start_position().row + 1,
-                })
-        })
+        .map(|decorator| marker_node(source, decorator))
         .collect()
 }
 
@@ -551,8 +567,8 @@ fn is_pytestmark_skip(statement: Node, source: &str) -> bool {
 /// currently open class scope: `Class.name` under the innermost open class,
 /// or a bare `name` at module level — the module is never a name prefix,
 /// only ever the *container* attribute when there is no class scope.
-fn qualify(class_stack: &[ClassScope], module: &str, name: &str) -> (String, String) {
-    match class_stack.last() {
+fn qualify(class: Option<&ClassScope>, module: &str, name: &str) -> (String, String) {
+    match class {
         Some(scope) => (
             scope.qualified_name.clone(),
             format!("{}.{name}", scope.qualified_name),

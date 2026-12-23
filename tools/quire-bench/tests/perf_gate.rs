@@ -10,7 +10,32 @@ fn estimate(root: &Path, name: &str, body: &str) {
     fs::write(directory.join("estimates.json"), body).unwrap();
 }
 
-#[trace("NFR-002-AC-2")]
+/// 10% on the canonical runner and 50% on the hosted one, for each thread
+/// count of the repository walk.
+#[trace("NFR-015-AC-3", "NFR-015-M-4")]
+#[test]
+fn either_thread_count_fails_the_gate_above_the_allowance_of_its_runner() {
+    for slow in ["threads_1", "threads_8"] {
+        for (band, above, within) in [(0.10, 0.11, 0.09), (0.50, 0.51, 0.49)] {
+            for (change, fails) in [(above, true), (within, false)] {
+                let temp = tempfile::tempdir().unwrap();
+                for bench in ["threads_1", "threads_8"] {
+                    let change = if bench == slow { change } else { 0.0 };
+                    estimate(
+                        temp.path(),
+                        &format!("load_repo_1k/{bench}"),
+                        &format!(r#"{{"mean":{{"point_estimate":{change}}}}}"#),
+                    );
+                }
+                let report = check(temp.path(), band).unwrap();
+                assert_eq!(report.seen, 2);
+                assert_eq!(report.failed, fails, "{slow} {band} {change}");
+            }
+        }
+    }
+}
+
+#[trace("NFR-002-AC-2", "NFR-002-M-4")]
 #[test]
 fn regression_gate_checks_means_and_names_the_failed_bench() {
     let temp = tempfile::tempdir().unwrap();

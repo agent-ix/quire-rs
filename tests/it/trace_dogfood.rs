@@ -48,7 +48,7 @@ fn backed_in(dir: &str) -> Vec<String> {
 #[test]
 fn the_validate_document_bench_backs_its_criteria() {
     let backed = backed_in("benches");
-    for id in ["NFR-002-AC-4", "NFR-007-AC-1"] {
+    for id in ["NFR-002-AC-4", "NFR-002-M-3"] {
         assert!(
             backed.contains(&id.to_string()),
             "{id} is tagged on bench_validate_document and must bind: {backed:?}"

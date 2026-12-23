@@ -1,0 +1,4 @@
+describe("suite", () => {
+  it("adds", () => { trace("FR-001-AC-1"); expect(1 + 1).toBe(2); });
+});
+export const f = implementing("FR-002")(() => 1);

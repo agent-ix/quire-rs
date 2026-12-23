@@ -337,6 +337,12 @@ cause for that path and return non-`Complete`. It SHALL NOT infer membership
 from a filename or silently drop that file. A readable document with valid
 frontmatter and a type matching no selected source is the healthy nonmember
 control; it contributes no entry and does not by itself block completion.
+A type that differs from the archetype of a selected source only in letter case
+is not such a control: the inventory SHALL retain an unclassifiable cause that
+names the file and the archetype. The inventory reads a model and no module
+registry, so it knows neither the archetypes that no source of it selects nor
+their `id_pattern`. A document of another unknown type is a nonmember here, and
+the corpus reports name it ([FR-024](./FR-024-parallel-repo-walk.md), AC-15).
 These are additive inventory-boundary decisions, not changes to the existing
 FR-006 parser or tolerant `load_repo` membership behavior.
 
@@ -410,6 +416,7 @@ change legacy `derive` behavior, or judge whether an obligation is discharged.
 | FR-053-AC-20 | A real walk error or explicit interruption retains its original typed cause and partial rows and is non-Complete; a limit stops immediately when its emitted-entry count is reached without observing subsequent end-of-scan, so zero limit and limit N on an N-entry selection are non-Complete, while a greater-than-N or absent limit permits Complete only after actual normal end observation and no blocking cause. | Test |
 | FR-053-AC-21 | Selection identity equality uses canonical root, resolved selected declarations/effective exclusions and the exact path/byte snapshot of selected documents: changes within a selected document, even outside its criterion table, or changes to selected membership reject cross-inventory lookup as a typed mismatch; repeated identical captures compare equal, changes confined to valid still-unselected nonmembers, wholly excluded documents or files outside the root leave identity equal, and caller-truncated Spec or deserialized rows cannot issue Complete. | Test |
 | FR-053-AC-22 | Repeated exhaustive enumeration yields equal origin-aware identities, records, counts and terminal state in model declaration, relative document-path and authored row order; explicit exclusions remove exactly their selected documents, preserve healthy unexcluded criteria, and a changed selection/exclusion contract changes identity even when emitted records remain equal. | Test |
+| FR-053-AC-33 | A document whose type differs from the archetype of a selected source only in letter case, and that this source does not exclude, yields one unclassifiable cause that names the file, and the inventory is not Complete. A document of any other type yields none. | Test |
 | FR-053-AC-23 | Existing derive, single-document obligation and coverage consumers retain legacy healthy/skipped/tolerant-bad-root outputs; tests check unchanged statements, absence of evidence/freshness/discharge verdicts and GrammarFinding creation, and a producer API needing neither an IR schema copy nor a manually authored revision/hash ledger. | Test |
 | FR-053-AC-24 | A source declaring `criticality_field: criticality` yields, for a row of a document whose frontmatter states `criticality: high`, a record carrying `high`, on the coverage derivation and on the selected inventory; a document stating none, a null, a blank or a non-string value yields records with no `criticality`, never a default. | Test |
 | FR-053-AC-25 | A source declaring both `criticality_column` and `criticality_field` yields the row's non-empty column cell for that row and the document's frontmatter value for a row whose cell is empty; the same holds on the `obligation` of a property classification record. | Test |

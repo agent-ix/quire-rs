@@ -191,7 +191,7 @@ fn coverage_json_uses_python_and_typescript_test_names_without_suite_prefixes() 
     write(
         &source,
         "tests/x.test.ts",
-        "describe('outer', () => {\n  describe('inner', () => {\n    // trace(\"FR-001-AC-1\")\n    it('adds', () => {});\n    // trace(\"FR-001-AC-1\")\n    it.each([1, 2])('adds %s', (value: number) => {});\n  });\n});\n",
+        "describe('outer', () => {\n  describe('inner', () => {\n    it('adds', () => { trace(\"FR-001-AC-1\"); });\n    it.each([1, 2])('adds %s', (value: number) => { trace(\"FR-001-AC-1\"); });\n  });\n});\n",
     );
 
     let registry = Registry::load_module(&fixture_module("iso-obligations"))

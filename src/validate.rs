@@ -8,6 +8,8 @@
 use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::ValidationError;
+
+use crate::validation_stack::validating;
 use serde_json::Value;
 
 use crate::error::QuireError;
@@ -73,12 +75,27 @@ fn artifact_errors<'a>(
         });
     // A migrated closed schema may also reject audience as unknown.
     // The migration diagnostic must reach first-error callers.
-    profile.chain(
-        crate::concept::CORE_SHAPE
+    let shape = crate::concept::CORE_SHAPE
+        .iter_errors(data)
+        .map(|e| to_schema_violation(&archetype.name, &e));
+    let own = validating(data, || {
+        validator
             .iter_errors(data)
-            .chain(validator.iter_errors(data))
-            .map(|e| to_schema_violation(&archetype.name, &e)),
-    )
+            .map(|e| to_schema_violation(&archetype.name, &e))
+            .collect()
+    })
+    .unwrap_or_else(|reason| vec![unchecked(&archetype.name, reason)]);
+    profile.chain(shape).chain(own)
+}
+
+/// The violation for a value that is not validated.
+fn unchecked(archetype: &str, reason: String) -> QuireError {
+    QuireError::SchemaViolation {
+        archetype: archetype.to_string(),
+        field_path: "<root>".to_string(),
+        expected: reason,
+        observed: "a value that was not validated".to_string(),
+    }
 }
 
 /// Validate `data` against a block-type's schema (INPUT.md block
@@ -88,10 +105,13 @@ pub fn validate_block(block_type: &CompiledArchetype, data: &Value) -> Result<()
     if let Some(violation) = number_range_violation(&block_type.name, data) {
         return Err(violation);
     }
-    block_type
-        .validator
-        .validate(data)
-        .map_err(|err| to_schema_violation(&block_type.name, &err))
+    validating(data, || {
+        block_type
+            .validator
+            .validate(data)
+            .map_err(|err| to_schema_violation(&block_type.name, &err))
+    })
+    .map_err(|reason| unchecked(&block_type.name, reason))?
 }
 
 /// Validate `data` and collect every violation as a `Vec<QuireError>`.

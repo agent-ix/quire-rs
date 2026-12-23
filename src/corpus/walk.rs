@@ -20,6 +20,7 @@
 //! state — see `body_cache.rs` for why it does not touch this
 //! invariant.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,8 +31,10 @@ use uuid::Uuid;
 
 use crate::ast::QuireDocument;
 use crate::corpus::body_cache::LazyBody;
+use crate::corpus::git_index::{tracked_below, Kind, Tracked};
+use crate::corpus::unread::{opens_frontmatter, row_ids, stated_ids, StatedId};
 use crate::diagnostic::Diagnostic;
-use crate::parser::Header;
+use crate::parser::{FrontmatterStatus, Header};
 
 /// One loaded document: its read identity plus the two parse tiers —
 /// the eager header tier (verbatim text + frontmatter, FR-005/CR-046)
@@ -85,6 +88,14 @@ impl LoadedDocument {
         match &self.header {
             Some(h) => Some(&h.frontmatter),
             None => self.seeded_body().frontmatter.as_ref(),
+        }
+    }
+
+    /// The keys its frontmatter gives more than once in one mapping (FR-006).
+    pub fn repeated_keys(&self) -> &[crate::parser::RepeatedKey] {
+        match &self.header {
+            Some(header) => &header.repeated_keys,
+            None => &self.seeded_body().repeated_keys,
         }
     }
 
@@ -236,7 +247,9 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
 
     // Phase 1 — sequential walk (I/O-bound), collect matching paths.
     let symlink_diagnostics = symlink_loop_diagnostics(root);
-    let files = discover_files(root, opts);
+    let discovery = discover_files_observed(root, opts);
+    let walk_diagnostics = discovery.diagnostics(root);
+    let files = discovery.files;
 
     // Phase 2 — data-parallel parse. Each task produces an owned
     // `Outcome`; nothing is shared mutably across threads.
@@ -252,6 +265,7 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
         .collect();
     let mut load = collect_outcomes(outcomes);
     load.diagnostics.extend(symlink_diagnostics);
+    load.diagnostics.extend(walk_diagnostics);
     load
 }
 
@@ -271,6 +285,8 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     // Deterministic order, independent of thread scheduling.
     outcomes.sort_by(|a, b| a.path().cmp(b.path()));
 
+    settle_stated_ids(&mut outcomes);
+
     // Drain owned results into documents + diagnostics, single-threaded.
     let mut documents = Vec::new();
     let mut diagnostics = Vec::new();
@@ -287,6 +303,43 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     RepoLoad {
         documents,
         diagnostics,
+    }
+}
+
+/// Give each file without frontmatter the id that it states and no loaded
+/// document holds. A table row holds only an id that the file states in a row:
+/// an overview that lists `FR-002` is not the document FR-002.
+#[implements("FR-024-AC-14")]
+fn settle_stated_ids(outcomes: &mut [Outcome]) {
+    let states_any = |outcome: &Outcome| matches!(outcome, Outcome::NotADocument { stated, .. } if !stated.is_empty());
+    if !outcomes.iter().any(states_any) {
+        return;
+    }
+    let mut documents: BTreeSet<String> = BTreeSet::new();
+    let mut rows: BTreeSet<String> = BTreeSet::new();
+    for outcome in outcomes.iter() {
+        if let Outcome::Loaded { doc, .. } = outcome {
+            documents.insert(doc.id.clone());
+            rows.extend(row_ids(doc.raw()).map(|id| id.whole));
+        }
+    }
+    let held = |id: &StatedId| {
+        documents.contains(&id.artifact)
+            || documents.contains(&id.whole)
+            || (id.in_row && (rows.contains(&id.artifact) || rows.contains(&id.whole)))
+    };
+    for outcome in outcomes {
+        if let Outcome::NotADocument {
+            stated,
+            diag: Diagnostic::DocumentWithoutFrontmatter { stated_id, .. },
+            ..
+        } = outcome
+        {
+            *stated_id = stated
+                .iter()
+                .find(|id| !held(id))
+                .map(|id| id.artifact.clone());
+        }
     }
 }
 
@@ -356,6 +409,9 @@ pub(crate) enum Outcome {
     NotADocument {
         path: PathBuf,
         diag: Diagnostic,
+        /// The ids the file states, until the whole load can say which of
+        /// them a loaded document has.
+        stated: Vec<StatedId>,
     },
 }
 
@@ -381,99 +437,408 @@ pub(crate) fn is_template_dir(name: &std::ffi::OsStr) -> bool {
         .is_some_and(|n| n.starts_with("{{") && n.ends_with("}}"))
 }
 
-pub(crate) fn discover_files(root: &Path, opts: &WalkOptions) -> Vec<PathBuf> {
-    discover_files_observed(root, opts).files
-}
-
-/// Discovery observations for callers whose result must attest exhaustion.
-/// The tolerant loader projects the successful paths and preserves its contract.
+/// What the walk found: the files to read, and everything that keeps the list
+/// from being the whole tree (FR-024-AC-13).
 pub(crate) struct Discovery {
     pub files: Vec<PathBuf>,
+    /// Directories that could not be listed and ignore rules that could not be
+    /// read.
     pub errors: Vec<ignore::Error>,
+    /// Entries under a document name that the walk does not open: links to
+    /// something it does not read, and files that are not regular.
+    pub skipped: Vec<Diagnostic>,
 }
 
-pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discovery {
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(!opts.include_hidden)
-        .git_ignore(opts.respect_ignore_files)
-        .git_exclude(opts.respect_ignore_files)
-        .ignore(opts.respect_ignore_files)
-        .parents(opts.respect_ignore_files)
-        // Honor .gitignore even when `root` is not itself a git repo
-        // (the default `require_git(true)` would otherwise ignore it).
-        .require_git(false)
-        // Linked directories are not traversed; loops are diagnosed separately.
-        .follow_links(false);
-    // Cookiecutter template trees below the root are not this repo's documents.
-    builder.filter_entry(|e| {
-        !(e.depth() > 0
-            && e.file_type().is_some_and(|t| t.is_dir())
-            && is_template_dir(e.file_name()))
-    });
+impl Discovery {
+    /// Everything but the files, as load diagnostics in path order.
+    pub(crate) fn diagnostics(&self, root: &Path) -> Vec<Diagnostic> {
+        let mut out = self.skipped.clone();
+        for error in &self.errors {
+            walk_error_diagnostics(error, None, root, &mut out);
+        }
+        out.sort_by_cached_key(ToString::to_string);
+        out.dedup();
+        out
+    }
+}
 
-    let mut files = Vec::new();
-    let mut errors = Vec::new();
-    for result in builder.build() {
-        let entry = match result {
-            Ok(entry) => entry,
+/// The path that a walk error is about, when it names one.
+pub(crate) fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
+            walk_error_path(err)
+        }
+        ignore::Error::Loop { child, .. } => Some(child),
+        _ => None,
+    }
+}
+
+/// The diagnostics of one walk error: a rule in an ignore file that does not
+/// parse is an unreadable file, anything else an unreadable directory. Only an
+/// ignore file under `root` counts; one above it does not belong to the tree.
+#[implements("FR-024-AC-13")]
+fn walk_error_diagnostics(
+    error: &ignore::Error,
+    path: Option<&Path>,
+    root: &Path,
+    out: &mut Vec<Diagnostic>,
+) {
+    match error {
+        ignore::Error::Partial(errors) => {
+            for error in errors {
+                walk_error_diagnostics(error, path, root, out);
+            }
+        }
+        ignore::Error::WithPath { path, err } => {
+            walk_error_diagnostics(err, Some(path), root, out);
+        }
+        ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
+            walk_error_diagnostics(err, path, root, out);
+        }
+        ignore::Error::Glob { .. } => {
+            if let Some(path) = path.filter(|path| path.starts_with(root)) {
+                out.push(Diagnostic::DocumentUnreadable {
+                    path: path.to_path_buf(),
+                    reason: format!("a line of this ignore file is not a pattern: {error}"),
+                });
+            }
+        }
+        _ => {
+            let path = path.unwrap_or(root);
+            if !path.starts_with(root) {
+                return;
+            }
+            let path = path.to_path_buf();
+            let reason = error.to_string();
+            out.push(if path.is_dir() {
+                Diagnostic::SearchPathUnreadable { path, reason }
+            } else {
+                Diagnostic::DocumentUnreadable { path, reason }
+            });
+        }
+    }
+}
+
+/// What one walk collects, across the submodules below its root.
+#[derive(Default)]
+struct Found {
+    files: BTreeSet<PathBuf>,
+    directories: BTreeSet<PathBuf>,
+    unopened: Vec<Unopened>,
+    errors: Vec<ignore::Error>,
+    /// Directories whose documents are unknown for a reason that the walk does
+    /// not see.
+    unlisted: Vec<Diagnostic>,
+}
+
+impl Found {
+    /// Collect the entries below `root` that no ignore rule matches. `parents`
+    /// says whether the ignore files above it apply.
+    fn walk(&mut self, root: &Path, opts: &WalkOptions, parents: bool) {
+        let mut builder = WalkBuilder::new(root);
+        builder
+            .hidden(!opts.include_hidden)
+            .git_ignore(opts.respect_ignore_files)
+            .git_exclude(opts.respect_ignore_files)
+            .ignore(opts.respect_ignore_files)
+            .parents(parents && opts.respect_ignore_files)
+            // Honor .gitignore even when `root` is not itself a git repo
+            // (the default `require_git(true)` would otherwise ignore it).
+            .require_git(false)
+            // Linked directories are not traversed; loops are diagnosed separately.
+            .follow_links(false);
+        // Cookiecutter template trees below the root are not this repo's documents.
+        builder.filter_entry(|e| {
+            !(e.depth() > 0
+                && e.file_type().is_some_and(|t| t.is_dir())
+                && is_template_dir(e.file_name()))
+        });
+
+        for result in builder.build() {
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.errors.push(error);
+                    continue;
+                }
+            };
+            if let Some(error) = entry.error() {
+                self.errors.push(error.clone());
+            }
+            let path = entry.path();
+            let file_type = entry.file_type();
+            if file_type.is_some_and(|t| t.is_dir()) {
+                self.directories.insert(path.to_path_buf());
+            } else if !file_type.is_some_and(|t| t.is_file()) {
+                self.unopened.push(Unopened {
+                    path: path.to_path_buf(),
+                    symlink: file_type.is_some_and(|t| t.is_symlink()),
+                });
+            } else if has_allowed_extension(path, &opts.extensions) {
+                self.files.insert(path.to_path_buf());
+            }
+        }
+    }
+
+    /// Add what git tracks in the work tree of `tree` and the walk passed over.
+    /// An ignore rule does not apply to a tracked file, so the file is read, and
+    /// not to a submodule, which has rules and an index of its own.
+    #[implements("FR-024-AC-18", "FR-024-AC-19", "FR-024-AC-21")]
+    fn add_tracked(&mut self, tree: &Path, opts: &WalkOptions) {
+        let tracked = match tracked_below(tree) {
+            Ok(tracked) => tracked,
             Err(error) => {
-                errors.push(error);
+                self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                    path: tree.to_path_buf(),
+                    reason: format!(
+                        "tracked documents that an ignore rule matches are unknown, {error}"
+                    ),
+                });
+                return;
+            }
+        };
+        for Tracked { path, kind, sparse } in tracked {
+            let is_document = || has_allowed_extension(&path, &opts.extensions);
+            if kind == Kind::File && !is_document() {
+                continue;
+            }
+            let left_out = |name: &std::ffi::OsStr| {
+                let hidden = name.as_encoded_bytes().starts_with(b".");
+                (hidden && !opts.include_hidden) || is_template_dir(name)
+            };
+            if kind == Kind::Directory && !path.iter().any(left_out) {
+                self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                    path: tree.join(&path),
+                    reason: SPARSE.to_string(),
+                });
+                continue;
+            }
+            let full = tree.join(&path);
+            if self.files.contains(&full) || path.iter().any(left_out) {
+                continue;
+            }
+            // What stands behind a link is not what git tracks under this name.
+            let parents = path.ancestors().skip(1);
+            if parents
+                .filter(|dir| *dir != Path::new(""))
+                .any(|dir| tree.join(dir).is_symlink())
+            {
+                continue;
+            }
+            let metadata = match full.symlink_metadata() {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    use std::io::ErrorKind::{NotADirectory, NotFound};
+                    if !matches!(error.kind(), NotFound | NotADirectory) {
+                        self.add_closed(&full, &error);
+                    } else if sparse && kind == Kind::Submodule {
+                        self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                            path: full,
+                            reason: SPARSE.to_string(),
+                        });
+                    } else if sparse && (is_document() || path.extension().is_none()) {
+                        self.unlisted.push(Diagnostic::DocumentUnreadable {
+                            path: full,
+                            reason: SPARSE.to_string(),
+                        });
+                    }
+                    // Any other entry was removed by its author.
+                    continue;
+                }
+            };
+            if metadata.is_dir() {
+                if kind == Kind::Submodule {
+                    self.add_submodule(full, opts);
+                }
+            } else if metadata.is_file() {
+                if is_document() {
+                    self.files.insert(full);
+                }
+            } else if !self.unopened.iter().any(|entry| entry.path == full) {
+                self.unopened.push(Unopened {
+                    symlink: metadata.is_symlink(),
+                    path: full,
+                });
+            }
+        }
+    }
+
+    /// Name the directory that keeps a tracked document from being seen, once.
+    /// The walk names it itself when no ignore rule matches it.
+    #[implements("FR-024-AC-18")]
+    fn add_closed(&mut self, document: &Path, error: &std::io::Error) {
+        let is_seen = |path: &&Path| path.symlink_metadata().is_ok();
+        let closed = document.ancestors().skip(1).find(is_seen);
+        let closed = closed.unwrap_or(document);
+        let by_walk = self
+            .errors
+            .iter()
+            .any(|error| walk_error_path(error) == Some(closed));
+        let named = |diagnostic: &Diagnostic| matches!(diagnostic, Diagnostic::SearchPathUnreadable { path, .. } if path == closed);
+        if !by_walk && !self.unlisted.iter().any(named) {
+            self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                path: closed.to_path_buf(),
+                reason: format!("this directory holds tracked documents, {error}"),
+            });
+        }
+    }
+
+    #[implements("FR-024-AC-18", "FR-024-AC-19")]
+    fn add_submodule(&mut self, tree: PathBuf, opts: &WalkOptions) {
+        if !tree.join(".git").exists() {
+            self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                path: tree,
+                reason: "this submodule is not checked out".to_string(),
+            });
+            return;
+        }
+        if !self.directories.contains(&tree) {
+            // An ignore rule outside the submodule matched it.
+            self.walk(&tree, opts, false);
+        }
+        self.add_tracked(&tree, opts);
+    }
+}
+
+/// Why a tracked document or directory is not in the work tree.
+const SPARSE: &str = "a sparse checkout leaves this out of the work tree";
+
+/// A link or special file that the walk met and did not open.
+struct Unopened {
+    path: PathBuf,
+    symlink: bool,
+}
+
+/// Name every unopened entry that can hide a document. A link to something the
+/// walk reads under its own name hides nothing, and neither does a file of
+/// another type.
+#[implements("FR-024-AC-13")]
+fn skipped_entries(
+    root: &Path,
+    opts: &WalkOptions,
+    files: &BTreeSet<PathBuf>,
+    directories: &BTreeSet<PathBuf>,
+    unopened: Vec<Unopened>,
+) -> Vec<Diagnostic> {
+    if unopened.is_empty() {
+        return Vec::new();
+    }
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut out = Vec::new();
+    for Unopened { path, symlink } in unopened {
+        let named = has_allowed_extension(&path, &opts.extensions);
+        if !symlink {
+            if named {
+                out.push(Diagnostic::DocumentUnreadable {
+                    path,
+                    reason: "this is not a regular file".to_string(),
+                });
+            }
+            continue;
+        }
+        let target = match std::fs::canonicalize(&path) {
+            Ok(target) => target,
+            Err(error) => {
+                if named || path.extension().is_none() {
+                    out.push(Diagnostic::DocumentUnreadable {
+                        path,
+                        reason: format!("the target of this symbolic link is not there: {error}"),
+                    });
+                }
                 continue;
             }
         };
-        if let Some(error) = entry.error() {
-            errors.push(error.clone());
+        // The walk follows no link, so a path it walked is the root and plain
+        // names below it.
+        let walked = target
+            .strip_prefix(&canonical_root)
+            .ok()
+            .map(|relative| root.join(relative));
+        if target.is_dir() {
+            let known = |walked: &PathBuf| walked == root || directories.contains(walked);
+            if !walked.as_ref().is_some_and(known) {
+                out.push(Diagnostic::SearchPathUnreadable {
+                    path,
+                    reason: "a symbolic link to a directory that is not part of the document \
+                             root is not followed"
+                        .to_string(),
+                });
+            }
+        } else if (named || has_allowed_extension(&target, &opts.extensions))
+            && !walked.is_some_and(|walked| files.contains(&walked))
+        {
+            out.push(Diagnostic::DocumentUnreadable {
+                path,
+                reason: "a symbolic link to a file that is not read as a document of its own is \
+                         not followed"
+                    .to_string(),
+            });
         }
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        if !has_allowed_extension(path, &opts.extensions) {
-            continue;
-        }
-        files.push(path.to_path_buf());
     }
-    Discovery { files, errors }
+    out
 }
 
-/// The corpus-membership rule, in one place (CR-044): a markdown file is a
-/// document iff it carries a frontmatter block.
-///
-/// Shared with [`glossary_terms_from_path`](crate::glossary_terms_from_path),
-/// which scans raw text rather than building a `Spec` but must agree on what
-/// counts as a document — otherwise a `README.md` could define a repository's
-/// ubiquitous language while not being part of its corpus.
-pub(crate) fn is_document(text: &str) -> bool {
-    // The borrowing extraction: this decides membership for every file the
-    // glossary harvester sees, and the owning variant copied the whole body
-    // to answer a yes/no question (CR-046 leftover, removed CR-055).
-    crate::parser::frontmatter::extract_frontmatter_ref(text)
-        .frontmatter
-        .is_some()
+/// Every document below `root` that belongs to the corpus, and what keeps the
+/// list from being complete.
+pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discovery {
+    let mut found = Found::default();
+    found.walk(root, opts, true);
+    found.add_tracked(root, opts);
+    let mut skipped = skipped_entries(root, opts, &found.files, &found.directories, found.unopened);
+    skipped.extend(found.unlisted);
+    Discovery {
+        files: found.files.into_iter().collect(),
+        errors: found.errors,
+        skipped,
+    }
+}
+
+/// The text of a file under a document name. Shared with
+/// [`glossary_terms_from_path`](crate::glossary_terms_from_path), which scans
+/// raw text rather than building a `Spec`.
+pub(crate) fn read_text(path: &Path) -> Result<String, Diagnostic> {
+    std::fs::read_to_string(path).map_err(|error| Diagnostic::DocumentUnreadable {
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    })
+}
+
+/// What a text without a frontmatter block is, by the status of its extraction
+/// (CR-044: a markdown file is a document iff it carries a block). Shared with
+/// the glossary scan too, or a `README.md` could define a repository's ubiquitous
+/// language while not being part of its corpus.
+#[implements("FR-024-AC-13")]
+pub(crate) fn not_a_document(path: &Path, text: &str, status: FrontmatterStatus) -> Diagnostic {
+    // UTF-16 without a byte order mark is valid UTF-8 with a NUL beside
+    // every ASCII letter, so it gets here instead of failing the read.
+    if text.contains('\0') {
+        return Diagnostic::DocumentUnreadable {
+            path: path.to_path_buf(),
+            reason: "the file has NUL characters, so it is not UTF-8 text".to_string(),
+        };
+    }
+    Diagnostic::DocumentWithoutFrontmatter {
+        path: path.to_path_buf(),
+        malformed: status == FrontmatterStatus::Malformed || opens_frontmatter(text),
+        stated_id: None,
+    }
 }
 
 fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => extensions.iter().any(|allowed| allowed == ext),
+        Some(ext) => extensions
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext)),
         None => false,
     }
 }
 
 pub(crate) fn parse_one(path: &Path) -> Outcome {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => {
-            return Outcome::Failed {
-                diag: Diagnostic::DocumentUnreadable {
-                    path: path.to_path_buf(),
-                    reason: e.to_string(),
-                },
-            }
-        }
-    };
-
-    parse_text(path, text)
+    match read_text(path) {
+        Ok(text) => parse_text(path, text),
+        Err(diag) => Outcome::Failed { diag },
+    }
 }
 
 fn parse_text(path: &Path, text: String) -> Outcome {
@@ -497,19 +862,25 @@ fn parse_text(path: &Path, text: String) -> Outcome {
     // contributes nothing. Never re-suppressed by filename — the CR-044
     // rule holds. Frontmatter present but naming an unregistered type keeps
     // today's behavior — error under `Strict`, warning under `Okf`.
-    // `Malformed` (a complete fence block that is not a YAML mapping) is the
-    // sharper finding; absent/unterminated blocks read as a misplaced or draft
-    // file (FR-006 status classification). The status comes from the SAME
+    // `malformed` is the sharper finding: the author wrote a block and it is
+    // not a YAML mapping, is not closed, or does not begin on the first line.
+    // A file without any block that states an id of its own is a document that
+    // lost it; the load settles that when it knows every id. The status comes from the SAME
     // extraction that decided membership — recovering it used to cost a
     // second, copying `extract_frontmatter` over the whole text (CR-055).
     let (header, status) = crate::parser::parse_header_status(&text);
     let Some(header) = header else {
-        let malformed = status == crate::parser::FrontmatterStatus::Malformed;
+        let diag = not_a_document(path, &text, status);
+        let Diagnostic::DocumentWithoutFrontmatter { malformed, .. } = diag else {
+            return Outcome::Failed { diag };
+        };
         return Outcome::NotADocument {
             path: path.to_path_buf(),
-            diag: Diagnostic::DocumentWithoutFrontmatter {
-                path: path.to_path_buf(),
-                malformed,
+            diag,
+            stated: if malformed {
+                Vec::new()
+            } else {
+                stated_ids(path, &text)
             },
         };
     };
@@ -524,6 +895,7 @@ fn parse_text(path: &Path, text: String) -> Outcome {
             path: path.to_path_buf(),
         });
     }
+    diags.extend(repeated_key_diagnostics(path, &header));
 
     Outcome::Loaded {
         doc: Box::new(LoadedDocument {
@@ -537,6 +909,22 @@ fn parse_text(path: &Path, text: String) -> Outcome {
         }),
         diags,
     }
+}
+
+/// One diagnostic for each key the frontmatter of `path` repeats. The document
+/// is loaded all the same, with the last value.
+#[implements("FR-024-AC-22")]
+fn repeated_key_diagnostics<'h>(
+    path: &'h Path,
+    header: &'h crate::parser::Header,
+) -> impl Iterator<Item = Diagnostic> + 'h {
+    header
+        .repeated_keys
+        .iter()
+        .map(|key| Diagnostic::RepeatedFrontmatterKey {
+            path: path.to_path_buf(),
+            key: key.clone(),
+        })
 }
 
 #[cfg(test)]
@@ -746,9 +1134,9 @@ mod tests {
             .diagnostics
             .iter()
             .filter_map(|d| match d {
-                Diagnostic::DocumentWithoutFrontmatter { path, malformed } => {
-                    Some((path, *malformed))
-                }
+                Diagnostic::DocumentWithoutFrontmatter {
+                    path, malformed, ..
+                } => Some((path, *malformed)),
                 _ => None,
             })
             .collect();

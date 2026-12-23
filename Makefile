@@ -11,20 +11,8 @@ MUTANTS_RUN_ID := $(shell date -u +%Y%m%dT%H%M%S%N)-$(shell od -An -N8 -tx1 /dev
 endif
 MUTANTS_OUTPUT_DIR ?= $(HOME)/.local/state/quire-rs/mutations/$(MUTANTS_RUN_ID)
 
-# Fuzz targets run by `make fuzz` (NFR-011).
-FUZZ_TARGETS := \
-	fuzz_load_repo \
-	fuzz_resolution \
-	fuzz_validate_extract_query \
-	fuzz_parse_document \
-	fuzz_extract_frontmatter \
-	fuzz_apply_patch \
-	fuzz_extract_dsl \
-	fuzz_load_manifest \
-	fuzz_load_schema \
-	fuzz_assurance_export \
-	fuzz_evidence_record \
-	fuzz_trace_trailers
+# Limits of every fuzz run (NFR-011).
+FUZZ_LIMITS := -timeout=5 -malloc_limit_mb=100
 
 .PHONY: help
 help:
@@ -48,6 +36,7 @@ help:
 	@echo "  make mutants          - Run behavioral mutants and retain results under MUTANTS_OUTPUT_DIR"
 	@echo "  make real-tool-test   - Report whether this repository has applicable real-tool tests"
 	@echo "  make fuzz             - 60s smoke run of each cargo-fuzz target"
+	@echo "  make kani             - Bounded proofs of small position and decision logic"
 	@echo "  make audit-static     - Run all scripts/audits/*.sh (globbed, #353)"
 	@echo "  make hardening        - Full pre-tag set: audit-static + cargo-audit + mutants + fuzz + loom"
 
@@ -295,7 +284,7 @@ audit-static:
 # =============================================================================
 
 # miri target retired — ADR 0006 (first-party UB is compile-impossible via
-# forbid(unsafe_code); dependency advisories via cargo-audit; concurrency via loom).
+# forbid(unsafe_code); dependency advisories via cargo-audit; the concurrent body cache via TSAN).
 
 .PHONY: mutants
 mutants:
@@ -362,6 +351,7 @@ perf-baseline:
 .PHONY: perf-check
 perf-check:
 	$(CARGO) bench --bench parse --bench load --bench load_repo -- --baseline main
+	$(CARGO) bench --bench deep_nesting
 	$(CARGO) run --locked -p quire-bench --bin quire-perf-gate
 
 .PHONY: perf-gate
@@ -374,9 +364,11 @@ fuzz:
 		echo "fuzz: nightly toolchain not installed. Run: rustup toolchain install nightly && cargo install cargo-fuzz"; \
 		exit 1; \
 	fi
-	@for t in $(FUZZ_TARGETS); do \
+	@targets=$$($(CARGO) fuzz list) || exit 1; \
+	test -n "$$targets" || { echo "fuzz: cargo fuzz lists no target"; exit 1; }; \
+	for t in $$targets; do \
 		echo "==> fuzzing $$t for 60s"; \
-		$(CARGO) +nightly fuzz run $$t -- -max_total_time=60 || exit $$?; \
+		$(CARGO) +nightly fuzz run $$t -- -max_total_time=60 $(FUZZ_LIMITS) || exit $$?; \
 	done
 
 # =============================================================================
@@ -386,6 +378,14 @@ fuzz:
 .PHONY: loom
 loom:
 	RUSTFLAGS="--cfg loom" cargo test --locked --test concurrency
+
+.PHONY: kani
+kani: ## Bounded proofs (NFR-022); needs cargo-kani
+	@mkdir -p target
+	$(CARGO) kani --lib > target/kani.log 2>&1 || { cat target/kani.log; exit 1; }
+	@awk '/^Checking harness|^VERIFICATION|Verification Time/ { print } \
+		/cover properties satisfied/ { print; if ($$2 != $$4) missed = 1 } \
+		END { if (missed) print "kani: a cover is not reached"; exit missed }' target/kani.log
 
 .PHONY: sanitize
 sanitize:

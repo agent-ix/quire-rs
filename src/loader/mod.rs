@@ -726,6 +726,7 @@ pub fn load_from_default() -> LoadOutcome {
 
 /// Walk one search-path root looking for module sub-directories
 /// (each containing a `manifest.yaml`).
+#[implements("FR-013-AC-22")]
 fn walk_search_root(
     root: &Path,
     modules: &mut Vec<LoadedModule>,
@@ -734,9 +735,19 @@ fn walk_search_root(
     visited: &mut Vec<PathBuf>,
     manifest_errors: &mut Vec<ManifestFailure>,
 ) {
+    let unlisted = |path: &Path, error: std::io::Error| ManifestFailure {
+        path: path.to_path_buf(),
+        message: format!(
+            "cannot read the module directory {}: {error}",
+            path.display()
+        ),
+    };
     let canonical = match std::fs::canonicalize(root) {
         Ok(p) => p,
-        Err(_) => return,
+        Err(error) => {
+            manifest_errors.push(unlisted(root, error));
+            return;
+        }
     };
     if visited.iter().any(|p| p == &canonical) {
         diagnostics.push(Diagnostic::SymlinkLoop { path: canonical });
@@ -744,9 +755,14 @@ fn walk_search_root(
     }
     visited.push(canonical.clone());
 
-    let entries = match std::fs::read_dir(&canonical) {
-        Ok(e) => e,
-        Err(_) => return,
+    let listed: std::io::Result<Vec<_>> =
+        std::fs::read_dir(&canonical).and_then(|entries| entries.collect());
+    let entries = match listed {
+        Ok(entries) => entries,
+        Err(error) => {
+            manifest_errors.push(unlisted(root, error));
+            return;
+        }
     };
     // `read_dir` yields in filesystem order, which is unspecified and differs
     // between machines. Every merge in the registry is **first-wins**, so that
@@ -755,11 +771,17 @@ fn walk_search_root(
     // how a directory happens to be laid out (NFR-006). Sorting by canonical
     // path makes module load order, and therefore first-wins, deterministic.
     let mut candidates: Vec<std::path::PathBuf> =
-        entries.flatten().map(|entry| entry.path()).collect();
+        entries.into_iter().map(|entry| entry.path()).collect();
     candidates.sort();
     for candidate in candidates {
-        if !candidate.is_dir() {
-            continue;
+        match std::fs::metadata(&candidate) {
+            Ok(metadata) if metadata.is_dir() => {}
+            // A root that can be listed and not entered hides what each entry is.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                manifest_errors.push(unlisted(&candidate, error));
+                continue;
+            }
+            _ => continue,
         }
         let canon = match std::fs::canonicalize(&candidate) {
             Ok(c) => c,
@@ -790,8 +812,15 @@ fn walk_search_root(
     }
 }
 
+/// Is this a module directory? One that does not let the engine see whether it
+/// has a manifest counts as one, so the load fails with the reason instead of
+/// passing the module over (FR-013-AC-22).
+#[implements("FR-013-AC-22")]
 fn canonical_has_manifest(path: &Path) -> bool {
-    path.join("manifest.yaml").is_file()
+    match std::fs::metadata(path.join("manifest.yaml")) {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+    }
 }
 
 /// Load a single module directory: parse manifest, compile every
@@ -2439,37 +2468,38 @@ fn semantic_cross_module_checks(outcome: &mut LoadOutcome) {
 fn find_cycles(graph: &[Vec<usize>]) -> Vec<Vec<usize>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Mark {
+        New,
         Open,
         Done,
     }
-    fn visit(
-        n: usize,
-        graph: &[Vec<usize>],
-        marks: &mut BTreeMap<usize, Mark>,
-        stack: &mut Vec<usize>,
-        cycles: &mut Vec<Vec<usize>>,
-    ) {
-        match marks.get(&n) {
-            Some(Mark::Open) => {
-                let start = stack.iter().position(|&s| s == n).unwrap_or(0);
-                cycles.push(stack[start..].to_vec());
-                return;
-            }
-            Some(Mark::Done) => return,
-            None => {}
-        }
-        marks.insert(n, Mark::Open);
-        stack.push(n);
-        for &next in &graph[n] {
-            visit(next, graph, marks, stack, cycles);
-        }
-        stack.pop();
-        marks.insert(n, Mark::Done);
-    }
-    let mut marks = BTreeMap::new();
+    let mut marks = vec![Mark::New; graph.len()];
     let mut cycles = Vec::new();
-    for n in 0..graph.len() {
-        visit(n, graph, &mut marks, &mut Vec::new(), &mut cycles);
+    for first in 0..graph.len() {
+        if marks[first] != Mark::New {
+            continue;
+        }
+        marks[first] = Mark::Open;
+        // The open nodes, each with its edges still to follow.
+        let mut path = vec![(first, graph[first].iter())];
+        while let Some((node, edges)) = path.last_mut() {
+            let Some(&next) = edges.next() else {
+                marks[*node] = Mark::Done;
+                path.pop();
+                continue;
+            };
+            match marks[next] {
+                Mark::New => {
+                    marks[next] = Mark::Open;
+                    path.push((next, graph[next].iter()));
+                }
+                Mark::Open => {
+                    let start = path.iter().position(|(open, _)| *open == next);
+                    let cycle = &path[start.unwrap_or(0)..];
+                    cycles.push(cycle.iter().map(|(open, _)| *open).collect());
+                }
+                Mark::Done => {}
+            }
+        }
     }
     cycles
 }
@@ -2493,6 +2523,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("FR-051-AC-75", "FR-069-AC-20")]
+    #[test]
+    fn a_reference_chain_longer_than_the_stack_has_no_cycle() {
+        let mut graph: Vec<Vec<usize>> = (1..200_000).map(|next| vec![next]).collect();
+        graph.push(vec![]);
+        assert_eq!(find_cycles(&graph), Vec::<Vec<usize>>::new());
+        graph[199_999] = vec![199_998, 0];
+        let cycles = find_cycles(&graph);
+        assert_eq!(cycles[0], [199_998, 199_999]);
+        assert_eq!(cycles[1], (0..200_000).collect::<Vec<_>>());
+        assert_eq!(cycles.len(), 2);
+        // Each back edge gives one cycle, in the order of the walk.
+        let graph = [vec![1, 2], vec![2, 0], vec![2, 1]];
+        assert_eq!(find_cycles(&graph), [vec![2], vec![1, 2], vec![0, 1]]);
     }
 
     fn with_search_env<T>(

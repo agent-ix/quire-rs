@@ -33,6 +33,17 @@ pub mod c;
 mod c_family;
 #[cfg(feature = "cpp-symbols")]
 pub mod cpp;
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols",
+    feature = "shell-symbols",
+    feature = "c-symbols",
+    feature = "cpp-symbols"
+))]
+pub(crate) mod descent;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+mod macro_names;
 #[cfg(feature = "python-symbols")]
 pub mod python;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
@@ -60,6 +71,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
+use crate::corpus::{UnreadInput, UnreadReason};
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax};
 
 /// What a symbol is. `kind` is part of the identity: a `Container` named `Foo`
@@ -187,10 +199,14 @@ pub struct Symbol {
     pub end_line: usize,
     /// Qualified name of the containing symbol, when nested.
     pub container: Option<String>,
-    /// Grammar comment candidates owned by shell or C-family adapters. Shell
-    /// stores its tag channel; C-family adapters retain comments in the symbol
-    /// span so comment forms never inspect literal text.
+    /// The comment nodes that a comment form may read. Shell stores its tag
+    /// channel, C-family adapters the comments of the symbol span, and Rust,
+    /// Python and TypeScript those of a test's annotation block.
     pub tag_comments: Vec<SourceAttribute>,
+    /// The calls in the body of a TypeScript test that can be its marker
+    /// (FR-051-AC-76). Kept apart from [`Self::attributes`]: a call in a body
+    /// is marker syntax only where a declared form reads it.
+    pub body_calls: Vec<SourceAttribute>,
     /// The identity itself (FR-045 record-id convention): language, path,
     /// qualified name, kind.
     pub id: String,
@@ -294,6 +310,9 @@ pub struct SymbolDiagnostic {
     /// `Warning` for findings that never change an exit code or refuse a
     /// result (FR-051-AC-31); `Error` for a file extraction could not read.
     pub severity: DiagnosticSeverity,
+    /// Set when nothing at `path` is in the extraction because it could not be
+    /// read (FR-051-AC-81).
+    pub unread: Option<UnreadReason>,
 }
 
 /// Severity of a [`SymbolDiagnostic`].
@@ -351,6 +370,26 @@ pub struct SymbolExtraction {
 }
 
 impl SymbolExtraction {
+    /// The files and directories whose source is missing from this extraction,
+    /// ordered by path.
+    #[implements("FR-051-AC-81")]
+    pub fn unread_sources(&self) -> Vec<UnreadInput> {
+        let mut out: Vec<UnreadInput> = self
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| {
+                Some(UnreadInput {
+                    path: diagnostic.path.clone(),
+                    repo: None,
+                    reason: diagnostic.unread?,
+                    message: diagnostic.reason.clone(),
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     /// The retained source of `path`, if the file was read.
     pub fn source_of(&self, path: &str) -> Option<&str> {
         self.files
@@ -373,6 +412,7 @@ pub(crate) struct RawSymbol {
     pub end_line: usize,
     pub container: Option<String>,
     pub tag_comments: Vec<SourceAttribute>,
+    pub body_calls: Vec<SourceAttribute>,
     pub ignored: bool,
 }
 
@@ -440,7 +480,7 @@ fn walk_entries(
     document_roots: std::sync::Arc<DocumentRoots>,
     honour_ignores: bool,
     template_files: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-) -> Vec<WalkedEntry> {
+) -> (Vec<WalkedEntry>, Vec<ignore::Error>) {
     let mut walk = ignore::WalkBuilder::new(root);
     walk.standard_filters(false)
         .hidden(true)
@@ -479,23 +519,73 @@ fn walk_entries(
         let candidate: &Path = canonical.as_deref().unwrap_or(path);
         !document_roots.canonical.iter().any(|ex| ex == candidate)
     });
-    walk.build()
-        .flatten()
-        .filter_map(|entry| {
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() {
-                return None;
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for result in walk.build() {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(error);
+                continue;
             }
-            let path = entry.path();
-            let rel = path.strip_prefix(root).unwrap_or(path);
-            Some(WalkedEntry {
-                relative: normalize_path(rel),
-                path: path.to_path_buf(),
-                symlink: file_type.is_symlink(),
-                regular_file: file_type.is_file(),
+        };
+        let Some(file_type) = entry.file_type().filter(|t| !t.is_dir()) else {
+            continue;
+        };
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        entries.push(WalkedEntry {
+            relative: normalize_path(rel),
+            path: path.to_path_buf(),
+            symlink: file_type.is_symlink(),
+            regular_file: file_type.is_file(),
+        });
+    }
+    (entries, errors)
+}
+
+/// One diagnostic for each directory that the source walk could not list
+/// (FR-051-AC-80): what it holds is not in the extraction.
+#[implements("FR-051-AC-80")]
+fn unlisted_directories(
+    root: &Path,
+    errors: &[ignore::Error],
+    globs: &crate::corpus::declared_tables::ExcludeSet,
+) -> Vec<SymbolDiagnostic> {
+    let mut out: Vec<SymbolDiagnostic> = errors
+        .iter()
+        // What is not there holds nothing: a missing root or a directory that
+        // went away during the walk is not one that cannot be listed.
+        .filter(|error| {
+            use std::io::ErrorKind::{NotADirectory, NotFound};
+            !error
+                .io_error()
+                .is_some_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+        })
+        .filter_map(|error| {
+            let path = crate::corpus::walk::walk_error_path(error).unwrap_or(root);
+            let relative = normalize_path(path.strip_prefix(root).unwrap_or(path));
+            (!globs.matches_directory(&relative, "~")).then(|| SymbolDiagnostic {
+                reason: format!(
+                    "unreadable-directory: {} cannot be listed, so the source below it is not \
+                     read: {}",
+                    if relative.is_empty() {
+                        "the root"
+                    } else {
+                        &relative
+                    },
+                    error
+                        .io_error()
+                        .map_or_else(|| error.to_string(), ToString::to_string),
+                ),
+                path: relative,
+                severity: DiagnosticSeverity::Error,
+                unread: Some(UnreadReason::UnreadableDirectory),
             })
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| (&a.path, &a.reason).cmp(&(&b.path, &b.reason)));
+    out
 }
 
 /// Extract every symbol under `root`, applying the FR-051 Source walk rules:
@@ -552,6 +642,7 @@ pub fn extract_tree_scoped(
                 path: pattern.to_string(),
                 reason: format!("source_exclude not applied — {reason}"),
                 severity: DiagnosticSeverity::Error,
+                unread: None,
             });
             crate::corpus::declared_tables::ExcludeSet::default()
         }
@@ -573,13 +664,15 @@ pub fn extract_tree_scoped(
     // sees what rule 3 removes, so the removal is counted rather than silent
     // (FR-051-AC-55). Template-tree files are tallied once, on that walk.
     let pruned_template_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let unignored = walk_entries(
+    let (unignored, _) = walk_entries(
         root,
         std::sync::Arc::clone(&excluded),
         false,
         Some(std::sync::Arc::clone(&pruned_template_files)),
     );
-    let surviving = walk_entries(root, excluded, true, None);
+    // An ignored directory is not entered, so only this walk's errors count.
+    let (surviving, errors) = walk_entries(root, excluded, true, None);
+    glob_diagnostics.extend(unlisted_directories(root, &errors, &globs));
     let kept: std::collections::BTreeSet<&str> =
         surviving.iter().map(|e| e.relative.as_str()).collect();
     let ignored_source_files = unignored
@@ -641,6 +734,7 @@ fn read_pending(
                 ),
                 path: rel,
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
             }),
             Pending::Source(SourceLanguage::Lean, _) => {
                 out.lean_source_paths.insert(rel);
@@ -651,6 +745,7 @@ fn read_pending(
                     path: rel,
                     reason: format!("unreadable: {e}"),
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unreadable),
                 }),
             },
         }
@@ -742,6 +837,7 @@ impl SymbolExtraction {
                              file yields no symbol and binds no formalizes marker"
                         ),
                         severity: DiagnosticSeverity::Warning,
+                        unread: None,
                     });
                 }
                 Some(Ok(scanned.symbols))
@@ -797,7 +893,7 @@ impl SymbolExtraction {
                 None
             }
             #[cfg(feature = "cpp-symbols")]
-            SourceLanguage::Cpp => Some(cpp::parse(&source).map(|parsed| {
+            SourceLanguage::Cpp => Some(cpp::parse_file(&source).map(|parsed| {
                 unread = parsed.unread;
                 parsed.symbols
             })),
@@ -819,6 +915,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason,
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unparseable),
                 });
                 return;
             }
@@ -831,6 +928,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason: format!("{reason}: {path}:{line} {text}"),
                     severity: DiagnosticSeverity::Warning,
+                    unread: None,
                 }),
         );
         let mut file_symbols: Vec<Symbol> = Vec::with_capacity(raw.len());
@@ -849,6 +947,7 @@ impl SymbolExtraction {
                 end_line: r.end_line,
                 container: r.container,
                 tag_comments: r.tag_comments,
+                body_calls: r.body_calls,
                 ignored: r.ignored,
             });
         }
@@ -907,6 +1006,7 @@ fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnos
             SymbolDiagnostic {
                 path: path.to_string(),
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
                 reason: format!(
                     "symbol-id-collision: {} declarations of {} `{}` share one symbol id: {decls}",
                     g.len(),
@@ -988,7 +1088,7 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
 /// child node — `///`/`//!` — does; a plain `//` `line_comment` does not,
 /// contrary to this function's own first-pass claim).
 ///
-/// Purely structural — `Node` positions and sibling links only, never
+/// Purely structural — `Node` positions and siblings only, never
 /// source text or a trace form — matching this subsystem's own seam:
 /// language (and now cross-language) adapters answer structural questions;
 /// `trace.rs` alone knows what a trace form looks like.
@@ -997,42 +1097,120 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
     feature = "python-symbols",
     feature = "typescript-symbols"
 ))]
-pub(crate) fn leading_span(
-    node: quire_code_extraction::tree_sitter::Node,
+fn leading_span(
+    place: descent::Place<'_, '_>,
     is_annotation: fn(quire_code_extraction::tree_sitter::Node) -> bool,
 ) -> usize {
-    let mut boundary_row = node.start_position().row;
-    let mut current = node;
-    while let Some(prev) = current.prev_sibling() {
-        if !is_annotation(prev) {
-            break;
-        }
+    let before = place.before();
+    // The nearest real code, past every annotation-kind sibling — see this
+    // function's own doc for why a one-hop check against only the immediate
+    // predecessor is wrong when two annotation siblings share one line.
+    let code = before.iter().rposition(|sibling| !is_annotation(*sibling));
+    let mut boundary_row = place.node().start_position().row;
+    for annotation in before[code.map_or(0, |at| at + 1)..].iter().rev() {
+        let (start, end) = (annotation.start_position(), annotation.end_position());
         // A blank line between this annotation and the block already
         // collected breaks the run.
-        if boundary_row.saturating_sub(prev.end_position().row) > 1 {
+        if boundary_row.saturating_sub(end.row) > 1
+            || code.is_some_and(|at| start.row == before[at].end_position().row)
+        {
             break;
         }
-        // Walk back past every annotation-kind sibling to the nearest real
-        // code, then compare rows unconditionally — see this function's own
-        // doc for why a one-hop check against only `prev`'s immediate
-        // predecessor is wrong when two annotation siblings share one line.
-        let mut before = prev.prev_sibling();
-        while let Some(b) = before {
-            if is_annotation(b) {
-                before = b.prev_sibling();
-            } else {
-                break;
-            }
-        }
-        if let Some(before) = before {
-            if prev.start_position().row == before.end_position().row {
-                break;
-            }
-        }
-        boundary_row = prev.start_position().row;
-        current = prev;
+        boundary_row = start.row;
     }
     boundary_row + 1
+}
+
+/// A marker candidate (FR-051-AC-76): the source from byte `from`, on 1-based
+/// `line`, to the end of `node`, with every comment below `node` blanked, so a
+/// comment between the arguments of a marker is no argument (AC-77). Lines and
+/// byte offsets are kept.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn marker_text(
+    source: &str,
+    from: usize,
+    line: usize,
+    node: quire_code_extraction::tree_sitter::Node,
+) -> SourceAttribute {
+    let end = node.end_byte();
+    let mut text = String::new();
+    let mut copied = from;
+    descent::descend(node, (), |place, ()| {
+        let comment = place.node();
+        if !comment.kind().ends_with("comment") {
+            return descent::Below::All(());
+        }
+        text.push_str(source.get(copied..comment.start_byte()).unwrap_or_default());
+        let blanked = source.get(comment.byte_range()).unwrap_or_default();
+        text.extend(blanked.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }));
+        copied = comment.end_byte();
+        descent::Below::Nothing
+    });
+    text.push_str(source.get(copied..end).unwrap_or_default());
+    SourceAttribute { text, line }
+}
+
+/// [`marker_text`] of one whole node.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn marker_node(source: &str, node: quire_code_extraction::tree_sitter::Node) -> SourceAttribute {
+    let line = node.start_position().row + 1;
+    marker_text(source, node.start_byte(), line, node)
+}
+
+/// A comment of an annotation block, for the forms that declare a comment as
+/// their marker (FR-051-AC-78).
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn comment_node(source: &str, node: quire_code_extraction::tree_sitter::Node) -> SourceAttribute {
+    SourceAttribute {
+        text: source
+            .get(node.byte_range())
+            .unwrap_or_default()
+            .trim_end()
+            .to_owned(),
+        line: node.start_position().row + 1,
+    }
+}
+
+/// The comments among the siblings `before` a declaration that stand in its
+/// annotation block, which starts on `leading_line`, in source order.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn annotation_comments(
+    source: &str,
+    before: &[quire_code_extraction::tree_sitter::Node],
+    leading_line: usize,
+) -> Vec<SourceAttribute> {
+    // The walk stops at code, so a comment is read for one declaration and a
+    // long line is not walked again for each declaration on it (AC-75).
+    let mut comments: Vec<SourceAttribute> = before
+        .iter()
+        .rev()
+        .take_while(|node| {
+            node.start_position().row + 1 >= leading_line
+                && (node.kind().ends_with("comment")
+                    || matches!(node.kind(), "attribute_item" | "decorator"))
+        })
+        .filter(|node| node.kind().ends_with("comment"))
+        .map(|node| comment_node(source, *node))
+        .collect();
+    comments.reverse();
+    comments
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use jsonschema::Validator;
-use quire_rs::coverage::compute;
+use quire_rs::coverage::{compute, CoverageReport};
 use quire_rs::symbols::{extract_tree_excluding, trace as symbol_trace};
 use quire_rs::{Registry, Spec};
 use serde_json::{json, Value};
@@ -224,7 +224,7 @@ fn tc1082_guidance_is_complete_exclusive_and_additive() {
     );
 }
 
-#[trace("FR-055-AC-3")]
+#[trace("FR-055-AC-3", "FR-055-AC-10")]
 // the optional keys are covered by a payload that
 // actually carries them, not only by one that omits them — the way an optional
 // field quietly stops being described.
@@ -319,7 +319,7 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
             "declaration": "test-case",
             "reason": "archetype-matches-nothing",
             "message": "no document of archetype TestMatrix",
-            "path": null,
+            "path": "tests.md",
             "value": "CI Gate",
             "subject": "declaration `test-case`",
             "change_target": "traceability.trace_targets",
@@ -389,7 +389,7 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
                     "column": 5,
                     "qualified_name": "tests::covers_it",
                     "kind": "test_function",
-                    "ignored": false
+                    "ignored": true
                 }],
                 "record_binders": [],
                 "identity": {"source": "acceptance-criterion", "document": "FR-001.md", "id": "FR-001-AC-1", "origin": "authored-row"},
@@ -457,6 +457,17 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
                 "because": "the module declares no implements forms"
             }
         ],
+        "unread_documents": [{
+            "path": "FR-002.md",
+            "repo": "acme/turbine",
+            "reason": "malformed-frontmatter",
+            "message": "the frontmatter block has no closing line"
+        }],
+        "unread_sources": [{
+            "path": "src/lib.rs",
+            "reason": "unparseable",
+            "message": "unparseable: src/lib.rs:3"
+        }],
         "suspicions": [{
             "kind": "vacuous-under-guard",
             "path": "src/lib.rs",
@@ -502,6 +513,41 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
         "FR-055-AC-3: optional keys declared by the schema but absent from the \
          payload that exists to carry every optional key: {missing:?}",
     );
+
+    // `engine` is the host's key, not part of the engine's own type.
+    let mut own = full;
+    own.as_object_mut().expect("object").remove("engine");
+    let read: CoverageReport = serde_json::from_value(own.clone()).expect("reads");
+    assert_eq!(serde_json::to_value(read).expect("writes"), own);
+}
+
+/// Payloads that `quire coverage` and `quire properties` printed for the
+/// fixtures of this repository, by engine version.
+#[trace("FR-055-AC-9")]
+#[test]
+fn payloads_of_released_engines_stay_readable() {
+    let saved = repo().join("tests/fixtures/released_outputs");
+    for engine in ["0.62.2", "0.64.1"] {
+        for kind in ["coverage", "properties"] {
+            let path = saved.join(format!("{kind}-engine-{engine}.json"));
+            let text = std::fs::read_to_string(&path).expect("saved payload");
+            let payload: Value = serde_json::from_str(&text).expect("JSON");
+            let errs = errors(&compile(&format!("{kind}-v1.schema.json")), &payload);
+            assert!(errs.is_empty(), "{kind} of engine {engine}: {errs:#?}");
+
+            if kind == "properties" {
+                let documents = payload["documents"].as_array().expect("documents");
+                assert!(!documents.is_empty(), "{engine} saved no document");
+                continue;
+            }
+            assert_eq!(payload["engine"]["engine"], engine);
+            let mut own = payload;
+            own.as_object_mut().expect("object").remove("engine");
+            let read: CoverageReport = serde_json::from_value(own.clone()).expect("reads");
+            assert!(read.totals.total > 0, "{engine} saved no target");
+            assert_eq!(serde_json::to_value(read).expect("writes"), own, "{engine}");
+        }
+    }
 }
 
 #[trace("FR-055-AC-4")]
@@ -535,11 +581,42 @@ fn tc857_emitted_criteria_conform() {
     assert!(!records.is_empty(), "the fixture must produce records");
 
     for record in &records {
-        let value = record_json(record);
+        let value = record.to_record();
         let errs = errors(&compiled, &value);
         assert!(
             errs.is_empty(),
             "an emitted criterion violates the published contract:\n{errs:#?}\n{value:#?}",
+        );
+    }
+}
+
+/// The statement quantifies over findings and says what none of them does, so
+/// the two spans differ and each must arrive under its own key.
+#[trace("FR-055-AC-4", "FR-052-AC-19")]
+#[test]
+fn a_record_carries_each_span_under_its_own_key() {
+    let statement = "Every finding whose key is absent from the merged map \
+                     never defaults to warning";
+    let registry = Registry::load_module(&repo().join("tests/fixtures/traceability/obligations"))
+        .expect("fixture module");
+    let archetype = registry.archetype("FR").expect("FR archetype");
+    let doc = format!(
+        "---\nid: FR-001\ntype: FR\ntitle: T\n---\n## Acceptance Criteria\n\n\
+         | ID | Criteria | Verification |\n|----|----------|--------------|\n\
+         | FR-001-AC-1 | {statement} | Test |\n"
+    );
+    let records = quire_rs::classify_document_criteria(&registry, archetype, &doc, None);
+    let record = records.first().expect("one criterion").to_record();
+
+    assert_eq!(record["domain"]["text"], "finding");
+    let oracle = record["oracle"]["text"].as_str().expect("an oracle");
+    assert!(oracle.ends_with("warning"), "{oracle}");
+    for key in ["domain", "oracle"] {
+        let at = |end: &str| record[key][end].as_u64().expect("an offset") as usize;
+        assert_eq!(
+            record[key]["text"],
+            statement[at("start")..at("end")],
+            "{key} does not point at its own text"
         );
     }
 }
@@ -560,7 +637,7 @@ fn emitted_criterion_records_match_the_checked_in_golden() {
                | FR-001-AC-2 | Logging in with a magic link lands on the dashboard. | Demonstration | P3 |\n";
     let records: Vec<Value> = quire_rs::classify_document_criteria(&registry, archetype, doc, None)
         .iter()
-        .map(record_json)
+        .map(quire_rs::AcClassification::to_record)
         .collect();
     assert!(!records.is_empty(), "the fixture must produce records");
     let actual = format!("{}\n", serde_json::to_string_pretty(&records).unwrap());
@@ -574,45 +651,6 @@ fn emitted_criterion_records_match_the_checked_in_golden() {
         actual, expected,
         "regenerate with QUIRE_UPDATE_PROPERTIES_GOLDEN=1 if the change is intended"
     );
-}
-
-/// Mirror of `quire-cli`'s `record_json`. Duplicated deliberately and narrowly:
-/// the envelope lives in the CLI, and threading a serializer into the engine to
-/// avoid ten lines here would put the CLI's presentation choices in the engine.
-/// The CLI's own conformance test is the authoritative one for the envelope.
-fn record_json(r: &quire_rs::AcClassification) -> Value {
-    let span = |s: Option<&quire_rs::PropertySpan>| match s {
-        None => Value::Null,
-        Some(s) => json!({"start": s.start, "end": s.end, "text": s.text}),
-    };
-    let obligation = match r.obligation.as_ref() {
-        None => Value::Null,
-        Some(o) => {
-            let mut out = json!({
-                "source": o.source,
-                "method": o.method,
-                "criticality": o.criticality,
-            });
-            if !o.parameters.is_empty() {
-                out["parameters"] = json!(o.parameters);
-            }
-            out
-        }
-    };
-    json!({
-        "row_id": r.row_id,
-        "statement": r.statement,
-        "line": r.line,
-        "shape": r.shape.as_str(),
-        "property": r.property.as_str(),
-        "extractable": r.extractable,
-        "extraction": r.extraction.as_str(),
-        "domain": span(r.domain.as_ref()),
-        "precondition": span(r.precondition.as_ref()),
-        "oracle": span(r.oracle.as_ref()),
-        "signals": r.signals,
-        "obligation": obligation,
-    })
 }
 
 #[trace("FR-055-AC-5")]
@@ -719,7 +757,7 @@ fn tc859_optional_and_required_split_matches_the_engine() {
 // the published contract accepts both payloads.
 #[test]
 fn tc947_implements_key_is_omitted_when_empty_and_carried_when_populated() {
-    use quire_rs::coverage::{CoverageReport, ImplementsRecord};
+    use quire_rs::coverage::ImplementsRecord;
 
     let schema = compile("coverage-v1.schema.json");
 
@@ -766,7 +804,7 @@ fn tc947_implements_key_is_omitted_when_empty_and_carried_when_populated() {
 // pre-line engine still conforms.
 #[test]
 fn tc957_line_keys_are_optional_in_both_directions() {
-    use quire_rs::coverage::{CoverageReport, UnbackedRow, UntrackedSymbol};
+    use quire_rs::coverage::{UnbackedRow, UntrackedSymbol};
 
     let schema = compile("coverage-v1.schema.json");
 

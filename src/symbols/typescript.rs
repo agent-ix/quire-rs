@@ -60,10 +60,9 @@
 //!   to, but a registration's `qualified_name` is always its own literal
 //!   title — never prefixed by an enclosing suite's title, which would
 //!   change the identity of every test in the ecosystem sitting inside one.
-//! - **Only a `class`/`abstract class` qualifies.** `qualify` walks the
-//!   scope stack for the nearest scope with `qualifies: true` — a class,
-//!   never a suite — so `Foo.bar` for a method, but a bare title for a test
-//!   however deeply nested in suites.
+//! - **Only a `class`/`abstract class` qualifies.** `qualify` names a member
+//!   after the innermost class around it, never a suite — so `Foo.bar` for a
+//!   method, but a bare title for a test however deeply nested in suites.
 //! - **A function never becomes a container for its own body** (unlike the
 //!   Rust adapter post-PLAT-845): a helper declared inside a top-level
 //!   function, or inside a registration's callback, qualifies under
@@ -165,10 +164,18 @@
 //! `RESERVED` keyword-shape denylist they needed) is deleted outright as a
 //! consequence of parsing correctly, not as a deliberate optimisation.
 
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
-use super::{leading_span, RawSymbol, SourceAttribute, SymbolKind};
+use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
+use super::{
+    annotation_comments, leading_span, marker_node, marker_text, RawSymbol, SourceAttribute,
+    SymbolKind,
+};
 use crate::traceability::TraceMarkerSyntax;
 
 /// What one TypeScript file yields.
@@ -237,12 +244,12 @@ pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, Strin
         end_line: line_count,
         container: None,
         tag_comments: Vec::new(),
+        body_calls: Vec::new(),
         ignored: false,
     }];
 
-    let mut scopes: Vec<Scope> = Vec::new();
-    walk(parsed.root_node(), source, &module, &mut scopes, &mut out);
-    let unattached = unattached_calls(parsed.root_node(), source);
+    walk(parsed.root_node(), source, &module, &mut out)?;
+    let unattached = unattached_calls(parsed.root_node(), source)?;
     Ok(Parsed {
         symbols: out,
         unattached_calls: unattached,
@@ -271,23 +278,25 @@ fn callee_call(call: Node) -> Option<Node> {
 /// (FR-051-AC-51): a curried call whose single argument is a function-valued
 /// node or another wrapper chain. The one function that decides chain shape, for
 /// minting and for the unattached-call set alike.
-fn wrapper_chain(call: Node) -> Option<Vec<(Node, Node)>> {
-    let callee = callee_call(call)?;
-    let arguments = call.child_by_field_name("arguments")?;
-    let mut cursor = arguments.walk();
-    let mut args = arguments
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() != "comment");
-    let argument = args.next()?;
-    if args.next().is_some() {
-        return None;
+fn wrapper_chain(mut call: Node) -> Option<Vec<(Node, Node)>> {
+    let mut links = Vec::new();
+    loop {
+        let callee = callee_call(call)?;
+        links.push((call, callee));
+        let arguments = call.child_by_field_name("arguments")?;
+        let mut cursor = arguments.walk();
+        let mut args = arguments
+            .named_children(&mut cursor)
+            .filter(|node| node.kind() != "comment");
+        let argument = args.next()?;
+        if args.next().is_some() {
+            return None;
+        }
+        if is_function_value(argument) {
+            return Some(links);
+        }
+        call = argument;
     }
-    if is_function_value(argument) {
-        return Some(vec![(call, callee)]);
-    }
-    let mut links = vec![(call, callee)];
-    links.extend(wrapper_chain(argument)?);
-    Some(links)
 }
 
 /// The declarator nodes' wrapper-chain initializer, for a declarator whose name
@@ -302,51 +311,253 @@ fn declarator_chain(declarator: Node) -> Option<Vec<(Node, Node)>> {
 
 /// Every curried call in the tree that is not a link of a wrapper chain
 /// initializing a declarator, as its callee call, in source order (FR-062).
-fn unattached_calls(root: Node, source: &str) -> Vec<SourceAttribute> {
-    fn collect<'t>(
-        node: Node<'t>,
-        attached: &mut std::collections::BTreeSet<usize>,
-        curried: &mut Vec<(Node<'t>, Node<'t>)>,
-    ) {
+#[implements("FR-051-AC-75")]
+fn unattached_calls(root: Node, source: &str) -> Result<Vec<SourceAttribute>, String> {
+    /// The callee whose text the parent contributes, and how many callees
+    /// around the node do: one text holds the next.
+    struct Here<'t> {
+        callee: Option<Node<'t>>,
+        depth: usize,
+    }
+    let mut attached = BTreeSet::new();
+    let mut curried = Vec::new();
+    let mut outcome = Ok(());
+    let top = Here {
+        callee: None,
+        depth: 0,
+    };
+    descend(root, top, |place, here| {
+        let node = place.node();
+        let depth = here.depth + usize::from(here.callee == Some(node));
+        if depth > MAX_SCOPES {
+            outcome = Err(too_many_scopes(node));
+            return Below::Stop;
+        }
         if node.kind() == "variable_declarator" {
             if let Some(links) = declarator_chain(node) {
                 attached.extend(links.iter().map(|(call, _)| call.id()));
             }
         }
-        if let Some(callee) = callee_call(node) {
-            curried.push((node, callee));
-        }
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            collect(child, attached, curried);
-        }
-    }
-    let mut attached = std::collections::BTreeSet::new();
-    let mut curried = Vec::new();
-    collect(root, &mut attached, &mut curried);
-    curried
+        let callee = callee_call(node);
+        curried.extend(callee.map(|callee| (node, callee)));
+        Below::All(Here { callee, depth })
+    });
+    outcome?;
+    Ok(curried
         .into_iter()
         .filter(|(call, _)| !attached.contains(&call.id()))
         .filter_map(|(_, callee)| node_candidate(callee, source))
-        .collect()
+        .collect())
 }
 
-/// A node as a candidate: its exact source text and 1-based start line.
+/// The names that the file binds to a whole module: `import * as ns` and
+/// `import ns = require(...)`.
+fn module_namespaces<'s>(root: Node, source: &'s str) -> BTreeSet<&'s str> {
+    let mut names = BTreeSet::new();
+    let mut cursor = root.walk();
+    for import in root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "import_statement")
+    {
+        descend(import, (), |place, ()| {
+            let node = place.node();
+            if matches!(node.kind(), "namespace_import" | "import_require_clause") {
+                let mut inner = node.walk();
+                let name = node
+                    .named_children(&mut inner)
+                    .find(|child| child.kind() == "identifier");
+                names.extend(name.map(|name| node_text(name, source)));
+                return Below::Nothing;
+            }
+            Below::All(())
+        });
+    }
+    names
+}
+
+/// Whether `node` can be an argument of a marker: an id written out, or a name
+/// for one. An argument that holds code is none, which also keeps the text of
+/// all candidates of a file in proportion to its length (FR-051-AC-75).
+fn is_marker_argument(node: Node) -> bool {
+    let is_leaf = |node: Node| matches!(node.kind(), "string" | "identifier" | "number");
+    let mut cursor = node.walk();
+    match node.kind() {
+        "template_string" => node
+            .named_children(&mut cursor)
+            .all(|child| child.kind() != "template_substitution"),
+        "array" => node
+            .named_children(&mut cursor)
+            .all(|child| child.kind() == "comment" || is_leaf(child)),
+        "member_expression" => {
+            let mut object = node.child_by_field_name("object");
+            while let Some(inner) = object.filter(|o| o.kind() == "member_expression") {
+                object = inner.child_by_field_name("object");
+            }
+            object.is_some_and(|o| matches!(o.kind(), "identifier" | "this"))
+        }
+        _ => is_leaf(node),
+    }
+}
+
+/// `call` as a marker candidate (FR-051-AC-76): a call of a plain name, or of a
+/// member of a whole module, then written from the member's name on. A member of
+/// any other value is no marker.
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn marker_call(call: Node, source: &str, namespaces: &BTreeSet<&str>) -> Option<SourceAttribute> {
+    let function = call.child_by_field_name("function")?;
+    let name = match function.kind() {
+        "identifier" => function,
+        "member_expression" => {
+            let object = function.child_by_field_name("object")?;
+            if object.kind() != "identifier" || !namespaces.contains(node_text(object, source)) {
+                return None;
+            }
+            function.child_by_field_name("property")?
+        }
+        _ => return None,
+    };
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let written_out = arguments.kind() == "arguments"
+        && arguments
+            .named_children(&mut cursor)
+            .all(|child| child.kind() == "comment" || is_marker_argument(child));
+    let line = name.start_position().row + 1;
+    written_out.then(|| marker_text(source, name.start_byte(), line, call))
+}
+
+/// Whether `arguments` hold exactly one value.
+fn has_one_argument(arguments: Node) -> bool {
+    let mut cursor = arguments.walk();
+    let values = arguments
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() != "comment");
+    values.take(2).count() == 1
+}
+
+/// The one argument of `call`, when it has exactly one and it is a call.
+fn sole_call_argument(call: Node) -> Option<Node> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut values = arguments
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() != "comment");
+    let value = values.next()?;
+    (values.next().is_none() && value.kind() == "call_expression").then_some(value)
+}
+
+/// Whether each curried call seen so far wraps a registration, by node id.
+type Wrappers = HashMap<usize, bool>;
+
+/// Whether `place` is the callee of a call that wraps a registration, however
+/// many wrappers lie between: a marker that belongs to that registration and
+/// not to the test around it. A wrapper around any other call is no such thing.
+/// One answer holds for every wrapper of a chain, so each chain is walked once
+/// (FR-051-AC-75).
+#[implements("FR-051-AC-75", "FR-051-AC-77")]
+fn wraps_a_registration(
+    place: Place<'_, '_>,
+    source: &str,
+    callees: &mut Callees,
+    wrappers: &mut Wrappers,
+) -> bool {
+    let Some(outer) = place
+        .parent()
+        .map(Place::node)
+        .filter(|outer| callee_call(*outer) == Some(place.node()))
+    else {
+        return false;
+    };
+    let mut chain = Vec::new();
+    let mut current = outer;
+    let wraps = loop {
+        if let Some(known) = wrappers.get(&current.id()) {
+            break *known;
+        }
+        chain.push(current.id());
+        let Some(wrapped) = sole_call_argument(current) else {
+            break false;
+        };
+        if registration(wrapped, source, callees).is_some() {
+            break true;
+        }
+        if callee_call(wrapped).is_none() {
+            break false;
+        }
+        current = wrapped;
+    };
+    wrappers.extend(chain.into_iter().map(|id| (id, wraps)));
+    wraps
+}
+
+/// The marker candidates of the calls that wrap the registration at `place`
+/// (FR-051-AC-77): `trace("A")(it(...))`, however many wrap one another.
+fn wrapping_markers(
+    place: Place<'_, '_>,
+    source: &str,
+    namespaces: &BTreeSet<&str>,
+) -> Vec<SourceAttribute> {
+    let mut markers = Vec::new();
+    let mut current = place;
+    while let Some(outer) = current
+        .parent()
+        .filter(|p| p.node().kind() == "arguments" && has_one_argument(p.node()))
+        .and_then(Place::parent)
+    {
+        let Some(callee) = callee_call(outer.node()) else {
+            break;
+        };
+        markers.extend(marker_call(callee, source, namespaces));
+        current = outer;
+    }
+    markers
+}
+
+/// The source with everything but its comments blanked, bytes and lines kept:
+/// the annotation channel of FR-051-AC-49, read off the same syntax tree as the
+/// binding (AC-79), so a quote in a regular expression hides no comment.
+#[implements("FR-051-AC-79")]
+pub(crate) fn comment_channel(source: &str) -> Option<String> {
+    // The TSX grammar reads JSX, which the TypeScript grammar does not; a file
+    // that uses `<T>value` assertions is read by the latter.
+    let parsed = [Language::TypeScript, Language::Tsx]
+        .into_iter()
+        .filter_map(|language| parse_file(language, "<source>", source).ok())
+        .min_by_key(|parsed| parsed.diagnostic().is_some())?;
+    let mut channel: Vec<u8> = source
+        .bytes()
+        .map(|b| if matches!(b, b'\n' | b'\r') { b } else { b' ' })
+        .collect();
+    descend(parsed.root_node(), (), |place, ()| {
+        let node = place.node();
+        if node.kind() != "comment" {
+            return Below::All(());
+        }
+        let range = node.byte_range();
+        if let (Some(into), Some(from)) =
+            (channel.get_mut(range.clone()), source.as_bytes().get(range))
+        {
+            into.copy_from_slice(from);
+        }
+        Below::Nothing
+    });
+    String::from_utf8(channel).ok()
+}
+
+/// A node as a candidate: its source text, comments blanked, and 1-based start
+/// line.
 fn node_candidate(node: Node, source: &str) -> Option<SourceAttribute> {
-    node.utf8_text(source.as_bytes())
-        .ok()
-        .map(|text| SourceAttribute {
-            text: text.to_string(),
-            line: node.start_position().row + 1,
-        })
+    Some(marker_node(source, node))
 }
 
 /// The decorators of a class declaration, in source order: those written before
 /// `export` (children of the `export_statement`) and those after it or on an
 /// unexported class (children of the declaration itself) (FR-062).
-fn class_decorators(class: Node, source: &str) -> Vec<SourceAttribute> {
+fn class_decorators(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute> {
+    let class = place.node();
     let mut nodes = Vec::new();
-    if let Some(export) = class.parent().filter(|p| p.kind() == "export_statement") {
+    let parent = place.parent().map(Place::node);
+    if let Some(export) = parent.filter(|p| p.kind() == "export_statement") {
         let mut cursor = export.walk();
         nodes.extend(
             export
@@ -370,16 +581,15 @@ fn class_decorators(class: Node, source: &str) -> Vec<SourceAttribute> {
 /// preceding the `method_definition` inside the class body, so the run of
 /// decorators immediately before it is read (comments between are skipped); a
 /// property, another member or a statement ends the run (FR-062).
-fn method_decorators(method: Node, source: &str) -> Vec<SourceAttribute> {
+fn method_decorators(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute> {
+    let method = place.node();
     let mut nodes = Vec::new();
-    let mut previous = method.prev_sibling();
-    while let Some(node) = previous {
+    for &node in place.before().iter().rev() {
         match node.kind() {
             "decorator" => nodes.push(node),
             "comment" => {}
             _ => break,
         }
-        previous = node.prev_sibling();
     }
     nodes.reverse();
     let mut cursor = method.walk();
@@ -436,23 +646,13 @@ fn is_recoverable_optional_abstract_property(
         return false;
     }
 
-    let node = node_at_position(root, row, column);
-    let mut current = Some(node);
-    let mut in_object_type = false;
-    while let Some(node) = current {
-        if node.kind() == "object_type" {
-            in_object_type = true;
-            break;
-        }
-        current = node.parent();
-    }
-    if !in_object_type {
+    if !is_in_object_type(root, row, column) {
         return false;
     }
 
     // Tree-sitter includes the colon in this recoverable ERROR node.
     let property_end = property_start + "abstract?:".len();
-    !has_other_declaration_structure_error(root, source, row, property_start, property_end, false)
+    !has_other_declaration_structure_error(root, source, row, property_start, property_end)
 }
 
 /// Whether a declaration-structure error exists outside the one parser error
@@ -463,79 +663,68 @@ fn is_recoverable_optional_abstract_property(
 /// declaration from being hidden by the recovery for this one token. Errors
 /// inside executable function bodies retain the parser crate's existing
 /// per-file tolerance.
+#[implements("FR-051-AC-75")]
 fn has_other_declaration_structure_error(
-    node: Node,
+    root: Node,
     source: &str,
     allowed_row: usize,
     allowed_start: usize,
     allowed_end: usize,
-    inside_executable_body: bool,
 ) -> bool {
-    if !node.has_error() {
-        return false;
+    /// Which children stand inside an executable body.
+    enum InBody<'t> {
+        All(bool),
+        Only(Option<Node<'t>>),
     }
+    let mut found = false;
+    descend(root, InBody::All(false), |place, here| {
+        let node = place.node();
+        if !node.has_error() {
+            return Below::Nothing;
+        }
+        let inside_executable_body = match here {
+            InBody::All(inside) => *inside,
+            InBody::Only(body) => *body == Some(node),
+        };
 
-    let is_declaration = matches!(
-        node.kind(),
-        "function_declaration"
-            | "function_expression"
-            | "generator_function_declaration"
-            | "generator_function"
-            | "method_definition"
-            | "arrow_function"
-            | "class_declaration"
-            | "class"
-            | "internal_module"
-    );
-    if is_declaration || !inside_executable_body {
-        let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            if (child.is_error() || child.is_missing())
-                && !is_allowed_abstract_error(
-                    child,
-                    source,
-                    allowed_row,
-                    allowed_start,
-                    allowed_end,
-                )
-            {
-                return true;
+        let is_executable = matches!(
+            node.kind(),
+            "function_declaration"
+                | "function_expression"
+                | "generator_function_declaration"
+                | "generator_function"
+                | "method_definition"
+                | "arrow_function"
+        );
+        let is_declaration = is_executable
+            || matches!(
+                node.kind(),
+                "class_declaration" | "class" | "internal_module"
+            );
+        if is_declaration || !inside_executable_body {
+            let mut cursor = node.walk();
+            found = node.children(&mut cursor).any(|child| {
+                (child.is_error() || child.is_missing())
+                    && !is_allowed_abstract_error(
+                        child,
+                        source,
+                        allowed_row,
+                        allowed_start,
+                        allowed_end,
+                    )
+            });
+            if found {
+                return Below::Stop;
             }
         }
-    }
-
-    let executable_body = if matches!(
-        node.kind(),
-        "function_declaration"
-            | "function_expression"
-            | "generator_function_declaration"
-            | "generator_function"
-            | "method_definition"
-            | "arrow_function"
-    ) {
-        node.child_by_field_name("body")
-    } else {
-        None
-    };
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        let child_inside_body = if is_declaration {
-            Some(child) == executable_body
+        Below::All(if is_declaration {
+            let body = node.child_by_field_name("body");
+            InBody::Only(body.filter(|_| is_executable))
         } else {
-            inside_executable_body
-        };
-        if has_other_declaration_structure_error(
-            child,
-            source,
-            allowed_row,
-            allowed_start,
-            allowed_end,
-            child_inside_body,
-        ) {
-            return true;
-        }
-    }
-    false
+            InBody::All(inside_executable_body)
+        })
+    });
+    found
 }
 
 fn is_allowed_abstract_error(
@@ -559,74 +748,89 @@ fn is_allowed_abstract_error(
             .is_ok_and(|text| text == "abstract?:")
 }
 
-/// Find the deepest syntax node containing a source position.
-fn node_at_position(node: Node, row: usize, column: usize) -> Node {
-    let start = node.start_position();
-    let end = node.end_position();
-    let contains =
-        (row, column) >= (start.row, start.column) && (row, column) < (end.row, end.column);
-    if !contains {
-        return node;
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        let child_start = child.start_position();
-        let child_end = child.end_position();
-        if (row, column) >= (child_start.row, child_start.column)
-            && (row, column) < (child_end.row, child_end.column)
-        {
-            return node_at_position(child, row, column);
+/// Whether an object type holds the innermost node at `row` and `column`.
+fn is_in_object_type(root: Node, row: usize, column: usize) -> bool {
+    let at = (row, column);
+    let holds = |node: &Node| {
+        let (start, end) = (node.start_position(), node.end_position());
+        at >= (start.row, start.column) && at < (end.row, end.column)
+    };
+    let mut current = Some(root).filter(holds);
+    while let Some(node) = current {
+        if node.kind() == "object_type" {
+            return true;
         }
+        let mut cursor = node.walk();
+        let inner = node.children(&mut cursor).find(holds);
+        current = inner;
     }
-    node
+    false
 }
 
-/// One open lexical scope: what it is called, and whether declarations
-/// inside it are *named through* it.
+/// The lexical scope of a place: what groups its declarations, and what names
+/// them.
 ///
-/// The two axes are separate because a suite is a scope that does not
+/// The two are separate because a suite is a scope that does not
 /// rename its members (CR-119). A class qualifies — `Harness.ready` — but a
 /// registration's qualified name **is its registered title** (FR-051), so
 /// prefixing it with the enclosing `describe(…)` title would change the
 /// identity of every test in the ecosystem that sits inside one.
+#[derive(Clone)]
 struct Scope {
-    name: String,
-    qualifies: bool,
-    /// Whether this scope is ignored — its own marking, or inherited from
-    /// its own enclosing scope at the moment it was pushed (CR-187,
-    /// FR-051-AC-27). Resolved through the real scope **stack**, at the
-    /// declaration site, never by looking a title up after the fact: two
+    /// The innermost class or suite, or the file's own module. A suite counts
+    /// although it does not qualify: `container` is what records that a
+    /// `describe(…)` groups the registrations written inside it.
+    container: Rc<str>,
+    /// The innermost class, never a suite.
+    class: Option<Rc<str>>,
+    /// Whether the innermost class or suite is ignored — its own marking, or
+    /// inherited from the scope around it (CR-187, FR-051-AC-27). Decided at
+    /// the declaration site, never by looking a title up after the fact: two
     /// suites sharing one title (FR-051-AC-21 permits this, TC-1944 uses it)
     /// must not let one's ignored state leak onto the other's members.
     ignored: bool,
+    /// The number of symbols around the place.
+    depth: usize,
+    /// The index of the test whose own code the place is in: `None` outside a
+    /// registration, and inside a declaration that is a symbol of its own
+    /// (FR-051-AC-76).
+    test: Option<usize>,
 }
 
-/// The nearest enclosing scope that names its members — a class, never a
-/// suite.
-fn qualify(scopes: &[Scope], name: &str) -> String {
-    match scopes.iter().rev().find(|s| s.qualifies) {
-        Some(scope) => format!("{}.{name}", scope.name),
-        None => name.to_string(),
+impl Scope {
+    fn qualify(&self, name: &str) -> String {
+        match &self.class {
+            Some(class) => format!("{class}.{name}"),
+            None => name.to_string(),
+        }
     }
-}
 
-/// The nearest enclosing scope of **any** kind, or the file's own module.
-///
-/// A suite counts here even though it does not qualify: `container` is what
-/// records that a `describe(…)` groups the registrations written inside it.
-fn scope_container(scopes: &[Scope], module: &str) -> Option<String> {
-    scopes
-        .last()
-        .map(|scope| scope.name.clone())
-        .or_else(|| Some(module.to_string()))
-}
-
-/// Whether the innermost open scope is ignored (CR-187, FR-051-AC-27) —
-/// read directly off the real scope stack at the declaration site, never by
-/// a post-hoc lookup keyed on a title that another scope might share.
-fn enclosing_ignored(scopes: &[Scope]) -> bool {
-    scopes.last().is_some_and(|scope| scope.ignored)
+    /// A `RawSymbol` in this scope, anchored at `anchor` — its own start line,
+    /// its own leading annotation span, and its own end line — the one shape
+    /// every declaration and registration this adapter mints shares.
+    fn symbol_at(
+        &self,
+        anchor: Place<'_, '_>,
+        qualified_name: String,
+        kind: SymbolKind,
+        ignored: bool,
+    ) -> RawSymbol {
+        let node = anchor.node();
+        RawSymbol {
+            attributes: Vec::new(),
+            position: None,
+            qualified_name,
+            kind,
+            line: node.start_position().row + 1,
+            column: node.start_position().column + 1,
+            leading_line: leading_span(anchor, is_annotation_node),
+            end_line: node.end_position().row + 1,
+            container: Some(self.container.to_string()),
+            tag_comments: Vec::new(),
+            body_calls: Vec::new(),
+            ignored,
+        }
+    }
 }
 
 /// The callees this adapter recognises as opening a **test** registration.
@@ -649,133 +853,134 @@ const TEST_NAMES: &[&str] = &["test", "it", "xtest", "xit"];
 /// inherited by every member the tree still parents to it.
 const SUITE_NAMES: &[&str] = &["describe", "suite", "xdescribe"];
 
-/// Walk `node`'s named children, minting a [`RawSymbol`] for each
-/// declaration or registration and recursing to find every nested one.
+/// Mint a [`RawSymbol`] for each declaration and registration below `root`,
+/// every nested one included.
 ///
-/// `scopes` is the open scope stack (CR-119): a `describe`/`suite`
-/// registration or a `class` declaration pushes one before recursing into
-/// its own body and pops it afterward: exactly the syntactic nesting the
-/// old scanner approximated with brace-depth bookkeeping, now read directly
-/// off the tree.
-fn walk(node: Node, source: &str, module: &str, scopes: &mut Vec<Scope>, out: &mut Vec<RawSymbol>) {
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        match child.kind() {
+/// A `describe`/`suite` registration or a `class` declaration opens a [`Scope`]
+/// for what stands inside it (CR-119): exactly the syntactic nesting the old
+/// scanner approximated with brace-depth bookkeeping, now read directly off the
+/// tree.
+#[implements("FR-051-AC-75")]
+fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Result<(), String> {
+    let mut callees = Callees::default();
+    let mut wrappers = Wrappers::default();
+    let mut outcome = Ok(());
+    let namespaces = module_namespaces(root, source);
+    let top = Scope {
+        container: Rc::from(module),
+        class: None,
+        ignored: false,
+        depth: 0,
+        test: None,
+    };
+    descend(root, top, |place, scope| {
+        let node = place.node();
+        let mut inside = scope.clone();
+        let known = out.len();
+        match node.kind() {
             "class_declaration" | "abstract_class_declaration" => {
-                if let Some(name) = field_text(child, "name", source) {
-                    let qualified = qualify(scopes, &name);
-                    let container = scope_container(scopes, module);
-                    let mut symbol = symbol_at(
-                        stmt_anchor(child),
-                        qualified.clone(),
-                        SymbolKind::Container,
-                        container,
-                        false,
-                    );
-                    symbol.attributes = class_decorators(child, source);
+                if let Some(name) = field_text(node, "name", source) {
+                    let qualified = scope.qualify(&name);
+                    inside.container = Rc::from(qualified.as_str());
+                    inside.class = Some(Rc::clone(&inside.container));
+                    let anchor = stmt_anchor(place);
+                    let mut symbol =
+                        scope.symbol_at(anchor, qualified, SymbolKind::Container, false);
+                    symbol.attributes = class_decorators(place, source);
                     symbol.position = Some(TraceMarkerSyntax::TypescriptDecorator);
                     out.push(symbol);
-                    // A class carries no ignorability of its own (FR-051-AC-27
-                    // names no class-skip form) — it only passes its own
-                    // enclosing scope's state through, so a class nested
-                    // inside a skipped suite still marks a suite/test member
-                    // nested inside *it* ignored, transitively.
-                    scopes.push(Scope {
-                        name: qualified,
-                        qualifies: true,
-                        ignored: enclosing_ignored(scopes),
-                    });
-                    walk(child, source, module, scopes, out);
-                    scopes.pop();
-                } else {
-                    // An anonymous default-export class (`export default
-                    // class { ... }`) mints no symbol — the old scanner's
-                    // `ident()` truncation of an empty name matched
-                    // nothing either — but its body is still walked so any
-                    // declaration nested inside it is found, under
-                    // whichever scope was already active.
-                    walk(child, source, module, scopes, out);
                 }
             }
             "function_declaration" => {
-                if let Some(name) = field_text(child, "name", source) {
-                    let qualified = qualify(scopes, &name);
-                    let container = scope_container(scopes, module);
-                    out.push(symbol_at(
-                        stmt_anchor(child),
-                        qualified,
-                        SymbolKind::Function,
-                        container,
-                        false,
-                    ));
+                if let Some(name) = field_text(node, "name", source) {
+                    let anchor = stmt_anchor(place);
+                    let name = scope.qualify(&name);
+                    out.push(scope.symbol_at(anchor, name, SymbolKind::Function, false));
                 }
-                // A function never becomes a container for its own body
-                // (see this module's own docs) — recurse with `scopes`
-                // unchanged, exactly as the old scanner's flat line scan
-                // never pushed a scope for a function either.
-                walk(child, source, module, scopes, out);
             }
             "method_definition" => {
-                if let Some(name) = method_name(child, source) {
-                    if name != "constructor" {
-                        let qualified = qualify(scopes, &name);
-                        let container = scope_container(scopes, module);
-                        let mut symbol =
-                            symbol_at(child, qualified, SymbolKind::Function, container, false);
-                        symbol.attributes = method_decorators(child, source);
-                        symbol.position = Some(TraceMarkerSyntax::TypescriptDecorator);
-                        out.push(symbol);
-                    }
+                if let Some(name) = method_name(node, source).filter(|n| n != "constructor") {
+                    let name = scope.qualify(&name);
+                    let mut symbol = scope.symbol_at(place, name, SymbolKind::Function, false);
+                    symbol.attributes = method_decorators(place, source);
+                    symbol.position = Some(TraceMarkerSyntax::TypescriptDecorator);
+                    out.push(symbol);
                 }
-                walk(child, source, module, scopes, out);
             }
             "lexical_declaration" | "variable_declaration" => {
-                mint_arrow_const_declarators(child, source, module, scopes, out);
-                walk(child, source, module, scopes, out);
+                mint_arrow_const_declarators(place, source, scope, out);
             }
-            "call_expression" => match registration(child, source) {
-                Some(Registration {
-                    title,
-                    kind: RegistrationKind::Test,
-                    ignored,
-                }) => {
-                    let container = scope_container(scopes, module);
-                    out.push(symbol_at(
-                        stmt_anchor(child),
-                        title,
-                        SymbolKind::TestFunction,
-                        container,
-                        ignored || enclosing_ignored(scopes),
-                    ));
-                    walk(child, source, module, scopes, out);
+            // What a nested declaration encloses is its own code (AC-77).
+            "variable_declarator" if names_a_function_or_class(node) => inside.test = None,
+            "generator_function_declaration" => inside.test = None,
+            "call_expression" => {
+                let found = registration(node, source, &mut callees);
+                if found.is_none()
+                    && !wraps_a_registration(place, source, &mut callees, &mut wrappers)
+                {
+                    let test = scope.test.and_then(|at| out.get_mut(at));
+                    if let Some(test) = test {
+                        test.body_calls
+                            .extend(marker_call(node, source, &namespaces));
+                    }
                 }
-                Some(Registration {
-                    title,
-                    kind: RegistrationKind::Suite,
-                    ignored,
-                }) => {
-                    let scope_ignored = ignored || enclosing_ignored(scopes);
-                    let container = scope_container(scopes, module);
-                    out.push(symbol_at(
-                        stmt_anchor(child),
-                        title.clone(),
-                        SymbolKind::Container,
-                        container,
-                        scope_ignored,
-                    ));
-                    scopes.push(Scope {
-                        name: title,
-                        qualifies: false,
-                        ignored: scope_ignored,
-                    });
-                    walk(child, source, module, scopes, out);
-                    scopes.pop();
+                if let Some(found) = found {
+                    let ignored = found.ignored || scope.ignored;
+                    let kind = match found.kind {
+                        RegistrationKind::Test => SymbolKind::TestFunction,
+                        RegistrationKind::Suite => {
+                            inside.container = Rc::from(found.title.as_str());
+                            inside.ignored = ignored;
+                            SymbolKind::Container
+                        }
+                    };
+                    let anchor = stmt_anchor(place);
+                    let mut symbol = scope.symbol_at(anchor, found.title, kind, ignored);
+                    inside.test = None;
+                    if kind == SymbolKind::TestFunction {
+                        inside.test = Some(out.len());
+                        symbol.attributes = wrapping_markers(place, source, &namespaces);
+                        symbol.tag_comments =
+                            annotation_comments(source, anchor.before(), symbol.leading_line);
+                    }
+                    out.push(symbol);
                 }
-                None => walk(child, source, module, scopes, out),
-            },
-            _ => walk(child, source, module, scopes, out),
+            }
+            _ => {}
         }
-    }
+        if out.len() > known {
+            if !matches!(
+                node.kind(),
+                "call_expression" | "lexical_declaration" | "variable_declaration"
+            ) {
+                inside.test = None;
+            }
+            if scope.depth == MAX_SCOPES {
+                outcome = Err(too_many_scopes(node));
+                return Below::Stop;
+            }
+            inside.depth += 1;
+        }
+        Below::Named(inside)
+    });
+    outcome
+}
+
+/// Whether `declarator` binds a name to a function or a class, a symbol of its
+/// own or not (FR-051-AC-77).
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn names_a_function_or_class(declarator: Node) -> bool {
+    let named = declarator
+        .child_by_field_name("name")
+        .is_some_and(|name| name.kind() == "identifier");
+    named
+        && declarator
+            .child_by_field_name("value")
+            .is_some_and(|value| {
+                value.kind() == "class"
+                    || is_function_value(value)
+                    || wrapper_chain(value).is_some()
+            })
 }
 
 /// Mint a symbol for every `const`/`let`/`var` declarator in `decl` whose
@@ -788,12 +993,12 @@ fn walk(node: Node, source: &str, module: &str, scopes: &mut Vec<Scope>, out: &m
 /// first — a genuine, free recovery over the old regex, which matched only
 /// the first `NAME = (` shape in its own captured group.
 fn mint_arrow_const_declarators(
-    decl: Node,
+    place: Place<'_, '_>,
     source: &str,
-    module: &str,
-    scopes: &[Scope],
+    scope: &Scope,
     out: &mut Vec<RawSymbol>,
 ) {
+    let decl = place.node();
     let mut cursor = decl.walk();
     for declarator in decl.named_children(&mut cursor) {
         if declarator.kind() != "variable_declarator" {
@@ -831,15 +1036,8 @@ fn mint_arrow_const_declarators(
         let Ok(name) = name_node.utf8_text(source.as_bytes()) else {
             continue;
         };
-        let qualified = qualify(scopes, name);
-        let container = scope_container(scopes, module);
-        let mut symbol = symbol_at(
-            stmt_anchor(decl),
-            qualified,
-            SymbolKind::Function,
-            container,
-            false,
-        );
+        let anchor = stmt_anchor(place);
+        let mut symbol = scope.symbol_at(anchor, scope.qualify(name), SymbolKind::Function, false);
         symbol.attributes = candidates;
         symbol.position = Some(TraceMarkerSyntax::TypescriptWrapper);
         out.push(symbol);
@@ -882,11 +1080,11 @@ fn field_text(node: Node, field: &str, source: &str) -> Option<String> {
 /// either measured corpus, but the shape is legal TypeScript (an async
 /// registration helper) and there is no reason `await` alone should change
 /// where a leading annotation binds.
-fn stmt_anchor(node: Node) -> Node {
-    let mut current = node;
+fn stmt_anchor<'a, 't>(place: Place<'a, 't>) -> Place<'a, 't> {
+    let mut current = place;
     while let Some(parent) = current.parent() {
         if matches!(
-            parent.kind(),
+            parent.node().kind(),
             "expression_statement" | "export_statement" | "await_expression"
         ) {
             current = parent;
@@ -895,31 +1093,6 @@ fn stmt_anchor(node: Node) -> Node {
         }
     }
     current
-}
-
-/// A `RawSymbol` anchored at `anchor` — its own start line, its own leading
-/// annotation span, and its own end line — the one shape every declaration
-/// and registration this adapter mints shares.
-fn symbol_at(
-    anchor: Node,
-    qualified_name: String,
-    kind: SymbolKind,
-    container: Option<String>,
-    ignored: bool,
-) -> RawSymbol {
-    RawSymbol {
-        attributes: Vec::new(),
-        position: None,
-        qualified_name,
-        kind,
-        line: anchor.start_position().row + 1,
-        column: anchor.start_position().column + 1,
-        leading_line: leading_span(anchor, is_annotation_node),
-        end_line: anchor.end_position().row + 1,
-        container,
-        tag_comments: Vec::new(),
-        ignored,
-    }
 }
 
 /// Whether `node` is a sibling kind this adapter treats as part of a
@@ -977,24 +1150,8 @@ enum RegistrationKind {
 /// (CR-121) — `test.describe(...)`, `it.describe.only(...)` — classifies as
 /// a suite exactly as `describe(...)` does, because a harness spells its
 /// suite as a member of its own test namespace.
-fn registration(call: Node, source: &str) -> Option<Registration> {
-    let function = call.child_by_field_name("function")?;
-    let (base, chain) = callee_chain(function, source)?;
-    let is_test_name = TEST_NAMES.contains(&base.as_str());
-    let is_suite_name = SUITE_NAMES.contains(&base.as_str());
-    if !is_test_name && !is_suite_name {
-        return None;
-    }
-    let names_a_suite =
-        is_suite_name || chain.iter().any(|seg| SUITE_NAMES.contains(&seg.as_str()));
-    // CR-187, FR-051-AC-27: `xtest`/`xit`/`xdescribe` mint ignored from the
-    // moment they exist, whatever else the chain carries; a `.skip` modifier
-    // anywhere in the chain does the same for `test`/`it`/`describe`/`suite`.
-    // `.skipIf(cond)`, `.todo` and `.fixme` are controls and must not match:
-    // `chain` holds each modifier's own bare segment name, so only an exact
-    // `skip` segment counts, never a `skip`-prefixed one.
-    let ignored = matches!(base.as_str(), "xtest" | "xit" | "xdescribe")
-        || chain.iter().any(|seg| seg == "skip");
+fn registration(call: Node, source: &str, callees: &mut Callees) -> Option<Registration> {
+    let callee = callees.of(call, source)?;
 
     let arguments = call.child_by_field_name("arguments")?;
     let mut cursor = arguments.walk();
@@ -1015,57 +1172,98 @@ fn registration(call: Node, source: &str) -> Option<Registration> {
     args.next()?;
     let title = title_of(first_arg, source)?;
 
-    // `names_a_suite` and `is_test_name && !names_a_suite` are exhaustive
-    // over the two remaining cases: `is_test_name || is_suite_name` was
-    // already required above, so whichever of the two is false, the other
-    // is true — there is no third outcome to fall through to (PLAT-882
-    // review finding F10: the old trailing `else { None }` here was
-    // unreachable).
-    if names_a_suite {
-        Some(Registration {
-            title,
-            kind: RegistrationKind::Suite,
-            ignored,
+    Some(Registration {
+        title,
+        kind: if callee.names_a_suite {
+            RegistrationKind::Suite
+        } else {
+            RegistrationKind::Test
+        },
+        ignored: callee.ignored,
+    })
+}
+
+/// What the callee of a call says when its base is a test or suite name.
+#[derive(Clone, Copy)]
+struct Callee {
+    names_a_suite: bool,
+    ignored: bool,
+}
+
+impl Callee {
+    fn base(name: &str) -> Option<Self> {
+        let names_a_suite = SUITE_NAMES.contains(&name);
+        (names_a_suite || TEST_NAMES.contains(&name)).then_some(Self {
+            names_a_suite,
+            // CR-187, FR-051-AC-27: these mint ignored from the moment they
+            // exist, whatever else the chain carries.
+            ignored: matches!(name, "xtest" | "xit" | "xdescribe"),
         })
-    } else {
-        Some(Registration {
-            title,
-            kind: RegistrationKind::Test,
-            ignored,
-        })
+    }
+
+    /// The callee with `.name` after it. A `.skip` modifier anywhere in the
+    /// chain ignores a `test`/`it`/`describe`/`suite`; `.skipIf(cond)`, `.todo`
+    /// and `.fixme` are controls, so only the exact name counts.
+    fn member(self, name: &str) -> Self {
+        Self {
+            names_a_suite: self.names_a_suite || SUITE_NAMES.contains(&name),
+            ignored: self.ignored || name == "skip",
+        }
     }
 }
 
-/// Resolve a call's callee to its base identifier and the ordered list of
-/// `.member` segments between the base and this call — `it.skipIf(cond)`
-/// resolves to `("it", ["skipIf"])`; `it.concurrent.skip` resolves to
-/// `("it", ["concurrent", "skip"])`. `None` when the callee is not a plain
-/// identifier/member/curried-call chain (e.g. a subscript or computed
-/// callee), matching the pre-port scanner's own miss for such shapes.
-///
-/// A curried modifier call (`it.skipIf(cond)`, the inner `call_expression`)
-/// contributes only its own callee's chain; its own arguments (the
-/// modifier's own call args, `cond` here) are never inspected — the same
-/// discard the pre-port scanner applied to a curried group's contents.
-fn callee_chain(function: Node, source: &str) -> Option<(String, Vec<String>)> {
-    match function.kind() {
-        "identifier" => {
-            let name = function.utf8_text(source.as_bytes()).ok()?.to_string();
-            Some((name, Vec::new()))
+/// The [`Callee`] of every call seen so far, by node id. The callee of
+/// `it.skipIf(a)(b)` holds the callee of `it.skipIf(a)`, so the whole chain is
+/// resolved at its outermost call, once.
+#[derive(Default)]
+struct Callees(HashMap<usize, Option<Callee>>);
+
+impl Callees {
+    /// Resolve the callee of `call` to its base identifier and the `.member`
+    /// segments between the base and this call — `it.skipIf(cond)` has the base
+    /// `it` and the member `skipIf`; `it.concurrent.skip` the members
+    /// `concurrent` and `skip`. `None` when the base is no test or suite name,
+    /// or when the callee is not a plain identifier/member/curried-call chain
+    /// (e.g. a subscript or computed callee), matching the pre-port scanner's
+    /// own miss for such shapes.
+    ///
+    /// A curried modifier call (`it.skipIf(cond)`, the inner `call_expression`)
+    /// contributes only its own callee's chain; its own arguments (the
+    /// modifier's own call args, `cond` here) are never inspected — the same
+    /// discard the pre-port scanner applied to a curried group's contents.
+    #[implements("FR-051-AC-75")]
+    fn of(&mut self, call: Node, source: &str) -> Option<Callee> {
+        if let Some(known) = self.0.get(&call.id()) {
+            return *known;
         }
-        "member_expression" => {
-            let object = function.child_by_field_name("object")?;
-            let property = function.child_by_field_name("property")?;
-            let (base, mut chain) = callee_chain(object, source)?;
-            chain.push(property.utf8_text(source.as_bytes()).ok()?.to_string());
-            Some((base, chain))
+        // From the call inwards to the base, then back out.
+        let mut chain = vec![call];
+        let mut inner = call.child_by_field_name("function");
+        let mut callee = loop {
+            let Some(node) = inner else { break None };
+            inner = match node.kind() {
+                "identifier" => break Callee::base(node_text(node, source)),
+                "member_expression" => node.child_by_field_name("object"),
+                "call_expression" => node.child_by_field_name("function"),
+                _ => break None,
+            };
+            chain.push(node);
+        };
+        for node in chain.into_iter().rev() {
+            if node.kind() == "call_expression" {
+                self.0.insert(node.id(), callee);
+            } else {
+                callee = callee
+                    .zip(node.child_by_field_name("property"))
+                    .map(|(callee, name)| callee.member(node_text(name, source)));
+            }
         }
-        "call_expression" => {
-            let inner = function.child_by_field_name("function")?;
-            callee_chain(inner, source)
-        }
-        _ => None,
+        callee
     }
+}
+
+fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
+    source.get(node.byte_range()).unwrap_or_default()
 }
 
 /// The literal content of a `string`/`template_string` node — its own text

@@ -2117,10 +2117,22 @@ fn tc818_coverage_parses_only_declared_archetype_bodies() {
     }
     // And nothing it holds reached the report: a filename-driven engine would
     // have minted its AC row.
+    // It is named as unread, because no module has its type and its id is an
+    // FR's (FR-024-AC-13), and that is all the report says of it.
+    assert_eq!(
+        report
+            .unread_documents
+            .iter()
+            .map(|input| input.path.as_str())
+            .collect::<Vec<_>>(),
+        ["FR-002.md"]
+    );
+    let mut counted = report.clone();
+    counted.unread_documents.clear();
     assert!(
-        !report.to_json().contains("FR-002"),
+        !counted.to_json().contains("FR-002"),
         "an undeclared type in an FR-named file must mint nothing: {}",
-        report.to_json()
+        counted.to_json()
     );
 }
 

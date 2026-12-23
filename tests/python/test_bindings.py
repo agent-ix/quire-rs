@@ -262,6 +262,33 @@ def test_spec_queries_on_real_spec():
     assert rec is not None and rec["type"] == "FR"
 
 
+@pytest.mark.trace("FR-028-AC-12")
+def test_spec_names_the_documents_it_does_not_contain(tmp_path):
+    """A document that was not read is named, a README is not."""
+    spec_dir = tmp_path / "spec"
+    spec_dir.mkdir()
+    (spec_dir / "FR-001.md").write_text("---\nid: FR-001\ntype: FR\n---\n# One\n")
+    (spec_dir / "README.md").write_text("# Requirements\n")
+    assert quire.Spec.from_path(str(spec_dir)).unread_documents() == []
+
+    (spec_dir / "FR-002.md").write_bytes(b"---\nid: FR-002\n---\n\xe9\n")
+    (spec_dir / "FR-003.md").write_text("---\nid: FR-003\ntype: fr\n---\n# Three\n")
+    spec = quire.Spec.from_path(str(spec_dir))
+    (unread,) = spec.unread_documents(root=str(tmp_path))
+    assert set(unread) == {"path", "reason", "message"}
+    assert (unread["path"], unread["reason"]) == ("spec/FR-002.md", "unreadable")
+
+    registry = quire.Registry.load_from([str(MODULES_DIR)])
+    named = [
+        (entry["path"], entry["reason"])
+        for entry in spec.unread_documents(registry=registry, root=str(tmp_path))
+    ]
+    assert named == [
+        ("spec/FR-002.md", "unreadable"),
+        ("spec/FR-003.md", "unknown-type"),
+    ]
+
+
 @pytest.mark.trace("FR-023-AC-3")
 def test_validate_accepts_valid_and_flags_violations():
     """schema validation across the FFI boundary, with the same
@@ -285,6 +312,29 @@ def test_validate_unknown_archetype_raises():
     reg = quire.Registry.load_from([str(MODULES_DIR)])
     with pytest.raises(ValueError):
         reg.validate("no-such-archetype", {})
+
+
+@pytest.mark.trace("FR-023-AC-8")
+def test_value_nested_deeper_than_the_limit_raises(tmp_path):
+    """A deep value, or one that holds itself, is refused and does not abort."""
+    schema = tmp_path / "any.json"
+    schema.write_text("{}")
+
+    def nested(wrap, levels):
+        value = 1
+        for _ in range(levels):
+            value = wrap(value)
+        return value
+
+    cyclic = []
+    cyclic.append(cyclic)
+    too_deep = [cyclic]
+    for wrap in (lambda value: [value], lambda value: {"k": value}):
+        assert quire.validate_manifest(nested(wrap, 128), str(schema)) == []
+        too_deep += [nested(wrap, 129), nested(wrap, 100_000)]
+    for value in too_deep:
+        with pytest.raises(ValueError, match="deeper than 128 levels"):
+            quire.validate_manifest(value, str(schema))
 
 
 # ── Task 038: validate_document binding (FR-032) ─────────────────────

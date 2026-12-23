@@ -13,6 +13,7 @@
 
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::{GrammarFinding, GrammarLexicon, GrammarSeverity};
@@ -83,12 +84,12 @@ pub fn check(
 ) -> Vec<GrammarFinding> {
     let mut findings = Vec::new();
     for (heading, table_column) in bound_sections(archetype) {
-        let Some(section) = query::section(doc, heading) else {
-            continue;
-        };
-        let stmts = match table_column {
-            Some(col) => table_statements(section, line_offset, col),
-            None => prose_statements(section, line_offset),
+        let stmts: Vec<Stmt> = match table_column {
+            Some(col) => table_statements(doc, heading, line_offset, col),
+            None => query::sections_named(doc, heading)
+                .into_iter()
+                .flat_map(|section| prose_statements(section, line_offset))
+                .collect(),
         };
         for stmt in stmts {
             check_statement(archetype, &stmt, lexicon, &mut findings);
@@ -319,27 +320,44 @@ fn prose_statements(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
     out
 }
 
-fn table_statements(section: &QuireSection, line_offset: usize, column: &str) -> Vec<Stmt> {
-    let Some(table) = query::parse_table(&section.content) else {
-        return Vec::new();
-    };
-    let Some(col_idx) = table
-        .headers
-        .iter()
-        .position(|h| h.trim().eq_ignore_ascii_case(column))
-    else {
-        return Vec::new();
-    };
-    table
-        .rows
-        .iter()
-        .filter_map(|row| row.get(col_idx))
-        .filter(|cell| contains_shall(&cell.to_lowercase()))
-        .map(|cell| Stmt {
-            text: cell.trim().to_string(),
-            line: locate_line(section, cell, line_offset),
+#[implements("FR-042-AC-11")]
+fn table_statements(
+    doc: &crate::ast::QuireDocument,
+    heading: &str,
+    line_offset: usize,
+    column: &str,
+) -> Vec<Stmt> {
+    column_cells(doc, heading, line_offset, column)
+        .into_iter()
+        .filter(|(cell, _)| contains_shall(&cell.to_lowercase()))
+        .map(|(text, line)| Stmt {
+            text,
+            line: Some(line),
         })
         .collect()
+}
+
+/// The non-blank cells of `column` in every table of the sections headed
+/// `heading`, each with the 1-based document line of its row.
+pub(super) fn column_cells(
+    doc: &crate::ast::QuireDocument,
+    heading: &str,
+    line_offset: usize,
+    column: &str,
+) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for table in query::tables_under(doc, heading) {
+        let Some(index) = table.column_ignoring_case(column) else {
+            continue;
+        };
+        for (row, line) in table.rows() {
+            let cell = row[index].trim();
+            if !cell.is_empty() {
+                out.push((cell.to_string(), line_offset + line + 1));
+            }
+        }
+    }
+    out
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -449,18 +467,6 @@ pub(super) fn contains_shall(lower: &str) -> bool {
 /// the same term in `extract::assert_eval`.
 pub(super) fn abs_line(section: &QuireSection, rel: usize, line_offset: usize) -> usize {
     line_offset + section.start_line + rel + 2
-}
-
-/// Find the document line of a table cell by locating its text within the
-/// section content; falls back to the section heading line.
-pub(super) fn locate_line(section: &QuireSection, cell: &str, line_offset: usize) -> Option<usize> {
-    let needle = cell.trim();
-    for (rel, raw_line) in section.content.lines().enumerate() {
-        if !needle.is_empty() && raw_line.contains(needle) {
-            return Some(abs_line(section, rel, line_offset));
-        }
-    }
-    Some(abs_line(section, 0, line_offset))
 }
 
 // ─── Compile-once regexes ───────────────────────────────────────────────────

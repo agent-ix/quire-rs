@@ -65,7 +65,9 @@ For `table_column_values`, a cell is **valid** when it equals an allowed value,
 or begins with an allowed value and the remainder (after whitespace) matches
 `annotation_pattern` (anchored as a whole-remainder match). Every other data
 cell in the named column produces one finding `{rule, severity, message}` naming
-the section, column, 1-based row, offending value, and the allowed set.
+the section, column, 1-based row, offending value, and the allowed set. The rule
+reads every table of the section that has the column (FR-010-AC-12); when the
+section has more than one table, the finding also names the 1-based table.
 
 For `section_body_pattern`, the body of the section under `section` is checked
 with `is_match` (a containment match, not anchored). When the section is present
@@ -108,6 +110,7 @@ invalid regex is skipped without panicking.
 | FR-036-AC-5 | Lint evaluation never affects `extract()` / `validate_document()` results — a document with lint findings still extracts and validates exactly as without the rules loaded. | Test |
 | FR-036-AC-6 | A `section_body_pattern` rule (CR-009) produces no finding when the named section's body — its own content plus that of every subsection — matches `pattern` (`is_match`), and exactly one finding `{rule, severity, message}` when the section is present but neither it nor its subsections match — the default message names the section and pattern, a custom `message` overrides it, and the finding's severity mirrors the rule. (Matching the full subtree, not just the direct body, lets a token authored inside a subsection — e.g. an `IT-XXX-SC-NN` id under a `### Step` heading — satisfy the rule.) The rule is scoped via `archetypes:` like `table_column_values` (a non-matching or unresolvable archetype runs it only when unfiltered), and a missing section yields no finding. A YAML round-trip preserves the `type: section_body_pattern` discriminator. | Test |
 | FR-036-AC-7 | A `forbidden_section` rule (CR-020) produces exactly one finding `{rule, severity, message}` when the named section is **present** — the inverse of the other rule types, which only check a section that exists — and none when it is absent; the default message names the section, a custom `message` overrides it, severity mirrors the rule, `archetypes:` scoping applies as for the other types (a non-matching or unresolvable archetype runs it only when unfiltered), and a YAML round-trip preserves the `type: forbidden_section` discriminator. | Test |
+| FR-036-AC-8 | (PLAT-2873) A `table_column_values` rule checks every table of the section that has the column: a value outside the set in a second table yields one finding that names the table and the row, and a table without the column yields none. | Test |
 
 ## Dependencies
 

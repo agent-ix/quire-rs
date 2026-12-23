@@ -15,12 +15,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
 use super::required_relations::{is_satisfied, obliged, rejected_by_to_where, to_where_selects};
 use super::spec::Spec;
+use super::unread::{require_all_read, InputsUnread, UnreadInput};
 use crate::coverage::{CoverageMatrixRequirement, CoverageMatrixStatus};
 use crate::registry::Registry;
 use crate::traceability::{RelationDirection, RequiredRelation};
@@ -36,6 +38,9 @@ pub struct RelationReportMember<'a> {
     /// The member's `coverage_matrix`; empty when its module declares no
     /// `obligations:` source.
     pub matrix: &'a [CoverageMatrixRequirement],
+    /// The `unread_sources` of the same report. The matrix cannot show that a
+    /// test is missing because its file was not read.
+    pub unread_sources: &'a [UnreadInput],
 }
 
 /// Why a relation report could not be produced.
@@ -371,9 +376,67 @@ pub struct RelationReport {
     /// Their valid siblings still appear in `relations`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<DroppedRelation>,
+    /// Documents this result does not contain because they were not read
+    /// (FR-024-AC-13). Omitted when every document was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_documents: Vec<UnreadInput>,
+    /// Source files that this result does not contain because they were not
+    /// read (FR-051-AC-81): their tests back nothing. Omitted when every one
+    /// was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_sources: Vec<UnreadInput>,
     /// Generic flow report, present only when a loaded module declares rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<super::FlowReport>,
+    /// The frontmatter keys given more than once in one mapping. Only the last
+    /// value of each is in the report, so a relation stated in an earlier one
+    /// is in no row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repeated_keys: Vec<RepeatedKeyEntry>,
+}
+
+/// A repeated frontmatter key of one corpus member.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepeatedKeyEntry {
+    /// The member's identity; absent when it declares none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The document, relative to the member's root.
+    pub document: String,
+    /// The key and the lines that give it.
+    #[serde(flatten)]
+    pub key: crate::parser::RepeatedKey,
+}
+
+/// Every repeated frontmatter key of the corpus, in member and document order.
+#[implements("FR-084-AC-35")]
+fn repeated_keys(corpus: &Spec, roots: &[&Path]) -> Vec<RepeatedKeyEntry> {
+    roots
+        .iter()
+        .enumerate()
+        .flat_map(|(member, root)| {
+            let repo = corpus.member_identity(member).map(str::to_string);
+            let view = corpus.member_view(member);
+            view.documents()
+                .iter()
+                .flat_map(|document| {
+                    document.repeated_keys().iter().map(|key| RepeatedKeyEntry {
+                        repo: repo.clone(),
+                        document: relative_path(root, &document.path),
+                        key: key.clone(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+impl RelationReport {
+    /// Refuse a result that a document or a source file is missing from. A strict consumer
+    /// calls this first: no number of an incomplete result can pass.
+    pub fn require_all_read(&self) -> Result<(), InputsUnread> {
+        require_all_read(&self.unread_documents, &self.unread_sources)
+    }
 }
 
 /// A required relation dropped while loading its declaring module.
@@ -443,7 +506,13 @@ pub fn design_join(
         return Ok(RelationReport {
             relations: vec![],
             errors,
+            unread_documents: unread_of(corpus, registry, members),
+            unread_sources: unread_sources_of(corpus, members),
             flow: None,
+            repeated_keys: repeated_keys(
+                corpus,
+                &members.iter().map(|m| m.root).collect::<Vec<_>>(),
+            ),
         });
     };
     let relations = model
@@ -465,6 +534,30 @@ pub fn design_join(
         Linking::Join,
         errors,
     ))
+}
+
+#[implements("FR-084-AC-33")]
+fn unread_of(
+    corpus: &Spec,
+    registry: &Registry,
+    members: &[RelationReportMember<'_>],
+) -> Vec<UnreadInput> {
+    let roots: Vec<&Path> = members.iter().map(|member| member.root).collect();
+    corpus.unread_documents(Some(registry), &roots)
+}
+
+/// The unread source files of every member, each with the member's identity.
+#[implements("FR-084-AC-34")]
+fn unread_sources_of(corpus: &Spec, members: &[RelationReportMember<'_>]) -> Vec<UnreadInput> {
+    let mut out = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let repo = corpus.member_identity(index);
+        out.extend(member.unread_sources.iter().map(|unread| UnreadInput {
+            repo: repo.map(str::to_string),
+            ..unread.clone()
+        }));
+    }
+    out
 }
 
 fn check_members(
@@ -512,7 +605,10 @@ fn report_of(
             .map(|relation| ctx.section(relation, &model_exclude, &mut records))
             .collect(),
         errors,
+        unread_documents: unread_of(corpus, registry, members),
+        unread_sources: unread_sources_of(corpus, members),
         flow: super::flow_rules::flow_report(corpus, registry, &context.flow_edges, &roots),
+        repeated_keys: repeated_keys(corpus, &roots),
     }
 }
 
