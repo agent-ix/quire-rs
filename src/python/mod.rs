@@ -1266,7 +1266,8 @@ fn decimal_integer_to_py<'py>(py: Python<'py>, number_text: &str) -> PyResult<Bo
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
-    use pyo3::types::PyList;
+    use pyo3::exceptions::PyValueError;
+    use pyo3::types::{PyDict, PyList};
     use pyo3::{prelude::*, Python};
     use serde_json::{json, Value};
 
@@ -1337,18 +1338,34 @@ mod tests {
     #[test]
     fn a_value_nested_deeper_than_the_stack_is_refused() {
         attach(|py| {
-            let nested = |levels: usize| {
+            let list = |levels: usize| {
                 let mut value = PyList::empty(py);
                 for _ in 1..levels {
                     value = PyList::new(py, [value]).expect("a list");
                 }
-                value
+                value.into_any()
             };
-            assert!(py_to_json(nested(128).as_any()).is_ok());
+            let dict = |levels: usize| {
+                let mut value = PyDict::new(py);
+                for _ in 1..levels {
+                    let outer = PyDict::new(py);
+                    outer.set_item("k", value).expect("an item");
+                    value = outer;
+                }
+                value.into_any()
+            };
+            let (mut lists, mut dicts) = (json!([]), json!({}));
+            for _ in 1..129 {
+                (lists, dicts) = (json!([lists]), json!({ "k": dicts }));
+            }
+            assert_eq!(py_to_json(&list(129)).expect("lists"), lists);
+            assert_eq!(py_to_json(&dict(129)).expect("dicts"), dicts);
             let cyclic = PyList::empty(py);
             cyclic.append(&cyclic).expect("a list that holds itself");
-            for value in [nested(200), nested(100_000), cyclic] {
-                let error = py_to_json(value.as_any()).expect_err("refused");
+            let deep = [list(130), dict(130), list(100_000), cyclic.into_any()];
+            for value in deep {
+                let error = py_to_json(&value).expect_err("refused");
+                assert!(error.is_instance_of::<PyValueError>(py));
                 assert!(error.to_string().contains("deeper than 128 levels"));
             }
         });
