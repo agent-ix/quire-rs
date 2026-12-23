@@ -319,7 +319,7 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
             "declaration": "test-case",
             "reason": "archetype-matches-nothing",
             "message": "no document of archetype TestMatrix",
-            "path": null,
+            "path": "tests.md",
             "value": "CI Gate",
             "subject": "declaration `test-case`",
             "change_target": "traceability.trace_targets",
@@ -389,7 +389,7 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
                     "column": 5,
                     "qualified_name": "tests::covers_it",
                     "kind": "test_function",
-                    "ignored": false
+                    "ignored": true
                 }],
                 "record_binders": [],
                 "identity": {"source": "acceptance-criterion", "document": "FR-001.md", "id": "FR-001-AC-1", "origin": "authored-row"},

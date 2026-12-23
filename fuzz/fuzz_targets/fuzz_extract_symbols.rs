@@ -12,6 +12,7 @@ mod support;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use ix_trace_rs::trace;
 use libfuzzer_sys::fuzz_target;
 use quire_rs::symbols::{extract_file, trace::bind, SymbolKind};
 use quire_rs::traceability::{
@@ -135,6 +136,7 @@ fn judge(language: SourceLanguage, path: &str, source: &str) {
     assert_eq!(bind(&again, model()), graph, "binding is not deterministic");
 }
 
+#[trace("NFR-019-AC-3")]
 fuzz_target!(|data: &[u8]| {
     let Some((&selector, rest)) = data.split_first() else {
         return;

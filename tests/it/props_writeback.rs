@@ -145,3 +145,17 @@ proptest! {
         prop_assert_eq!(written, parts.document(Some((at, &new))));
     }
 }
+
+/// A leading fenced block that is no mapping is read as body, so its lines are
+/// part of the lines an edit counts.
+#[trace("FR-006-AC-3", "FR-022-AC-1", "FR-022-AC-4")]
+#[test]
+#[ignore = "PLAT-2550: below a fenced block that is no mapping, an edit lands in the wrong place"]
+fn a_section_write_below_a_block_that_is_no_mapping_changes_that_section_alone() {
+    for block in ["- a\n", "a plain line\n", "id: : broken\n"] {
+        let head = format!("---\n{block}---\n## A\n");
+        let raw = format!("{head}old\n## B\nkept\n");
+        let written = update_section(&parse_document(&raw), "A", "new\n").expect("found");
+        assert_eq!(written, format!("{head}new\n## B\nkept\n"), "{block:?}");
+    }
+}
