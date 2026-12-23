@@ -345,7 +345,11 @@ fn report(root: &Path, spec: &Spec, registry: &Registry) -> quire_rs::corpus::Re
     relation_report(
         spec,
         registry,
-        &[RelationReportMember { root, matrix: &[] }],
+        &[RelationReportMember {
+            root,
+            matrix: &[],
+            unread_sources: &[],
+        }],
         &[],
     )
     .expect("flow report")

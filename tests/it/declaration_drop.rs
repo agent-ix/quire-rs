@@ -871,6 +871,7 @@ fn every_consumer_of_the_model_refuses_when_declarations_were_dropped() {
     let members = [quire_rs::corpus::RelationReportMember {
         root: scope.path(),
         matrix: &[],
+        unread_sources: &[],
     }];
     assert_eq!(
         relation_report(&spec, &registry, &members, &[]).expect_err("no report"),

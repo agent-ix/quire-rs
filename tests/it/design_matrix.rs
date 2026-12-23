@@ -100,6 +100,7 @@ fn matrix_of(dir: &TempDir, registry: &Registry) -> Vec<DesignMatrixEntry> {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &report.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect("design matrix")
@@ -378,6 +379,7 @@ fn a_requirement_outside_from_where_or_exclude_has_no_design_key() {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &report.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect("matrix");
@@ -529,6 +531,7 @@ fn multi(dirs: &[(&TempDir, &str)], registry: &Registry) -> Vec<DesignMatrixEntr
         .map(|((dir, _), report)| RelationReportMember {
             root: dir.path(),
             matrix: &report.coverage_matrix,
+            unread_sources: &[],
         })
         .collect();
     design_matrix(&identified(dirs), registry, &members)
@@ -602,6 +605,7 @@ fn an_undeclared_design_relation_fails_the_matrix_but_not_coverage() {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &report.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect_err("no matrix");
@@ -630,6 +634,7 @@ fn a_retired_criterion_keeps_its_place_under_the_design_block() {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &report.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect("matrix");
@@ -718,6 +723,7 @@ fn the_matrix_is_byte_identical_across_runs_and_changes_no_document() {
             .map(|((dir, _), report)| RelationReportMember {
                 root: dir.path(),
                 matrix: &report.coverage_matrix,
+                unread_sources: &[],
             })
             .collect();
         serde_json::to_string(
@@ -783,6 +789,7 @@ fn each_block_equals_the_join_row_and_a_wrong_kind_target_is_a_mismatch() {
     let members = [RelationReportMember {
         root: dir.path(),
         matrix: &report.coverage_matrix,
+        unread_sources: &[],
     }];
     let join =
         serde_json::to_value(design_join(&spec, &registry, &members).expect("join")).expect("json");

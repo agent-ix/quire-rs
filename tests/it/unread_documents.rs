@@ -8,6 +8,7 @@ use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use ix_trace_rs::trace;
 use quire_rs::corpus::glossary::glossary_terms_from_path_with_diagnostics;
@@ -71,6 +72,7 @@ fn reports(root: &Path) -> (CoverageReport, RelationReport, DesignMatrix) {
     let members = [RelationReportMember {
         root,
         matrix: &coverage.coverage_matrix,
+        unread_sources: &coverage.unread_sources,
     }];
     let relations = relation_report(&spec, &registry, &members, &[]).expect("relations");
     let matrix = design_matrix(&spec, &registry, &members).expect("matrix");
@@ -440,23 +442,27 @@ fn no_strict_check_passes_a_result_with_an_unread_document() {
     ] {
         let refused = refused.expect_err("an unread document").to_string();
         assert!(
-            refused.starts_with("1 document(s) were not read: spec/RULE-002.md ("),
+            refused.starts_with("1 input(s) were not read: spec/RULE-002.md ("),
             "{refused}"
         );
     }
 }
 
 /// The published schema reads a report with the new key.
-#[trace("FR-050-AC-80")]
+#[trace("FR-050-AC-80", "FR-050-AC-82")]
 #[test]
 fn the_published_schema_has_the_unread_documents() {
     let schema: Value =
         serde_json::from_str(include_str!("../../schemas/output/coverage-v1.schema.json"))
             .expect("schema");
     let schema = jsonschema::validator_for(&schema).expect("schema compiles");
-    let dir = repository(|root| write(root, "spec/RULE-002.md", [0xff]));
+    let dir = repository(|root| {
+        write(root, "spec/RULE-002.md", [0xff]);
+        write(root, "src/bytes.rs", [0xff]);
+    });
     let report = serde_json::to_value(reports(dir.path()).0).expect("json");
     assert!(report["unread_documents"].is_array());
+    assert!(report["unread_sources"].is_array());
     let errors: Vec<_> = schema.iter_errors(&report).map(|e| e.to_string()).collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -620,4 +626,235 @@ fn a_module_directory_that_cannot_be_read_is_an_error() {
         let refused = refused.expect_err("a directory is closed").to_string();
         assert!(refused.contains(&closed.display().to_string()), "{refused}");
     }
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "protocol.file.allow=always",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git runs");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?}: {error}");
+}
+
+/// The documents that each report counts or names, and the unread entries.
+fn counted(root: &Path) -> (Vec<String>, [(&'static str, Value); 3]) {
+    let (coverage, _, matrix) = reports(root);
+    let documents = |entries: Value| -> Vec<String> {
+        let entries = entries.as_array().expect("entries").iter();
+        entries
+            .map(|entry| entry["document"].as_str().expect("document").to_string())
+            .collect()
+    };
+    let counted = documents(serde_json::to_value(coverage.coverage_matrix).expect("json"));
+    let in_matrix = documents(serde_json::to_value(matrix.entries).expect("json"));
+    assert_eq!(counted, in_matrix);
+    (counted, unread(root))
+}
+
+/// An ignore rule is a rule for files that git does not track. A tracked
+/// document below one is read, in every form of the index.
+#[trace("FR-024-AC-18", "FR-050-AC-80")]
+#[test]
+fn a_tracked_document_under_an_ignore_rule_is_read() {
+    let forms: [(&str, &[&str], &[&str]); 6] = [
+        ("version 2", &[], &["update-index", "--index-version", "2"]),
+        // An intent to add needs the extended flags of version 3.
+        (
+            "version 3",
+            &[],
+            &["add", "-f", "-N", "spec/build/RULE-005.md"],
+        ),
+        ("version 4", &[], &["update-index", "--index-version", "4"]),
+        ("a split index", &[], &["update-index", "--split-index"]),
+        (
+            "SHA-256",
+            &["--object-format=sha256"],
+            &["update-index", "--refresh"],
+        ),
+        ("SHA-1", &[], &["update-index", "--refresh"]),
+    ];
+    for (name, init, form) in forms {
+        let dir = repository(|root| {
+            write(root, ".gitignore", "RULE-002.md\nbuild/\n");
+            write(root, "spec/RULE-002.md", LOST);
+            for id in ["003", "004", "005"] {
+                let text = LOST.replace("RULE-002", &format!("RULE-{id}"));
+                write(root, &format!("spec/build/RULE-{id}.md"), text);
+            }
+            write(root, "spec/build/.hidden/RULE-006.md", LOST);
+            write(root, "spec/build/{{name}}/RULE-007.md", LOST);
+            symlink("../../shared.md", root.join("spec/build/linked.md")).expect("symlink");
+            write(root, "shared.md", LOST);
+        });
+        let root = dir.path();
+        git(root, &[&["init", "-q"][..], init].concat());
+        git(root, &["add", "."]);
+        let hidden = "spec/build/.hidden/RULE-006.md";
+        let template = "spec/build/{{name}}/RULE-007.md";
+        git(root, &["add", "-f", "spec/RULE-002.md", hidden, template]);
+        git(root, &["add", "-f", "spec/build/RULE-003.md"]);
+        git(root, form);
+        let (documents, unread) = counted(root);
+        let mut expected = vec![
+            "spec/RULE-001.md",
+            "spec/RULE-002.md",
+            "spec/build/RULE-003.md",
+        ];
+        if name == "version 3" {
+            expected.push("spec/build/RULE-005.md");
+        }
+        assert_eq!(documents, expected, "{name}");
+        for (report, entries) in unread {
+            assert_eq!(entries, Value::Null, "{name}: {report}");
+        }
+
+        // A tracked document that cannot be read is named, and so is a link.
+        write(root, "spec/RULE-002.md", [0xff]);
+        git(root, &["add", "-f", "spec/build/linked.md"]);
+        for (report, entries) in self::unread(root) {
+            let paths: Vec<_> = entries
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}: {report}"))
+                .iter()
+                .map(|entry| entry["path"].as_str().expect("path").to_string())
+                .collect();
+            assert_eq!(
+                paths,
+                ["spec/RULE-002.md", "spec/build/linked.md"],
+                "{name}: {report}"
+            );
+        }
+        // A tracked file that is gone from the work tree is no document.
+        fs::remove_file(root.join("spec/RULE-002.md")).expect("remove");
+        fs::remove_file(root.join("spec/build/linked.md")).expect("remove");
+        assert_eq!(self::unread(root)[0].1, Value::Null, "{name}");
+    }
+}
+
+/// A linked work tree has an index of its own, and an index that cannot be read
+/// leaves the tracked documents unknown.
+#[trace("FR-024-AC-18")]
+#[test]
+fn the_index_of_the_work_tree_decides_and_a_broken_one_is_named() {
+    let dir = repository(|root| {
+        write(root, ".gitignore", "RULE-002.md\n");
+        write(root, "spec/RULE-002.md", LOST);
+    });
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["add", "-f", "spec/RULE-002.md"]);
+    git(dir.path(), &["commit", "-q", "-m", "one"]);
+    let other = TempDir::new().expect("tempdir");
+    let tree = other.path().join("tree");
+    git(
+        dir.path(),
+        &["worktree", "add", "-q", tree.to_str().expect("UTF-8")],
+    );
+    let both = ["spec/RULE-001.md", "spec/RULE-002.md"];
+    assert_eq!(counted(&tree).0, both);
+    git(dir.path(), &["rm", "-q", "--cached", "spec/RULE-002.md"]);
+    assert_eq!(counted(dir.path()).0, ["spec/RULE-001.md"]);
+    assert_eq!(counted(&tree).0, both);
+
+    write(dir.path(), ".git/index", "not an index");
+    for (report, entries) in unread(dir.path()) {
+        assert_eq!(entries[0]["path"], "spec", "{report}: {entries}");
+        assert_eq!(entries[0]["reason"], "unreadable-directory", "{report}");
+    }
+}
+
+#[trace("FR-024-AC-19")]
+#[test]
+fn a_submodule_that_is_not_checked_out_is_named() {
+    let rules = TempDir::new().expect("tempdir");
+    write(rules.path(), "RULE-002.md", LOST);
+    git(rules.path(), &["init", "-q"]);
+    git(rules.path(), &["add", "."]);
+    git(rules.path(), &["commit", "-q", "-m", "one"]);
+    let dir = repository(|_| {});
+    git(dir.path(), &["init", "-q"]);
+    let url = rules.path().to_str().expect("UTF-8");
+    git(dir.path(), &["submodule", "add", "-q", url, "spec/more"]);
+    let both = ["spec/RULE-001.md", "spec/more/RULE-002.md"];
+    assert_eq!(counted(dir.path()).0, both);
+
+    git(
+        dir.path(),
+        &["submodule", "deinit", "-q", "-f", "spec/more"],
+    );
+    for (report, entries) in unread(dir.path()) {
+        assert_eq!(entries.as_array().map(Vec::len), Some(1), "{report}");
+        assert_eq!(entries[0]["path"], "spec/more", "{report}");
+        assert_eq!(entries[0]["reason"], "unreadable-directory", "{report}");
+    }
+}
+
+#[trace("FR-024-AC-20")]
+#[test]
+fn an_extension_in_capital_letters_is_a_document_extension() {
+    let dir = repository(|root| write(root, "spec/RULE-002.MD", LOST));
+    let (documents, unread) = counted(dir.path());
+    assert_eq!(documents, ["spec/RULE-001.md", "spec/RULE-002.MD"]);
+    assert_eq!(unread[0].1, Value::Null);
+}
+
+/// A source file whose tests are missing is named by every report, and fails
+/// the strict verdict although the counts pass.
+#[trace("FR-050-AC-82", "FR-051-AC-81", "FR-084-AC-34", "FR-092-AC-21")]
+#[trace("FR-024-AC-17")]
+#[test]
+fn each_unread_source_file_is_named_by_every_report() {
+    let dir = repository(|root| {
+        write(root, "src/bytes.rs", [0xff]);
+        write(root, "src/broken.rs", "fn open( {{{ \n");
+        write(root, "src/closed/a.rs", "fn a() {}\n");
+        symlink("lib.rs", root.join("src/linked.rs")).expect("symlink");
+        chmod(&root.join("src/closed"), 0o000);
+    });
+    let (coverage, relations, matrix) = reports(dir.path());
+    chmod(&dir.path().join("src/closed"), 0o755);
+    let expected = json!([
+        ["broken.rs", "unparseable"],
+        ["bytes.rs", "unreadable"],
+        ["closed", "unreadable-directory"],
+    ]);
+    for report in [
+        serde_json::to_value(&coverage),
+        serde_json::to_value(&relations),
+        serde_json::to_value(&matrix),
+    ] {
+        let report = report.expect("json");
+        assert_eq!(report.get("unread_documents"), None);
+        let sources = report["unread_sources"].as_array().expect("sources").iter();
+        let named: Vec<Value> = sources
+            .map(|unread| json!([unread["path"], unread["reason"]]))
+            .collect();
+        assert_eq!(Value::from(named), expected);
+    }
+    assert_eq!(
+        strict_decision(&coverage, &[], WaiverPolicy::Reject).map_err(|e| e.inherited),
+        Err(vec![StrictCause::UnreadSources])
+    );
+    for refused in [
+        coverage.require_all_read(),
+        relations.require_all_read(),
+        matrix.require_all_read(),
+    ] {
+        let refused = refused.expect_err("unread sources").to_string();
+        assert!(refused.starts_with("3 input(s) were not read: broken.rs ("));
+    }
+
+    let good = serde_json::to_value(reports(repository(|_| {}).path()).0).expect("json");
+    assert_eq!(good.get("unread_sources"), None);
 }
