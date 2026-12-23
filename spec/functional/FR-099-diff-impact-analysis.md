@@ -97,10 +97,10 @@ engine.
   tolerates, the engine SHALL report the file as partly analyzed, because a
   symbol inside the error could be missing.
 - When the traceability model declares no readable tag form of a relation
-  (`verifies` or `implements`) for the language of a changed file, the engine
-  SHALL name that relation as unread for the file.
-- When a changed test is in a file whose `verifies` tags are unread, the engine
-  SHALL report a finding.
+  (`verifies` or `implements`) for the language of a changed file,
+  the engine SHALL name that relation as unread for the file.
+- When a changed test is in a file whose `verifies` tags are unread,
+  the engine SHALL report a finding.
 - The engine SHALL map changed lines in both revisions to the symbols
   whose source spans contain them. When a changed symbol is nested in a
   container, the engine SHALL also include enclosing extracted containers
@@ -163,8 +163,8 @@ engine.
   test.
 - When a changed TypeScript test binds no id, the engine SHALL check each id in
   a string of its body, because a TypeScript test declares its ids in a call.
-- When a changed line of a TypeScript or Python file is in no symbol, the engine
-  SHALL report an id in a string on that line that names no requirement.
+- When a changed line of a TypeScript or Python file is in no symbol,
+  the engine SHALL report an id in a string on that line that names no requirement.
 - The engine SHALL NOT report a token as an id when its prefix is one that no
   supplied specification id has, unless the token is in marker syntax. `UTF-8`
   is such a token.
