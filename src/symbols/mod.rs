@@ -199,10 +199,14 @@ pub struct Symbol {
     pub end_line: usize,
     /// Qualified name of the containing symbol, when nested.
     pub container: Option<String>,
-    /// Grammar comment candidates owned by shell or C-family adapters. Shell
-    /// stores its tag channel; C-family adapters retain comments in the symbol
-    /// span so comment forms never inspect literal text.
+    /// The comment nodes that a comment form may read. Shell stores its tag
+    /// channel, C-family adapters the comments of the symbol span, and Rust,
+    /// Python and TypeScript those of a test's annotation block.
     pub tag_comments: Vec<SourceAttribute>,
+    /// The calls in the body of a TypeScript test that can be its marker
+    /// (FR-051-AC-76). Kept apart from [`Self::attributes`]: a call in a body
+    /// is marker syntax only where a declared form reads it.
+    pub body_calls: Vec<SourceAttribute>,
     /// The identity itself (FR-045 record-id convention): language, path,
     /// qualified name, kind.
     pub id: String,
@@ -408,6 +412,7 @@ pub(crate) struct RawSymbol {
     pub end_line: usize,
     pub container: Option<String>,
     pub tag_comments: Vec<SourceAttribute>,
+    pub body_calls: Vec<SourceAttribute>,
     pub ignored: bool,
 }
 
@@ -942,6 +947,7 @@ impl SymbolExtraction {
                 end_line: r.end_line,
                 container: r.container,
                 tag_comments: r.tag_comments,
+                body_calls: r.body_calls,
                 ignored: r.ignored,
             });
         }
@@ -1113,6 +1119,98 @@ fn leading_span(
         boundary_row = start.row;
     }
     boundary_row + 1
+}
+
+/// A marker candidate (FR-051-AC-76): the source from byte `from`, on 1-based
+/// `line`, to the end of `node`, with every comment below `node` blanked, so a
+/// comment between the arguments of a marker is no argument (AC-77). Lines and
+/// byte offsets are kept.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn marker_text(
+    source: &str,
+    from: usize,
+    line: usize,
+    node: quire_code_extraction::tree_sitter::Node,
+) -> SourceAttribute {
+    let end = node.end_byte();
+    let mut text = String::new();
+    let mut copied = from;
+    descent::descend(node, (), |place, ()| {
+        let comment = place.node();
+        if !comment.kind().ends_with("comment") {
+            return descent::Below::All(());
+        }
+        text.push_str(source.get(copied..comment.start_byte()).unwrap_or_default());
+        let blanked = source.get(comment.byte_range()).unwrap_or_default();
+        text.extend(blanked.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }));
+        copied = comment.end_byte();
+        descent::Below::Nothing
+    });
+    text.push_str(source.get(copied..end).unwrap_or_default());
+    SourceAttribute { text, line }
+}
+
+/// [`marker_text`] of one whole node.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn marker_node(source: &str, node: quire_code_extraction::tree_sitter::Node) -> SourceAttribute {
+    let line = node.start_position().row + 1;
+    marker_text(source, node.start_byte(), line, node)
+}
+
+/// A comment of an annotation block, for the forms that declare a comment as
+/// their marker (FR-051-AC-78).
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn comment_node(source: &str, node: quire_code_extraction::tree_sitter::Node) -> SourceAttribute {
+    SourceAttribute {
+        text: source
+            .get(node.byte_range())
+            .unwrap_or_default()
+            .trim_end()
+            .to_owned(),
+        line: node.start_position().row + 1,
+    }
+}
+
+/// The comments among the siblings `before` a declaration that stand in its
+/// annotation block, which starts on `leading_line`, in source order.
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+fn annotation_comments(
+    source: &str,
+    before: &[quire_code_extraction::tree_sitter::Node],
+    leading_line: usize,
+) -> Vec<SourceAttribute> {
+    // The walk stops at code, so a comment is read for one declaration and a
+    // long line is not walked again for each declaration on it (AC-75).
+    let mut comments: Vec<SourceAttribute> = before
+        .iter()
+        .rev()
+        .take_while(|node| {
+            node.start_position().row + 1 >= leading_line
+                && (node.kind().ends_with("comment")
+                    || matches!(node.kind(), "attribute_item" | "decorator"))
+        })
+        .filter(|node| node.kind().ends_with("comment"))
+        .map(|node| comment_node(source, *node))
+        .collect();
+    comments.reverse();
+    comments
 }
 
 #[cfg(test)]

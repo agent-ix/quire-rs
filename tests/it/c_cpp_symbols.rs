@@ -1024,6 +1024,75 @@ fn a_prototype_does_not_duplicate_a_registered_unity_test() {
     );
 }
 
+/// PLAT-2608: a file that redefines a Unity macro runs what it pleases, so its
+/// manual runner registers no test.
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-83")]
+#[test]
+fn a_file_that_redefines_a_unity_macro_holds_no_unity_test() {
+    let file = |directive: &str| {
+        format!(
+            "#include \"unity.h\"\n{directive}\n// trace: FR-001-AC-1\nvoid check_led(void) {{}}\n\
+             int main(void) {{ UNITY_BEGIN(); RUN_TEST(check_led); return UNITY_END(); }}\n"
+        )
+    };
+    let model = comment_model(&coverage_registry());
+    let read = |source: &str| {
+        let extracted = extract_file("tests/led.c", SourceLanguage::C, source);
+        let claims = quire_rs::symbols::trace::bind(&extracted, &model)
+            .verifies
+            .len();
+        (claims, extracted.diagnostics)
+    };
+    for (directive, replaced) in [
+        ("#define RUN_TEST(f) ((void)0)", "RUN_TEST"),
+        ("#undef RUN_TEST", "RUN_TEST"),
+        ("#  undef UNITY_END", "UNITY_END"),
+        (
+            "#ifdef HOST\n#define UNITY_BEGIN() ((void)0)\n#endif",
+            "UNITY_BEGIN",
+        ),
+    ] {
+        let source = file(directive);
+        let (claims, diagnostics) = read(&source);
+        assert_eq!(claims, 0, "{directive}");
+        assert_eq!(diagnostics.len(), 1, "{directive}: {diagnostics:#?}");
+        let found = &diagnostics[0];
+        assert_eq!(
+            found.severity,
+            quire_rs::symbols::DiagnosticSeverity::Warning
+        );
+        let registration = source.lines().count();
+        let directive_line = 1 + source
+            .lines()
+            .position(|line| line.contains("define") || line.contains("undef"))
+            .expect("a directive line");
+        assert!(
+            found.reason.starts_with(&format!(
+                "unbound-registration: tests/led.c:{registration} RUN_TEST(check_led) "
+            )),
+            "{}",
+            found.reason
+        );
+        assert!(
+            found.reason.ends_with(&format!(
+                "defines or undefines {replaced} on line {directive_line}"
+            )),
+            "{}",
+            found.reason
+        );
+    }
+    for directive in [
+        "",
+        "#define OTHER_MACRO 1",
+        "#if 0\n#define RUN_TEST(f)\n#endif",
+    ] {
+        let (claims, diagnostics) = read(&file(directive));
+        assert_eq!(claims, 1, "{directive}");
+        assert!(diagnostics.is_empty(), "{directive}: {diagnostics:#?}");
+    }
+}
+
 /// Every symbol of a file as `(name, line)`, with the language taken from the
 /// path. The file must give no diagnostic, an id collision included.
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]

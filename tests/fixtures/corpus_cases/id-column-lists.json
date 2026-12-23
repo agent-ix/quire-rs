@@ -120,7 +120,7 @@
         "tests.md": "---\nid: TM-001\ntype: TestMatrix\n---\n\n## Test Cases\n\n| ID | Test ID | TC Ref | Status |\n|----|---------|--------|--------|\n| X-1 | T-1 | T-2 | done |\n| X-2 | T-3 |  | done |\n"
       },
       "sources": {
-        "ids.test.ts": "// trace(\"T-2\")\nit(\"wildcard column id\", () => {});\n\n// trace(\"T-3\")\nit(\"exact column id\", () => {});\n"
+        "ids.test.ts": "it(\"wildcard column id\", () => {\n  trace(\"T-2\");\n});\n\nit(\"exact column id\", () => {\n  trace(\"T-3\");\n});\n"
       }
     },
     "expect": {
@@ -161,7 +161,7 @@
         "tests.md": "---\nid: TM-001\ntype: TestMatrix\n---\n\n## Test Cases\n\n| ID | Test ID | TC Ref | Status |\n|----|---------|--------|--------|\n| X-1 | T-1 | T-2 | done |\n| X-2 | T-3 |  | done |\n"
       },
       "sources": {
-        "ids.test.ts": "// trace(\"T-2\")\nit(\"wildcard column id\", () => {});\n\n// trace(\"T-3\")\nit(\"exact column id\", () => {});\n"
+        "ids.test.ts": "it(\"wildcard column id\", () => {\n  trace(\"T-2\");\n});\n\nit(\"exact column id\", () => {\n  trace(\"T-3\");\n});\n"
       }
     },
     "expect": {
@@ -195,7 +195,7 @@
         "tests.md": "---\nid: TM-001\ntype: TestMatrix\n---\n\n## Test Cases\n\n| ID | Test ID | TC Ref | Status |\n|----|---------|--------|--------|\n| X-1 | T-1 | T-2 | done |\n| X-2 | T-3 |  | done |\n"
       },
       "sources": {
-        "ids.test.ts": "// trace(\"T-2\")\nit(\"wildcard column id\", () => {});\n\n// trace(\"T-3\")\nit(\"exact column id\", () => {});\n"
+        "ids.test.ts": "it(\"wildcard column id\", () => {\n  trace(\"T-2\");\n});\n\nit(\"exact column id\", () => {\n  trace(\"T-3\");\n});\n"
       }
     },
     "expect": {
