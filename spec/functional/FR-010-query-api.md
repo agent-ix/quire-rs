@@ -45,6 +45,15 @@ Semantics match `agent-ix/quire/src/core/query.ts` exactly:
 > `tests/parser_parity/divergences.md` §10); the production Python surface
 > consumes this crate via the `quire` wheel, so the fix covers both.
 > See FR-010-AC-4.
+
+> **CR-009 (the end of a table, PLAT-2192):** a table took every line up to the
+> first empty line or line without a pipe. A list item with a wiki link and an
+> alias directly under a table therefore became a row, and a row-width or
+> pattern finding named the section and not the line. The leading pipe of the
+> header row now decides: the semantic block scanner
+> ([FR-070](./FR-070-typed-properties-extraction.md)) already read tables so. A
+> table without outer pipes has no mark that tells a row from prose, so its rule
+> is unchanged (AC-4). See AC-12.
 - `parse_bullet_list()` recognizes `- `, `* `, `+ ` bullets; the optional `pattern` parameter (`BoldDescription`, `BoldColon`, `Plain`) refines how the bullet text is split into `title` and `description`.
 - `extract_diagrams()` returns every fenced code block; optional `language` filters by language tag (case-sensitive).
 
@@ -84,6 +93,7 @@ Semantics match `agent-ix/quire/src/core/query.ts` exactly:
 | FR-010-AC-9 | (CR-008) Fences nested in list items (an ordered `1.  ` item and a nested bullet, whose content columns are 4 and 6) are returned by `extract_diagrams` with the right `line`, `source` and `section`; a fence indented four spaces past the item content is not a fence. | Test |
 | FR-010-AC-10 | (CR-008) `line` of a block in a document with CRLF line endings, and in one with a leading byte-order mark, equals the 1-based position of its opening fence line in the file text, with and without frontmatter. | Test |
 | FR-010-AC-11 | (CR-008) A fence left open inside a list item ends the block at the first non-blank line indented less than the item's content column (the block keeps the lines before it, and `section` follows later headings); a lazy continuation line keeps the item open. | Test |
+| FR-010-AC-12 | (PLAT-2192) Where the header row of a table starts with `\|`, a line that does not start with `\|` ends the table, also when that line holds a pipe: a list item such as `- [[note\|alias]]` directly under the last row is not a row, and the text after it is not read into the table. A table whose header row has no leading pipe keeps every following line that holds a pipe. `parse_table`, `parse_tables`, `table_from_section`, the `table_row` locator and the declared-table scan give the same rows. | Test |
 
 ## Dependencies
 

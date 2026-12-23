@@ -79,6 +79,20 @@ reason (`missing`, `empty`, `placeholder`, `assert`, `frontmatter`, or
 The function is the single engine entry point; CLI,
 wheel, and wasm surfaces call it without re-implementing logic.
 
+### The code of a finding
+
+`reason` tells the kind of rule that a finding comes from. For `semantic` and
+`grammar` that is one word for many conditions, and the name of the condition was
+only in the message. `code` names the condition itself, so that a consumer selects
+findings without reading a message. The engine takes it from the definition it
+already has and keeps no list of its own:
+
+| Reason | Code | Defined by |
+|---|---|---|
+| `semantic` | the `semantic.*` code, such as `semantic.record-invalid` | [FR-069](./FR-069-semantic-module-contract-at-load.md) to [FR-072](./FR-072-semantic-extraction-surface.md) |
+| `grammar` | the `<grammar>:<check>` severity key, such as `ears:non-singular` | [FR-048](./FR-048-per-check-grammar-severity.md) |
+| every other reason | the reason, such as `row-width` | this requirement |
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -96,6 +110,7 @@ wheel, and wasm surfaces call it without re-implementing logic.
 | FR-032-AC-11 | When a document carries a frontmatter `object:` string naming an archetype the registry resolves (across artifact_types AND object_types), `validate_document_in_registry` runs that object archetype's `body_extraction` asserts in the same asserting posture as the `type` archetype; any failures are errors (reason `missing`/`empty`/`placeholder`/`assert`), merged into the same `errors` list as the type errors (so they fail validation / exit 1) and tagged with the object archetype name. The `type` archetype path is unchanged and still always produces hard errors. An `object:` absent ⇒ no object-layer diagnostics (type-only, exactly as the 2-arg path). | Test |
 | FR-032-AC-12 | When a document carries a frontmatter `object:` naming an archetype the registry does not resolve, `validate_document_in_registry` emits exactly one warning (reason `unknown-object-type`, message `unknown object type '<x>' declared in frontmatter object`) into `ValidationResult::warnings` — not an error. `is_valid` remains `true` for an otherwise-conformant document (warnings are advisory and never fail validation). | Test |
 | FR-032-AC-13 | `ValidationResult` exposes both `errors: Vec<ValidationError>` and `warnings: Vec<ValidationWarning>`; `is_valid == errors.is_empty()` regardless of warnings. A document that is type-conformant and object-conformant returns no object errors; a document whose object archetype's required mermaid `diagram` body_extraction is missing returns an object error while the `type` portion still passes independently. | Test |
+| FR-032-AC-14 | (PLAT-2193) Every `ValidationError` and `ValidationWarning` carries a non-empty `code`, the stable name of the condition: the `semantic.*` code of a finding with reason `semantic`, the `<grammar>:<check>` severity key of a finding with reason `grammar`, and the reason itself for every other finding. `reason` and `message` are unchanged. | Test |
 
 ## Dependencies
 
