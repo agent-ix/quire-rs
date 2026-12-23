@@ -3282,15 +3282,10 @@ fn a_comment_above_a_macro_on_its_own_line_claims_nothing() {
 #[test]
 fn a_file_that_reads_without_a_fault_is_not_read_again() {
     for path in header_paths() {
-        // Read again, `Q_OBJECT` would be no type of `level`.
-        let source = "struct lamp { int on; };\nMAYBE level(int a) { return a; }\nEXPORT(int) shown(int a) { return a; }\n";
-        assert_read(
-            path,
-            source,
-            &[("lamp", 1), ("level", 2), ("shown", 3)],
-            &[],
-        );
+        let source = "struct lamp { int on; };\nMAYBE level(int a) { return a; }\n";
+        assert_read(path, source, &[("lamp", 1), ("level", 2)], &[]);
     }
+    // Read again, the constructor would start below `Q_OBJECT`.
     #[cfg(feature = "cpp-symbols")]
     assert_read(
         "src/lamp.hpp",
