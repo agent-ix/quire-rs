@@ -44,7 +44,7 @@ either: the CLI already merges its entries over the module map and installs the 
 
 | Pack | Checks | Owning FR |
 |---|---|---|
-| `bundle` | `no-frontmatter`, `malformed-frontmatter`, `index-incomplete`, `index-okf-version` | FR-038 |
+| `bundle` | `no-frontmatter`, `malformed-frontmatter`, `unreadable`, `unreadable-directory`, `index-incomplete`, `index-okf-version` | FR-038 |
 | `refs` | `dangling-reference` | FR-026 |
 | `edges` | `disallowed-edge-target` | FR-040 |
 | `trace` | `dangling-trace-reference`, `reference-kind-mismatch`, `kind-column-matches-nothing`, `archetype-matches-nothing`, `id-outside-id-column` | FR-049 |
@@ -68,6 +68,7 @@ declared tier **is its current behaviour**:
 | `trace:reference-kind-mismatch` | posture-routed (FR-049-AC-12) |
 | `bundle:index-incomplete`, `bundle:index-okf-version` | posture-routed |
 | `bundle:no-frontmatter`, `bundle:malformed-frontmatter` | warning in both postures (CR-048) |
+| `bundle:unreadable`, `bundle:unreadable-directory` | warning in both postures (FR-024-AC-16) |
 | `edges:disallowed-edge-target` | posture-routed (FR-040-AC-13) |
 | `trace:archetype-matches-nothing` | warning in both postures (CR-054) |
 | `trace:kind-column-matches-nothing` | warning in both postures (FR-049-AC-18) |

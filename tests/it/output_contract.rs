@@ -457,6 +457,17 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
                 "because": "the module declares no implements forms"
             }
         ],
+        "unread_documents": [{
+            "path": "FR-002.md",
+            "repo": "acme/turbine",
+            "reason": "malformed-frontmatter",
+            "message": "the frontmatter block has no closing line"
+        }],
+        "unread_sources": [{
+            "path": "src/lib.rs",
+            "reason": "unparseable",
+            "message": "unparseable: src/lib.rs:3"
+        }],
         "suspicions": [{
             "kind": "vacuous-under-guard",
             "path": "src/lib.rs",

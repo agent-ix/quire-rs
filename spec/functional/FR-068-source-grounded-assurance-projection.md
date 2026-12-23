@@ -100,6 +100,11 @@ the loader diagnostic as its non-empty reason; the exporter SHALL NOT infer a
 missing relationship for content it could not inspect. Declaration exclusions
 apply exactly as they do in bundle validation.
 
+Without a declared required relation the export has no record that could name an
+unread document, and it has none for an unread source file at all. The exporter
+SHALL then refuse the export and name each of these inputs, as it refuses a tree
+in a language that the build cannot read (FR-067-AC-8).
+
 > **CR-157** (`agent-ix/quire-rs#386`, 2026-08-31) makes previously implicit
 > identity and failure semantics testable: it fixes locator lines,
 > defines observation identity and zero-subject behavior, and preserves unread
@@ -134,6 +139,7 @@ apply exactly as they do in bundle validation.
 | FR-068-AC-7 | Evidence relations export freshness `unknown`, non-evidence relations export `not_applicable`, and no Quire-produced export claims `current` or `suspect`. | Test |
 | FR-068-AC-8 | Two projections over identical authoritative inputs serialize byte-identically, and changing an unrelated document does not change any other artifact, obligation, symbol, or relation identity. | Test |
 | FR-068-AC-9 | A static boundary test fails if the exporter calls frontmatter-harvest, markdown-query, or source-tag parsing functions instead of consuming the authoritative records. | Inspection |
+| FR-068-AC-10 | With an unread source file (FR-051-AC-81), and with an unread document (FR-024-AC-13) when the modules declare no required relation, the export is refused with an error that names each path. | Test |
 
 ## Dependencies
 

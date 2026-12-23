@@ -10,7 +10,7 @@
 //! generated unsafe is upstream (NFR-003-AC-4).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ix_trace_rs::implements;
@@ -800,6 +800,33 @@ impl Spec {
             .diagnostics()
             .iter()
             .map(|d| d.to_string())
+            .collect()
+    }
+
+    /// The documents that this spec does not contain because they were not
+    /// read, as dicts with `path`, `reason` and `message` (FR-024-AC-13).
+    ///
+    /// `registry` adds the documents whose `type` names no loaded archetype
+    /// and leaves out what the model excludes; `root` is the repository root
+    /// that the paths are relative to.
+    #[pyo3(signature = (registry=None, root=None))]
+    fn unread_documents<'py>(
+        &self,
+        py: Python<'py>,
+        registry: Option<&Registry>,
+        root: Option<PathBuf>,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let roots: Vec<&Path> = root.as_deref().into_iter().collect();
+        self.inner
+            .unread_documents(registry.map(|registry| &registry.inner), &roots)
+            .into_iter()
+            .map(|unread| {
+                let out = PyDict::new(py);
+                out.set_item("path", unread.path)?;
+                out.set_item("reason", unread.reason.as_str())?;
+                out.set_item("message", unread.message)?;
+                Ok(out)
+            })
             .collect()
     }
 }
