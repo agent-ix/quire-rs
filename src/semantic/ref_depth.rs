@@ -63,7 +63,13 @@ fn depth(
         graph: &graph,
     };
     match levels.measure(&[0], 0) {
-        Ok(()) => Ok(levels.below(0)),
+        Ok(()) => {
+            let deepest = levels.below(0);
+            if graph.is_recursive() {
+                crate::validation_stack::record_recursive_schema(deepest);
+            }
+            Ok(deepest)
+        }
         Err(target) => Err(graph.file(target).to_string()),
     }
 }
@@ -304,6 +310,29 @@ impl<'a> Graph<'a> {
             });
         }
         Graph { targets, bodies }
+    }
+
+    /// Whether a target leads back to itself.
+    fn is_recursive(&self) -> bool {
+        let mut names = vec![0_usize; self.targets.len()];
+        for target in 0..self.targets.len() {
+            for (to, _) in self.refs(target) {
+                names[to] += 1;
+            }
+        }
+        // Take out each target that no other one left names; a cycle stays.
+        let mut free: Vec<_> = (0..names.len()).filter(|to| names[*to] == 0).collect();
+        let mut taken = 0;
+        while let Some(target) = free.pop() {
+            taken += 1;
+            for (to, _) in self.refs(target) {
+                names[to] -= 1;
+                if names[to] == 0 {
+                    free.push(to);
+                }
+            }
+        }
+        taken < names.len()
     }
 
     fn file(&self, target: usize) -> &'a str {

@@ -11,6 +11,7 @@
 
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -254,40 +255,71 @@ pub(crate) fn split_row_unescaped(line: &str) -> Vec<String> {
     cells
 }
 
-fn parse_cells(line: &str, header_count: Option<usize>) -> Vec<String> {
+/// The cells of one row, padded or cut to `header_count`, and the number of
+/// cells the row has in the text.
+fn parse_cells(line: &str, header_count: usize) -> (Vec<String>, usize) {
     let mut cells = split_row_unescaped(line);
-    if let Some(n) = header_count {
-        if cells.len() < n {
-            cells.resize(n, String::new());
-        } else if cells.len() > n {
-            cells.truncate(n);
-        }
-    }
-    cells
+    let width = cells.len();
+    cells.resize(header_count, String::new());
+    (cells, width)
 }
 
 /// Parse the first pipe-delimited markdown table at or near the top of
 /// `content`. Returns `None` if no header+separator pair is found.
 pub fn parse_table(content: &str) -> Option<TableResult> {
-    parse_table_with_lines(content).map(|(table, _, _)| table)
+    parse_tables(content).into_iter().next()
 }
 
-/// Like [`parse_table`], but also returns each row's and the header's 0-based
-/// line index within `content` (#210, #341).
+/// Parse every pipe-delimited table in `content`.
+pub fn parse_tables(content: &str) -> Vec<TableResult> {
+    located_tables(content)
+        .into_iter()
+        .map(|found| found.table)
+        .collect()
+}
+
+/// A table with the 0-based lines of its header and rows (#210, #341).
 ///
-/// A separate seam rather than a field on [`TableResult`]: the public shape is
-/// mirrored by downstream consumers, and the one caller that needs positions —
-/// the declared-table scan, so a coverage record can say which authored line it
-/// is about — is in-crate. The index is against the same `content.split('\n')`
-/// numbering `ears::locate_line` uses, so both convert to a document line by
-/// the same arithmetic.
-pub(crate) fn parse_table_with_lines(content: &str) -> Option<(TableResult, Vec<usize>, usize)> {
-    parse_tables_with_lines(content).into_iter().next()
+/// A type of its own rather than fields on [`TableResult`], whose public shape
+/// downstream consumers mirror. The lines count within the text that was parsed:
+/// a section's content for [`located_tables`], the document body for
+/// [`tables_of`] and [`tables_under`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocatedTable {
+    pub table: TableResult,
+    pub header_line: usize,
+    pub row_lines: Vec<usize>,
+    /// The number of cells each row has in the text; `table.rows` is padded and
+    /// cut to the header.
+    pub row_widths: Vec<usize>,
 }
 
-/// Every pipe-delimited table in `content`, each with the same line data
-/// [`parse_table_with_lines`] returns for the first one.
-pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<usize>, usize)> {
+impl LocatedTable {
+    /// The index of the column headed `name`, the case ignored.
+    pub(crate) fn column_ignoring_case(&self, name: &str) -> Option<usize> {
+        self.table
+            .headers
+            .iter()
+            .position(|header| header.trim().eq_ignore_ascii_case(name))
+    }
+
+    /// The index of the column headed exactly `name`.
+    pub(crate) fn column(&self, name: &str) -> Option<usize> {
+        self.table.headers.iter().position(|header| header == name)
+    }
+
+    /// The rows with the line of each.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&[String], usize)> {
+        self.table
+            .rows
+            .iter()
+            .map(Vec::as_slice)
+            .zip(self.row_lines.iter().copied())
+    }
+}
+
+/// Every pipe-delimited table in `content`, fenced ones included.
+fn located_tables(content: &str) -> Vec<LocatedTable> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -296,52 +328,158 @@ pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<us
             i += 1;
             continue;
         }
-        let headers = parse_cells(lines[i], None);
-        let header_count = headers.len();
+        let headers = split_row_unescaped(lines[i]);
         let mut rows: Vec<Vec<String>> = Vec::new();
         let mut row_lines: Vec<usize> = Vec::new();
+        let mut row_widths: Vec<usize> = Vec::new();
         let mut j = i + 2;
         while j < lines.len() {
             let t = lines[j].trim();
             if t.is_empty() || !t.contains('|') {
                 break;
             }
-            rows.push(parse_cells(lines[j], Some(header_count)));
+            let (cells, width) = parse_cells(lines[j], headers.len());
+            rows.push(cells);
             row_lines.push(j);
+            row_widths.push(width);
             j += 1;
         }
-        out.push((TableResult { headers, rows }, row_lines, i));
+        out.push(LocatedTable {
+            table: TableResult { headers, rows },
+            header_line: i,
+            row_lines,
+            row_widths,
+        });
         i = j;
     }
     out
 }
 
-/// Parse every pipe-delimited table in `content`.
-pub fn parse_tables(content: &str) -> Vec<TableResult> {
-    let lines: Vec<&str> = content.split('\n').collect();
-    let mut out: Vec<TableResult> = Vec::new();
-    let mut i: usize = 0;
-    while i + 1 < lines.len() {
-        if lines[i].contains('|') && is_separator_row(lines[i + 1]) {
-            let headers = parse_cells(lines[i], None);
-            let header_count = headers.len();
-            let mut rows: Vec<Vec<String>> = Vec::new();
-            let mut j = i + 2;
-            while j < lines.len() {
-                let t = lines[j].trim();
-                if t.is_empty() || !t.contains('|') {
-                    break;
-                }
-                rows.push(parse_cells(lines[j], Some(header_count)));
-                j += 1;
+/// For each line of `content`, whether it sits inside a fenced code block
+/// (the fence lines included), by the shared CommonMark model of
+/// [`FenceTracker`]; an unclosed fence runs to the end of the section.
+fn fenced_lines(content: &str) -> Vec<bool> {
+    let mut tracker = FenceTracker::default();
+    content
+        .split('\n')
+        .map(|line| tracker.feed(line).kind != LineKind::Outside)
+        .collect()
+}
+
+/// The tables in the section's own text, without those in a fenced code block,
+/// with body lines.
+pub(crate) fn tables_of(section: &QuireSection) -> Vec<LocatedTable> {
+    let mut found = located_tables(&section.content);
+    if found.is_empty() {
+        return found;
+    }
+    let fenced = fenced_lines(&section.content);
+    found.retain(|table| !fenced[table.header_line]);
+    // The content begins on the line after the heading.
+    let first = section.start_line + 1;
+    for table in &mut found {
+        table.header_line += first;
+        table.row_lines.iter_mut().for_each(|line| *line += first);
+    }
+    found
+}
+
+/// The tables of `section` and of the sections below it, in document order.
+pub(crate) fn tables_within(section: &QuireSection) -> Vec<LocatedTable> {
+    let mut found = tables_of(section);
+    found.extend(section.children.iter().flat_map(tables_within));
+    found
+}
+
+/// Every table of every section headed `heading`, those under deeper headings
+/// included, in document order (FR-010-AC-12).
+#[implements("FR-010-AC-12")]
+pub(crate) fn tables_under(doc: &QuireDocument, heading: &str) -> Vec<LocatedTable> {
+    fn collect(sections: &[QuireSection], heading: &str, out: &mut Vec<LocatedTable>) {
+        for section in sections {
+            // A match below a match is already inside it.
+            if matches_heading(section, heading) {
+                out.extend(tables_within(section));
+            } else {
+                collect(&section.children, heading, out);
             }
-            out.push(TableResult { headers, rows });
-            i = j;
-        } else {
-            i += 1;
+        }
+    }
+    let mut out = Vec::new();
+    collect(&doc.sections, heading, &mut out);
+    out
+}
+
+/// The lines of the section's own text that hold a pipe and belong to no
+/// table, as after a blank line in a table, with their cells and body lines. A
+/// line that does not begin with a pipe has its first cell only: only that one
+/// can tell a row from a sentence. A line in a fenced code block, an indented
+/// one and one in an HTML comment is none.
+#[implements("FR-047-AC-21", "FR-049-AC-34")]
+pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)> {
+    let fenced = fenced_lines(&section.content);
+    let tables = located_tables(&section.content);
+    let in_table = |line: usize| {
+        tables.iter().any(|table| {
+            let end = table.row_lines.last().map_or(table.header_line + 1, |l| *l);
+            (table.header_line..=end).contains(&line)
+        })
+    };
+    let mut out = Vec::new();
+    let mut in_comment = false;
+    for (index, line) in section.content.split('\n').enumerate() {
+        if fenced[index] || in_table(index) {
+            continue;
+        }
+        let piped = line.trim_start().starts_with('|');
+        let is_row = !in_comment
+            && line.contains('|')
+            && !line.starts_with("    ")
+            && !line.starts_with('\t');
+        let mut rest = line;
+        while let Some(at) = rest.find(if in_comment { "-->" } else { "<!--" }) {
+            rest = &rest[at + if in_comment { 3 } else { 4 }..];
+            in_comment = !in_comment;
+        }
+        if is_row {
+            let mut cells = split_row_unescaped(line);
+            if !piped {
+                cells.truncate(1);
+            }
+            // The content begins on the line after the heading.
+            out.push((cells, section.start_line + 1 + index));
         }
     }
     out
+}
+
+/// [`stray_rows_of`] every section that [`tables_under`] reads.
+pub(crate) fn stray_rows_under(doc: &QuireDocument, heading: &str) -> Vec<(Vec<String>, usize)> {
+    fn collect(
+        sections: &[QuireSection],
+        heading: &str,
+        inside: bool,
+        out: &mut Vec<(Vec<String>, usize)>,
+    ) {
+        for section in sections {
+            let inside = inside || matches_heading(section, heading);
+            if inside {
+                out.extend(stray_rows_of(section));
+            }
+            collect(&section.children, heading, inside, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(&doc.sections, heading, false, &mut out);
+    out
+}
+
+/// Every section headed `heading`, in document order.
+pub(crate) fn sections_named<'d>(doc: &'d QuireDocument, heading: &str) -> Vec<&'d QuireSection> {
+    sections(doc, None)
+        .into_iter()
+        .filter(|section| matches_heading(section, heading))
+        .collect()
 }
 
 /// Convenience: parse the first table inside a named section.
@@ -365,8 +503,8 @@ pub fn parse_bullet_list(content: &str, pattern: Option<ListPattern>) -> Vec<Lis
 }
 
 /// [`parse_bullet_list`] with each item's 0-based line index within `content`
-/// (FR-033-AC-18). A separate seam for the same reason as
-/// [`parse_table_with_lines`]: [`ListItem`]'s public shape is mirrored
+/// (FR-033-AC-18). A separate seam for the same reason as [`LocatedTable`]:
+/// [`ListItem`]'s public shape is mirrored
 /// downstream.
 pub(crate) fn parse_bullet_list_with_lines(
     content: &str,

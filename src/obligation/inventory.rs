@@ -1122,6 +1122,34 @@ impl SelectedInventory {
         !self.interrupted(options)
     }
 
+    /// Name a row that states no obligation, with the columns it has values in.
+    fn unusable_row(
+        &mut self,
+        source: &ObligationSource,
+        resolved: &Resolved<'_>,
+        row: &ScannedRow,
+        ordinal: Option<usize>,
+    ) {
+        self.cause(
+            InventoryCauseCode::UnusableRow,
+            Some(&source.name),
+            Some(&row.path),
+            ordinal,
+            Some(row.line),
+            InventoryCauseDetail::Scan {
+                expected: std::iter::once(source.statement_column.clone())
+                    .chain(resolved.id_column.map(str::to_string))
+                    .collect(),
+                observed: row
+                    .cells
+                    .iter()
+                    .filter(|(_, value)| !value.is_empty())
+                    .map(|(column, _)| column.clone())
+                    .collect(),
+            },
+        );
+    }
+
     fn scan_document(
         &mut self,
         root: &Path,
@@ -1186,6 +1214,18 @@ impl SelectedInventory {
                 })
             })
             .collect();
+        let unstated: BTreeSet<usize> = if source.combinatorial.is_some() {
+            BTreeSet::new()
+        } else {
+            let rows = scanned.iter().flat_map(|(_, _, table)| match table {
+                ScannedTable::Table { rows, .. } => rows.as_slice(),
+                ScannedTable::NoTable => &[],
+            });
+            super::unstated_rows(rows, &source.statement_column, resolved.id_column)
+                .into_iter()
+                .map(|(_, line)| line)
+                .collect()
+        };
         for (index, (_, _, table)) in scanned.into_iter().enumerate() {
             let ScannedTable::Table {
                 headers,
@@ -1223,6 +1263,9 @@ impl SelectedInventory {
                     return false;
                 }
                 if missing_header {
+                    if unstated.contains(&row.line) {
+                        self.unusable_row(source, resolved, &row, None);
+                    }
                     continue;
                 }
                 ordinal += 1;
@@ -1239,24 +1282,7 @@ impl SelectedInventory {
                     &relative,
                     rating.as_deref(),
                 ) else {
-                    self.cause(
-                        InventoryCauseCode::UnusableRow,
-                        Some(&source.name),
-                        Some(&row.path),
-                        Some(ordinal),
-                        Some(row.line),
-                        InventoryCauseDetail::Scan {
-                            expected: std::iter::once(source.statement_column.clone())
-                                .chain(resolved.id_column.map(str::to_string))
-                                .collect(),
-                            observed: row
-                                .cells
-                                .iter()
-                                .filter(|(_, value)| !value.is_empty())
-                                .map(|(column, _)| column.clone())
-                                .collect(),
-                        },
-                    );
+                    self.unusable_row(source, resolved, &row, Some(ordinal));
                     continue;
                 };
                 if obligation.id.trim().is_empty() {

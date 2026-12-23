@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 use ix_trace_rs::implements;
 use regex::Regex;
 
-use super::ears::{abs_line, excerpt, locate_line, normalize};
+use super::ears::{abs_line, column_cells, excerpt, normalize};
 use super::{GrammarFinding, GrammarSeverity};
 use crate::ast::QuireSection;
 use crate::query;
@@ -127,12 +127,12 @@ pub fn check(
 ) -> Vec<GrammarFinding> {
     let mut findings = Vec::new();
     for (heading, table_column) in bound_sections(archetype) {
-        let Some(section) = query::section(doc, heading) else {
-            continue;
-        };
-        let stmts = match table_column {
-            Some(col) => table_statements(section, line_offset, col),
-            None => prose_statements(section, line_offset),
+        let stmts: Vec<Stmt> = match table_column {
+            Some(col) => table_statements(doc, heading, line_offset, col),
+            None => query::sections_named(doc, heading)
+                .into_iter()
+                .flat_map(|section| prose_statements(section, line_offset))
+                .collect(),
         };
         for stmt in &stmts {
             check_statement(stmt, ambiguous, &mut findings);
@@ -340,33 +340,20 @@ fn prose_statements(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
     out
 }
 
-fn table_statements(section: &QuireSection, line_offset: usize, column: &str) -> Vec<Stmt> {
-    let Some(table) = query::parse_table(&section.content) else {
-        return Vec::new();
-    };
-    let Some(col_idx) = table
-        .headers
-        .iter()
-        .position(|h| h.trim().eq_ignore_ascii_case(column))
-    else {
-        return Vec::new();
-    };
-    table
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let cell = row.get(col_idx)?.trim();
-            (!cell.is_empty()).then(|| Stmt {
-                text: normalize(cell),
-                // The ROW's line, not the section's. Every finding in a
-                // Constraints table used to point at the heading, which makes a
-                // mechanical lint something the reader has to re-find by hand —
-                // and precision is the whole value proposition here (#153).
-                // `locate_line` is the helper `ears` already uses for exactly
-                // this, and falls back to the heading when the cell text cannot
-                // be located.
-                line: locate_line(section, cell, line_offset),
-            })
+/// Each statement names the line of its own row, not that of the section: a
+/// finding that points at the heading has to be found again by hand (#153).
+#[implements("FR-056-AC-14")]
+fn table_statements(
+    doc: &crate::ast::QuireDocument,
+    heading: &str,
+    line_offset: usize,
+    column: &str,
+) -> Vec<Stmt> {
+    column_cells(doc, heading, line_offset, column)
+        .into_iter()
+        .map(|(cell, line)| Stmt {
+            text: normalize(&cell),
+            line: Some(line),
         })
         .collect()
 }

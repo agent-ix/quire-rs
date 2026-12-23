@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::ast::{QuireDocument, QuireSection};
-use crate::extract::assert_eval::{evaluate_assert, AssertReason};
+use crate::extract::assert_eval::{evaluate_assert, unread_tables, AssertReason};
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
@@ -174,6 +174,7 @@ pub fn validate_document(archetype: &CompiledArchetype, doc_text: &str) -> Valid
         ));
     }
 
+    errors.extend(repeated_key_errors(&doc.repeated_keys));
     validate_frontmatter(archetype, &doc, &mut errors);
     if let Some(dsl) = archetype.body_extraction() {
         validate_body(archetype, &doc, dsl, line_offset, &mut errors);
@@ -989,6 +990,7 @@ fn validate_in_registry_core(
         let pin = crate::concept::selected_pin(Some(archetype), object_archetype);
         errors.extend(crate::concept::validate_record(fields, pin));
     }
+    errors.extend(repeated_key_errors(&doc.repeated_keys));
     validate_frontmatter(archetype, &doc, &mut errors);
     let type_locator_keys = match archetype.body_extraction() {
         Some(dsl) => validate_body(archetype, &doc, dsl, line_offset, &mut errors),
@@ -1217,6 +1219,19 @@ fn to_doc_line(line_offset: usize, body_line: usize) -> usize {
     line_offset + body_line + 1
 }
 
+/// One error for each key the frontmatter gives more than once, at the line
+/// that gives it again (FR-032-AC-14).
+#[implements("FR-032-AC-14")]
+pub(crate) fn repeated_key_errors(
+    keys: &[crate::parser::RepeatedKey],
+) -> impl Iterator<Item = ValidationError> + '_ {
+    keys.iter().map(|key| ValidationError {
+        message: format!("frontmatter: {key}"),
+        line: Some(key.line),
+        reason: ValidationReason::Frontmatter,
+    })
+}
+
 fn validate_frontmatter(
     archetype: &CompiledArchetype,
     doc: &QuireDocument,
@@ -1258,6 +1273,24 @@ fn dotted_path(ptr: &str) -> String {
     }
 }
 
+/// The tables of `scope` that no `table_row` locator of `locators` reads
+/// although they state a row of their contract (FR-033-AC-24).
+fn unread_table_errors(
+    archetype: &CompiledArchetype,
+    scope: &QuireDocument,
+    locators: &indexmap::IndexMap<String, Locator>,
+    line_offset: usize,
+) -> Vec<ValidationError> {
+    unread_tables(scope, locators.values().map(Locator::canonical))
+        .into_iter()
+        .map(|failure| ValidationError {
+            message: format!("[{}] {}", archetype.name, failure.message),
+            line: failure.line.map(|line| to_doc_line(line_offset, line)),
+            reason: ValidationReason::Assert,
+        })
+        .collect()
+}
+
 /// Validate the body against `dsl`, returning the single-yield `match` keys
 /// that produced a finding (FR-069: a record error about such a key is that
 /// defect again).
@@ -1279,6 +1312,7 @@ fn validate_body(
                 flagged.insert(key.clone());
             }
         }
+        errors.extend(unread_table_errors(archetype, doc, map, line_offset));
     }
 
     // Multi-yield (`iterate_over` + `per_match`): resolve each iteration
@@ -1293,6 +1327,12 @@ fn validate_body(
         &dsl.yield_pattern.per_match,
     ) {
         for unit in crate::extract::iteration_units(doc, iter) {
+            errors.extend(unread_table_errors(
+                archetype,
+                &unit.scope,
+                per,
+                line_offset,
+            ));
             for (key, locator) in per {
                 validate_required_locator(
                     archetype,
@@ -1532,11 +1572,11 @@ fn table_or_list_status(
     match primitive {
         LocatorPrimitive::TableRow { under_section, .. } => {
             let substrate_present = match under_section {
-                Some(name) => crate::query::table_from_section(doc, name).is_some(),
+                Some(name) => !crate::query::tables_under(doc, name).is_empty(),
                 None => doc
                     .sections
                     .iter()
-                    .any(|s| !crate::query::parse_tables(&s.content).is_empty()),
+                    .any(|s| !crate::query::tables_of(s).is_empty()),
             };
             Some(if substrate_present {
                 ContentStatus::Empty

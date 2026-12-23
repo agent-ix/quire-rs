@@ -490,18 +490,20 @@ impl Reading<'_> {
                 | "namespace_definition"
         ) && node.child_by_field_name("body").is_some()
             && !is_type_mention(place);
-        if is_container {
-            if let Some(name) = declaration_name(node, source) {
-                out.symbols.push(make_symbol(
-                    place,
-                    source,
-                    container.map_or_else(|| name.clone(), |c| format!("{c}.{name}")),
-                    SymbolKind::Container,
-                    container,
-                    false,
-                    false,
-                ));
-            }
+        let own_name = is_container
+            .then(|| container_name(place, source))
+            .flatten()
+            .map(|name| container.map_or(name.clone(), |c| format!("{c}.{name}")));
+        if let Some(name) = &own_name {
+            out.symbols.push(make_symbol(
+                place,
+                source,
+                name.clone(),
+                SymbolKind::Container,
+                container,
+                false,
+                false,
+            ));
         }
 
         let mut group = None;
@@ -586,12 +588,7 @@ impl Reading<'_> {
             out.report_unnamed(node);
         }
 
-        let nested = if is_container {
-            declaration_name(node, source)
-                .map(|name| container.map_or(name.clone(), |c| format!("{c}.{name}")))
-        } else {
-            group
-        };
+        let nested = if is_container { own_name } else { group };
         let mints = out.symbols.len() > known;
         if mints && here.depth == MAX_SCOPES {
             return Err(too_many_scopes(node));
@@ -766,6 +763,26 @@ fn make_symbol(
         },
         ignored,
     }
+}
+
+/// The name of the container at `place`. A type that has none takes the first
+/// plain name of the `typedef` that defines it; a pointer or array declarator
+/// names another type.
+#[implements("FR-051-AC-60")]
+fn container_name(place: Place<'_, '_>, source: &str) -> Option<String> {
+    let node = place.node();
+    if node.child_by_field_name("name").is_some() {
+        return declaration_name(node, source);
+    }
+    let typedef = place.parent()?.node();
+    if typedef.kind() != "type_definition" || typedef.child_by_field_name("type") != Some(node) {
+        return None;
+    }
+    let mut cursor = typedef.walk();
+    let name = typedef
+        .children_by_field_name("declarator", &mut cursor)
+        .find(|declarator| matches!(declarator.kind(), "type_identifier" | "primitive_type"))?;
+    Some(node_text(name, source).to_owned()).filter(|name| !name.is_empty())
 }
 
 /// The name of the function that `definition` defines, `class` being the

@@ -2046,6 +2046,57 @@
       ]
     },
     {
+      "id": "layout-repeated-key",
+      "ac": "FR-081-AC-25",
+      "schema": "BinaryFormat",
+      "artifact": "---\nid: arch-001\ntitle: \"Fixture arch-001\"\nobject: binary_format\n---\n# [arch-001] Fixture\n\n## Layout\n\n```yaml\nformat: segment-v1\nmagic: \"QSEG\"\nendianness: little\nrecord_types:\n  - name: metadata_block\n    tag: 0x21\n    size: 16\n    fields:\n      - {name: payload_len, offset: 0, size: 4, type: u32}\n  - {name: posting_tuple, tag: 0x22, fields: [{name: doc_id, offset: 0, size: 8, type: u64}, {name: payload, offset: 8, size: 4, size: 8, type: bytes}]}\n```\n\n## Endianness\n\n`big`\n",
+      "module": "architecture",
+      "package": "agent-ix/spec-objects-architecture",
+      "bundle": {
+        "package": "acme/arch",
+        "artifacts": [
+          {
+            "id": "ext-001",
+            "object": "external_contract",
+            "operations": []
+          },
+          {
+            "id": "pt-001",
+            "object": "extension_point",
+            "operations": []
+          }
+        ]
+      },
+      "availabilitySubset": true,
+      "validates": {},
+      "record": null,
+      "recordSources": [],
+      "availability": {
+        "records": {
+          "state": "unavailable",
+          "reasonAt": [
+            "```yaml"
+          ],
+          "lossy": false
+        },
+        "endianness": {
+          "state": "unavailable",
+          "reasonAt": [
+            "```yaml"
+          ],
+          "lossy": false
+        }
+      },
+      "diagnostics": [
+        {
+          "code": "semantic.feature-not-extractable",
+          "severity": "error",
+          "reason": "layout",
+          "at": "```yaml"
+        }
+      ]
+    },
+    {
       "id": "layout-size-ambiguous",
       "ac": "FR-081-AC-11",
       "schema": "BinaryFormat",

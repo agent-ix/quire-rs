@@ -102,7 +102,7 @@ decision.
 
 Safety controls are maintained in this repository's Rust and Cargo configuration.
 
-- **`#![cfg_attr(not(feature = "python"), forbid(unsafe_code))]`** at the crate root is the safety guarantee: the default build makes any first-party `unsafe` a **compile error** (NFR-003-AC-5). It's scoped off for `--features python` because PyO3 macros expand to `unsafe` in-crate. **The Miri job is retired (ADR 0006)** — with zero first-party `unsafe` enforced at compile time there's no first-party UB surface; dependency advisories are covered by `cargo-audit` (NFR-014), the concurrency surface by `loom` (NFR-017).
+- **`#![cfg_attr(not(feature = "python"), forbid(unsafe_code))]`** at the crate root is the safety guarantee: the default build makes any first-party `unsafe` a **compile error** (NFR-003-AC-5). It's scoped off for `--features python` because PyO3 macros expand to `unsafe` in-crate. **The Miri job is retired (ADR 0006)** — with zero first-party `unsafe` enforced at compile time there's no first-party UB surface; dependency advisories are covered by `cargo-audit` (NFR-014). The concurrent cell is raced by TC-816, also under ThreadSanitizer with `make sanitize`; no test model checks production code (NFR-017 is withdrawn).
 - `deny.toml` allow-lists licenses, bans network clients and `schemars`, and denies unknown registries/git sources
 - The workspace Clippy `undocumented_unsafe_blocks` lint checks safety comments in the default and `python` feature builds. The `python` feature is separately type-checked by `make check-python`.
 - `rustfmt.toml` uses 100-char width and `StdExternalCrate` import grouping. CI fails on drift.
@@ -140,7 +140,7 @@ change requires a CR note (see CR-002 in FR-024 for the pattern).
 **v0.3 invariants (corpus + bindings).**
 - `load_repo`'s parallel parse **fan-out** is data-parallel with no shared mutable state —
   `par_iter().map().collect()` of owned results, diagnostics gathered after the parallel region
-  (FR-024-AC-9 as amended by CR-047; this is what the NFR-017 loom check proves). Interior
+  (FR-024-AC-9 as amended by CR-047; the audit script below checks it, loom does not). Interior
   mutability elsewhere in `src/corpus` exists **only** as a named, justified exemption in
   `scripts/audits/check_no_shared_mutable.sh` (whose pattern also catches `OnceLock`/`OnceCell`):
   currently the FR-025 lazy body cell (`body_cache.rs`) and the compile-once regexes in
@@ -149,7 +149,8 @@ change requires a CR note (see CR-002 in FR-024 for the pattern).
   (`src/registry.rs`), don't invent a new lifecycle. Headers (path/id/uuid/frontmatter map/verbatim
   text) are **eager** at construction; bodies are **lazy** behind a per-document once-cell
   (first touch parses exactly once, no filesystem read; concurrent first accessors get the
-  identical value — FR-025-AC-7/8, loom TC-815 + TSAN TC-816). External immutability is
+  identical value — FR-025-AC-7/8, raced by TC-816, also under TSAN with `make sanitize`; the loom
+  model TC-815 runs no production code). External immutability is
   unchanged: no query ever returns a different answer twice.
 - Document identity is **read, never derived**: `id` = human artifact id (resolution key), `uuid` =
   durable UUID7 from frontmatter (catalog id). No path/content derivation, no file mutation at load.

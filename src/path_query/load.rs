@@ -170,6 +170,8 @@ impl<'a> OccurrenceLoader<'a> {
                     .collect(),
             });
             let path = provenance_path(document);
+            // A declaration can be under a key whose value was not kept.
+            partial |= !document.repeated_keys().is_empty();
             let loaded = SourceDocument {
                 spec: self.spec,
                 qualifications: self.qualifications,

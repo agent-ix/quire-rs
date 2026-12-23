@@ -12,14 +12,22 @@
 //! (`crate::extract::extract`) never calls it — `assert` is ignored on
 //! the extract path (FR-033-AC-6).
 
+use std::collections::BTreeMap;
+
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::ast::QuireDocument;
 use crate::extract::interpolate::interpolate;
 use crate::extract::key_product;
-use crate::extract::locator::{ColumnRef, LocatorAssert, LocatorKind, LocatorPrimitive};
-use crate::query::{parse_bullet_list, section as q_section, sections as q_sections};
+use crate::extract::locator::{
+    select_tables, ColumnRef, LocatorAssert, LocatorKind, LocatorPrimitive,
+};
+use crate::query::{
+    parse_bullet_list, section as q_section, sections as q_sections, sections_named, tables_under,
+    LocatedTable,
+};
 
 /// Why an assert check failed. Maps onto `validate_document`'s reason
 /// vocabulary: `assert` for a structural mismatch, `unresolved-field`
@@ -62,6 +70,19 @@ pub struct AssertFailure {
     /// [`line`](Self::line), which is body-relative and cannot name a
     /// frontmatter line.
     pub doc_line: Option<usize>,
+}
+
+impl AssertFailure {
+    /// A structural mismatch at a body line.
+    fn of(message: String, line: Option<usize>) -> Self {
+        Self {
+            reason: AssertReason::Assert,
+            message,
+            line,
+            row_id: None,
+            doc_line: None,
+        }
+    }
 }
 
 /// Evaluate `assert` for `primitive` against `doc`. Returns every failed
@@ -182,76 +203,27 @@ fn check_level(
     }
 }
 
-/// A located table: the parsed table, the section's start line, each data
-/// row's document line, and each data row's authored cell count.
-type LocatedTable = (
-    crate::query::TableResult,
-    Option<usize>,
-    Vec<usize>,
-    Vec<usize>,
-);
-
-/// The located table, the section's start line, and each data row's own
-/// **document** line (FR-033-AC-16, CR-097).
-///
-/// `parse_table_with_lines` returns row lines relative to the section's
-/// **content**, which begins on the line *after* the heading. So a content
-/// index `rel` sits at body line `start + rel + 1`, and `to_doc_line` adds the
-/// frontmatter offset and the 1-based conversion on top.
-///
-/// The `+ 1` is the heading line, and omitting it (#254) put every row-scoped
-/// assert failure on the `|---|---|` separator — a locus carrying no data. The
-/// coverage path does the same conversion at `corpus::declared_tables::rows_of`
-/// and lands on the data row; two paths disagreeing about one row's line is the
-/// defect, so this arithmetic must keep matching that one.
-fn locate_table(
+/// The line a finding about a whole table names: the heading of its section
+/// while the locator has one table there, the header of the table otherwise.
+fn table_line(
     doc: &QuireDocument,
     primitive: &LocatorPrimitive,
-    assert: &LocatorAssert,
-) -> Option<LocatedTable> {
-    // A section may hold several tables (one per locator sharing it). When the
-    // assert declares `columns`, select the table whose header conforms to
-    // them; with none conforming, fall back to the first table so the columns
-    // assert refuses with its usual message.
-    let pick = |content: &str, start: usize| {
-        let mut tables = crate::query::parse_tables_with_lines(content);
-        let idx = assert
-            .columns
-            .as_ref()
-            .and_then(|columns| {
-                let optional = assert.optional_columns.as_deref().unwrap_or(&[]);
-                tables
-                    .iter()
-                    .position(|(t, _, _)| headers_conform(&t.headers, columns, optional))
-            })
-            .unwrap_or(0);
-        (idx < tables.len()).then(|| {
-            let (t, rows, _) = tables.swap_remove(idx);
-            // The parser pads/truncates every row to the header width, so the
-            // authored cell count is read back from the source line.
-            let source: Vec<&str> = content.split('\n').collect();
-            let widths = rows
-                .iter()
-                .map(|&r| {
-                    source
-                        .get(r)
-                        .map_or(0, |l| crate::query::split_row_unescaped(l).len())
-                })
-                .collect();
-            let rows = rows.into_iter().map(|r| r + start + 1).collect::<Vec<_>>();
-            (t, Some(start), rows, widths)
-        })
-    };
-    match located_section_name(primitive) {
-        Some(name) => {
-            let s = q_section(doc, &name)?;
-            pick(&s.content, s.start_line)
-        }
-        None => doc
-            .sections
-            .iter()
-            .find_map(|s| pick(&s.content, s.start_line)),
+    table: &LocatedTable,
+    is_only_table: bool,
+) -> usize {
+    if !is_only_table {
+        return table.header_line;
     }
+    let sections = match located_section_name(primitive) {
+        Some(name) => sections_named(doc, &name),
+        None => doc.sections.iter().collect(),
+    };
+    sections
+        .iter()
+        .rev()
+        .map(|section| section.start_line)
+        .find(|start| *start < table.header_line)
+        .unwrap_or(table.header_line)
 }
 
 /// The offending row's identity, as the declared `id_column` cell.
@@ -259,13 +231,9 @@ fn locate_table(
 /// `None` when the assert declares no `id_column` or the table has no such
 /// header — the engine names the row by what the contract said identifies it,
 /// and guesses nothing when the contract said nothing.
-fn row_identity(
-    table: &crate::query::TableResult,
-    assert: &LocatorAssert,
-    row: &[String],
-) -> Option<String> {
+fn row_identity(table: &LocatedTable, assert: &LocatorAssert, row: &[String]) -> Option<String> {
     let col = assert.id_column.as_deref()?;
-    let idx = table.headers.iter().position(|h| h == col)?;
+    let idx = table.column(col)?;
     let cell = row.get(idx)?.trim();
     (!cell.is_empty()).then(|| cell.to_string())
 }
@@ -277,7 +245,26 @@ fn check_table(
     frontmatter: Option<&Map<String, Value>>,
     failures: &mut Vec<AssertFailure>,
 ) {
-    let Some((table, line, row_lines, row_widths)) = locate_table(doc, primitive, assert) else {
+    let LocatorPrimitive::TableRow {
+        under_section,
+        column,
+        ..
+    } = primitive
+    else {
+        return;
+    };
+    let selected = select_tables(doc, under_section.as_deref(), column.as_ref(), Some(assert));
+    // Each table with the line of a finding about the whole table.
+    let tables: Vec<(&LocatedTable, usize)> = selected
+        .iter()
+        .map(|table| {
+            (
+                table,
+                table_line(doc, primitive, table, selected.len() == 1),
+            )
+        })
+        .collect();
+    let Some(&(_, line)) = tables.first() else {
         // Surface a single failure per declared table assert so the
         // missing table is reported (not silently passing).
         if assert.columns.is_some()
@@ -288,85 +275,32 @@ fn check_table(
             || assert.column_patterns.is_some()
             || assert.key_product.is_some()
         {
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: "table not found for table_row assert".to_string(),
-                line: None,
-                row_id: None,
-                doc_line: None,
-            });
+            failures.push(AssertFailure::of(
+                "table not found for table_row assert".to_string(),
+                None,
+            ));
         }
         return;
     };
 
     if let Some(columns) = &assert.columns {
-        let optional = assert.optional_columns.as_deref().unwrap_or(&[]);
-        if !headers_conform(&table.headers, columns, optional) {
-            let message = if optional.is_empty() {
-                format!(
-                    "table columns {:?} do not match asserted columns {:?}",
-                    table.headers, columns
-                )
-            } else {
-                format!(
-                    "table columns {:?} do not match asserted columns {:?} (optional: {:?})",
-                    table.headers, columns, optional
-                )
-            };
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message,
-                line,
-                row_id: None,
-                doc_line: None,
-            });
-        } else {
-            // Headers conform; every row must also be as wide as the header.
-            for (i, (&width, row)) in row_widths.iter().zip(&table.rows).enumerate() {
-                if width != table.headers.len() {
-                    failures.push(AssertFailure {
-                        reason: AssertReason::RowWidth,
-                        message: format!(
-                            "table row has {width} cell(s) but the header declares {}",
-                            table.headers.len()
-                        ),
-                        line: row_lines.get(i).copied().or(line),
-                        row_id: row_identity(&table, assert, row),
-                        doc_line: None,
-                    });
-                }
-            }
+        for (table, line) in &tables {
+            check_columns(table, assert, columns, *line, failures);
         }
     }
 
-    if let Some(min_rows) = assert.min_rows {
-        if table.rows.len() < min_rows {
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: format!(
-                    "table has {} data row(s) but assert requires at least {min_rows}",
-                    table.rows.len()
-                ),
-                line,
-                row_id: None,
-                doc_line: None,
-            });
-        }
+    let row_count: usize = selected.iter().map(|table| table.table.rows.len()).sum();
+    if let Some(min_rows) = assert.min_rows.filter(|min| row_count < *min) {
+        failures.push(AssertFailure::of(
+            format!("table has {row_count} data row(s) but assert requires at least {min_rows}"),
+            Some(line),
+        ));
     }
-
-    if let Some(max_rows) = assert.max_rows {
-        if table.rows.len() > max_rows {
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: format!(
-                    "table has {} data row(s) but assert allows at most {max_rows}",
-                    table.rows.len()
-                ),
-                line,
-                row_id: None,
-                doc_line: None,
-            });
-        }
+    if let Some(max_rows) = assert.max_rows.filter(|max| row_count > *max) {
+        failures.push(AssertFailure::of(
+            format!("table has {row_count} data row(s) but assert allows at most {max_rows}"),
+            Some(line),
+        ));
     }
 
     if let Some(id_pattern) = &assert.id_pattern {
@@ -377,50 +311,12 @@ fn check_table(
                 return;
             }
         };
-        // Resolve the id column index.
-        let col_idx = match &assert.id_column {
-            Some(name) => table.headers.iter().position(|h| h == name),
-            // Fall back to a `column` projection on the locator, else
-            // column 0.
-            None => match primitive {
-                LocatorPrimitive::TableRow {
-                    column: Some(ColumnRef::Name(name)),
-                    ..
-                } => table.headers.iter().position(|h| h == name),
-                LocatorPrimitive::TableRow {
-                    column: Some(ColumnRef::Index(n)),
-                    ..
-                } => n.checked_sub(1),
-                _ => Some(0),
-            },
-        };
-        let Some(idx) = col_idx else {
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: format!(
-                    "id_column {:?} not found in table headers {:?}",
-                    assert.id_column, table.headers
-                ),
-                line,
-                row_id: None,
-                doc_line: None,
-            });
+        let mut is_readable = true;
+        for (table, line) in &tables {
+            is_readable &= check_ids(table, assert, column.as_ref(), &re, *line, failures);
+        }
+        if !is_readable {
             return;
-        };
-        for (n, row) in table.rows.iter().enumerate() {
-            let cell = row.get(idx).map(String::as_str).unwrap_or("");
-            if !re.is_match(cell) {
-                failures.push(AssertFailure {
-                    reason: AssertReason::Assert,
-                    message: format!("id cell '{cell}' does not match pattern /{}/", re.as_str()),
-                    line: row_lines.get(n).copied().or(line),
-                    // The id itself is the offending cell, so naming it twice
-                    // would read as two facts. The line is what this failure
-                    // was missing.
-                    row_id: None,
-                    doc_line: None,
-                });
-            }
         }
     }
 
@@ -431,100 +327,278 @@ fn check_table(
     // useless on exactly the contracts that need it. An optional column that
     // IS present is checked like any other.
     let declared_optional = assert.optional_columns.as_deref().unwrap_or(&[]);
-    let omitted_optional = |col: &str| {
-        declared_optional.iter().any(|o| o == col) && !table.headers.iter().any(|h| h == col)
+    let omitted_optional = |table: &LocatedTable, col: &str| {
+        declared_optional.iter().any(|o| o == col) && table.column(col).is_none()
     };
 
     // Per-column enum constraints (CR-010): every data cell in the named
     // column must be one of the listed values (trimmed, exact match).
-    if let Some(col_choices) = &assert.column_choices {
-        for (col, allowed) in col_choices {
-            if omitted_optional(col) {
-                continue;
+    for (col, allowed) in assert.column_choices.iter().flatten() {
+        for (table, line) in &tables {
+            if !omitted_optional(table, col) {
+                check_table_column_choices(table, assert, col, allowed, *line, failures);
             }
-            check_table_column_choices(&table, assert, col, allowed, line, &row_lines, failures);
         }
     }
 
     // Per-column regex constraints (CR-010): every data cell in the named
     // column must match the (interpolated) pattern.
-    if let Some(col_patterns) = &assert.column_patterns {
-        for (col, pattern) in col_patterns {
-            if omitted_optional(col) {
+    for (col, pattern) in assert.column_patterns.iter().flatten() {
+        if tables.iter().all(|(table, _)| omitted_optional(table, col)) {
+            continue;
+        }
+        let re = match resolve_regex(pattern, frontmatter) {
+            Ok(re) => re,
+            Err(failure) => {
+                failures.push(failure);
                 continue;
             }
-            let re = match resolve_regex(pattern, frontmatter) {
-                Ok(re) => re,
-                Err(failure) => {
-                    failures.push(failure);
-                    continue;
-                }
-            };
-            check_table_column_pattern(&table, assert, col, &re, line, &row_lines, failures);
+        };
+        for (table, line) in &tables {
+            if !omitted_optional(table, col) {
+                check_table_column_pattern(table, assert, col, &re, *line, failures);
+            }
         }
     }
 
     if let Some(product) = &assert.key_product {
-        for finding in key_product::evaluate(doc, &table, product) {
-            let row = finding.row;
+        for finding in key_product::evaluate(doc, &selected, product) {
+            let place = finding
+                .row
+                .and_then(|(table, row)| Some((selected.get(table)?, row)));
             failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: finding.message,
-                line: row.and_then(|n| row_lines.get(n).copied()).or(line),
-                row_id: row
-                    .and_then(|n| table.rows.get(n))
-                    .and_then(|cells| row_identity(&table, assert, cells)),
-                doc_line: None,
+                row_id: place.and_then(|(table, row)| {
+                    row_identity(table, assert, table.table.rows.get(row)?)
+                }),
+                ..AssertFailure::of(
+                    finding.message,
+                    place
+                        .and_then(|(table, row)| table.row_lines.get(row).copied())
+                        .or(Some(line)),
+                )
             });
         }
     }
+}
+
+/// The tables of a section that no locator of `locators` reads although they
+/// have a row that no read table has (FR-033-AC-24), one failure for each.
+///
+/// A row is known by its cell in the `id_column` of the locator or, without
+/// one, in the first asserted column. A table without that column, and one
+/// that only names rows that are read, is a legend and is passed over.
+#[implements("FR-033-AC-24")]
+pub(crate) fn unread_tables<'l>(
+    doc: &QuireDocument,
+    locators: impl Iterator<Item = &'l LocatorPrimitive>,
+) -> Vec<AssertFailure> {
+    let mut by_section: BTreeMap<&str, Vec<&LocatorAssert>> = BTreeMap::new();
+    for locator in locators {
+        let LocatorPrimitive::TableRow {
+            under_section: Some(section),
+            assert: Some(assert),
+            ..
+        } = locator
+        else {
+            continue;
+        };
+        if assert.columns.is_some() {
+            by_section.entry(section).or_default().push(assert);
+        }
+    }
+    let mut failures = Vec::new();
+    for (section, asserts) in by_section {
+        let tables = tables_under(doc, section);
+        let conforms = |table: &LocatedTable, assert: &LocatorAssert| {
+            let columns = assert.columns.as_deref().unwrap_or(&[]);
+            let optional = assert.optional_columns.as_deref().unwrap_or(&[]);
+            headers_conform(&table.table.headers, columns, optional)
+        };
+        for (at, table) in tables.iter().enumerate() {
+            if asserts.iter().any(|assert| conforms(table, assert)) {
+                continue;
+            }
+            // The first table is asserted itself when no table conforms.
+            let unread = asserts
+                .iter()
+                .filter(|assert| at > 0 || tables.iter().any(|table| conforms(table, assert)))
+                .find_map(|assert| {
+                    let read = tables.iter().filter(|table| conforms(table, assert));
+                    unread_row(table, read, assert, doc.frontmatter.as_ref())
+                        .map(|row| (*assert, row))
+                });
+            let Some((assert, (row, line))) = unread else {
+                continue;
+            };
+            failures.push(AssertFailure::of(
+                format!(
+                    "table columns {:?} do not match asserted columns {:?}, so the row '{row}' is \
+                     not read",
+                    table.table.headers,
+                    assert.columns.as_deref().unwrap_or(&[]),
+                ),
+                Some(line),
+            ));
+        }
+    }
+    failures
+}
+
+/// The first row of `table` that no table of `read` has, with its line.
+fn unread_row<'t>(
+    table: &'t LocatedTable,
+    read: impl Iterator<Item = &'t LocatedTable>,
+    assert: &LocatorAssert,
+    frontmatter: Option<&Map<String, Value>>,
+) -> Option<(&'t str, usize)> {
+    fn keys<'a>(table: &'a LocatedTable, column: &str) -> Vec<(&'a str, usize)> {
+        table.column(column).map_or_else(Vec::new, |index| {
+            table
+                .rows()
+                .map(|(row, line)| (row[index].trim(), line))
+                .collect()
+        })
+    }
+    let column = match &assert.id_column {
+        Some(column) => column,
+        None => assert.columns.as_ref()?.first()?,
+    };
+    // A pattern that does not resolve is reported by the id check itself.
+    let pattern = match &assert.id_pattern {
+        Some(pattern) => Some(resolve_regex(pattern, frontmatter).ok()?),
+        None => None,
+    };
+    let known: Vec<&str> = read
+        .flat_map(|table| keys(table, column))
+        .map(|(key, _)| key)
+        .collect();
+    keys(table, column).into_iter().find(|(key, _)| {
+        !key.is_empty()
+            && !known.contains(key)
+            && pattern.as_ref().is_none_or(|pattern| pattern.is_match(key))
+    })
+}
+
+/// The header against the asserted columns and, when it conforms, the width of
+/// each row against the header.
+fn check_columns(
+    table: &LocatedTable,
+    assert: &LocatorAssert,
+    columns: &[String],
+    line: usize,
+    failures: &mut Vec<AssertFailure>,
+) {
+    let headers = &table.table.headers;
+    let optional = assert.optional_columns.as_deref().unwrap_or(&[]);
+    if !headers_conform(headers, columns, optional) {
+        let message = if optional.is_empty() {
+            format!("table columns {headers:?} do not match asserted columns {columns:?}")
+        } else {
+            format!(
+                "table columns {headers:?} do not match asserted columns {columns:?} \
+                 (optional: {optional:?})"
+            )
+        };
+        failures.push(AssertFailure::of(message, Some(line)));
+        return;
+    }
+    for ((row, row_line), width) in table.rows().zip(&table.row_widths) {
+        if *width != headers.len() {
+            failures.push(AssertFailure {
+                reason: AssertReason::RowWidth,
+                row_id: row_identity(table, assert, row),
+                ..AssertFailure::of(
+                    format!(
+                        "table row has {width} cell(s) but the header declares {}",
+                        headers.len()
+                    ),
+                    Some(row_line),
+                )
+            });
+        }
+    }
+}
+
+/// The id cells of one table against the pattern. `false` when the table does
+/// not have the id column.
+fn check_ids(
+    table: &LocatedTable,
+    assert: &LocatorAssert,
+    column: Option<&ColumnRef>,
+    re: &Regex,
+    line: usize,
+    failures: &mut Vec<AssertFailure>,
+) -> bool {
+    let index = match (&assert.id_column, column) {
+        (Some(name), _) => table.column(name),
+        // Fall back to a `column` projection on the locator, else column 0.
+        (None, Some(ColumnRef::Name(name))) => table.column(name),
+        (None, Some(ColumnRef::Index(n))) => n.checked_sub(1),
+        (None, None) => Some(0),
+    };
+    let Some(index) = index else {
+        failures.push(AssertFailure::of(
+            format!(
+                "id_column {:?} not found in table headers {:?}",
+                assert.id_column, table.table.headers
+            ),
+            Some(line),
+        ));
+        return false;
+    };
+    for (row, row_line) in table.rows() {
+        let cell = row.get(index).map_or("", String::as_str);
+        if !re.is_match(cell) {
+            // The id itself is the offending cell, so a row id beside it would
+            // read as two facts.
+            failures.push(AssertFailure::of(
+                format!("id cell '{cell}' does not match pattern /{}/", re.as_str()),
+                Some(row_line),
+            ));
+        }
+    }
+    true
 }
 
 /// Resolve a named table column to its index, pushing a "column not found"
 /// failure when absent (CR-010).
 fn table_column_index(
-    table: &crate::query::TableResult,
+    table: &LocatedTable,
     col: &str,
-    line: Option<usize>,
+    line: usize,
     failures: &mut Vec<AssertFailure>,
 ) -> Option<usize> {
-    match table.headers.iter().position(|h| h == col) {
-        Some(idx) => Some(idx),
-        None => {
-            failures.push(AssertFailure {
-                reason: AssertReason::Assert,
-                message: format!(
-                    "column '{col}' not found in table headers {:?}",
-                    table.headers
-                ),
-                line,
-                row_id: None,
-                doc_line: None,
-            });
-            None
-        }
+    let index = table.column(col);
+    if index.is_none() {
+        failures.push(AssertFailure::of(
+            format!(
+                "column '{col}' not found in table headers {:?}",
+                table.table.headers
+            ),
+            Some(line),
+        ));
     }
+    index
 }
 
 fn check_table_column_choices(
-    table: &crate::query::TableResult,
+    table: &LocatedTable,
     assert: &LocatorAssert,
     col: &str,
     allowed: &[String],
-    line: Option<usize>,
-    row_lines: &[usize],
+    line: usize,
     failures: &mut Vec<AssertFailure>,
 ) {
     let Some(idx) = table_column_index(table, col, line, failures) else {
         return;
     };
-    for (n, row) in table.rows.iter().enumerate() {
+    for (row, row_line) in table.rows() {
         let cell = row.get(idx).map(|s| s.trim()).unwrap_or("");
         if !allowed.iter().any(|a| a == cell) {
             failures.push(AssertFailure {
                 reason: AssertReason::Assert,
                 message: format!("column '{col}' cell '{cell}' is not one of {allowed:?}"),
-                line: row_lines.get(n).copied().or(line),
+                line: Some(row_line),
                 row_id: row_identity(table, assert, row),
                 doc_line: None,
             });
@@ -533,18 +607,17 @@ fn check_table_column_choices(
 }
 
 fn check_table_column_pattern(
-    table: &crate::query::TableResult,
+    table: &LocatedTable,
     assert: &LocatorAssert,
     col: &str,
     re: &Regex,
-    line: Option<usize>,
-    row_lines: &[usize],
+    line: usize,
     failures: &mut Vec<AssertFailure>,
 ) {
     let Some(idx) = table_column_index(table, col, line, failures) else {
         return;
     };
-    for (n, row) in table.rows.iter().enumerate() {
+    for (row, row_line) in table.rows() {
         let cell = row.get(idx).map(String::as_str).unwrap_or("");
         if !re.is_match(cell) {
             failures.push(AssertFailure {
@@ -553,7 +626,7 @@ fn check_table_column_pattern(
                     "column '{col}' cell '{cell}' does not match pattern /{}/",
                     re.as_str()
                 ),
-                line: row_lines.get(n).copied().or(line),
+                line: Some(row_line),
                 row_id: row_identity(table, assert, row),
                 doc_line: None,
             });
