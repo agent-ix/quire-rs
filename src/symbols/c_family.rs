@@ -1,6 +1,6 @@
 //! Shared structural extraction for C-family grammars (FR-051).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use ix_trace_rs::implements;
@@ -21,6 +21,12 @@ pub(crate) struct Parsed {
     /// Every definition that yields no symbol: its line, the reason token and
     /// the cause in words.
     pub unread: Vec<(usize, &'static str, String)>,
+    /// Whether the grammar did not follow the text somewhere (FR-051-AC-71).
+    #[cfg_attr(
+        not(all(feature = "c-symbols", feature = "cpp-symbols")),
+        allow(dead_code)
+    )]
+    pub has_fault: bool,
 }
 
 impl Parsed {
@@ -72,28 +78,15 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parse
     }
     let root = parsed.root_node();
     let includes = Includes::from_tree(root, source);
-    let mut unity = if matches!(family, Family::C) && includes.unity {
-        unity_registrations(root, source)
-    } else {
-        BTreeSet::new()
-    };
-    if matches!(family, Family::C) {
-        let mut definitions = BTreeSet::new();
-        let mut duplicate = BTreeSet::new();
-        collect_c_definitions(root, source, &mut definitions, &mut duplicate);
-        if let Some(name) = unity
-            .iter()
-            .find(|name| !definitions.contains(*name) || duplicate.contains(*name))
-        {
-            return Err(format!(
-                "Unity registration '{name}' does not resolve to exactly one same-file definition"
-            ));
-        }
-        unity.retain(|name| definitions.contains(name) && !duplicate.contains(name));
-    }
     let mut out = Parsed {
         symbols: Vec::new(),
         unread: Vec::new(),
+        has_fault: false,
+    };
+    let unity = if matches!(family, Family::C) && includes.unity {
+        registered_tests(root, source, &mut out)
+    } else {
+        BTreeSet::new()
     };
     walk(root, source, family, &includes, &unity, None, &mut out);
     Ok(out)
@@ -402,6 +395,9 @@ fn walk(
     container: Option<&str>,
     out: &mut Parsed,
 ) {
+    if node.is_error() || node.is_missing() {
+        out.has_fault = true;
+    }
     let is_container = matches!(
         node.kind(),
         "class_specifier"
@@ -492,11 +488,12 @@ fn walk(
                 let text = "this reads as a function definition inside a function body, \
                             where C and C++ have none; it yields no symbol";
                 out.report(node, "definition-in-body", text.to_owned());
-            } else {
+            } else if parameters {
                 out.report_unnamed(node);
-            }
-            // A misread class head: the names of its members lack the class.
-            if !parameters {
+            } else {
+                // A misread class head: the names of its members lack the class.
+                out.has_fault = true;
+                out.report_unnamed(node);
                 return;
             }
         }
@@ -1032,13 +1029,36 @@ fn leading_comments(node: Node<'_>, source: &str) -> usize {
         .map_or(node.start_position().row + 1, |c| c.line)
 }
 
-fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
-    let Some(main) = find_main_definition(root, source) else {
-        return BTreeSet::new();
+/// The functions that a Unity registration makes a test. A registration whose
+/// function `source` does not define exactly once is reported instead.
+#[implements("FR-051-AC-62", "FR-051-AC-72")]
+fn registered_tests(root: Node<'_>, source: &str, out: &mut Parsed) -> BTreeSet<String> {
+    let mut definitions = BTreeMap::new();
+    collect_c_definitions(root, source, &mut definitions);
+    let mut tests = BTreeSet::new();
+    for (registration, name) in unity_registrations(root, source) {
+        let cause = match definitions.get(name) {
+            Some(1) => {
+                tests.insert(name.to_owned());
+                continue;
+            }
+            Some(_) => "defines this function more than once",
+            None => "does not define this function",
+        };
+        let text = format!("RUN_TEST({name}) makes nothing a test here: this file {cause}");
+        out.report(registration, "unbound-registration", text);
+    }
+    tests
+}
+
+/// Every `RUN_TEST` call of the manual runner in `main`, with the name it gives.
+fn unity_registrations<'a>(root: Node<'a>, source: &'a str) -> Vec<(Node<'a>, &'a str)> {
+    let Some(body) =
+        find_main_definition(root, source).and_then(|main| main.child_by_field_name("body"))
+    else {
+        return Vec::new();
     };
-    let Some(body) = main.child_by_field_name("body") else {
-        return BTreeSet::new();
-    };
+
     let calls = direct_calls(body);
     let begins = calls
         .iter()
@@ -1058,7 +1078,7 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
         })
         .collect::<Vec<_>>();
     if begins.len() != 1 || ends.len() != 1 || begins[0].0.start_byte() >= ends[0].0.start_byte() {
-        return BTreeSet::new();
+        return Vec::new();
     }
     calls
         .into_iter()
@@ -1082,7 +1102,7 @@ fn unity_registrations(root: Node<'_>, source: &str) -> BTreeSet<String> {
             {
                 return None;
             }
-            Some(node_text(*test_name, source).to_owned())
+            Some((call, node_text(*test_name, source)))
         })
         .collect()
 }
@@ -1163,23 +1183,16 @@ fn call_arguments(call: Node<'_>) -> Option<Node<'_>> {
     call.child_by_field_name("arguments")
 }
 
-fn collect_c_definitions(
-    node: Node<'_>,
-    source: &str,
-    definitions: &mut BTreeSet<String>,
-    duplicate: &mut BTreeSet<String>,
-) {
+fn collect_c_definitions(node: Node<'_>, source: &str, definitions: &mut BTreeMap<String, usize>) {
     if node.kind() == "function_definition" {
         if let Some(name) = function_name(node, source, Family::C, None) {
-            if !definitions.insert(name.clone()) {
-                duplicate.insert(name);
-            }
+            *definitions.entry(name).or_default() += 1;
         }
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if !is_disabled(node, child, source) {
-            collect_c_definitions(child, source, definitions, duplicate);
+            collect_c_definitions(child, source, definitions);
         }
     }
 }
