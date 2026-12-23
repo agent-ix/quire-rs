@@ -1,0 +1,270 @@
+//! Ada and SPARK source-symbol extraction and tag binding (FR-051 Ada adapter).
+
+use ix_trace_rs::trace;
+use quire_rs::symbols::trace::bind;
+use quire_rs::symbols::{extract_file, extract_tree, SymbolExtraction, SymbolKind};
+use quire_rs::traceability::{SourceLanguage, TraceabilityModel};
+use serde_json::json;
+
+fn model() -> TraceabilityModel {
+    let form = |name: &str, word: &str| {
+        json!({"name": name, "language": "ada", "template": format!("--  {word}: {{ids}}"),
+            "pattern": format!(r"--\s*{word}:\s*(FR-[0-9]+-AC-[0-9]+)")})
+    };
+    serde_json::from_value(json!({"trace_tags": {
+        "markers": [form("ada-verifies", "Verifies")],
+        "implements": [form("ada-implements", "Implements")],
+    }}))
+    .expect("Ada marker model")
+}
+
+fn extract(path: &str, source: &str) -> SymbolExtraction {
+    extract_file(path, SourceLanguage::Ada, source)
+}
+
+fn listed(extraction: &SymbolExtraction) -> Vec<(&str, SymbolKind)> {
+    extraction
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.kind))
+        .collect()
+}
+
+fn verified(extraction: &SymbolExtraction) -> Vec<(String, String)> {
+    bind(extraction, &model())
+        .verifies
+        .into_iter()
+        .map(|relation| (relation.symbol, relation.trace_id))
+        .collect()
+}
+
+fn implemented(extraction: &SymbolExtraction) -> Vec<(String, String)> {
+    bind(extraction, &model())
+        .implements
+        .into_iter()
+        .map(|relation| (relation.symbol, relation.trace_id))
+        .collect()
+}
+
+fn pair(symbol: &str, id: &str) -> (String, String) {
+    (symbol.to_owned(), id.to_owned())
+}
+
+const SPEC: &str = "\
+with Ada.Text_IO;
+
+--  Implements: FR-001-AC-1
+package Lamps.Control with SPARK_Mode is
+
+   --  Implements: FR-001-AC-2
+   procedure Switch (On : Boolean)
+     with Pre => On;
+
+   function Is_On return Boolean is (True);
+
+   generic
+      type T is private;
+   procedure Swap (A, B : in out T);
+
+   --  Verifies: FR-001-AC-9
+   procedure Test_Declared_Only;
+
+   procedure Reset is null;
+
+   protected type Guard is
+      entry Wait;
+   end Guard;
+
+end Lamps.Control;
+";
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn packages_and_subprograms_of_a_specification_are_read_and_implement() {
+    let extraction = extract("src/lamps-control.ads", SPEC);
+    assert_eq!(extraction.diagnostics, Vec::new());
+    use SymbolKind::{Container, Function};
+    assert_eq!(
+        listed(&extraction),
+        [
+            ("Lamps.Control", Container),
+            ("Lamps.Control.Switch", Function),
+            ("Lamps.Control.Is_On", Function),
+            ("Lamps.Control.Swap", Function),
+            ("Lamps.Control.Test_Declared_Only", Function),
+            ("Lamps.Control.Reset", Function),
+            ("Lamps.Control.Guard", Container),
+            ("Lamps.Control.Guard.Wait", Function),
+        ]
+    );
+    assert_eq!(
+        implemented(&extraction),
+        [
+            pair("Lamps.Control", "FR-001-AC-1"),
+            pair("Lamps.Control.Switch", "FR-001-AC-2"),
+        ]
+    );
+    // A generic subprogram is declared at its specification line.
+    let swap = extraction
+        .symbols
+        .iter()
+        .find(|symbol| symbol.qualified_name == "Lamps.Control.Swap")
+        .expect("generic subprogram");
+    assert_eq!(swap.line, 14);
+    // A declaration is no evidence, whatever its name.
+    assert_eq!(verified(&extraction), Vec::new());
+}
+
+const TESTS: &str = "\
+package body Lamp_Tests is
+
+   --  Verifies: FR-001-AC-1
+   --  Switching the lamp on lights it.
+   procedure Test_Switch_On (T : in out Test) is
+   begin
+      null;
+   end Test_Switch_On;
+
+   --  Verifies: FR-001-AC-2
+   procedure Check_Off (T : in out Test) is
+   begin
+      null;
+   end Check_Off;
+
+   --  Verifies: FR-001-AC-3
+   procedure Helper is
+   begin
+      null;
+   end Helper;
+
+   procedure Register_Tests (T : in out Test) is
+   begin
+      Register_Routine (T, Check_Off'Access, \"off\");
+   end Register_Tests;
+
+end Lamp_Tests;
+";
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn test_procedures_by_name_and_by_registration_verify() {
+    let extraction = extract("tests/lamp_tests.adb", TESTS);
+    assert_eq!(extraction.diagnostics, Vec::new());
+    assert_eq!(
+        verified(&extraction),
+        [
+            pair("Lamp_Tests.Check_Off", "FR-001-AC-2"),
+            pair("Lamp_Tests.Test_Switch_On", "FR-001-AC-1"),
+        ]
+    );
+    let helper = extraction
+        .symbols
+        .iter()
+        .find(|symbol| symbol.qualified_name == "Lamp_Tests.Helper")
+        .expect("helper symbol");
+    assert_eq!(helper.kind, SymbolKind::Function);
+}
+
+#[trace("FR-051-AC-85")]
+#[test]
+fn a_tag_outside_the_tag_position_binds_nothing() {
+    let source = "\
+package body Lamp_Tests is
+
+   --  Verifies: FR-001-AC-1
+
+   procedure Test_Blank_Line is
+      S : constant String := \"--  Verifies: FR-001-AC-2\";
+      --  Verifies: FR-001-AC-3
+   begin
+      null;
+   end Test_Blank_Line;
+
+   X : Integer;  --  Verifies: FR-001-AC-4
+   procedure Test_Trailing is
+   begin
+      null;
+   end Test_Trailing;
+
+   --  See the note that says Verifies: FR-001-AC-5
+   procedure Test_Mid_Sentence is
+   begin
+      null;
+   end Test_Mid_Sentence;
+
+   X2 : Integer;
+   --  Verifies: FR-001-AC-6
+   Y : Integer; procedure Test_Same_Line is begin null; end Test_Same_Line;
+
+end Lamp_Tests;
+";
+    let extraction = extract("tests/lamp_tests.adb", source);
+    assert_eq!(extraction.diagnostics, Vec::new());
+    assert_eq!(
+        extraction
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::TestFunction)
+            .count(),
+        4
+    );
+    assert_eq!(verified(&extraction), Vec::new());
+    assert_eq!(implemented(&extraction), Vec::new());
+}
+
+#[trace("FR-051-AC-86", "FR-051-AC-81")]
+#[test]
+fn a_file_that_is_not_read_whole_yields_nothing_and_is_named() {
+    let test = "   --  Verifies: FR-001-AC-1\n   procedure Test_A is\n   begin\n      null;\n   end Test_A;\n";
+    let in_body = |line: &str| format!("package body P is\n{test}{line}end P;\n");
+    let cases = [
+        in_body("   procedure B is begin if then end B;\n"),
+        in_body("#if Debug\n   X : Integer;\n#end if;\n"),
+        in_body("<<<<<<< HEAD\n"),
+        in_body("   S : String := \"open\n   closed\";\n"),
+        format!("{test}Run_It;\n"),
+        format!("package body P is\n{test}"),
+    ];
+    for source in &cases {
+        let extraction = extract("tests/p.adb", source);
+        assert_eq!(extraction.symbols, Vec::new(), "{source}");
+        assert_eq!(verified(&extraction), Vec::new(), "{source}");
+        let unread = extraction.unread_sources();
+        assert_eq!(unread.len(), 1, "{source}");
+        assert_eq!(unread[0].path, "tests/p.adb");
+    }
+    // The control: the same body without the fault is read and binds.
+    let extraction = extract("tests/p.adb", &in_body(""));
+    assert_eq!(verified(&extraction), [pair("P.Test_A", "FR-001-AC-1")]);
+}
+
+#[trace("FR-051-AC-86", "FR-051-AC-84")]
+#[test]
+fn a_tree_reads_ads_and_adb_and_names_a_file_that_is_not_utf8() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let write = |name: &str, bytes: &[u8]| {
+        std::fs::write(dir.path().join(name), bytes).expect("write source")
+    };
+    write("p.ads", b"package P is\nend P;\n");
+    write("p.adb", b"package body P is\nend P;\n");
+    write("latin.ads", b"--  caf\xe9\npackage Latin is\nend Latin;\n");
+    let extraction = extract_tree(dir.path());
+    assert_eq!(
+        listed(&extraction),
+        [("P", SymbolKind::Container), ("P", SymbolKind::Container)]
+    );
+    let unread = extraction.unread_sources();
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].path, "latin.ads");
+}
+
+#[trace("FR-051-AC-84")]
+#[test]
+fn a_subunit_is_named_under_its_parent() {
+    let extraction = extract(
+        "src/p-q.adb",
+        "separate (P)\nprocedure Q is\nbegin\n   null;\nend Q;\n",
+    );
+    assert_eq!(extraction.diagnostics, Vec::new());
+    assert_eq!(listed(&extraction), [("P.Q", SymbolKind::Function)]);
+}

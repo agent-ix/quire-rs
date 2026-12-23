@@ -5,6 +5,8 @@
 //! instead (PLAT-940). `concurrency` (`cfg(loom)`) and `corpus_concurrency`
 //! (sanitizer lane) stay separate `[[test]]` targets; see `Cargo.toml`.
 
+#[cfg(feature = "ada-symbols")]
+mod ada_symbols;
 mod assurance_boundary;
 mod assurance_export;
 mod audit_table;
