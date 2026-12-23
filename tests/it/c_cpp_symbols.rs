@@ -3137,6 +3137,8 @@ fn a_macro_among_the_specifiers_is_not_the_name_of_the_function() {
                 "LAMP_BEGIN\n\ntypedef enum { off, on } lamp_state;\n",
                 "LAMP_API\nint tenth(int a) { return a; }\n",
                 "Foo bar baz(int a) { return a; }\n",
+                "LAMP_API int cold(int a) __attribute__((cold));\n",
+                "static struct lamp make(int a) { struct lamp one; return one; }\n",
             ),
             &[
                 ("first", 1),
@@ -3150,6 +3152,7 @@ fn a_macro_among_the_specifiers_is_not_the_name_of_the_function() {
                 ("ninth", 10),
                 ("tenth", 15),
                 ("baz", 16),
+                ("make", 18),
             ],
             &[],
         );
@@ -3171,6 +3174,7 @@ fn a_macro_among_the_specifiers_of_a_member_is_not_its_name() {
             "  LAMP_INLINE std::vector<int> all() { return {}; }\n",
             "  static LAMP_INLINE constexpr Lamp *of(int a) { return 0; }\n",
             "  LAMP_INLINE bool operator==(const Lamp &o) const { return true; }\n",
+            "  LAMP_INLINE operator bool() const { return true; }\n",
             "};\n",
         ),
         &[
@@ -3182,6 +3186,7 @@ fn a_macro_among_the_specifiers_of_a_member_is_not_its_name() {
             ("Lamp.all", 6),
             ("Lamp.of", 7),
             ("Lamp.operator==", 8),
+            ("Lamp.operator bool", 9),
         ],
         &[],
     );
@@ -3235,6 +3240,11 @@ fn a_name_that_can_be_a_function_is_replaced_by_nothing() {
             "lamp_t print(const char *f) FORMAT(1, 2) { return 0; }\n",
             "print",
         ),
+        ("int print P((int a)) { return 0; }\n", "print"),
+        ("char *print P((int a)) { return 0; }\n", "print"),
+        ("int print ARGS(a) { return 0; }\n", "print"),
+        ("struct lamp make(int a) { int on; return a; }\n", "make"),
+        ("struct lamp MAKE(int a) { int on; return a; }\n", "MAKE"),
         ("DEFINE_LAMP(room) { return 0; }\n", "room"),
         ("static DEFINE_LAMP(room) { return 0; }\n", "room"),
     ] {
@@ -3357,6 +3367,14 @@ fn a_header_keeps_its_language_when_its_macros_are_read() {
     // C reads it with a warning: it stays C, and the struct is listed too.
     let warned = "struct LAMP_API Lamp { int on; };\nint after(int b) { return b; }\n";
     assert_eq!(kinds(warned), (vec![SourceLanguage::C], 2, 0, 0));
+    // A class without a base, alone and beside a function.
+    let class = "class LAMP_API Lamp {\npublic:\n  int on() { return 1; }\n};\n";
+    assert_eq!(kinds(class), (vec![SourceLanguage::Cpp], 2, 0, 0));
+    let mixed = format!("LAMP_API int before(int a);\n{class}int after(int b) {{ return b; }}\n");
+    assert_eq!(kinds(&mixed), (vec![SourceLanguage::Cpp], 3, 0, 0));
+    // C reads it with a warning and without a symbol, so no id is at stake.
+    let small = "class LAMP_API Lamp { int on; };\n";
+    assert_eq!(kinds(small), (vec![SourceLanguage::Cpp], 1, 0, 0));
     // Neither grammar reads it directly: C goes first, and C++ where it finds more.
     let functions = "LAMP_API void f(int a) { }\nstruct __packed lamp { int on; };\n";
     assert_eq!(kinds(functions), (vec![SourceLanguage::C], 2, 0, 0));
@@ -3372,4 +3390,24 @@ fn a_header_keeps_its_language_when_its_macros_are_read() {
     assert_eq!(kinds(&with_class), (vec![SourceLanguage::C], 3, 1, 0));
     let direct = with_class.replace("TEST_LOCAL ", "static ");
     assert_eq!(kinds(&direct), (vec![SourceLanguage::C], 3, 1, 0));
+}
+
+/// Nested classes behind a macro are read on a small stack like any others.
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73", "FR-051-AC-75")]
+#[test]
+fn deeply_nested_classes_behind_a_macro_are_read() {
+    const LEVELS: usize = 1000;
+    let source = format!(
+        "{}int on;{}\n",
+        "struct LAMP_API Lamp { ".repeat(LEVELS),
+        " };".repeat(LEVELS)
+    );
+    let symbols = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || extract_file("src/lamp.hpp", SourceLanguage::Cpp, &source).symbols)
+        .expect("a thread starts")
+        .join()
+        .expect("the file is read");
+    assert_eq!(symbols.len(), LEVELS);
 }
