@@ -140,6 +140,8 @@ engine.
   tests selected by another rule.
 - The caller-search result SHALL list unresolved call sites encountered during
   traversal.
+- When the callees of a file that hold other calls are longer than 1 MiB in total,
+  the engine SHALL list those beyond it as `...` and their last name.
 - The engine SHALL mark caller-search results as truncated when further caller
   edges remain beyond the supplied depth limit.
 - When the engine analyzes a dependency revision move, it SHALL compare the
@@ -186,6 +188,7 @@ engine.
 | FR-099-AC-9 | Caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
 | FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
+| FR-099-AC-22 | Caller following needs memory in proportion to the source and to the symbol paths, however its calls and scopes nest: 15,000 generic callees inside one another, 20,000 chained calls, and 500 calls below 1,000 nested modules. The callees of a file that hold another call, taken from the last call on, are kept up to 1 MiB in total. A callee beyond that is unresolved, is listed as `...` and its last name, and keeps its line. | Test |
 
 ## Dependencies
 
