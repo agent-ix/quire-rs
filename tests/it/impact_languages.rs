@@ -1,5 +1,5 @@
-//! FR-099 for TypeScript and Python source, and for changes that mix covered
-//! and uncovered languages. Every test goes through the public `analyze`.
+//! FR-099 for source other than Rust, and for changes that mix covered and
+//! uncovered languages. Every test goes through the public `analyze`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +10,8 @@ use quire_rs::impact::{
 };
 use quire_rs::Registry;
 use serde_json::{json, Value};
+
+mod c_family;
 
 /// Quoted ids, as the published module declares them.
 const IDS: &str = r#"((?:\s*"[^"]*"\s*,?)+)"#;
@@ -26,7 +28,15 @@ fn verifies_forms() -> Vec<Value> {
             "template": "@pytest.mark.trace({ids})"}),
         json!({"name": "ts-trace", "language": "typescript",
             "pattern": format!(r"\btrace\({IDS}\)"), "template": "trace({ids})"}),
+        comment_form("c", "trace"),
+        comment_form("cpp", "trace"),
     ]
+}
+
+/// The C and C++ form `// <word>: FR-001-AC-1`.
+fn comment_form(language: &str, word: &str) -> Value {
+    json!({"name": format!("{language}-{word}"), "language": language, "syntax": "comment",
+        "pattern": format!(r"//\s*{word}:\s*(FR-[0-9]+-AC-[0-9]+)$")})
 }
 
 fn registry(dir: &std::path::Path, markers: Vec<Value>) -> Registry {
@@ -39,6 +49,8 @@ fn registry(dir: &std::path::Path, markers: Vec<Value>) -> Registry {
             "pattern": format!(r"\A@implementing\({IDS}\)"), "template": "@implementing({ids})"},
         {"name": "ts-wrapper", "language": "typescript", "syntax": "typescript_wrapper",
             "pattern": format!(r"\Aimplementing\({IDS}\)"), "template": "implementing({ids})"},
+        comment_form("c", "implements"),
+        comment_form("cpp", "implements"),
     ]);
     let manifest = json!({
         "name": "impact-languages", "version": "0.1.0", "artifact_types": [],
@@ -636,19 +648,13 @@ fn a_file_that_was_not_analyzed_is_told_apart_from_one_without_findings() {
     use FileAnalysisStatus::{
         Analyzed, PartlyAnalyzed, SourceNotSupplied, UncoveredLanguage, Unreadable,
     };
-    let cases: [(&str, Option<&str>, FileAnalysisStatus, Option<&str>); 9] = [
+    let cases: [(&str, Option<&str>, FileAnalysisStatus, Option<&str>); 8] = [
         ("src/a.py", Some("X = 1\n"), Analyzed, Some("python")),
         (
-            "src/a.c",
-            Some("int a(void) { return 1; }\n"),
+            "scripts/a.sh",
+            Some("echo a\n"),
             UncoveredLanguage,
-            Some("c"),
-        ),
-        (
-            "src/a.cpp",
-            Some("int a() { return 1; }\n"),
-            UncoveredLanguage,
-            Some("cpp"),
+            Some("shell"),
         ),
         ("src/a.js", Some("const a = 1;\n"), UncoveredLanguage, None),
         (

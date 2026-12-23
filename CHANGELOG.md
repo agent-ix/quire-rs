@@ -9,22 +9,28 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Change impact analysis (PLAT-2528)
 
-- `impact::analyze` covers TypeScript (`.ts`, `.tsx`) and Python (`.py`) as well as
-  Rust: changed symbols, edited tests, tests selected by exact id, related code, and
-  unlinked, non-binding and unresolved-id findings (FR-099-AC-12, FR-099-AC-14).
+- `impact::analyze` covers TypeScript (`.ts`, `.tsx`), Python (`.py`), C and C++ as
+  well as Rust: changed symbols, edited tests, tests selected by exact id, related
+  code, and unlinked, non-binding and unresolved-id findings (FR-099-AC-12,
+  FR-099-AC-14, FR-099-AC-18, FR-099-AC-19).
+- C and C++ need `c-symbols` and `cpp-symbols`. Without them a changed C or C++ file
+  has the status `language_not_in_build` (FR-099-AC-20). A repository that holds a C or
+  C++ file then gives a `LanguagesUnavailable` finding for every change, because a test
+  in that file could be missed.
 - A changed test whose tag names no requirement of the supplied specification gives
   an `UnresolvedId` finding, in Rust too (FR-099-AC-13). It gave none before.
 - A change of a tag, attribute or decorator line alone changes the symbol below it.
 - **Breaking:** `SelectedTest::filter` is a `TestFilter`, which names its runner: a
-  Rust test name, a pytest node id, a title pattern for `-t` of vitest and jest, or
-  inexpressible (FR-099-AC-15). The JSON gains `filter_kind`; `filter` stays a string
+  Rust test name, a pytest node id, a title pattern for `-t` of vitest and jest, a
+  GoogleTest name for `--gtest_filter`, or inexpressible (FR-099-AC-15,
+  FR-099-AC-21). The JSON gains `filter_kind`; `filter` stays a string
   and is absent when no filter can be expressed.
 - **Breaking:** `ImpactReport::changed_files` gives the analysis status of each changed
   file on each side, so that "checked, nothing found" differs from "not checked"
-  (FR-099-AC-17). C, C++, JavaScript and other languages have the status
-  `uncovered_language` and an `UnsupportedSource` finding.
+  (FR-099-AC-17). JavaScript and other languages have the status `uncovered_language`
+  and an `UnsupportedSource` finding.
 - **Breaking:** `CallerSearch::status` says whether callers were searched. They are
-  not for TypeScript and Python (FR-099-AC-16).
+  for Rust only (FR-099-AC-16).
 - **Breaking:** `ImpactFinding::UnreadTags` reports a changed test in a language for
   which the module declares no `verifies` form.
 - A language left out of the build no longer stops test selection in the others.

@@ -1,5 +1,5 @@
 //! Requirement-link findings of the changed code in one file (FR-099-AC-7,
-//! FR-099-AC-13, FR-099-AC-14).
+//! FR-099-AC-13, FR-099-AC-14, FR-099-AC-19).
 //!
 //! Everything here reads the binder's result: its relations, its index of
 //! id-shaped tokens and the syntax candidates of the extractor. It holds no form
@@ -9,9 +9,11 @@ use std::collections::BTreeSet;
 
 use ix_trace_rs::implements;
 
+use super::files::is_c_family;
 use super::{ImpactFinding, LineRange, RevisionSide};
 use crate::symbols::trace::{
-    mask_source_string_contents, normalized_trace_id, IdKinds, Mention, MentionBucket, SymbolGraph,
+    mask_source_string_contents, normalized_trace_id, IdKinds, ImplementsRelation, Mention,
+    MentionBucket, SymbolGraph,
 };
 use crate::symbols::{Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -69,11 +71,20 @@ impl SpecIds {
     }
 }
 
-/// Whether a relation of the binder belongs to `symbol`. TypeScript titles and
-/// nested functions repeat in one file and then share an id, so there the
-/// declaration line decides as well.
+/// Whether a relation of the binder belongs to `symbol`. TypeScript titles,
+/// nested functions and C++ overloads repeat in one file and then share an id, so
+/// there the declaration line decides as well.
 pub(super) fn owns(symbol: &Symbol, symbol_id: &str, line: usize) -> bool {
     symbol.id == symbol_id && (symbol.language == SourceLanguage::Rust || symbol.line == line)
+}
+
+/// Whether `edge` of the head side is a relation of the changed `symbol` itself. A
+/// `.h` that is C on one side and C++ on the other gives one symbol two ids.
+pub(super) fn is_own(symbol: &Symbol, side: RevisionSide, edge: &ImplementsRelation) -> bool {
+    match side {
+        RevisionSide::Head => owns(symbol, &edge.symbol_id, edge.line),
+        RevisionSide::Base => edge.path == symbol.path && edge.symbol == symbol.qualified_name,
+    }
 }
 
 /// Whether `range` touches the declaration of `symbol` or the annotations above
@@ -147,28 +158,70 @@ impl<'a> FileLinks<'a> {
             .collect()
     }
 
-    /// Whether a requirement link is expected on `symbol`. In TypeScript and
-    /// Python the suites, and what stands inside a test or a suite, are test code.
-    #[implements("FR-099-AC-14")]
+    /// Whether a requirement link is expected on `symbol`. Outside Rust the suites,
+    /// and what stands inside a test or a suite, are test code.
+    #[implements("FR-099-AC-14", "FR-099-AC-18")]
     pub(super) fn is_production(&self, symbol: &Symbol) -> bool {
         symbol.kind.carries_implements()
             && (symbol.language == SourceLanguage::Rust
                 || !(self.is_suite(symbol)
+                    || self.is_unity_runner(symbol)
+                    || self.is_namespace(symbol)
                     || self.symbols.iter().any(|outer| {
                         encloses(outer, symbol)
                             && (outer.kind == SymbolKind::TestFunction || self.is_suite(outer))
                     })))
     }
 
-    /// A `describe` block, or a class that holds tests.
+    /// A `describe` block, a class that holds tests, a GoogleTest fixture or a
+    /// CppUTest group.
     fn is_suite(&self, symbol: &Symbol) -> bool {
-        symbol.kind == SymbolKind::Container
-            && !is_file_symbol(symbol)
-            && (symbol.position.is_none()
-                || self
-                    .symbols
-                    .iter()
-                    .any(|inner| inner.kind == SymbolKind::TestFunction && encloses(symbol, inner)))
+        if symbol.kind != SymbolKind::Container || is_file_symbol(symbol) {
+            return false;
+        }
+        let mut tests = self
+            .symbols
+            .iter()
+            .filter(|inner| inner.kind == SymbolKind::TestFunction);
+        match symbol.language {
+            // A test names its fixture or group: `<suite>.<name>`.
+            SourceLanguage::Cpp => tests.any(|test| {
+                test.qualified_name
+                    .split_once('.')
+                    .is_some_and(|(suite, _)| suite == symbol.bare_name())
+            }),
+            SourceLanguage::Typescript if symbol.position.is_none() => true,
+            _ => tests.any(|test| encloses(symbol, test)),
+        }
+    }
+
+    /// `main` and the hooks of a C file with a Unity test, which its own `main`
+    /// registers (FR-051-AC-62).
+    fn is_unity_runner(&self, symbol: &Symbol) -> bool {
+        symbol.language == SourceLanguage::C
+            && matches!(
+                symbol.qualified_name.as_str(),
+                "main" | "setUp" | "tearDown"
+            )
+            && self
+                .symbols
+                .iter()
+                .any(|test| test.kind == SymbolKind::TestFunction)
+    }
+
+    /// A C++ namespace, which names a scope and holds no behaviour of its own.
+    fn is_namespace(&self, symbol: &Symbol) -> bool {
+        symbol.language == SourceLanguage::Cpp
+            && symbol.kind == SymbolKind::Container
+            && self
+                .unquoted
+                .get(symbol.line.saturating_sub(1))
+                .and_then(|line| line.get(symbol.column.saturating_sub(1)..))
+                .is_some_and(|text| {
+                    text.split_whitespace()
+                        .find(|word| *word != "inline")
+                        .is_some_and(|word| word == "namespace")
+                })
     }
 
     /// The ids that the changed test `symbol` verifies. Empty on the base side:
@@ -188,7 +241,7 @@ impl<'a> FileLinks<'a> {
 
     /// Findings for the ids that `symbol` names without binding them. `linked`
     /// says whether it binds any id.
-    #[implements("FR-099-AC-7", "FR-099-AC-13", "FR-099-AC-14")]
+    #[implements("FR-099-AC-7", "FR-099-AC-13", "FR-099-AC-14", "FR-099-AC-19")]
     pub(super) fn unbound_id_findings(&self, symbol: &Symbol, linked: bool) -> Vec<ImpactFinding> {
         let is_test = symbol.kind.binds_trace_ids();
         let mut findings = Vec::new();
@@ -201,7 +254,10 @@ impl<'a> FileLinks<'a> {
                 && !only_in_title(symbol, mention)
         }) {
             let in_marker = self.in_marker_syntax(Some(symbol), mention);
-            let checked = if is_test {
+            let checked = if is_test && is_c_family(symbol.language) {
+                // The comment block above the test is where it declares its ids.
+                !linked && mention.line < symbol.line
+            } else if is_test {
                 // Test bodies hold ids as data, except that a TypeScript test
                 // declares its own there.
                 self.is_quoted(mention)

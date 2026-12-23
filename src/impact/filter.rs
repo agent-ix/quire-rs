@@ -24,6 +24,8 @@ pub enum TestFilter {
     /// Regular expression for the test-name option (`-t`) of vitest and jest, to
     /// be used with the path of the test. It can match further tests.
     TitlePattern(String),
+    /// `<suite>.<name>`, the value of `--gtest_filter` of a GoogleTest program.
+    GoogleTestName(String),
     /// No filter selects this test; only its whole file can be run.
     Inexpressible,
 }
@@ -32,16 +34,17 @@ impl TestFilter {
     /// The filter text, or `None` when none can be expressed.
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Self::RustTestName(text) | Self::PytestNodeId(text) | Self::TitlePattern(text) => {
-                Some(text)
-            }
+            Self::RustTestName(text)
+            | Self::PytestNodeId(text)
+            | Self::TitlePattern(text)
+            | Self::GoogleTestName(text) => Some(text),
             Self::Inexpressible => None,
         }
     }
 }
 
 /// The filter of the test `name` in `path`.
-#[implements("FR-099-AC-3", "FR-099-AC-15")]
+#[implements("FR-099-AC-3", "FR-099-AC-15", "FR-099-AC-21")]
 pub(super) fn test_filter(extraction: &SymbolExtraction, path: &str, name: &str) -> TestFilter {
     let in_file: Vec<&Symbol> = extraction
         .symbols
@@ -63,8 +66,39 @@ pub(super) fn test_filter(extraction: &SymbolExtraction, path: &str, name: &str)
         {
             TestFilter::PytestNodeId(format!("{path}::{}", name.replace('.', "::")))
         }
+        Some(SourceLanguage::Cpp)
+            if declarations.any(|test| is_plain_google_test(extraction, test)) =>
+        {
+            TestFilter::GoogleTestName(name.to_owned())
+        }
         _ => TestFilter::Inexpressible,
     }
+}
+
+/// Whether `test` is a GoogleTest `TEST` or `TEST_F` that runs by its name. The
+/// runtime names of the other GoogleTest macros are made by code elsewhere, and
+/// CppUTest, which has a `TEST` too, takes another option.
+fn is_plain_google_test(extraction: &SymbolExtraction, test: &Symbol) -> bool {
+    let Some(source) = extraction.source_of(&test.path) else {
+        return false;
+    };
+    let macro_name = source
+        .lines()
+        .nth(test.line.saturating_sub(1))
+        .and_then(|line| line.get(test.column.saturating_sub(1)..))
+        .map(|text| {
+            text.split(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+                .next()
+                .unwrap_or_default()
+        });
+    !test.ignored
+        && match macro_name {
+            Some("TEST_F") => true,
+            // Extraction counts a `TEST` only in a file that includes exactly one
+            // of the two frameworks.
+            Some("TEST") => !source.contains("CppUTest/TestHarness.h"),
+            _ => false,
+        }
 }
 
 /// Whether the function `outer` holds the declaration of `inner`.

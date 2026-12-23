@@ -9,10 +9,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
-use crate::symbols::{
-    extract_file, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
-    SymbolExtraction, SymbolKind,
-};
+use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
 mod files;
@@ -935,11 +932,10 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         (RevisionSide::Base, &base_extraction, &base_unavailable),
         (RevisionSide::Head, &head_extraction, &head_unavailable),
     ] {
-        for diagnostic in extraction
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| !is_repeated_title(diagnostic))
-        {
+        for diagnostic in extraction.diagnostics.iter().filter(|diagnostic| {
+            files::covered_language(&diagnostic.path) == Some(SourceLanguage::Rust)
+                || !files::is_repeated_name(diagnostic)
+        }) {
             report.findings.push(ImpactFinding::ExtractionUnavailable {
                 path: diagnostic.path.clone(),
                 side,
@@ -1078,11 +1074,11 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                                 trace_id: id.clone(),
                             });
                     }
-                    for other in matches.implements.into_iter().filter(|edge| {
-                        edge.symbol_id != symbol.id
-                            || side == RevisionSide::Head
-                                && !links::owns(symbol, &edge.symbol_id, edge.line)
-                    }) {
+                    for other in matches
+                        .implements
+                        .into_iter()
+                        .filter(|edge| !links::is_own(symbol, side, edge))
+                    {
                         let reason = ImpactReason::ImplementedId {
                             changed_path: change.path.clone(),
                             changed_lines: range,
@@ -1270,10 +1266,10 @@ fn report_file_status(
             files::analyze_file(&change.path, side, snapshot, extraction, unavailable, model);
         let gap = match file.status {
             FileAnalysisStatus::SourceNotSupplied => Some("the source was not supplied"),
-            FileAnalysisStatus::PartlyAnalyzed => {
-                Some("the file has a syntax error, and a symbol inside it could be missing")
-            }
-            // The snapshot or the language already has its own finding.
+            FileAnalysisStatus::PartlyAnalyzed => Some(
+                "a part of the file was not read, and a symbol or tag inside it could be missing",
+            ),
+            // The extraction or the language already has its own finding.
             FileAnalysisStatus::Analyzed
             | FileAnalysisStatus::UncoveredLanguage
             | FileAnalysisStatus::LanguageNotInBuild
@@ -1303,14 +1299,6 @@ fn report_file_status(
         }
         report.changed_files.push(file);
     }
-}
-
-/// Whether the diagnostic only says that a TypeScript or Python file repeats a
-/// name. Titles repeat across suites, and the file was read in full.
-fn is_repeated_title(diagnostic: &SymbolDiagnostic) -> bool {
-    files::covered_language(&diagnostic.path) != Some(SourceLanguage::Rust)
-        && diagnostic.severity == DiagnosticSeverity::Warning
-        && diagnostic.reason.starts_with("symbol-id-collision")
 }
 
 #[implements("FR-099-AC-2")]
@@ -1828,7 +1816,7 @@ fn resolve_callee(
 }
 
 /// The caller-search result of a symbol in a language without a call graph.
-#[implements("FR-099-AC-16")]
+#[implements("FR-099-AC-16", "FR-099-AC-21")]
 fn callers_not_searched(changed: &Symbol, depth_limit: usize) -> CallerSearch {
     CallerSearch {
         changed_path: changed.path.clone(),
