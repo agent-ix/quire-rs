@@ -757,10 +757,13 @@ fn validate_against_schema(
             &owned
         }
     };
-    let first = validator
-        .iter_errors(data)
-        .next()
-        .map(|err| crate::validate::schema_validation_detail(&err));
+    let first = crate::validation_stack::validating(data, || {
+        validator
+            .iter_errors(data)
+            .next()
+            .map(|err| crate::validate::schema_validation_detail(&err))
+    })
+    .map_err(|reason| format!("{archetype}: {reason}"))?;
     match first {
         Some(detail) => Err(format!(
             "{archetype}: schema validation failed at {}: {}",
@@ -1290,13 +1293,16 @@ fn attach_semantic(
                 Err(err @ crate::semantic::DeclarationError::Serialize(_)) => {
                     Some(format!("{object_name}: {err}"))
                 }
-                Ok(declaration) => validator.iter_errors(&declaration).next().map(|err| {
-                    let detail = crate::validate::schema_validation_detail(&err);
-                    format!(
-                    "{object_name}: declaration record fails the resolved data schema at {}: {}",
-                    detail.path, detail.message
-                )
-                }),
+                Ok(declaration) => crate::validation_stack::validating(&declaration, || {
+                    validator.iter_errors(&declaration).next().map(|err| {
+                        let detail = crate::validate::schema_validation_detail(&err);
+                        format!(
+                            "{object_name}: declaration record fails the resolved data schema at {}: {}",
+                            detail.path, detail.message
+                        )
+                    })
+                })
+                .unwrap_or_else(|reason| Some(format!("{object_name}: {reason}"))),
             };
         if let Some(message) = first {
             diagnostics.push(diagnostic(

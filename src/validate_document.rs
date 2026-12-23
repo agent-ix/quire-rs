@@ -33,6 +33,7 @@ use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
+use crate::validation_stack::validating;
 
 /// Why a [`ValidationError`] was raised. Mirrors the FR-032 reason
 /// vocabulary plus an `UnresolvedField` for FR-034-AC-2.
@@ -480,7 +481,17 @@ fn semantic_findings(
             Ok(declaration) => {
                 let mut additional_properties = Vec::new();
                 let mut first_other = None;
-                for err in validator.iter_errors(&declaration) {
+                let errors = validating(&declaration, || {
+                    validator.iter_errors(&declaration).collect::<Vec<_>>()
+                });
+                let errors = errors.unwrap_or_else(|reason| {
+                    first_other = Some((
+                        format!("semantic.record-invalid: {reason}"),
+                        FRONTMATTER_LINE,
+                    ));
+                    Vec::new()
+                });
+                for err in errors {
                     let detail = crate::validate::schema_validation_detail(&err);
                     if let ValidationErrorKind::AdditionalProperties { unexpected } = err.kind() {
                         let parent_path = json_pointer_segments(&err.instance_path().to_string());
@@ -575,7 +586,12 @@ pub(crate) fn property_field_reference_findings(
                 collect_instance_values(declaration, &condition.path, 0, "", &mut values);
                 values.iter().any(|(condition_path, condition_value)| {
                     instance_path_is_within(&instance_path, condition_path)
-                        && condition.validator.is_valid(condition_value)
+                        // A condition that cannot be checked is taken to hold, so
+                        // that the reference is still checked.
+                        && validating(condition_value, || {
+                            condition.validator.is_valid(condition_value)
+                        })
+                        .unwrap_or(true)
                 })
             });
             if !applicable {
@@ -803,7 +819,7 @@ pub(crate) fn document_record(
     let declaration = extraction
         .validation_record(fields, &BTreeSet::new())
         .ok()?;
-    if !validator.is_valid(&declaration) {
+    if validating(&declaration, || validator.is_valid(&declaration)) != Ok(true) {
         return None;
     }
     if !property_field_reference_findings(
@@ -1211,17 +1227,20 @@ fn validate_frontmatter(
     };
     let fm = doc.frontmatter.clone().unwrap_or_default();
     let value = Value::Object(fm);
-    let messages: Vec<String> = validator
-        .iter_errors(&value)
-        .map(|v| {
-            format!(
-                "[{}] frontmatter: {} (at {})",
-                archetype.name,
-                v,
-                dotted_path(&v.instance_path().to_string())
-            )
-        })
-        .collect();
+    let messages: Vec<String> = validating(&value, || {
+        validator
+            .iter_errors(&value)
+            .map(|v| {
+                format!(
+                    "[{}] frontmatter: {} (at {})",
+                    archetype.name,
+                    v,
+                    dotted_path(&v.instance_path().to_string())
+                )
+            })
+            .collect()
+    })
+    .unwrap_or_else(|reason| vec![format!("[{}] frontmatter: {reason}", archetype.name)]);
     for message in messages {
         errors.push(ValidationError {
             message,

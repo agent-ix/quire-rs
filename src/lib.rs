@@ -50,6 +50,7 @@ pub mod symbols;
 pub mod traceability;
 pub mod validate;
 pub mod validate_document;
+mod validation_stack;
 pub mod vocab;
 pub mod writeback;
 

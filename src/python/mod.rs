@@ -441,10 +441,13 @@ fn validate_manifest<'py>(
             })?;
             let validator = crate::loader::compile::compile_schema(&schema)
                 .map_err(|m| QuireSchemaError::new_err(format!("schema compile failed: {m}")))?;
-            Ok(validator
-                .iter_errors(&value)
-                .map(|e| crate::validate::schema_validation_detail(&e))
-                .collect())
+            crate::validation_stack::validating(&value, || {
+                validator
+                    .iter_errors(&value)
+                    .map(|e| crate::validate::schema_validation_detail(&e))
+                    .collect()
+            })
+            .map_err(QuireSchemaError::new_err)
         },
     )?;
 
