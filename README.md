@@ -199,7 +199,7 @@ usage with an end-to-end worked example.
 
 ```bash
 make ci            # fmt-check + lint + test + deny (full gate)
-make test          # cargo test
+make test          # binding suite (needs Python), then cargo test
 make lint          # clippy with -D warnings
 make fmt           # rustfmt
 make build         # release build

@@ -21,7 +21,7 @@ help:
 	@echo "  make fmt-check        - Verify formatting (CI gate)"
 	@echo "  make evidence         - Run SUITE-001 at a release tag and package Quoin evidence"
 	@echo "  make lint             - Clippy with -D warnings"
-	@echo "  make test             - cargo test"
+	@echo "  make test             - Binding suite (pytest), then cargo test"
 	@echo "  make evidence         - trace-emitting Rust suite plus a Quoin run record"
 	@echo "  make test-fr051-e10   - Run pinned Rust/Python/TypeScript emitter E-10 fixtures"
 	@echo "  make build            - Release build"
@@ -67,8 +67,8 @@ lint:
 #
 # This is the cheap half: it type-checks the binding without needing a built
 # wheel or an interpreter, so a missing field can no longer reach a tag. It
-# does NOT replace `make ci-python`, which runs the binding suite and is still
-# the only verification of the PyO3-parity criteria.
+# does NOT replace `make test-python`, which runs the binding suite, the only
+# verification of the PyO3-parity criteria.
 #
 # Its own CARGO_TARGET_DIR on purpose: `--features python` resolves a different
 # feature set, and sharing the default target dir makes the next `cargo test`
@@ -195,8 +195,23 @@ evidence:
 test-fr051-e10:
 	python3 -m pytest -q scripts/tests/test_fr051_e10_e2e.py
 
+# The PyO3 binding suite (FR-023) imports a built extension, so it installs one
+# into a private virtualenv. Its own CARGO_TARGET_DIR for the reason
+# `check-python` has one, and a release build because the suite asserts timings.
+PYTHON ?= python3
+BINDINGS_DIR ?= target/bindings
+BINDINGS_VENV = $(BINDINGS_DIR)/venv
+
+.PHONY: test-python
+test-python:
+	$(PYTHON) -m venv $(BINDINGS_VENV)
+	$(BINDINGS_VENV)/bin/python -m pip install --quiet maturin==1.13.3 pytest==9.0.2 PyYAML==6.0.3
+	CARGO_TARGET_DIR=$(BINDINGS_DIR) VIRTUAL_ENV=$(abspath $(BINDINGS_VENV)) \
+		$(BINDINGS_VENV)/bin/maturin develop --locked --release
+	$(BINDINGS_VENV)/bin/python -m pytest tests/python -q
+
 .PHONY: test
-test:
+test: test-python
 	$(CARGO) test --locked
 
 # The C and C++ adapters are opt-in (FR-051-AC-63), so `make test` compiles
@@ -291,7 +306,7 @@ mutants:
 	@echo "Mutation results: $(MUTANTS_OUTPUT_DIR)"
 	@mutation_jobs="$${CARGO_BUILD_JOBS:-2}"; \
 	  echo "Mutation worker jobs: $$mutation_jobs"; \
-	  CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)"
+	  CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)" $(MUTANTS_ARGS)
 
 # There are no applicable ignored tests for the local git/SSH/gitsign,
 # Syft, OSV-Scanner, or Z3/cvc5 real-tool lane in this repository. Retain that
@@ -519,12 +534,8 @@ sdist:
 pytest:
 	pytest tests/python/ -v
 
-# The PyO3-parity gate. `ci` cannot run the binding suite — it needs a built
-# wheel — so this is the target that proves FR-042-AC-10 / FR-043-AC-7 /
-# FR-047-AC-9 (TC-666, TC-673, TC-715). Required before merging any change to
-# src/grammar/, src/python/, or tests/python/: without it those tests rot
-# silently against a renamed check id, which is exactly what happened to
-# TC-715 across CR-014.
+# The binding suite against the release wheel as it is distributed. `make test`
+# runs the same suite against an extension built in place.
 .PHONY: ci-python
 ci-python: wheel
 	pip install --force-reinstall --no-deps --no-index --find-links dist quire
