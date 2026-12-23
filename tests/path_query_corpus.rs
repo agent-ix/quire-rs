@@ -338,17 +338,25 @@ fn registry_policy_requires_one_disposition_per_family_and_one_declaration_per_v
     let duplicate_disposition = |first: &str, second: &str| {
         format!("{start}  path_policies:\n{policy_start}{first}{second}")
     };
-    for manifest in [
-        omit,
-        duplicate,
-        duplicate_disposition(&present, refusal),
-        duplicate_disposition(refusal, &present),
-    ] {
+    for manifest in [omit, duplicate] {
         let modules = PathQueryModules::from_registry(&registry(&manifest));
         let error = query_paths(None, &modules, &request(&request_body()))
             .expect_err("invalid loaded policy");
         assert_eq!(error.code, PathQueryErrorCode::InvalidPolicy);
         assert_eq!(error.subject, "acme/telemetry@1");
+    }
+    for manifest in [
+        duplicate_disposition(&present, refusal),
+        duplicate_disposition(refusal, &present),
+    ] {
+        let error = Registry::from_inline_parts(manifest.as_bytes(), &BTreeMap::new())
+            .expect_err("a family given twice is a repeated key");
+        assert!(
+            error
+                .to_string()
+                .contains("acme/paths:telemetry' is given twice"),
+            "{error}"
+        );
     }
 }
 
