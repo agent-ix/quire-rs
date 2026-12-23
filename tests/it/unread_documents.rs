@@ -602,6 +602,14 @@ fn a_source_directory_that_cannot_be_listed_is_named() {
     chmod(&dir.path().join("src/closed"), 0o755);
     assert_eq!(excluded, [vec![], vec![], vec![]]);
     assert_eq!(ignored.diagnostics, []);
+    // A root that is not there holds nothing: it is absent, or below a file.
+    for root in ["absent", "src/closed/more.rs/below"] {
+        assert_eq!(
+            extract_tree(&dir.path().join(root)).diagnostics,
+            [],
+            "{root}"
+        );
+    }
 }
 
 /// A block that is no YAML mapping belongs to the body, for the parser and for
