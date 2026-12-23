@@ -209,7 +209,11 @@ mod syntax {
                 last = Some(member);
             }
             // The file itself is in no symbol.
-            let body = node.parent().map_or((0, 0), |_| position(node));
+            let body = if node.id() == root.id() {
+                (0, 0)
+            } else {
+                position(node)
+            };
             found.extend(lines.into_iter().map(|(line, members)| SharedLine {
                 line,
                 body,
