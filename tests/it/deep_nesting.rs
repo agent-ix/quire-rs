@@ -460,6 +460,157 @@ fn an_error_deeper_than_the_stack_is_reported_with_its_line() {
     );
 }
 
+/// A declaration, a test or a call `below` all levels.
+const BELOW: &[Form] = &[
+    #[cfg(feature = "c-symbols")]
+    form(
+        "deep.c",
+        "",
+        "#if A\n",
+        "/* Note. */\nint below(void) { return 1; }\n",
+        "#endif\n",
+        "",
+    ),
+    #[cfg(feature = "c-symbols")]
+    form(
+        "deep.c",
+        "int f(int a) {\n",
+        "{\n",
+        "struct below { int x; } y;\n",
+        "}\n",
+        "return a; }\n",
+    ),
+    #[cfg(feature = "cpp-symbols")]
+    form(
+        "deep.cpp",
+        "int f(int a) {\n",
+        "{\n",
+        "struct S { int below() { return 1; } };\n",
+        "}\n",
+        "return a; }\n",
+    ),
+    #[cfg(feature = "cpp-symbols")]
+    form(
+        "deep.cpp",
+        "",
+        "namespace {\n",
+        "template <class T> int below() { return 1; }\n",
+        "}\n",
+        "",
+    ),
+    #[cfg(feature = "rust-symbols")]
+    form(
+        "deep.rs",
+        "fn f() {\n",
+        "{\n",
+        "/// Note.\n#[test]\nfn below() { f(); }\n",
+        "}\n",
+        "}\n",
+    ),
+    #[cfg(feature = "rust-symbols")]
+    form(
+        "deep.rs",
+        "fn f() {\n",
+        "{\n",
+        "impl A for B { fn below() {} }\n",
+        "}\n",
+        "}\n",
+    ),
+    #[cfg(feature = "typescript-symbols")]
+    form(
+        "deep.ts",
+        "function f() {\n",
+        "{\n",
+        "// Note.\nclass C { @d() below() { f(); } }\n",
+        "}\n",
+        "}\n",
+    ),
+    #[cfg(feature = "typescript-symbols")]
+    form(
+        "deep.ts",
+        "function f() {\n",
+        "{\n",
+        "it.skip('below', () => { f(); });\n",
+        "}\n",
+        "}\n",
+    ),
+    #[cfg(feature = "shell-symbols")]
+    form(
+        "deep.sh",
+        "",
+        "if true; then\n",
+        "below() { true; }\n",
+        "fi\n",
+        "",
+    ),
+];
+
+/// What stands below all levels is read in a time that fits the file. A tree-sitter
+/// node finds its parent and siblings from the root, so to climb from one
+/// declaration cost the square of its depth.
+#[trace("FR-051-AC-75")]
+#[test]
+fn a_declaration_below_all_levels_is_read_in_linear_time() {
+    in_child(
+        "a_declaration_below_all_levels_is_read_in_linear_time",
+        || {
+            use quire_rs::impact::{analyze, FileChange, ImpactInput, LineRange, SourceSnapshot};
+            use quire_rs::symbols::{extract_file, language_of};
+            use quire_rs::traceability::TraceabilityModel;
+            use std::collections::{BTreeMap, BTreeSet};
+            use std::time::{Duration, Instant};
+
+            for form in BELOW {
+                let label = format!("{} {:?}", form.file, form.middle);
+                let language = language_of(form.file.as_ref()).expect("a source file");
+                let line_of = |text: &str| {
+                    let before = &text[..text.find("below").expect("the name")];
+                    before.matches('\n').count() + 1
+                };
+                let read = |levels: usize| {
+                    let text = form.text(levels);
+                    let snapshot = |revision: &str, text: &str| SourceSnapshot {
+                        revision: revision.into(),
+                        files: BTreeMap::from([(form.file.into(), text.into())]),
+                    };
+                    let (base, head) = (snapshot("base", ""), snapshot("head", &text));
+                    let mut fastest = Duration::MAX;
+                    for _ in 0..3 {
+                        let start = Instant::now();
+                        let extraction = extract_file(form.file, language, &text);
+                        analyze(ImpactInput {
+                            base: Some(&base),
+                            head: Some(&head),
+                            changes: &[FileChange {
+                                path: form.file.into(),
+                                base: None,
+                                head: Some(LineRange {
+                                    start: 1,
+                                    end: text.lines().count(),
+                                }),
+                            }],
+                            traceability: &TraceabilityModel::default(),
+                            available_spec_ids: &BTreeSet::new(),
+                            unavailable_spec_ids: &BTreeSet::new(),
+                            caller_search_depth: Some(1),
+                        })
+                        .expect("a report");
+                        fastest = fastest.min(start.elapsed());
+                        assert_eq!(errors(&extraction, form.file), [""; 0], "{label}");
+                        let mut symbols = extraction.symbols.iter();
+                        let below = symbols.find(|symbol| symbol.qualified_name.contains("below"));
+                        let below = below.unwrap_or_else(|| panic!("{label} is lost"));
+                        assert_eq!(below.line, line_of(&text), "{label}");
+                    }
+                    fastest
+                };
+                let (short, long) = (read(LEVELS / 20), read(LEVELS));
+                assert!(long < short * 100, "{label} took {short:?}, then {long:?}");
+            }
+        },
+    );
+}
+
 /// Declarations that name what they enclose. Main read up to about 1500 of them on
 /// an 8 MiB stack.
 const NAMED: &[Form] = &[

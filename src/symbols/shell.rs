@@ -149,14 +149,11 @@ fn is_here_string_grammar_error(
     loop {
         let node = cursor.node();
         let start = node.start_position();
-        if node.is_error()
-            && start.row == line_index
-            && start.column == column
-            && node
-                .next_sibling()
-                .is_some_and(|sibling| sibling.kind() == "file_redirect")
-        {
-            return true;
+        if node.is_error() && start.row == line_index && start.column == column {
+            let mut next = cursor.clone();
+            if next.goto_next_sibling() && next.node().kind() == "file_redirect" {
+                return true;
+            }
         }
         if cursor.goto_first_child() {
             continue;

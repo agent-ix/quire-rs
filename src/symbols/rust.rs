@@ -939,10 +939,10 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
     // match alone silently dropped the whole symbol in exactly that shape —
     // a regression this rewrite introduced, not one the old line scanner
     // (which read every line regardless of position) ever had.
-    let invocation = root
+    let (statement, invocation) = root
         .named_children(&mut cursor)
-        .filter_map(macro_invocation)
-        .find(|invocation| {
+        .filter_map(|child| Some((child, macro_invocation(child)?)))
+        .find(|(_, invocation)| {
             invocation
                 .child_by_field_name("macro")
                 .and_then(|n| n.utf8_text(source.as_bytes()).ok())
@@ -951,7 +951,11 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
     // The statement wrapping the invocation (its `;`) is what the old
     // line-structural scanner's own `block_end` walked to — its span is the
     // invocation's own parent when that parent is the wrapping statement.
-    let span_node = invocation.parent().unwrap_or(invocation);
+    let span_node = if statement == invocation {
+        root
+    } else {
+        statement
+    };
     Some(RawSymbol {
         attributes: Vec::new(),
         position: None,
