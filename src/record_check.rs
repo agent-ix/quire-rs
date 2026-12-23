@@ -56,9 +56,24 @@ pub(crate) fn record_findings(
         .and_then(|located| located.first().copied().flatten())
         .unwrap_or(FIRST_LINE);
 
-    declaration
-        .validator
-        .iter_errors(&record)
+    let errors = crate::validation_stack::validating(&record, || {
+        declaration
+            .validator
+            .iter_errors(&record)
+            .collect::<Vec<_>>()
+    });
+    let errors = match errors {
+        Ok(errors) => errors,
+        Err(reason) => {
+            return vec![ValidationError {
+                message: format!("semantic.record-invalid: [{}] {reason}", archetype.name),
+                line: Some(absence),
+                reason: ValidationReason::Semantic,
+            }]
+        }
+    };
+    errors
+        .into_iter()
         .filter_map(|err| {
             let at = Concerns::of(&err);
             if at.property.as_ref().is_some_and(|p| locator_keys.contains(p)) {

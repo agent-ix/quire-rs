@@ -63,6 +63,11 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- A recursive schema over a deeply nested value no longer overflows the stack and ends the
+  process, in every build: the value is validated on a stack sized for it, and a value nested
+  deeper than 160 arrays and objects is reported as not validated. A wasm build has no larger
+  stack and reports more values as not validated once a recursive schema is compiled
+  (FR-069-AC-59).
 - A clause that does not apply names the context values that decided it, such as
   `wireless-access is "absent"`, in `reasons` of the `clause-binding-v1` report
   (FR-073-AC-13). The list was empty before, so no report could say why a clause does
