@@ -43,11 +43,50 @@ impl RepoLoad {
 
 - The walk SHALL be **ignore-file aware**: `.gitignore` and `.ignore` entries under the root are honored by default (via the `ignore` crate), so vendored/build directories are skipped. `WalkOptions` MAY disable this.
 - Only files matching the markdown extension set (`.md` by default; configurable via `WalkOptions`) are parsed. Non-markdown files are skipped silently.
-- Corpus membership SHALL be **type-driven, not filename-driven**: a markdown file carrying a frontmatter block is a candidate document whatever it is named, and a markdown file with **no frontmatter block is not a document**. There is no skip set and no `WalkOptions::skip_names` (CR-044). A non-document under the walked root SHALL emit a non-fatal `Diagnostic::DocumentWithoutFrontmatter` naming its path — warning tier, exit code unchanged, the file still contributes nothing — with the malformed-block case (a complete `---` fence pair whose content is not a YAML mapping) distinguished from the absent/unterminated case. It SHALL NOT be re-suppressed by filename: a name list is exactly what CR-044 removed (CR-048).
+- Corpus membership SHALL be **type-driven, not filename-driven**: a markdown file carrying a frontmatter block is a candidate document whatever it is named, and a markdown file with **no frontmatter block is not a document**. There is no skip set and no `WalkOptions::skip_names` (CR-044). A non-document under the walked root SHALL emit a non-fatal `Diagnostic::DocumentWithoutFrontmatter` naming its path — warning tier, exit code unchanged, the file still contributes nothing — with two cases distinguished. The block is *malformed* when its author wrote one and it cannot be read: a complete `---` fence pair whose content is not a YAML mapping, or a `---` line directly before a `key:` line that is not closed, does not begin on the first line, or has a space after the dashes. Every other file has *no* block. It SHALL NOT be re-suppressed by filename: a name list is exactly what CR-044 removed (CR-048).
 - The walk SHALL be bounded by the **document root** the caller supplies: it never ascends above that root and never reads outside it. The document root is the directory that holds authored documents — by ecosystem convention `<repo>/spec` — and is **not the repository root**; consumers derive it from their scope rather than passing the scope through ([FR-050](./FR-050-declarative-coverage-computation.md) states the two-root derivation). A caller whose document root is missing surfaces that as a named condition; falling back to walking a wider tree is how a repository-wide crawl survives unnoticed (CR-045).
 - Frontmatter present but naming an unregistered `type` is still a corpus document. Which types are acceptable is a validation question ([FR-025](./FR-025-spec-corpus-model.md), bundle postures), not the walk's.
 - Hidden files/directories (dotfiles) are skipped by default; configurable.
 - Symlink loops SHALL be broken via a visited-canonical-path set (same guarantee as [FR-013](./FR-013-archetype-loader.md)); a cycle emits a warning diagnostic and the branch is skipped.
+
+### Unread documents
+
+The walk is tolerant, so a result computed over its corpus can be smaller than
+the corpus on disk. That difference is a fact of the result and SHALL be carried
+in it. An **unread document** is a file or directory with a `path` relative to
+the repository root, a `reason` and a `message`:
+
+| `reason` | What was not read |
+|---|---|
+| `unreadable` | A file under a document name that is not UTF-8 text (a NUL character in a file without a frontmatter block included), cannot be opened, or is not a regular file; an ignore file that cannot be read or has a line that is not a pattern, which can hide a document |
+| `unreadable-directory` | The document root, or a directory below it, that cannot be listed |
+| `malformed-frontmatter` | A file whose frontmatter block is malformed as defined above |
+| `no-frontmatter` | A file without a block that states an artifact id which no document of the corpus has |
+| `unknown-type` | A loaded document that no declaration can select, because its `type` is not the exact name of a loaded archetype although the document belongs to one |
+
+- The walk follows no symbolic link and reads nothing outside the document
+  root. A link under a document name, or to a directory, SHALL be an unread
+  document unless the walk reads the target under its own name. A link to
+  nothing is one when it has a document name or no extension.
+- A file without a frontmatter block **states an id** when its name begins with
+  the id, when its first heading begins with it, or when a table row defines it:
+  the first cell is the id of an element (`FR-002-AC-1`), or is an id in a row
+  that names such an element in another cell. The id counts when no loaded
+  document has it, as its own id or in the first cell of a table row, and when
+  its kind (`FR`) is one that an archetype's `id_pattern` or a loaded document
+  uses. A file that states no such id is not a document and not unread: a
+  README, an index of loaded documents, a note.
+- A document belongs to an archetype when its `type` differs from the
+  archetype's name only in letter case, or its `id` is of the kind that the
+  archetype's `id_pattern` produces. A document of a type that no module knows,
+  under an id of no known kind, is not unread.
+- An ignored or hidden entry, a file with another extension, and a path that the
+  traceability model's `exclude` matches are outside the corpus and not unread.
+- A result over a corpus of several members names each member's repository in
+  `repo`.
+- Whether an incomplete result passes is decided once, here: it does not. Each
+  report that carries the list SHALL offer one check that fails when the list is
+  not empty, so a strict consumer does not have to know the reasons.
 
 ### Parallelism
 
@@ -86,6 +125,20 @@ impl RepoLoad {
 | FR-024-AC-10 | A document root containing a typed `tests.md`, an untyped `tests.md` in a sibling directory (frontmatter, no `type` key), a `notes.md` declaring an unregistered type, a frontmatter-less draft, and a malformed-frontmatter file loads exactly the first three; each frontmatter-less file under the root is absent from `documents` **and emits exactly one non-fatal `DocumentWithoutFrontmatter` warning naming its path**, with the malformed case distinguished. Frontmatter-less files *outside* the walked root (`README.md`, `CHANGELOG.md` at the repository root) are never visited and produce nothing. No filename participates in any decision (CR-048). | Test |
 | FR-024-AC-11 | `glossary_terms_from_path` applies the same membership rule as the walk: a frontmatter-less file carrying a `## Terms` or `## Ubiquitous Language` heading contributes no project term, while the same content in a document does. | Test |
 | FR-024-AC-12 | `validate_bundle` bridges each walk `DocumentWithoutFrontmatter` diagnostic into exactly one `BundleReport` **warning** naming the path — in both postures, never an error and never affecting `is_valid()` — and the two flavors carry distinct machine reasons: `no-frontmatter` for an absent block, `malformed-frontmatter` for a block that is not a YAML mapping (CR-051). | Test |
+| FR-024-AC-13 | One file or directory of each of these kinds, added to a readable corpus, gives exactly one unread document with its path and reason: a byte that is not UTF-8, UTF-16 with and without a byte order mark, no read permission on the file or on its directory, a block that is not YAML, a block without its closing fence, a block below a blank line, a fence with a trailing space, a link to a file or directory that the walk does not read, a link to nothing, a socket under a document name, and an ignore file with a line that is not a pattern. A file that the model's `exclude` matches gives none. | Test |
+| FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has: by its name, by its first heading, or by a table row that defines it. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. | Test |
+| FR-024-AC-15 | A loaded document whose `type` differs from an archetype's name only in letter case, or whose `type` is absent or unknown while its id is of the kind that an archetype's `id_pattern` produces, is an unread document with reason `unknown-type`. A document of an unknown type under an id of no known kind is not. | Test |
+| FR-024-AC-16 | `validate_bundle` gives one warning of the `bundle` pack for each file or directory that the walk could not read, with the reason of the unread document and in both postures, beside the frontmatter warnings of AC-12. | Test |
+| FR-024-AC-17 | Each report that carries unread documents has one check that succeeds when there are none and otherwise fails with an error that names every path. | Test |
+
+> **PLAT-2550 note (2026-12-22):** The walk named what it could not read in
+> `RepoLoad.diagnostics`, and no result looked there. A requirement in a wrong
+> encoding, behind a missing permission or with a typo in its frontmatter left
+> the counts, and a strict run that had failed on it passed. Walk errors were
+> dropped before that point, so an unreadable directory was named nowhere.
+> PLAT-2581 is the same defect in the path query. AC-13 to AC-17 state what a
+> result says about them. The rule for a file without frontmatter keeps the
+> decision of CR-044: no filename takes part in it, only a stated id does.
 
 > **CR-044 note (2026-08-15):** The original walk semantics above declared a
 > default skip set of `{README.md, tests.md}`, "matching

@@ -159,7 +159,12 @@ Duplicate normalized member identities return `invalid_request` for
 for each member. A revision mismatch is fatal (`revision_mismatch`). If a
 named snapshot is unavailable, the engine emits `missing_member`. Partial or
 stale snapshots emit `partial_source` or `stale_source`. A loader-detected
-loss of coverage takes precedence over a claim of completeness. Known paths
+loss of coverage takes precedence over a claim of completeness. A file or
+directory that the load of a member could not read
+([FR-024](./FR-024-parallel-repo-walk.md), AC-13 and AC-14) is such a loss. It
+emits one `partial_source` with the path in `reference`, in place of the one
+without a `reference`. The caller of `load_documents` SHALL add a diagnostic for
+every document of the snapshot that it does not hand over. Known paths
 from such snapshots remain visible, with the corresponding gaps. With an
 absent corpus, the engine validates request shape, policy, steps and seed
 syntax and scope. It reports one `missing_member` per scoped member, with
@@ -394,7 +399,7 @@ Arrays are present even when empty.
 | `members` | The scoped member list, with effective coverage, ordered by normalized repo. Entries use `{repo, revision, coverage}`. |
 | `limits` | The request limits in the input field order. |
 | `paths` | The ordered distinct witness objects `{root, hops, evidence}`. A hop is `{step, direction, occurrence, reached}`. Evidence is an array of joined records in the returned field order above, sorted by `(kind, producer, record_id, record_revision)`. |
-| `gaps` | Distinct `{code, repo, step, occurrence, reference, path, evidence_ref}` entries. Absent context uses null. Member gaps name their member in `repo`. Occurrence gaps name the author's repo and source occurrence when known. `reference` is the authored target for a dangling edge or type mismatch, canonical address for a missing seed or ambiguous node, field for a missing field, or kind for missing evidence. `path` is `{root, hops}` for missing, stale, unavailable or premise-mismatched evidence. `evidence_ref` is `{producer, record_id, record_revision}` for stale, unavailable, premise-mismatched or ambiguous evidence. |
+| `gaps` | Distinct `{code, repo, step, occurrence, reference, path, evidence_ref}` entries. Absent context uses null. Member gaps name their member in `repo`. Occurrence gaps name the author's repo and source occurrence when known. `reference` is the authored target for a dangling edge or type mismatch, canonical address for a missing seed or ambiguous node, field for a missing field, or kind for missing evidence, or the path of a document that was not read for a partial source. `path` is `{root, hops}` for missing, stale, unavailable or premise-mismatched evidence. `evidence_ref` is `{producer, record_id, record_revision}` for stale, unavailable, premise-mismatched or ambiguous evidence. |
 | `truncation` | Array of distinct applicable tokens `max_depth`, `max_paths`, `max_work` in that order. |
 | `status` | `complete` if both gaps and truncation are empty, otherwise `partial`. |
 
@@ -493,6 +498,7 @@ constructs the normalized engine inputs and comparisons as follows.
 | FR-103-AC-8 | The machine-readable [conformance vectors](../assets/path-query-v1-vectors.json) can be consumed as test data without any domain-specific behavior in the traversal engine. | Test |
 | FR-103-AC-9 | A loaded corpus with a located relationship row and YAML relationship of the same verb and target yields two witnesses with their full original byte spans. A malformed row and a dangling cross-repository row survive loading as nontraversable occurrences. Module-mapped metadata supplies filtering, validity and verification without reparsing. | Test |
 | FR-103-AC-10 | An integer outside the signed 64-bit range, an unknown required evidence kind, or a malformed binding returns `invalid_request` with the exact offending JSON Pointer. | Test |
+| FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, or with a linked document or directory gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none. | Test |
 
 ## Dependencies
 

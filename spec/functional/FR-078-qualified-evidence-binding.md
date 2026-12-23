@@ -384,7 +384,7 @@ inherited premise still reject. The report is identical under both policies.
 
 Non-Complete inventory is an explicit new strict rejection premise **only for the
 opted-in evidence path**. It augments the inherited FR-050 zero-target,
-unbacked-row, contradicted-status and declared-input evaluation premises. Legacy
+unbacked-row, contradicted-status, unread-document and declared-input evaluation premises. Legacy
 calls with no evidence mode retain their existing report and strict behavior;
 this feature SHALL NOT introduce an inventory scan/trigger on that path. Qualified
 records SHALL NOT erase inventory errors, unknown criteria, or unmapped selected

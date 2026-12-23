@@ -254,6 +254,7 @@ consumer, and the engine writes nothing back to any document.
 | FR-084-AC-30 | A document's carried `record` and `data_schema` come from the archetype named by its concept `type`, never by its `object` field: a `Classification` document stating `object: Connection` carries its selected `cats` from the `Classification` schema, while a `Connection` document (no `data_schema`) stating `object: Classification` carries no `record`. | Test |
 | FR-084-AC-31 | A corpus that also declares `flow_rules` yields a `relations` array byte-identical to the same corpus without them, and a second top-level key `flow` after `relations` whose value is the FR-096 `quire.flow-report/v1` document and holds no `required_relations` row; a corpus declaring no `flow_rules` serializes with no `flow` key, byte-identical to a build without this section. | Test |
 | FR-084-AC-32 | A row of a relation with `to_where` whose obliged document has an accepted-kind counterpart that `to_where` rejects is `uncovered`, does not list it in `linked`, and names it with the field and its value in `to_rejected`; a row with no rejected counterpart has no `to_rejected` key. | Test |
+| FR-084-AC-33 | A corpus with unread documents ([FR-024](./FR-024-parallel-repo-walk.md), AC-13 to AC-15) serializes with a top-level key `unread_documents` that names each of them; a row, a counterpart or a flow in such a document is missing from the report. Without one the key is absent. The FR-086 join carries the same key. | Test |
 
 ## Constraints
 
