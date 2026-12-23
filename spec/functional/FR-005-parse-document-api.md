@@ -25,6 +25,7 @@ pub struct Header {
     pub type_: Option<String>, // frontmatter `type`
     pub uuid: Option<Uuid>,    // frontmatter `uuid`; None when absent/unparseable
     pub frontmatter: serde_json::Map<String, serde_json::Value>, // the full mapping
+    pub repeated_keys: Vec<RepeatedKey>, // FR-006
     // + a private body offset so parse_body never re-extracts
 }
 ```
@@ -60,6 +61,7 @@ pub struct QuireDocument {
     pub sections: Vec<QuireSection>,
     pub raw: String,
     pub frontmatter: Option<serde_json::Map<String, serde_json::Value>>,
+    pub repeated_keys: Vec<RepeatedKey>,   // FR-006; not serialized when empty
 }
 ```
 
@@ -69,7 +71,7 @@ Both structs SHALL `derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)`
 
 1. Be pure — no IO, no panics, no global mutable state.
 2. Accept arbitrary UTF-8 input including empty string.
-3. For empty input, return `QuireDocument { preamble: None, sections: vec![], raw: "".into(), frontmatter: None }`.
+3. For empty input, return `QuireDocument { preamble: None, sections: vec![], raw: "".into(), frontmatter: None, repeated_keys: vec![] }`.
 4. Be re-entrant from any thread.
 
 The purity clause (1) is a property of the whole exported surface, not of
@@ -88,6 +90,7 @@ arbitrary UTF-8 without panicking, for any argument pair (CR-050).
 | FR-005-AC-6 | `parse_body` under a `parse_header` header equals `parse_document` — on named fixtures (BOM, CRLF, empty body, no headings) and on arbitrary UTF-8 input by proptest. Both sides share one body pipeline, so this states that the tiers *compose*; it is not evidence about pre-refactor output, which is AC-8's job (CR-046, scoped by CR-052). | Test |
 | FR-005-AC-7 | `parse_body` is total in its header: for every pair of arbitrary UTF-8 inputs `(a, b)` where `parse_header(a)` is a document, `parse_body(b, &header)` returns a document whose `raw` is `b` — no panic when the header's body offset is past the end of `b` or inside one of its multi-byte characters (CR-050). | Test |
 | FR-005-AC-8 | `parse_document` over a checked-in golden corpus (frontmatter shapes, nesting, fences, BOM/CRLF, block ids, unicode, whitespace edges, no-frontmatter) serializes byte-identically to a snapshot captured from the engine **before** the CR-046 tier split, and the two-tier path serializes to the same bytes as `parse_document`. The snapshot is a fixed reference, not a regenerated expectation: changing it is a spec change requiring a CR note (CR-052). | Test |
+| FR-005-AC-9 | (PLAT-2901) `parse_document`, and `parse_header` with `parse_body`, carry the `repeated_keys` of [FR-006](./FR-006-frontmatter-with-fallback.md) in the document. Its JSON form has the key `repeated_keys` only when there is one, each entry with `path`, `line` and `first_line`. | Test |
 
 > **CR-046 note (2026-08-15):** `parse_document` previously fused the cheap
 > frontmatter read with the expensive body parse — no caller could buy the

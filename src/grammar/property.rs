@@ -60,6 +60,7 @@
 
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -472,6 +473,9 @@ pub fn classify_document(
     ac::statements(archetype, doc, line_offset)
         .into_iter()
         .map(|stmt| {
+            if stmt.text.is_empty() {
+                return unread(stmt);
+            }
             // The FR-047 axis is carried through on the record unchanged; the
             // FR-052 axis is computed independently from the statement text.
             let shape = ac::classify(&stmt.text, vocab);
@@ -501,6 +505,26 @@ pub fn classify_document(
             }
         })
         .collect()
+}
+
+/// The record of a criterion of which only the id could be read: it counts as
+/// a criterion and has no property.
+#[implements("FR-052-AC-21")]
+fn unread(stmt: ac::Stmt) -> AcClassification {
+    AcClassification {
+        row_id: stmt.row_id,
+        statement: stmt.text,
+        line: stmt.line,
+        shape: AcShape::Unstructured,
+        property: PropertyShape::Unclassified,
+        extractable: false,
+        extraction: Extraction::derive(PropertyShape::Unclassified, false),
+        domain: None,
+        precondition: None,
+        oracle: None,
+        signals: vec!["criterion:no-statement"],
+        obligation: None,
+    }
 }
 
 // ─── Closed structural signals ──────────────────────────────────────────────

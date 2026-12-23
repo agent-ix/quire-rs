@@ -11,11 +11,13 @@
 #![deny(clippy::disallowed_types)]
 
 pub mod frontmatter;
+pub mod repeated_keys;
 pub mod slice;
 pub mod slug;
 pub mod walk;
 
 pub use frontmatter::{extract_frontmatter, FrontmatterResult, FrontmatterStatus};
+pub use repeated_keys::RepeatedKey;
 pub use slice::{line_offsets, slice_section_content};
 pub use slug::{slug, slug_line_id};
 pub use walk::{walk_headings, Heading};
@@ -46,6 +48,8 @@ pub struct Header {
     /// The full parsed frontmatter mapping — everything identity, edge
     /// resolution and frontmatter validation read without a body parse.
     pub frontmatter: Map<String, Value>,
+    /// The keys the frontmatter gives more than once in one mapping (FR-006).
+    pub repeated_keys: Vec<RepeatedKey>,
     /// Byte offset of the body within the input `parse_header` was given,
     /// so [`parse_body`] slices instead of re-extracting. Nothing in the type
     /// system binds it to that input — see [`body_offset_in`].
@@ -93,6 +97,7 @@ pub(crate) fn parse_header_status(markdown: &str) -> (Option<Header>, Frontmatte
             type_,
             uuid,
             frontmatter: map,
+            repeated_keys: fm.repeated_keys,
             body_offset: markdown.len() - fm.body.len(),
         }),
         status,
@@ -108,6 +113,7 @@ pub fn parse_body(markdown: &str, header: &Header) -> QuireDocument {
         markdown,
         body_offset_in(markdown, header),
         Some(header.frontmatter.clone()),
+        header.repeated_keys.clone(),
     )
 }
 
@@ -149,17 +155,24 @@ pub fn parse_document(markdown: &str) -> QuireDocument {
     }
 
     let fm = frontmatter::extract_frontmatter_ref(markdown);
-    parse_body_at(markdown, markdown.len() - fm.body.len(), fm.frontmatter)
+    parse_body_at(
+        markdown,
+        markdown.len() - fm.body.len(),
+        fm.frontmatter,
+        fm.repeated_keys,
+    )
 }
 
 /// The body pipeline shared by [`parse_body`] and [`parse_document`]:
 /// `body_offset` locates the post-frontmatter body inside `markdown`. Total in
 /// `body_offset` — both callers derive it from `markdown`, and the slice stays
 /// checked so no offset can panic the parser (FR-005-AC-4/AC-7).
+#[implements("FR-005-AC-9")]
 fn parse_body_at(
     markdown: &str,
     body_offset: usize,
     frontmatter: Option<Map<String, Value>>,
+    repeated_keys: Vec<RepeatedKey>,
 ) -> QuireDocument {
     let body: &str = markdown.get(body_offset..).unwrap_or("");
     let raw: String = markdown.to_string();
@@ -170,6 +183,7 @@ fn parse_body_at(
             sections: Vec::new(),
             raw,
             frontmatter,
+            repeated_keys,
         };
     }
 
@@ -183,6 +197,7 @@ fn parse_body_at(
             sections: Vec::new(),
             raw,
             frontmatter,
+            repeated_keys,
         };
     }
 
@@ -227,6 +242,7 @@ fn parse_body_at(
         sections: assemble_tree(flat),
         raw,
         frontmatter,
+        repeated_keys,
     }
 }
 

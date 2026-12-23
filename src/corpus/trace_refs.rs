@@ -169,7 +169,8 @@ pub(crate) fn validate_trace_references(
                 declared_tables::scan_reason(&diagnostic),
                 path,
                 message,
-            ),
+            )
+            .at_line(diagnostic.line()),
         );
     }
 

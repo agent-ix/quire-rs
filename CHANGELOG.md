@@ -145,6 +145,51 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   leave both branches in place, and a disabled branch that holds text the grammar
   cannot read still makes the whole file unreadable, which is reported.
 
+### Fixed: criteria and frontmatter values that were left out
+
+- Quire read one table of a section and left the others out without a word, in every
+  release up to 0.73.1 (PLAT-2873). `quire properties`, the grammar and quality checks
+  and the assert facet took the first table after the heading. `coverage` and `matrix`
+  did not see a table under a deeper heading. Every reader now takes every table of
+  every section with the heading, in document order, also under a deeper heading
+  (FR-010-AC-12): criteria (FR-047-AC-20, FR-052-AC-21), coverage and obligations
+  (FR-049-AC-33), constraints and the other bound sections (FR-042-AC-11, FR-056-AC-14),
+  the locators and asserts of modules (FR-011-AC-23, FR-033-AC-23), lint rules
+  (FR-036-AC-8) and the glossary (FR-044-AC-9). A table in a fenced code block is an
+  example and is not read.
+- A criterion that Quire cannot read is named with its line instead of being passed
+  over: `unread-criterion` for an id without criterion text (FR-047-AC-21),
+  `id-outside-id-column` for an id in a table without the id column (FR-049-AC-34),
+  `obligation-row-states-nothing` for a row without the statement column
+  (FR-049-AC-35), and an `assert` error for a table that no locator reads
+  (FR-033-AC-24). `strict_decision` fails on such a report with the cause `unread-rows`
+  (FR-050-AC-84).
+  An id in its short form (`AC-2`) or with a link around it is read as the id it is,
+  and a row without outer pipes that stands in no table is named by the id in its
+  first cell.
+- `quire properties` gives the line of the row of each criterion. It could give an
+  earlier line that holds the same text.
+- A criterion row after the end of its table, as after a blank line, a sentence or a
+  comment, is named with its line (`unread-criterion`, `id-outside-id-column`), and an
+  id in emphasis or code marks without criterion text is named too (FR-047-AC-21,
+  FR-049-AC-34).
+- Of two equal frontmatter keys Quire kept the last value and said nothing, in every
+  release up to 0.73.1 (PLAT-2901), so a second `relationships:` list hid the first.
+  The document is still read with the last value, and each repeated key is named with
+  both lines, at any depth: `repeated_keys` of the parsed document (FR-005-AC-9), an
+  error of `validate` (FR-032-AC-14, FR-024-AC-22), a `repeated-frontmatter-key`
+  diagnostic of `coverage` and `matrix` (FR-050-AC-83) and `repeated_keys` in the
+  relation report (FR-084-AC-35). `strict_decision` fails with the cause
+  `repeated-frontmatter-keys`, and a path query is `partial` (FR-103-AC-12). A module
+  manifest, a clause set and a `## Layout` fence with a repeated key are refused
+  (FR-013-AC-23, FR-081-AC-25).
+
+**Coverage numbers can go down with this release**, because criteria are counted that
+were left out before, and a strict run or a validation that passed can fail. The new
+numbers are the right ones. Reports that an earlier release made for a document with
+more than one table in a criteria section, or with a repeated key, can lack criteria:
+make them again. `quire validate` and `quire coverage` name the affected files.
+
 ## [0.73.1] — 2026-12-22
 
 ### Fixed
