@@ -63,6 +63,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- An unnamed `typedef struct { … } name_t;`, and the same for a union or enum, is
+  a container named `name_t`, so a trace mark above it binds (FR-051-AC-60,
+  FR-051-AC-61, PLAT-2832). It was listed nowhere and its mark was dropped.
 - A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every build
   and language but shell it overflowed the stack and ended the process, and nothing
   was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
@@ -223,9 +226,8 @@ make them again. `quire validate` and `quire coverage` name the affected files.
   struct, an `extern "C"` function or a friend function binds the definition in it
   (FR-051-AC-61).
   A comment that stands above no definition is still dropped without a report: one
-  above a prototype, a forward declaration such as `struct lamp;`, an unnamed
-  `typedef struct { } x_t;` or an `extern "C" { }` block, and one with a blank line
-  before the definition.
+  above a prototype, a forward declaration such as `struct lamp;` or an
+  `extern "C" { }` block, and one with a blank line before the definition.
 - The members of a CppUTest `TEST_GROUP` carry the name of the group, `Lamps.setup`,
   so two groups no longer give one id twice.
 
