@@ -36,12 +36,14 @@ individual criteria must declare those criterion ids. An id with a repository
 prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 `FR-…` id.
 
-The covered languages are Rust (`.rs`), TypeScript (`.ts`, `.tsx`) and Python
-(`.py`), using the symbol extraction of
-[FR-051](./FR-051-source-symbol-extraction.md). An id connects code and tests
+The covered languages are Rust (`.rs`), TypeScript (`.ts`, `.tsx`), Python
+(`.py`), C and C++, using the symbol extraction of
+[FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
+extensions of C and C++, and FR-051-AC-71 decides when a `.h` is C++. Their
+extraction is opt-in, so a build can be without it. An id connects code and tests
 across these languages: a changed Rust function selects a Python test that
-verifies the same id. Every other language is uncovered, C, C++ and plain
-JavaScript included. A changed file in an uncovered language is reported as not
+verifies the same id. Every other language is uncovered, plain JavaScript
+included. A changed file in an uncovered language is reported as not
 analyzed, and a test written in one is never selected. If a change includes
 uncovered or unavailable source, the report identifies it as such rather than
 treating it as a change with no affected symbols. For each changed file the
@@ -93,9 +95,15 @@ engine.
 - When a change names a file without changed lines, the engine SHALL report the
   status of that file on each side that holds it. When neither side holds it,
   the engine SHALL report its source as not supplied.
-- When a changed TypeScript or Python file has a syntax error that extraction
-  tolerates, the engine SHALL report the file as partly analyzed, because a
-  symbol inside the error could be missing.
+- When a changed TypeScript, Python, C or C++ file has a syntax error that
+  extraction tolerates, the engine SHALL report the file as partly analyzed,
+  because a symbol inside the error could be missing.
+- When extraction reports a definition or a test registration that it did not
+  read in a changed file, the engine SHALL report the file as partly analyzed.
+- When extraction drops the tag of a C or C++ test because its body has a syntax
+  error, the engine SHALL report the file as partly analyzed.
+- For a `.h` file, the engine SHALL report the language that extraction read it
+  as, C or C++.
 - When the traceability model declares no readable tag form of a relation
   (`verifies` or `implements`) for the language of a changed file,
   the engine SHALL name that relation as unread for the file.
@@ -129,6 +137,12 @@ engine.
 - When no filter can be expressed for a test, the engine SHALL report that the
   test has none. This holds for a TypeScript title with no fixed text and for a
   Python test function nested in another function.
+- For a GoogleTest `TEST` or `TEST_F`, the filter SHALL be `<suite>.<name>`, the
+  value of `--gtest_filter`.
+- For every other C or C++ test, the engine SHALL report that the test has no
+  filter. A Unity runner takes none. The name of a parameterized or typed
+  GoogleTest is made when it runs, a disabled one does not run by its name
+  alone, and CppUTest has another option.
 - The engine SHALL NOT give a filter of one language's runner for a test in
   another language.
 - The engine SHALL NOT present a deleted test as a test to run.
@@ -148,8 +162,12 @@ engine.
 - The engine SHALL preserve the full spelling of an id from another repository.
 - The engine SHALL NOT collapse an id from another repository into a local id.
 - When a changed production symbol has no bound `implements` relation, the
-  engine SHALL report it as unlinked. In TypeScript and Python, a test suite and
-  a symbol inside a test or a test suite are not production symbols.
+  engine SHALL report it as unlinked. In every covered language except Rust, a
+  test suite and a symbol inside a test or a test suite are not production
+  symbols. In C and C++, these are test suites: a GoogleTest fixture of a test in
+  the same file and a CppUTest group. In a C file with a Unity test, `main`,
+  `setUp` and `tearDown` are not production symbols. A C++ namespace is not one
+  either: it only names a scope.
 - When a test changed on the head side verifies an id, the engine SHALL check
   that id against the supplied specification artifacts as it checks the id of
   an `implements` relation. An id on the base side of a test is not checked: the
@@ -165,6 +183,8 @@ engine.
   test.
 - When a changed TypeScript test binds no id, the engine SHALL check each id in
   a string of its body, because a TypeScript test declares its ids in a call.
+- When a changed C or C++ test binds no id, the engine SHALL check each id in the
+  comment block above it, because that block is where the test declares its ids.
 - When a changed line of a TypeScript or Python file is in no symbol,
   the engine SHALL report an id in a string on that line that names no requirement.
 - The engine SHALL NOT report a token as an id when its prefix is one that no
@@ -184,8 +204,9 @@ engine.
   unlinked changed symbol.
 - When caller following reaches one or more linked symbols, the engine SHALL
   return linked callers at the nearest reached depth.
-- When caller following is requested for a changed TypeScript or Python symbol,
-  the engine SHALL report that the callers of that symbol were not searched.
+- When caller following is requested for a changed symbol in a language other
+  than Rust, the engine SHALL report that the callers of that symbol were not
+  searched.
 - The engine SHALL NOT present a search that was not done as a search that found
   no callers.
 - The engine SHALL derive caller edges from Rust call-site syntax and the
@@ -256,7 +277,11 @@ engine.
 | FR-099-AC-14 | In TypeScript and Python, a changed production symbol without a link is unlinked, a decorator or wrapper that carries an id and does not bind is non-binding, and neither a test suite nor a helper inside a test is reported as unlinked. A token such as `UTF-8` is not reported as an unresolved id. | Test |
 | FR-099-AC-15 | A selected Python test has a pytest node id and a selected TypeScript test has an escaped title pattern in which computed parts are wildcards; each filter names its kind. A test with no expressible filter says so and has no filter. No test outside Rust has a Rust filter. | Test |
 | FR-099-AC-16 | Given a caller-search depth and a changed unlinked TypeScript or Python function, the caller-search result for that function says that its language is not searched, and the report is incomplete. A Rust call is never resolved to a symbol of another language. | Test |
-| FR-099-AC-17 | Each changed file has a status for each revision side. An uncovered language, a language left out of the build, a file that cannot be parsed, a file with a tolerated syntax error, a changed path without supplied source, and a language without a declared `verifies` form are each told apart from an analyzed file, and each makes the report incomplete when tests or tags could be missed. A build without one language still selects tests in the others. | Test |
+| FR-099-AC-17 | Each changed file has a status for each revision side. An uncovered language, a language left out of the build, a file that cannot be parsed, a file with a tolerated syntax error or an unread definition, a changed path without supplied source, and a language without a declared `verifies` form are each told apart from an analyzed file, and each makes the report incomplete when tests or tags could be missed. A build without one language still selects tests in the others. | Test |
+| FR-099-AC-18 | In a build with the extractor of its language, a changed C or C++ file, headers included, gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, and unlinked symbols. A `.h` read as C++ is reported as C++ and binds the C++ tag forms. A changed header selects the tests of an id that it implements when no source file changed. Code that a literal `#if 0` disables gives no symbol, test or tag finding. A fixture, a CppUTest group, a Unity `main` and a namespace are not reported as unlinked. | Test |
+| FR-099-AC-19 | Given a C or C++ test or production symbol with a comment tag that names no requirement in the supplied specification, the report has an unresolved-id finding; the same symbol with an existing id has no tag finding. This holds for GoogleTest `TEST` and `TEST_F` and for a registered Unity test. A Unity function that only a runner in another file registers is no test: its wrong id is still a finding, and the report is incomplete. | Test |
+| FR-099-AC-20 | In a build without the C or the C++ extractor, a changed file of that language has the status that its language is not in this build, the report names the language as unavailable, and the report is incomplete. | Test |
+| FR-099-AC-21 | A selected GoogleTest `TEST` or `TEST_F` has the filter `<suite>.<name>`. A Unity, CppUTest, parameterized, typed or disabled test says that it has no filter. The caller-search result of a C or C++ symbol says that its language is not searched. | Test |
 
 ## Dependencies
 
