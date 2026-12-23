@@ -71,7 +71,7 @@ fn median(pool: &ThreadPool, run: impl Fn() -> RepoLoad + Sync) -> Duration {
     samples[MEDIAN_SAMPLES / 2]
 }
 
-#[trace("FR-024-AC-8", "NFR-015-AC-1")]
+#[trace("FR-024-AC-8", "NFR-015-AC-1", "NFR-015-M-1", "NFR-015-M-2")]
 fn bench_load_repo(c: &mut Criterion) {
     let root = synthetic_corpus();
 

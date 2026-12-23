@@ -88,6 +88,8 @@ mod semantic_surface;
 mod semantic_systems;
 #[cfg(feature = "shell-symbols")]
 mod shell_symbols;
+#[cfg(feature = "rust-symbols")]
+mod skeptic_reading;
 #[cfg(any(
     feature = "rust-symbols",
     all(feature = "python-symbols", feature = "typescript-symbols")
