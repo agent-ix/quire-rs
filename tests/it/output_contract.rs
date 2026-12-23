@@ -579,6 +579,37 @@ fn tc857_emitted_criteria_conform() {
     }
 }
 
+/// The statement quantifies over findings and says what none of them does, so
+/// the two spans differ and each must arrive under its own key.
+#[trace("FR-055-AC-4", "FR-052-AC-19")]
+#[test]
+fn a_record_carries_each_span_under_its_own_key() {
+    let statement = "Every finding whose key is absent from the merged map \
+                     never defaults to warning";
+    let registry = Registry::load_module(&repo().join("tests/fixtures/traceability/obligations"))
+        .expect("fixture module");
+    let archetype = registry.archetype("FR").expect("FR archetype");
+    let doc = format!(
+        "---\nid: FR-001\ntype: FR\ntitle: T\n---\n## Acceptance Criteria\n\n\
+         | ID | Criteria | Verification |\n|----|----------|--------------|\n\
+         | FR-001-AC-1 | {statement} | Test |\n"
+    );
+    let records = quire_rs::classify_document_criteria(&registry, archetype, &doc, None);
+    let record = records.first().expect("one criterion").to_record();
+
+    assert_eq!(record["domain"]["text"], "finding");
+    let oracle = record["oracle"]["text"].as_str().expect("an oracle");
+    assert!(oracle.ends_with("warning"), "{oracle}");
+    for key in ["domain", "oracle"] {
+        let at = |end: &str| record[key][end].as_u64().expect("an offset") as usize;
+        assert_eq!(
+            record[key]["text"],
+            statement[at("start")..at("end")],
+            "{key} does not point at its own text"
+        );
+    }
+}
+
 #[trace("FR-072-AC-9")]
 // the criterion record values and order the engine produces equal the
 // checked-in golden byte for byte.
