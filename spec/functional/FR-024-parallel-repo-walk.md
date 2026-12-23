@@ -41,10 +41,10 @@ impl RepoLoad {
 
 ### Walk semantics
 
-- The walk SHALL be **ignore-file aware**: `.gitignore` and `.ignore` entries under the root are honored by default (via the `ignore` crate), so vendored/build directories are skipped. `WalkOptions` MAY disable this.
-- Only files matching the markdown extension set (`.md` by default; configurable via `WalkOptions`) are parsed. Non-markdown files are skipped silently.
+- The walk SHALL be **ignore-file aware**: `.gitignore` and `.ignore` entries under the root are honored by default (via the `ignore` crate), so vendored/build directories are skipped. `WalkOptions` MAY disable this. As in git, an ignore rule does not apply to a file that git tracks: where the root lies in a git work tree, a tracked file with a document extension SHALL be read although a rule matches it.
+- Only files matching the markdown extension set (`.md` by default, in any letter case; configurable via `WalkOptions`) are parsed. Non-markdown files are skipped silently.
 - Corpus membership SHALL be **type-driven, not filename-driven**: a markdown file carrying a frontmatter block is a candidate document whatever it is named, and a markdown file with **no frontmatter block is not a document**. There is no skip set and no `WalkOptions::skip_names` (CR-044). A non-document under the walked root SHALL emit a non-fatal `Diagnostic::DocumentWithoutFrontmatter` naming its path — warning tier, exit code unchanged, the file still contributes nothing — with two cases distinguished. The block is *malformed* when its author wrote one and it cannot be read: a complete `---` fence pair whose content is not a YAML mapping, or a `---` line directly before a `key:` line that is not closed, does not begin on the first line, or has a space after the dashes. Every other file has *no* block. It SHALL NOT be re-suppressed by filename: a name list is exactly what CR-044 removed (CR-048).
-- The walk SHALL be bounded by the **document root** the caller supplies: it never ascends above that root and never reads outside it. The document root is the directory that holds authored documents — by ecosystem convention `<repo>/spec` — and is **not the repository root**; consumers derive it from their scope rather than passing the scope through ([FR-050](./FR-050-declarative-coverage-computation.md) states the two-root derivation). A caller whose document root is missing surfaces that as a named condition; falling back to walking a wider tree is how a repository-wide crawl survives unnoticed (CR-045).
+- The walk SHALL be bounded by the **document root** the caller supplies: it never ascends above that root and never reads a document outside it; ignore files above the root and the git index of its work tree decide only which files below it count. The document root is the directory that holds authored documents — by ecosystem convention `<repo>/spec` — and is **not the repository root**; consumers derive it from their scope rather than passing the scope through ([FR-050](./FR-050-declarative-coverage-computation.md) states the two-root derivation). A caller whose document root is missing surfaces that as a named condition; falling back to walking a wider tree is how a repository-wide crawl survives unnoticed (CR-045).
 - Frontmatter present but naming an unregistered `type` is still a corpus document. Which types are acceptable is a validation question ([FR-025](./FR-025-spec-corpus-model.md), bundle postures), not the walk's.
 - Hidden files/directories (dotfiles) are skipped by default; configurable.
 - Symlink loops SHALL be broken via a visited-canonical-path set (same guarantee as [FR-013](./FR-013-archetype-loader.md)); a cycle emits a warning diagnostic and the branch is skipped.
@@ -59,7 +59,7 @@ the repository root, a `reason` and a `message`:
 | `reason` | What was not read |
 |---|---|
 | `unreadable` | A file under a document name that is not UTF-8 text (a NUL character in a file without a frontmatter block included), cannot be opened, or is not a regular file; an ignore file that cannot be read or has a line that is not a pattern, which can hide a document |
-| `unreadable-directory` | The document root, or a directory below it, that cannot be listed |
+| `unreadable-directory` | The document root, or a directory below it, that cannot be listed; the document root when the git index of its work tree cannot be read, because the tracked files are then unknown; a submodule below the root that is not checked out |
 | `malformed-frontmatter` | A file whose frontmatter block is malformed as defined above |
 | `no-frontmatter` | A file without a block that states an artifact id which no document of the corpus has |
 | `unknown-type` | A loaded document that no declaration can select, because its `type` is not the exact name of a loaded archetype although the document belongs to one |
@@ -80,12 +80,16 @@ the repository root, a `reason` and a `message`:
   archetype's name only in letter case, or its `id` is of the kind that the
   archetype's `id_pattern` produces. A document of a type that no module knows,
   under an id of no known kind, is not unread.
-- An ignored or hidden entry, a file with another extension, and a path that the
+- An ignored entry that git does not track, a hidden entry, a file with another extension, and a path that the
   traceability model's `exclude` matches are outside the corpus and not unread.
 - A result over a corpus of several members names each member's repository in
   `repo`.
+- A source file or directory that the symbol extraction could not read
+  ([FR-051](./FR-051-source-symbol-extraction.md), AC-81) has the same record, in a
+  list `unread_sources` of its own, with the reasons `unreadable`,
+  `unreadable-directory` and `unparseable`.
 - Whether an incomplete result passes is decided once, here: it does not. Each
-  report that carries the list SHALL offer one check that fails when the list is
+  report that carries these lists SHALL offer one check that fails when one is
   not empty, so a strict consumer does not have to know the reasons.
 
 ### Parallelism
@@ -129,7 +133,10 @@ the repository root, a `reason` and a `message`:
 | FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has: by its name, by its first heading, or by a table row that defines it. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. | Test |
 | FR-024-AC-15 | A loaded document whose `type` differs from an archetype's name only in letter case, or whose `type` is absent or unknown while its id is of the kind that an archetype's `id_pattern` produces, is an unread document with reason `unknown-type`. A document of an unknown type under an id of no known kind is not. | Test |
 | FR-024-AC-16 | `validate_bundle` gives one warning of the `bundle` pack for each file or directory that the walk could not read, with the reason of the unread document and in both postures, beside the frontmatter warnings of AC-12. | Test |
-| FR-024-AC-17 | Each report that carries unread documents has one check that succeeds when there are none and otherwise fails with an error that names every path. | Test |
+| FR-024-AC-17 | Each report that carries unread documents and unread source files has one check that succeeds when there are none and otherwise fails with an error that names every path. | Test |
+| FR-024-AC-18 | In a git work tree, a linked one included, a tracked document that an ignore rule matches, by its own name or through its directory, is loaded, and the coverage, relation and design matrix reports count it as without the rule. An untracked document under the same rule is neither loaded nor unread, and a hidden or template directory stays outside the corpus. The same holds for each version (2 to 4), object format and split form of the git index. An index that cannot be read makes the document root an unread directory. | Test |
+| FR-024-AC-19 | A submodule below the document root that is not checked out is one unread directory. | Test |
+| FR-024-AC-20 | A document whose extension is written `.MD` is loaded and counted like one with `.md`. | Test |
 
 > **PLAT-2550 note (2026-12-22):** The walk named what it could not read in
 > `RepoLoad.diagnostics`, and no result looked there. A requirement in a wrong
@@ -138,7 +145,9 @@ the repository root, a `reason` and a `message`:
 > dropped before that point, so an unreadable directory was named nowhere.
 > PLAT-2581 is the same defect in the path query. AC-13 to AC-17 state what a
 > result says about them. The rule for a file without frontmatter keeps the
-> decision of CR-044: no filename takes part in it, only a stated id does.
+> decision of CR-044: no filename takes part in it, only a stated id does. AC-18 to AC-20 close the
+> ways in which a tracked document was left out without a word: PLAT-2581 names
+> the ignore rule and the extension in capital letters.
 
 > **CR-044 note (2026-08-15):** The original walk semantics above declared a
 > default skip set of `{README.md, tests.md}`, "matching

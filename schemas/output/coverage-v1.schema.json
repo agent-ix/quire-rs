@@ -201,7 +201,15 @@
       "minItems": 1,
       "description": "FR-050-AC-80: documents that are in none of this report's lists and counts, because they were not read. Ordered by path. ABSENT when every document was read. A strict consumer fails a report that has it.",
       "items": {
-        "$ref": "#/$defs/UnreadDocument"
+        "$ref": "#/$defs/UnreadInput"
+      }
+    },
+    "unread_sources": {
+      "type": "array",
+      "minItems": 1,
+      "description": "FR-050-AC-82: source files and directories whose tests and markers are missing from this report, because they were not read. Ordered by path. ABSENT when every one was read. A strict consumer fails a report that has it.",
+      "items": {
+        "$ref": "#/$defs/UnreadInput"
       }
     },
     "engine": {
@@ -1525,11 +1533,11 @@
         }
       }
     },
-    "UnreadDocument": {
+    "UnreadInput": {
       "type": "object",
       "additionalProperties": false,
       "required": ["path", "reason", "message"],
-      "description": "FR-024-AC-13: one document, or directory of documents, that was not read.",
+      "description": "FR-024-AC-13: one document or source file, or a directory of them, that was not read.",
       "properties": {
         "path": {
           "type": "string",
@@ -1542,7 +1550,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
+          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`, and `unparseable` for a source file. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
         },
         "message": {
           "type": "string",
