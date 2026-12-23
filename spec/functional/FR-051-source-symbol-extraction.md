@@ -315,6 +315,8 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-77 | Every marker that stands at the place of AC-76 binds each id it names, however it is written: wrapped over several lines, with a trailing comma or a comment between the arguments, above, below or between other attributes (`#[cfg_attr(...)]`, `#[ignore]`) or decorators (`@pytest.mark.parametrize`), separated from the declaration by a comment or a blank line, repeated, on a benchmark, on a test inside `proptest! { }`, and in TypeScript on a registration made through a modifier chain or `each`, anywhere in its body outside a declaration that is a symbol of its own, or as the call that wraps the registration (`trace("FR-001-AC-1")(it(...))`). Whether the call is reached at run time is not judged: one after a `return` binds. A Rust `fuzz_target!` takes the outer attributes that stand at file level before it and belong to no other symbol. | Test |
 | FR-051-AC-78 | A `trace_tags.markers` form for Rust, Python or TypeScript can declare a comment as its marker by a pattern that matches from the comment's own opener (`//\s*Trace:\s*(.+)`, `#\s*trace:\s*(.+)`, or the leading `*` of a block comment line). Such a form binds only from comment nodes of the annotation block of the test (for a `fuzz_target!`, the comments at file level before it that belong to no other symbol), never from a string, from code or from a comment in the body. A pattern that does not name the opener declares code: it never binds from a comment, so `// #[trace("FR-001-AC-1")]` stays unbound under a form for `#[trace(...)]`. | Test |
 | FR-051-AC-79 | The advisory of AC-49 and the binding give one answer for each id in a comment: an id that a comment form bound (AC-78) yields no `trace-id-outside-marker` finding for that occurrence, and an id in the annotation block that did not bind, a commented-out marker included, yields one. | Test |
+| FR-051-AC-82 | A Rust outer attribute written with a path (`#[ix_trace_rs::trace("FR-001-AC-1")]`, with or without a leading `::`) is read by a `trace_tags.markers` form for its last segment (`#[trace(...)]`) as the short spelling is, and binds the same ids. A form that spells the path itself still matches the attribute as written. | Test |
+| FR-051-AC-83 | A `#define` or `#undef` of `RUN_TEST`, `UNITY_BEGIN` or `UNITY_END` anywhere in a C file, one inside a condition that is not a literal `#if 0` included, means the file holds no Unity test. Each registration of the manual runner then yields one diagnostic, reason `unbound-registration`, at severity `warning`, naming the file, the line of the registration, the macro and the line that defines or undefines it. A file that defines none of the three is read as without this rule. | Test |
 
 > **CR note (PLAT-2550):** AC-75 is new. An `else if` chain of 3000 branches
 > overflowed the stack, which ended the process: no file of the tree was
@@ -360,6 +362,9 @@ byte-identical JSON ordering and stable record ids.
 > binds. Backing can drop where only such text carried an id. The textual
 > `implements` forms of FR-062 still read the source text of a production symbol
 > (FR-062-AC-12, AC-16); they are scope and never back a criterion.
+> AC-82 is new: the full path of the attribute bound nothing, so a tested
+> criterion counted as untested (PLAT-2733). AC-83 is new and states for Unity
+> what AC-62 already required of a redefined framework macro (PLAT-2608).
 
 > **CR note (PLAT-2522):** AC-66 to AC-70 are new, and AC-60 and AC-61 are
 > more exact. The C and C++ adapters took the last identifier below a
