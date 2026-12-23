@@ -165,11 +165,16 @@ pub enum Diagnostic {
     /// this is almost certainly an authoring mistake — a draft that never
     /// got its front block, a malformed `---` fence, a note filed in the
     /// wrong place — and silence was a real error nobody ever saw.
-    /// `malformed` distinguishes a complete fence block that is not a
-    /// YAML mapping (a sharper finding) from an absent/unterminated block.
+    /// `malformed` is the sharper finding: the file has a frontmatter block
+    /// that is not a YAML mapping, is not closed, or does not begin on the
+    /// first line. Otherwise there is no block at all, and `stated_id` is the
+    /// artifact id that the file states and no loaded document has
+    /// (FR-024-AC-14): a file with one is a document that lost its block, a
+    /// file without one is a README.
     DocumentWithoutFrontmatter {
         path: PathBuf,
         malformed: bool,
+        stated_id: Option<String>,
     },
     /// A caller-supplied path argument failed a path-safety check.
     ///
@@ -351,11 +356,21 @@ impl std::fmt::Display for Diagnostic {
                 f,
                 "UnknownRole: module '{module}' archetype '{archetype}' references role '{role}' which is not in any roles registry"
             ),
-            Self::DocumentWithoutFrontmatter { path, malformed } => {
+            Self::DocumentWithoutFrontmatter {
+                path,
+                malformed,
+                stated_id,
+            } => {
                 if *malformed {
                     write!(
                         f,
-                        "DocumentWithoutFrontmatter: {} has a frontmatter block that is not a YAML mapping — not a document, not loaded",
+                        "DocumentWithoutFrontmatter: {} has a frontmatter block that is not a YAML mapping, is not closed, or does not begin on the first line — not a document, not loaded",
+                        path.display()
+                    )
+                } else if let Some(id) = stated_id {
+                    write!(
+                        f,
+                        "DocumentWithoutFrontmatter: {} states the id {id} but has no frontmatter block — not a document, not loaded",
                         path.display()
                     )
                 } else {
@@ -535,11 +550,21 @@ impl Diagnostic {
                 "archetype": archetype,
                 "role": role,
             }),
-            Self::DocumentWithoutFrontmatter { path, malformed } => json!({
-                "kind": "DocumentWithoutFrontmatter",
-                "path": path.display().to_string(),
-                "malformed": malformed,
-            }),
+            Self::DocumentWithoutFrontmatter {
+                path,
+                malformed,
+                stated_id,
+            } => {
+                let mut value = json!({
+                    "kind": "DocumentWithoutFrontmatter",
+                    "path": path.display().to_string(),
+                    "malformed": malformed,
+                });
+                if let Some(id) = stated_id {
+                    value["stated_id"] = json!(id);
+                }
+                value
+            }
             Self::PathTraversal {
                 argument,
                 path,

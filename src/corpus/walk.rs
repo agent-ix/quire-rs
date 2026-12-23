@@ -20,6 +20,7 @@
 //! state — see `body_cache.rs` for why it does not touch this
 //! invariant.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ use uuid::Uuid;
 
 use crate::ast::QuireDocument;
 use crate::corpus::body_cache::LazyBody;
+use crate::corpus::unread::{opens_frontmatter, row_ids, stated_ids, StatedId};
 use crate::diagnostic::Diagnostic;
 use crate::parser::Header;
 
@@ -236,7 +238,9 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
 
     // Phase 1 — sequential walk (I/O-bound), collect matching paths.
     let symlink_diagnostics = symlink_loop_diagnostics(root);
-    let files = discover_files(root, opts);
+    let discovery = discover_files_observed(root, opts);
+    let walk_diagnostics = discovery.diagnostics(root);
+    let files = discovery.files;
 
     // Phase 2 — data-parallel parse. Each task produces an owned
     // `Outcome`; nothing is shared mutably across threads.
@@ -252,6 +256,7 @@ pub fn load_repo_with(root: &Path, opts: &WalkOptions) -> RepoLoad {
         .collect();
     let mut load = collect_outcomes(outcomes);
     load.diagnostics.extend(symlink_diagnostics);
+    load.diagnostics.extend(walk_diagnostics);
     load
 }
 
@@ -271,6 +276,8 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     // Deterministic order, independent of thread scheduling.
     outcomes.sort_by(|a, b| a.path().cmp(b.path()));
 
+    settle_stated_ids(&mut outcomes);
+
     // Drain owned results into documents + diagnostics, single-threaded.
     let mut documents = Vec::new();
     let mut diagnostics = Vec::new();
@@ -287,6 +294,36 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     RepoLoad {
         documents,
         diagnostics,
+    }
+}
+
+/// Give each file without frontmatter the id that it states and no loaded
+/// document has, neither as its own id nor in a table row.
+#[implements("FR-024-AC-14")]
+fn settle_stated_ids(outcomes: &mut [Outcome]) {
+    let states_any = |outcome: &Outcome| matches!(outcome, Outcome::NotADocument { stated, .. } if !stated.is_empty());
+    if !outcomes.iter().any(states_any) {
+        return;
+    }
+    let mut held: BTreeSet<String> = BTreeSet::new();
+    for outcome in outcomes.iter() {
+        if let Outcome::Loaded { doc, .. } = outcome {
+            held.insert(doc.id.clone());
+            held.extend(row_ids(doc.raw()).map(|id| id.whole));
+        }
+    }
+    for outcome in outcomes {
+        if let Outcome::NotADocument {
+            stated,
+            diag: Diagnostic::DocumentWithoutFrontmatter { stated_id, .. },
+            ..
+        } = outcome
+        {
+            *stated_id = stated
+                .iter()
+                .find(|id| !held.contains(&id.artifact) && !held.contains(&id.whole))
+                .map(|id| id.artifact.clone());
+        }
     }
 }
 
@@ -356,6 +393,9 @@ pub(crate) enum Outcome {
     NotADocument {
         path: PathBuf,
         diag: Diagnostic,
+        /// The ids the file states, until the whole load can say which of
+        /// them a loaded document has.
+        stated: Vec<StatedId>,
     },
 }
 
@@ -381,15 +421,163 @@ pub(crate) fn is_template_dir(name: &std::ffi::OsStr) -> bool {
         .is_some_and(|n| n.starts_with("{{") && n.ends_with("}}"))
 }
 
-pub(crate) fn discover_files(root: &Path, opts: &WalkOptions) -> Vec<PathBuf> {
-    discover_files_observed(root, opts).files
-}
-
-/// Discovery observations for callers whose result must attest exhaustion.
-/// The tolerant loader projects the successful paths and preserves its contract.
+/// What the walk found: the files to read, and everything that keeps the list
+/// from being the whole tree (FR-024-AC-13).
 pub(crate) struct Discovery {
     pub files: Vec<PathBuf>,
+    /// Directories that could not be listed and ignore rules that could not be
+    /// read.
     pub errors: Vec<ignore::Error>,
+    /// Entries under a document name that the walk does not open: links to
+    /// something it does not read, and files that are not regular.
+    pub skipped: Vec<Diagnostic>,
+}
+
+impl Discovery {
+    /// Everything but the files, as load diagnostics in path order.
+    pub(crate) fn diagnostics(&self, root: &Path) -> Vec<Diagnostic> {
+        let mut out = self.skipped.clone();
+        for error in &self.errors {
+            walk_error_diagnostics(error, None, root, &mut out);
+        }
+        out.sort_by_cached_key(ToString::to_string);
+        out.dedup();
+        out
+    }
+}
+
+/// The path that a walk error is about, when it names one.
+pub(crate) fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
+            walk_error_path(err)
+        }
+        ignore::Error::Loop { child, .. } => Some(child),
+        _ => None,
+    }
+}
+
+/// The diagnostics of one walk error: a rule in an ignore file that does not
+/// parse is an unreadable file, anything else an unreadable directory. Only an
+/// ignore file under `root` counts; one above it does not belong to the tree.
+#[implements("FR-024-AC-13")]
+fn walk_error_diagnostics(
+    error: &ignore::Error,
+    path: Option<&Path>,
+    root: &Path,
+    out: &mut Vec<Diagnostic>,
+) {
+    match error {
+        ignore::Error::Partial(errors) => {
+            for error in errors {
+                walk_error_diagnostics(error, path, root, out);
+            }
+        }
+        ignore::Error::WithPath { path, err } => {
+            walk_error_diagnostics(err, Some(path), root, out);
+        }
+        ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
+            walk_error_diagnostics(err, path, root, out);
+        }
+        ignore::Error::Glob { .. } => {
+            if let Some(path) = path.filter(|path| path.starts_with(root)) {
+                out.push(Diagnostic::DocumentUnreadable {
+                    path: path.to_path_buf(),
+                    reason: format!("a line of this ignore file is not a pattern: {error}"),
+                });
+            }
+        }
+        _ => {
+            let path = path.unwrap_or(root);
+            if !path.starts_with(root) {
+                return;
+            }
+            let path = path.to_path_buf();
+            let reason = error.to_string();
+            out.push(if path.is_dir() {
+                Diagnostic::SearchPathUnreadable { path, reason }
+            } else {
+                Diagnostic::DocumentUnreadable { path, reason }
+            });
+        }
+    }
+}
+
+/// A link or special file that the walk met and did not open.
+struct Unopened {
+    path: PathBuf,
+    symlink: bool,
+}
+
+/// Name every unopened entry that can hide a document. A link to something the
+/// walk reads under its own name hides nothing, and neither does a file of
+/// another type.
+#[implements("FR-024-AC-13")]
+fn skipped_entries(
+    root: &Path,
+    opts: &WalkOptions,
+    files: &[PathBuf],
+    directories: &BTreeSet<PathBuf>,
+    unopened: Vec<Unopened>,
+) -> Vec<Diagnostic> {
+    if unopened.is_empty() {
+        return Vec::new();
+    }
+    let files: BTreeSet<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut out = Vec::new();
+    for Unopened { path, symlink } in unopened {
+        let named = has_allowed_extension(&path, &opts.extensions);
+        if !symlink {
+            if named {
+                out.push(Diagnostic::DocumentUnreadable {
+                    path,
+                    reason: "this is not a regular file".to_string(),
+                });
+            }
+            continue;
+        }
+        let target = match std::fs::canonicalize(&path) {
+            Ok(target) => target,
+            Err(error) => {
+                if named || path.extension().is_none() {
+                    out.push(Diagnostic::DocumentUnreadable {
+                        path,
+                        reason: format!("the target of this symbolic link is not there: {error}"),
+                    });
+                }
+                continue;
+            }
+        };
+        // The walk follows no link, so a path it walked is the root and plain
+        // names below it.
+        let walked = target
+            .strip_prefix(&canonical_root)
+            .ok()
+            .map(|relative| root.join(relative));
+        if target.is_dir() {
+            let known = |walked: &PathBuf| walked == root || directories.contains(walked);
+            if !walked.as_ref().is_some_and(known) {
+                out.push(Diagnostic::SearchPathUnreadable {
+                    path,
+                    reason: "a symbolic link to a directory that is not part of the document \
+                             root is not followed"
+                        .to_string(),
+                });
+            }
+        } else if (named || has_allowed_extension(&target, &opts.extensions))
+            && !walked.is_some_and(|walked| files.contains(walked.as_path()))
+        {
+            out.push(Diagnostic::DocumentUnreadable {
+                path,
+                reason: "a symbolic link to a file that is not read as a document of its own is \
+                         not followed"
+                    .to_string(),
+            });
+        }
+    }
+    out
 }
 
 pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discovery {
@@ -414,6 +602,8 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
 
     let mut files = Vec::new();
     let mut errors = Vec::new();
+    let mut directories = BTreeSet::new();
+    let mut unopened = Vec::new();
     for result in builder.build() {
         let entry = match result {
             Ok(entry) => entry,
@@ -426,7 +616,16 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
             errors.push(error.clone());
         }
         let path = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
+        let file_type = entry.file_type();
+        if file_type.is_some_and(|t| t.is_dir()) {
+            directories.insert(path.to_path_buf());
+            continue;
+        }
+        if !file_type.is_some_and(|t| t.is_file()) {
+            unopened.push(Unopened {
+                path: path.to_path_buf(),
+                symlink: file_type.is_some_and(|t| t.is_symlink()),
+            });
             continue;
         }
         if !has_allowed_extension(path, &opts.extensions) {
@@ -434,7 +633,12 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
         }
         files.push(path.to_path_buf());
     }
-    Discovery { files, errors }
+    let skipped = skipped_entries(root, opts, &files, &directories, unopened);
+    Discovery {
+        files,
+        errors,
+        skipped,
+    }
 }
 
 /// The corpus-membership rule, in one place (CR-044): a markdown file is a
@@ -497,19 +701,37 @@ fn parse_text(path: &Path, text: String) -> Outcome {
     // contributes nothing. Never re-suppressed by filename — the CR-044
     // rule holds. Frontmatter present but naming an unregistered type keeps
     // today's behavior — error under `Strict`, warning under `Okf`.
-    // `Malformed` (a complete fence block that is not a YAML mapping) is the
-    // sharper finding; absent/unterminated blocks read as a misplaced or draft
-    // file (FR-006 status classification). The status comes from the SAME
+    // `malformed` is the sharper finding: the author wrote a block and it is
+    // not a YAML mapping, is not closed, or does not begin on the first line.
+    // A file without any block that states an id of its own is a document that
+    // lost it; the load settles that when it knows every id. The status comes from the SAME
     // extraction that decided membership — recovering it used to cost a
     // second, copying `extract_frontmatter` over the whole text (CR-055).
     let (header, status) = crate::parser::parse_header_status(&text);
     let Some(header) = header else {
-        let malformed = status == crate::parser::FrontmatterStatus::Malformed;
+        // UTF-16 without a byte order mark is valid UTF-8 with a NUL beside
+        // every ASCII letter, so it gets here instead of failing the read.
+        if text.contains('\0') {
+            return Outcome::Failed {
+                diag: Diagnostic::DocumentUnreadable {
+                    path: path.to_path_buf(),
+                    reason: "the file has NUL characters, so it is not UTF-8 text".to_string(),
+                },
+            };
+        }
+        let malformed =
+            status == crate::parser::FrontmatterStatus::Malformed || opens_frontmatter(&text);
         return Outcome::NotADocument {
             path: path.to_path_buf(),
             diag: Diagnostic::DocumentWithoutFrontmatter {
                 path: path.to_path_buf(),
                 malformed,
+                stated_id: None,
+            },
+            stated: if malformed {
+                Vec::new()
+            } else {
+                stated_ids(path, &text)
             },
         };
     };
@@ -746,9 +968,9 @@ mod tests {
             .diagnostics
             .iter()
             .filter_map(|d| match d {
-                Diagnostic::DocumentWithoutFrontmatter { path, malformed } => {
-                    Some((path, *malformed))
-                }
+                Diagnostic::DocumentWithoutFrontmatter {
+                    path, malformed, ..
+                } => Some((path, *malformed)),
                 _ => None,
             })
             .collect();

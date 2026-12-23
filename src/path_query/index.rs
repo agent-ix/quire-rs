@@ -158,6 +158,8 @@ type Adjacency = BTreeMap<String, BTreeMap<Address, Vec<Candidate>>>;
 pub struct PathQueryCorpus {
     pub(super) modules: PathQueryModules,
     pub(super) members: BTreeMap<String, SnapshotMember>,
+    /// The paths a member's load could not read, by member.
+    pub(super) unread: BTreeMap<String, Vec<String>>,
     pub(super) nodes: BTreeMap<Address, Node>,
     pub(super) ambiguous_nodes: BTreeSet<Address>,
     occurrences: Vec<SourceOccurrence>,
@@ -223,6 +225,7 @@ impl PathQueryCorpus {
         let mut corpus = Self {
             modules: modules.clone(),
             members,
+            unread: BTreeMap::new(),
             nodes: node_index,
             ambiguous_nodes,
             occurrences,

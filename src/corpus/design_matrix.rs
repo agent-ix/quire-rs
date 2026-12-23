@@ -22,6 +22,7 @@ use super::relation_report::{
     RelationReportError, RelationReportMember, RelationRow, RowState,
 };
 use super::spec::Spec;
+use super::unread::{require_all_read, DocumentsUnread, UnreadDocument};
 use crate::coverage::{CoverageMatrixCriterion, CoverageMatrixRequirement};
 use crate::registry::Registry;
 
@@ -153,6 +154,18 @@ pub struct DesignMatrix {
     pub entries: Vec<DesignMatrixEntry>,
     /// Required relations dropped while loading their declaring modules.
     pub errors: Vec<DroppedRelation>,
+    /// Documents this result does not contain because they were not read
+    /// (FR-024-AC-13). Omitted when every document was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_documents: Vec<UnreadDocument>,
+}
+
+impl DesignMatrix {
+    /// Refuse a result that a document is missing from. A strict consumer
+    /// calls this first: no number of an incomplete result can pass.
+    pub fn require_all_read(&self) -> Result<(), DocumentsUnread> {
+        require_all_read(&self.unread_documents)
+    }
 }
 
 /// Implements: FR-092
@@ -174,6 +187,7 @@ pub fn design_matrix(
 ) -> Result<DesignMatrix, RelationReportError> {
     let join = design_join(corpus, registry, members)?;
     let errors = join.errors;
+    let unread_documents = join.unread_documents;
 
     // The obliged document's id and blocks per (repo, document path), the
     // blocks in section (design_relations) order.
@@ -227,7 +241,11 @@ pub fn design_matrix(
         });
     }
     entries.sort_by(|a, b| (&a.repo, &a.document).cmp(&(&b.repo, &b.document)));
-    Ok(DesignMatrix { entries, errors })
+    Ok(DesignMatrix {
+        entries,
+        errors,
+        unread_documents,
+    })
 }
 
 fn entry_of(

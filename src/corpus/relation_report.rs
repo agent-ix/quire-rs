@@ -15,12 +15,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
 use super::required_relations::{is_satisfied, obliged, rejected_by_to_where, to_where_selects};
 use super::spec::Spec;
+use super::unread::{require_all_read, DocumentsUnread, UnreadDocument};
 use crate::coverage::{CoverageMatrixRequirement, CoverageMatrixStatus};
 use crate::registry::Registry;
 use crate::traceability::{RelationDirection, RequiredRelation};
@@ -371,9 +373,21 @@ pub struct RelationReport {
     /// Their valid siblings still appear in `relations`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<DroppedRelation>,
+    /// Documents this result does not contain because they were not read
+    /// (FR-024-AC-13). Omitted when every document was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_documents: Vec<UnreadDocument>,
     /// Generic flow report, present only when a loaded module declares rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<super::FlowReport>,
+}
+
+impl RelationReport {
+    /// Refuse a result that a document is missing from. A strict consumer
+    /// calls this first: no number of an incomplete result can pass.
+    pub fn require_all_read(&self) -> Result<(), DocumentsUnread> {
+        require_all_read(&self.unread_documents)
+    }
 }
 
 /// A required relation dropped while loading its declaring module.
@@ -443,6 +457,7 @@ pub fn design_join(
         return Ok(RelationReport {
             relations: vec![],
             errors,
+            unread_documents: unread_of(corpus, registry, members),
             flow: None,
         });
     };
@@ -465,6 +480,16 @@ pub fn design_join(
         Linking::Join,
         errors,
     ))
+}
+
+#[implements("FR-084-AC-33")]
+fn unread_of(
+    corpus: &Spec,
+    registry: &Registry,
+    members: &[RelationReportMember<'_>],
+) -> Vec<UnreadDocument> {
+    let roots: Vec<&Path> = members.iter().map(|member| member.root).collect();
+    corpus.unread_documents(Some(registry), &roots)
 }
 
 fn check_members(
@@ -512,6 +537,7 @@ fn report_of(
             .map(|relation| ctx.section(relation, &model_exclude, &mut records))
             .collect(),
         errors,
+        unread_documents: unread_of(corpus, registry, members),
         flow: super::flow_rules::flow_report(corpus, registry, &context.flow_edges, &roots),
     }
 }

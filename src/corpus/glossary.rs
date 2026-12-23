@@ -9,7 +9,8 @@
 use std::path::Path;
 
 use crate::ast::QuireDocument;
-use crate::corpus::walk::{discover_files, is_document, WalkOptions};
+use crate::corpus::unread::opens_frontmatter;
+use crate::corpus::walk::{discover_files_observed, is_document, WalkOptions};
 use crate::corpus::Spec;
 use crate::query::{self, ListPattern};
 
@@ -67,11 +68,20 @@ pub fn glossary_terms_from_path_with_diagnostics(
     let opts = WalkOptions::default();
     let mut terms: Vec<String> = Vec::new();
     let mut diagnostics: Vec<crate::diagnostic::Diagnostic> = Vec::new();
-    for path in discover_files(root, &opts) {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+    let discovery = discover_files_observed(root, &opts);
+    diagnostics.extend(discovery.diagnostics(root));
+    for path in discovery.files {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                diagnostics.push(crate::diagnostic::Diagnostic::DocumentUnreadable {
+                    path,
+                    reason: error.to_string(),
+                });
+                continue;
+            }
         };
-        // Same membership rule as the corpus walk (CR-044). `discover_files`
+        // Same membership rule as the corpus walk (CR-044). The walk
         // used to apply a `{README.md, tests.md}` skip that this function
         // inherited without asking for it; when the skip went, the scope here
         // would have silently widened to every stray `.md`. A repository's
@@ -85,7 +95,9 @@ pub fn glossary_terms_from_path_with_diagnostics(
                 diagnostics.push(crate::diagnostic::Diagnostic::DocumentWithoutFrontmatter {
                     path: path.clone(),
                     malformed: crate::parser::frontmatter::extract_frontmatter_ref(&text).status
-                        == crate::parser::FrontmatterStatus::Malformed,
+                        == crate::parser::FrontmatterStatus::Malformed
+                        || opens_frontmatter(&text),
+                    stated_id: None,
                 });
             }
             continue;
@@ -263,7 +275,7 @@ mod tests {
     // this scanner reads raw text rather than (CR-044)
     // building a `Spec`, so it needs the membership rule applied explicitly.
     // It used to inherit the walk's `{README.md, tests.md}` skip through
-    // `discover_files`; when that skip went, the scope here would have widened
+    // the walk; when that skip went, the scope here would have widened
     // in silence to every stray `.md`. A repository's ubiquitous language is
     // defined by its documents.
     #[trace("FR-024-AC-11")]

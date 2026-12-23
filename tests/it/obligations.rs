@@ -663,6 +663,37 @@ fn selected_inventory_declarative_controls() {
     }
 }
 
+/// A document that the walk does not open is missing from the inventory, unless
+/// the model excludes it.
+#[cfg(unix)]
+#[trace("FR-053-AC-18", "FR-024-AC-13")]
+#[test]
+fn a_link_that_is_not_followed_leaves_the_inventory_incomplete() {
+    use quire_rs::obligation::inventory::{InventoryCauseCode, InventoryTerminal};
+    let root = tempfile::tempdir().expect("directory");
+    write(root.path(), "shared/FR-002.txt", "text");
+    std::os::unix::fs::symlink("shared/FR-002.txt", root.path().join("FR-002.md"))
+        .expect("symlink");
+    let inventory = selected_at(root.path());
+    assert_eq!(inventory.terminal(), InventoryTerminal::Incomplete);
+    let causes = inventory.causes();
+    assert_eq!(causes.len(), 1);
+    assert_eq!(causes[0].code(), InventoryCauseCode::DocumentUnreadable);
+    assert!(causes[0]
+        .document()
+        .is_some_and(|path| path.ends_with("FR-002.md")));
+
+    let mut model = model_of("obligations");
+    model.exclude.push("FR-002.md".to_string());
+    let excluded = quire_rs::obligation::inventory(
+        root.path(),
+        &model,
+        &["acceptance-criterion"],
+        Default::default(),
+    );
+    assert_eq!(excluded.terminal(), InventoryTerminal::Complete);
+}
+
 #[trace("FR-053-AC-15")]
 #[test]
 fn selected_inventory_validates_the_real_request() {

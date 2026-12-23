@@ -331,7 +331,9 @@ pub fn check_plain_language_repo_load(
     let mut skipped_inputs = Vec::new();
     for diagnostic in &load.diagnostics {
         match diagnostic {
-            Diagnostic::DocumentWithoutFrontmatter { path, malformed } => {
+            Diagnostic::DocumentWithoutFrontmatter {
+                path, malformed, ..
+            } => {
                 let reason = if *malformed {
                     "malformed-frontmatter"
                 } else {
@@ -343,7 +345,8 @@ pub fn check_plain_language_repo_load(
                     message: "file is not a corpus document and was not analyzed".to_string(),
                 });
             }
-            Diagnostic::DocumentUnreadable { path, reason } => {
+            Diagnostic::DocumentUnreadable { path, reason }
+            | Diagnostic::SearchPathUnreadable { path, reason } => {
                 skipped_inputs.push(SkippedPlainLanguageInput {
                     path: path.clone(),
                     reason: "unreadable".to_string(),

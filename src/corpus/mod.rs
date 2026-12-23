@@ -30,6 +30,7 @@ pub mod spec;
 mod table_assertions;
 pub mod trace_refs;
 pub mod unlinked;
+pub mod unread;
 pub mod validate;
 pub mod vocabulary_coverage;
 pub mod walk;
@@ -52,6 +53,7 @@ pub use relation_report::{
 pub use resolve::{harvest_edges, Edge, Resolution};
 pub use spec::{CorpusError, CorpusMember, Spec};
 pub use unlinked::{unlinked_references, UnlinkedFix, UnlinkedReason, UnlinkedReference};
+pub use unread::{DocumentsUnread, UnreadDocument, UnreadReason};
 pub use validate::{
     validate_bundle, validate_bundle_at, validate_corpus, BundleFinding, BundlePosture,
     BundleReport,

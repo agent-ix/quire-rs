@@ -782,6 +782,9 @@ pub enum StrictCause {
     UnbackedRows,
     /// At least one complete status contradicts its backing.
     ContradictedStatus,
+    /// At least one document was not read, so the counts are not of the whole
+    /// corpus.
+    UnreadDocuments,
 }
 
 /// Complete ordered reasons to print before mapping rejection to exit 1.
@@ -817,6 +820,7 @@ pub enum WaiverPolicy {
 #[implements("FR-078-AC-8")]
 #[implements("FR-078-AC-16")]
 #[implements("FR-050-AC-66")]
+#[implements("FR-050-AC-81")]
 pub fn strict_decision(
     report: &CoverageReport,
     declared_inputs: &[DeclaredInputError],
@@ -838,6 +842,9 @@ pub fn strict_decision(
     }
     if !report.status_lies.is_empty() {
         inherited.push(StrictCause::ContradictedStatus);
+    }
+    if report.require_all_read().is_err() {
+        inherited.push(StrictCause::UnreadDocuments);
     }
     let evidence: Vec<EvidenceResult> = report
         .evidence_results

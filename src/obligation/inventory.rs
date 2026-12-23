@@ -126,7 +126,9 @@ impl fmt::Display for InventoryCauseDetail {
                 Diagnostic::DocumentUnreadable { path, reason } => {
                     write!(formatter, "cannot read {}: {reason}", path.display())
                 }
-                Diagnostic::DocumentWithoutFrontmatter { path, malformed } => {
+                Diagnostic::DocumentWithoutFrontmatter {
+                    path, malformed, ..
+                } => {
                     let state = if *malformed { "malformed" } else { "absent" };
                     write!(formatter, "{state} frontmatter in {}", path.display())
                 }
@@ -936,7 +938,7 @@ pub fn inventory(
     let discovery = walk::discover_files_observed(&canonical, &WalkOptions::default());
     for error in discovery.errors {
         if !walk_error_excluded(&error, &canonical, &model_exclude, &excludes) {
-            let path = walk_error_path(&error).map(Path::to_path_buf);
+            let path = walk::walk_error_path(&error).map(Path::to_path_buf);
             result.cause(
                 InventoryCauseCode::WalkFailed,
                 None,
@@ -944,6 +946,25 @@ pub fn inventory(
                 None,
                 None,
                 InventoryCauseDetail::Walk(error),
+            );
+        }
+    }
+    // A link that is not followed can hide a document, so the inventory is not
+    // complete either.
+    for diagnostic in discovery.skipped {
+        let path = match &diagnostic {
+            Diagnostic::DocumentUnreadable { path, .. }
+            | Diagnostic::SearchPathUnreadable { path, .. } => path.clone(),
+            _ => continue,
+        };
+        if !excluded_from_all(&canonical, &path, &model_exclude, &excludes) {
+            result.cause(
+                InventoryCauseCode::DocumentUnreadable,
+                None,
+                Some(&path),
+                None,
+                None,
+                InventoryCauseDetail::Diagnostic(diagnostic),
             );
         }
     }
@@ -1462,17 +1483,6 @@ fn excluded_from_all(root: &Path, path: &Path, model: &ExcludeSet, sources: &[Ex
     model.excludes(root, path) || sources.iter().all(|exclude| exclude.excludes(root, path))
 }
 
-fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
-    match error {
-        ignore::Error::WithPath { path, .. } => Some(path),
-        ignore::Error::WithLineNumber { err, .. } | ignore::Error::WithDepth { err, .. } => {
-            walk_error_path(err)
-        }
-        ignore::Error::Loop { child, .. } => Some(child),
-        _ => None,
-    }
-}
-
 fn walk_error_excluded(
     error: &ignore::Error,
     root: &Path,
@@ -1483,8 +1493,7 @@ fn walk_error_excluded(
         ignore::Error::Partial(errors) => errors
             .iter()
             .all(|error| walk_error_excluded(error, root, model, sources)),
-        _ => {
-            walk_error_path(error).is_some_and(|path| excluded_from_all(root, path, model, sources))
-        }
+        _ => walk::walk_error_path(error)
+            .is_some_and(|path| excluded_from_all(root, path, model, sources)),
     }
 }

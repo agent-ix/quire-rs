@@ -729,6 +729,13 @@ fn project_relation_observations(
         return Ok(Vec::new());
     };
     let model_exclude = ExcludeSet::compile_validated(&model.exclude);
+    let unread = spec.unread_documents(Some(registry), &[root]);
+    if let Some(outside) = unread.iter().find(|u| Path::new(&u.path).is_absolute()) {
+        return Err(AssuranceError::PathOutsideRoot {
+            path: outside.path.clone().into(),
+            root: root.to_path_buf(),
+        });
+    }
     let mut observations = Vec::new();
     for relation in &model.required_relations {
         let subjects: Vec<_> =
@@ -759,16 +766,14 @@ fn project_relation_observations(
                 });
             }
         }
-        for diagnostic in spec.diagnostics() {
-            if let Diagnostic::DocumentUnreadable { path, reason } = diagnostic {
-                observations.push(AssuranceRelationObservation {
-                    declaration: relation.name.clone(),
-                    subject: Some(relative_path(root, path)?),
-                    availability: RelationAvailability::Unknown,
-                    freshness: AssuranceFreshness::Unknown,
-                    reason: Some(reason.clone()),
-                });
-            }
+        for unread in &unread {
+            observations.push(AssuranceRelationObservation {
+                declaration: relation.name.clone(),
+                subject: Some(unread.path.clone()),
+                availability: RelationAvailability::Unknown,
+                freshness: AssuranceFreshness::Unknown,
+                reason: Some(unread.message.clone()),
+            });
         }
     }
     observations.sort_by(|left, right| {

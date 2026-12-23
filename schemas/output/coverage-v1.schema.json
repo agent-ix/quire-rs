@@ -196,6 +196,14 @@
         "$ref": "#/$defs/Suspicion"
       }
     },
+    "unread_documents": {
+      "type": "array",
+      "minItems": 1,
+      "description": "FR-050-AC-80: documents that are in none of this report's lists and counts, because they were not read. Ordered by path. ABSENT when every document was read. A strict consumer fails a report that has it.",
+      "items": {
+        "$ref": "#/$defs/UnreadDocument"
+      }
+    },
     "engine": {
       "$ref": "#/$defs/EngineProvenance"
     }
@@ -1514,6 +1522,31 @@
           "type": "integer",
           "minimum": 1,
           "description": "1-based document line of the criterion."
+        }
+      }
+    },
+    "UnreadDocument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason", "message"],
+      "description": "FR-024-AC-13: one document, or directory of documents, that was not read.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file or directory, relative to the scope root."
+        },
+        "repo": {
+          "type": "string",
+          "description": "The identity of the corpus member that holds it. ABSENT when it declares none."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
+        },
+        "message": {
+          "type": "string",
+          "description": "The same, for a person."
         }
       }
     }

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Component;
+use std::path::{Component, Path};
 
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -13,9 +13,9 @@ use super::wire::{
     normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
 };
 use crate::corpus::resolve::extract_target_id;
+use crate::corpus::unread::unread_inputs;
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
-use crate::diagnostic::Diagnostic;
 use crate::registry::Registry;
 use crate::semantic::relations::{extract_path_rows, located_relationships, RowDisposition};
 
@@ -79,12 +79,10 @@ impl PathQueryCorpus {
             return Err(PathQueryError::invalid("/members"));
         }
         loader.members.extend(by_repo.into_values());
-        Ok(Self::from_occurrences(
-            loader.members,
-            loader.nodes,
-            loader.occurrences,
-            &modules,
-        ))
+        let mut corpus =
+            Self::from_occurrences(loader.members, loader.nodes, loader.occurrences, &modules);
+        corpus.unread = loader.unread;
+        Ok(corpus)
     }
 }
 
@@ -97,6 +95,8 @@ struct OccurrenceLoader<'a> {
     frontmatter: FamilyList<'a>,
     rows: FamilyList<'a>,
     members: Vec<SnapshotMember>,
+    /// The paths each member's load could not read.
+    unread: BTreeMap<String, Vec<String>>,
     nodes: Vec<SourceNode>,
     occurrences: Vec<SourceOccurrence>,
 }
@@ -126,6 +126,7 @@ impl<'a> OccurrenceLoader<'a> {
             frontmatter,
             rows,
             members: Vec::new(),
+            unread: BTreeMap::new(),
             nodes: Vec::new(),
             occurrences: Vec::new(),
         }
@@ -133,19 +134,22 @@ impl<'a> OccurrenceLoader<'a> {
 
     fn load_member(&mut self, member: usize, snapshot: &mut SnapshotMember) {
         let view = self.spec.member_view(member);
-        let mut partial = view.load_diagnostics().iter().any(|diagnostic| {
-            matches!(
-                diagnostic,
-                Diagnostic::DocumentUnreadable { .. }
-                    | Diagnostic::SearchPathMissing { .. }
-                    | Diagnostic::SearchPathNotADirectory { .. }
-                    | Diagnostic::SearchPathUnreadable { .. }
-                    | Diagnostic::DocumentWithoutFrontmatter {
-                        malformed: true,
-                        ..
-                    }
-            )
+        let root = view.documents().into_iter().find_map(|document| {
+            let relative = document.provenance_path();
+            let depth = relative.components().count();
+            (relative != document.path)
+                .then(|| document.path.ancestors().nth(depth))
+                .flatten()
         });
+        let unread: Vec<String> =
+            unread_inputs(&view, Some(self.registry), root.unwrap_or(Path::new("")))
+                .into_iter()
+                .map(|unread| unread.path)
+                .collect();
+        let mut partial = !unread.is_empty();
+        if partial {
+            self.unread.insert(snapshot.repo.clone(), unread);
+        }
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())
             .then(|| crate::corpus::validate::semantic_index_of(&view, self.registry));
