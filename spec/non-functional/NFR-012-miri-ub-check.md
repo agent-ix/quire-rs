@@ -21,7 +21,13 @@ relationships:
 > Miri-tested crate), ran >1h, and `rust-lib-cookiecutter` treats "miri-on-main" as
 > opt-in. Dependency unsoundness is covered by **cargo-audit** (RUSTSEC advisories,
 > [NFR-014](./NFR-014-advisory-checking.md)) + tight pins ([NFR-009](./NFR-009-dependency-pinning.md)).
-> All ACs below are retired (un-bolded; excluded from the AC→TC integrity tally).
+> All criteria and metrics below are retired.
+
+> **CR note (retired verification methods — PLAT-2759, 2026-12-23):** The
+> criteria and metrics below are not obligations after the retirement of the Miri
+> job. Their verification method is `Withdrawn` and their ids are not reused. The
+> word `(RETIRED)` in a statement retires nothing: coverage reads the method cell
+> ([FR-050](../functional/FR-050-declarative-coverage-computation.md)).
 
 ## Statement
 
@@ -53,18 +59,18 @@ Even safe Rust can encounter UB through unsound dep crates. miri's runtime check
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-012-AC-1 | (RETIRED) `.github/workflows/ci.yml` contains a `miri:` job that runs `cargo +nightly miri test --lib` on weekly schedule + workflow_dispatch + tag push. | Inspection |
-| NFR-012-AC-2 | (RETIRED) The job uses caching (`Swatinem/rust-cache@v2`) to amortize the nightly toolchain install. | Inspection |
-| NFR-012-AC-3 | (RETIRED) Test suite under `cargo miri test --lib` completes in under 30 minutes on the GitHub-hosted Ubuntu runner. | Analysis |
-| NFR-012-AC-4 | (RETIRED) A miri-flagged UB violation is recorded as a P0 issue with the offending stack trace. | Demonstration |
-| NFR-012-AC-5 | (RETIRED) The `miri` job runs without the `python` feature; a doc note records that the FFI layer is out of miri's scope and is covered by [NFR-018](./NFR-018-ffi-sanitizer-lanes.md) sanitizer lanes + the [FR-023](../functional/FR-023-python-binding-surface.md) pytest harness. | Inspection |
+| NFR-012-AC-1 | (RETIRED) `.github/workflows/ci.yml` contains a `miri:` job that runs `cargo +nightly miri test --lib` on weekly schedule + workflow_dispatch + tag push. | Withdrawn |
+| NFR-012-AC-2 | (RETIRED) The job uses caching (`Swatinem/rust-cache@v2`) to amortize the nightly toolchain install. | Withdrawn |
+| NFR-012-AC-3 | (RETIRED) Test suite under `cargo miri test --lib` completes in under 30 minutes on the GitHub-hosted Ubuntu runner. | Withdrawn |
+| NFR-012-AC-4 | (RETIRED) A miri-flagged UB violation is recorded as a P0 issue with the offending stack trace. | Withdrawn |
+| NFR-012-AC-5 | (RETIRED) The `miri` job runs without the `python` feature; a doc note records that the FFI layer is out of miri's scope and is covered by [NFR-018](./NFR-018-ffi-sanitizer-lanes.md) sanitizer lanes + the [FR-023](../functional/FR-023-python-binding-surface.md) pytest harness. | Withdrawn |
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| Miri job (RETIRED) — UB violations on safe-Rust core | 0 | 0 | dynamic-analysis-sanitizer (Miri; RETIRED, superseded by `forbid(unsafe_code)`) |
-| First-party UB surface remaining after `#![forbid(unsafe_code)]` | 0 | 0 | compile-time-check ([NFR-003](./NFR-003-zero-unsafe.md)) |
+| Miri job (RETIRED) — UB violations on safe-Rust core | 0 | 0 | Withdrawn |
+| (RETIRED) First-party UB surface remaining after `#![forbid(unsafe_code)]` | 0 | 0 | Withdrawn |
 
 ## Verification
 
