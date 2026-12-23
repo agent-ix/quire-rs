@@ -4,7 +4,6 @@
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use super::suites::declaration;
 use super::tree::Tree;
 use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -84,7 +83,8 @@ pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
 fn cpp_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
     let source = tree.extraction.source_of(&test.path)?;
     let (suite, name) = test.qualified_name.split_once('.')?;
-    let macro_name = declaration(source, test)
+    let macro_name = tree
+        .declaration(test)
         .split(|c: char| c != '_' && !c.is_ascii_alphanumeric())
         .next()?;
     let pattern = match macro_name {

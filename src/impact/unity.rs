@@ -38,8 +38,10 @@ mod registration {
 
     use super::Runner;
     use crate::impact::files::{is_c_family, visit, with_tree};
-    use crate::impact::suites::declaration;
-    use crate::symbols::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
+    use crate::impact::tree::{from_symbol, line_starts};
+    use crate::symbols::{
+        stable_id, DiagnosticSeverity, SourceFile, SymbolDiagnostic, SymbolExtraction, SymbolKind,
+    };
     use crate::traceability::SourceLanguage;
 
     /// The calls that run a function as a Unity test: the macro, the function of a
@@ -64,31 +66,46 @@ mod registration {
                     .push(at);
             }
         }
-        let is_external = |symbol: &Symbol| {
-            let source = extraction.source_of(&symbol.path).unwrap_or_default();
-            let head = declaration(source, symbol).split('(').next();
+        // The first byte of each line of the files looked into so far.
+        let mut starts: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        let read: &SymbolExtraction = extraction;
+        let mut is_external = |at: usize| {
+            let symbol = &read.symbols[at];
+            let source = read.source_of(&symbol.path).unwrap_or_default();
+            let lines = starts
+                .entry(&symbol.path)
+                .or_insert_with(|| line_starts(source));
+            let head = from_symbol(source, lines, symbol).split('(').next();
             !head.is_some_and(|head| head.split_whitespace().any(|word| word == "static"))
         };
+        let mut redefined = Vec::new();
         let mut runners = Vec::new();
         let mut tests = BTreeSet::new();
-        for file in &extraction.files {
+        for file in &read.files {
             let mut runner = Runner {
                 path: file.path.clone(),
                 lines: Vec::new(),
                 tests: BTreeSet::new(),
             };
-            for (name, line) in registrations(file) {
+            let calls = match registrations(file) {
+                Ok(calls) => calls,
+                Err(diagnostic) => {
+                    redefined.push(diagnostic);
+                    continue;
+                }
+            };
+            for (name, line) in calls {
                 let found = definitions
                     .get(name.as_str())
                     .into_iter()
                     .flatten()
                     .copied();
                 let (own, other): (Vec<usize>, Vec<usize>) =
-                    found.partition(|at| extraction.symbols[*at].path == file.path);
+                    found.partition(|at| read.symbols[*at].path == file.path);
                 // A name that several programs define is a test in each of them.
                 let named: Vec<usize> = if own.is_empty() {
                     let mut other = other;
-                    other.retain(|at| is_external(&extraction.symbols[*at]));
+                    other.retain(|at| is_external(*at));
                     other
                 } else {
                     own
@@ -98,7 +115,7 @@ mod registration {
                 }
                 runner.lines.push(line);
                 for at in named {
-                    let path = extraction.symbols[at].path.clone();
+                    let path = read.symbols[at].path.clone();
                     runner.tests.insert((path, name.clone()));
                     tests.insert(at);
                 }
@@ -126,19 +143,23 @@ mod registration {
                         })
                 })
         });
+        extraction.diagnostics.extend(redefined);
         runners
     }
 
-    /// The function that each registration in `file` names, with its line.
-    fn registrations(file: &SourceFile) -> Vec<(String, usize)> {
+    /// The function that each registration in `file` names, with its line. A file that
+    /// defines or undefines one of the macros itself registers nothing that can be
+    /// known (FR-051-AC-62), and gives a diagnostic.
+    fn registrations(file: &SourceFile) -> Result<Vec<(String, usize)>, SymbolDiagnostic> {
         if !is_c_family(file.language)
             || !REGISTRATIONS.iter().any(|name| file.source.contains(name))
         {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let source = file.source.as_str();
-        with_tree(file, |root| {
+        let read = with_tree(file, |root| {
             let mut found = Vec::new();
+            let mut redefined = None;
             let mut disabled: Vec<Range<usize>> = Vec::new();
             visit(root, |node| {
                 if disabled
@@ -148,14 +169,48 @@ mod registration {
                     return false;
                 }
                 disabled.extend(disabled_part(node, source));
+                redefined = redefined.or_else(|| redefined_macro(node, source));
                 if let Some(name) = registered_name(node, source) {
                     found.push((name.to_owned(), node.start_position().row + 1));
                 }
                 true
             });
-            found
-        })
-        .unwrap_or_default()
+            (found, redefined)
+        });
+        match read {
+            Some((found, Some((name, line)))) if !found.is_empty() => Err(SymbolDiagnostic {
+                path: file.path.clone(),
+                reason: format!(
+                    "redefined-registration: {}:{line} this file defines or undefines {name} \
+                     itself, so its calls make nothing a test",
+                    file.path
+                ),
+                severity: DiagnosticSeverity::Warning,
+            }),
+            Some((found, _)) => Ok(found),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// The registration macro that `node` defines or undefines, with the line.
+    fn redefined_macro(node: Node<'_>, source: &str) -> Option<(&'static str, usize)> {
+        let name = match node.kind() {
+            "preproc_def" | "preproc_function_def" => {
+                text(node.child_by_field_name("name")?, source)
+            }
+            "preproc_call" => text(node, source)
+                .trim_start()
+                .strip_prefix('#')?
+                .trim_start()
+                .strip_prefix("undef")?
+                .split_whitespace()
+                .next()?,
+            _ => return None,
+        };
+        let found = REGISTRATIONS
+            .into_iter()
+            .find(|macro_name| *macro_name == name)?;
+        Some((found, node.start_position().row + 1))
     }
 
     /// The function that the call `node` registers.

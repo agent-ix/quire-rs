@@ -15,6 +15,7 @@ use crate::traceability::{SourceLanguage, TraceabilityModel};
 mod completeness;
 mod files;
 mod filter;
+mod layout;
 mod links;
 mod suites;
 mod tree;
@@ -23,9 +24,9 @@ mod unity;
 pub use files::{covered_language, FileAnalysis, FileAnalysisStatus, TagRelation};
 pub use filter::TestFilter;
 
-use completeness::Lookup;
+use completeness::{Lookup, SharedTests};
+use layout::Layout;
 use links::FileLinks;
-use suites::TestKey;
 use tree::Tree;
 
 /// Inclusive, one-based changed line range.
@@ -248,6 +249,17 @@ pub enum ImpactFinding {
         line: usize,
         /// Qualified name of the symbol around the tag, or the path when none is.
         symbol: String,
+    },
+    /// Changed code that tests share, and possibly others than the selected ones: a
+    /// suite, a fixture, a hook, or a test that another class can inherit. Run every
+    /// test of the file and of the suites and programs that use it. This finding is about
+    /// the selection; it says nothing against a tag.
+    SharedTestCodeChanged {
+        path: String,
+        side: RevisionSide,
+        /// Qualified name of the changed symbol.
+        symbol: String,
+        changed_lines: LineRange,
     },
     /// The head revision holds tests in a language whose tags of this relation were
     /// not read, because the traceability model declares no form of them.
@@ -1020,7 +1032,12 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         let base_links = FileLinks::new(&base_tree, path, &spec_ids);
         let head_links = FileLinks::new(&head_tree, path, &spec_ids);
         let head_links = head_links.as_ref();
-        for (tree, links) in [(&base_tree, base_links.as_ref()), (&head_tree, head_links)] {
+        let base_layout = layout_of(&base_tree, path);
+        let head_layout = layout_of(&head_tree, path);
+        for (tree, links, layout) in [
+            (&base_tree, base_links.as_ref(), &base_layout),
+            (&head_tree, head_links, &head_layout),
+        ] {
             let side = tree.side;
             let ranges: Vec<LineRange> = changes
                 .iter()
@@ -1040,11 +1057,10 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                     }));
                 continue;
             };
-            let untitled = tree
-                .parts(path)
-                .and_then(|parts| parts.file)
-                .map(files::untitled_tests)
-                .unwrap_or_default();
+            let left = head_links
+                .filter(|_| side == RevisionSide::Base)
+                .map(|links| (links, &head_layout));
+            let mut shared: BTreeMap<usize, SharedTests> = BTreeMap::new();
             for range in ranges {
                 report.findings.extend(links.file_level_findings(range));
                 let mut settled = Vec::new();
@@ -1081,6 +1097,31 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             };
                             select(path, &symbol.qualified_name, reason);
                         }
+                        if links.is_inherited(at) {
+                            report
+                                .findings
+                                .push(shared_code_finding(symbol, side, range));
+                        }
+                        settled.push(symbol);
+                    } else if links.is_shared(at) {
+                        if links.changes_own_code(at, range, layout) {
+                            let tests = shared.entry(at).or_insert_with(|| {
+                                SharedTests::new(links, layout, at, left, &head_tree)
+                            });
+                            for (path, name) in &tests.found {
+                                let reason = ImpactReason::SharedTestCode {
+                                    changed_path: symbol.path.clone(),
+                                    changed_lines: range,
+                                    shared_symbol: symbol.qualified_name.clone(),
+                                };
+                                select(path, name, reason);
+                            }
+                            if !tests.is_all {
+                                report
+                                    .findings
+                                    .push(shared_code_finding(symbol, side, range));
+                            }
+                        }
                         settled.push(symbol);
                     } else if !ids.is_empty() {
                         settled.push(symbol);
@@ -1091,29 +1132,6 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             changed_lines: range,
                         });
                         settled.push(symbol);
-                    } else if let Some(tests) = links.sharing_tests(at) {
-                        let is_settled = if links.changes_own_code(at, range) {
-                            let tests = head_tests(&head_tree, head_links, side, symbol, tests);
-                            for (path, name) in &tests {
-                                let reason = ImpactReason::SharedTestCode {
-                                    changed_path: symbol.path.clone(),
-                                    changed_lines: range,
-                                    shared_symbol: symbol.qualified_name.clone(),
-                                };
-                                select(path, name, reason);
-                            }
-                            // A suite that the change deletes leaves nothing to run.
-                            !tests.is_empty()
-                                || head_tree
-                                    .named(path, &symbol.qualified_name)
-                                    .next()
-                                    .is_none()
-                        } else {
-                            true
-                        };
-                        if is_settled {
-                            settled.push(symbol);
-                        }
                     }
                     let had_link = symbol.kind == SymbolKind::TestFunction || !ids.is_empty();
                     if let Some(rest) =
@@ -1158,7 +1176,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                         }
                     }
                 }
-                let open = completeness::open_lines(range, &settled, &untitled);
+                let open = completeness::open_lines(range, &settled, layout);
                 report
                     .unmapped_changes
                     .extend(open.into_iter().map(|lines| UnmappedChange {
@@ -1313,31 +1331,19 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     Ok(report)
 }
 
-/// The tests that the head revision holds of those that run shared test code. For
-/// the base side these are the tests that ran it there, and those that run what is
-/// left of `symbol` in the head file `links`.
-#[implements("FR-099-AC-22", "FR-099-AC-24")]
-fn head_tests(
-    head: &Tree,
-    links: Option<&FileLinks>,
-    side: RevisionSide,
-    symbol: &Symbol,
-    tests: BTreeSet<TestKey>,
-) -> BTreeSet<(String, String)> {
-    let mut found: BTreeSet<(String, String)> = tests
-        .into_iter()
-        .filter(|(path, name)| head.has_test(path, name))
-        .map(|(path, name)| (path.to_owned(), name.to_owned()))
-        .collect();
-    if let Some(links) = links.filter(|_| side == RevisionSide::Base) {
-        let same = links.named(&symbol.qualified_name).iter();
-        found.extend(
-            same.filter_map(|at| links.sharing_tests(*at))
-                .flatten()
-                .map(|(path, name)| (path.to_owned(), name.to_owned())),
-        );
+fn layout_of(tree: &Tree, path: &str) -> Layout {
+    tree.parts(path)
+        .and_then(|parts| Some(Layout::new(parts.file?, &parts.symbols)))
+        .unwrap_or_default()
+}
+
+fn shared_code_finding(symbol: &Symbol, side: RevisionSide, range: LineRange) -> ImpactFinding {
+    ImpactFinding::SharedTestCodeChanged {
+        path: symbol.path.clone(),
+        side,
+        symbol: symbol.qualified_name.clone(),
+        changed_lines: range,
     }
-    found
 }
 
 /// The finding for a base-side test or linked symbol whose tag or test syntax the

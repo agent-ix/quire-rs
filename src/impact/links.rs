@@ -11,6 +11,7 @@ use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::files::is_c_family;
+use super::layout::Layout;
 use super::suites::{tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
@@ -107,6 +108,8 @@ pub(super) struct FileLinks<'a> {
     /// The declared symbols of each qualified name.
     by_name: BTreeMap<&'a str, Vec<usize>>,
     nesting: Nesting,
+    /// Whether each symbol is a hook of a Unity program.
+    is_hook: Vec<bool>,
     /// The tokens of each symbol that is the innermost one around them.
     mentions: Vec<Vec<&'a Mention>>,
     /// The tokens in no declared symbol.
@@ -156,6 +159,11 @@ impl<'a> FileLinks<'a> {
             spec,
             by_name,
             nesting: Nesting::new(&parts.symbols),
+            is_hook: parts
+                .symbols
+                .iter()
+                .map(|symbol| tests_of_hook(tree, symbol).is_some())
+                .collect(),
             mentions,
             file_mentions,
             lines: file.source.lines().collect(),
@@ -200,7 +208,7 @@ impl<'a> FileLinks<'a> {
                 || !(self.nesting.is_suite(at)
                     || self.nesting.is_in_test_code(at)
                     || self.is_namespace(symbol)
-                    || tests_of_hook(self.tree, symbol).is_some()))
+                    || self.is_hook[at]))
     }
 
     /// A C++ namespace, which names a scope and holds no behaviour of its own.
@@ -218,36 +226,51 @@ impl<'a> FileLinks<'a> {
                 })
     }
 
-    /// The tests of this revision that run the shared test code at `at`: a suite,
-    /// or a hook of a Unity program. `None` for any other symbol.
+    /// Whether the symbol is shared test code: a suite, or a hook of a Unity program.
+    /// In Rust such code is a production symbol.
     #[implements("FR-099-AC-22")]
-    pub(super) fn sharing_tests(&self, at: usize) -> Option<BTreeSet<TestKey<'a>>> {
-        let symbol = self.symbol(at);
-        if symbol.language == SourceLanguage::Rust {
-            None
-        } else if self.nesting.is_suite(at) {
-            Some(tests_of_suite(self.tree, self.path, &self.nesting, at))
+    pub(super) fn is_shared(&self, at: usize) -> bool {
+        self.symbol(at).language != SourceLanguage::Rust
+            && (self.nesting.is_suite(at) || self.is_hook[at])
+    }
+
+    /// The tests found in this revision that run the shared test code at `at`.
+    #[implements("FR-099-AC-22")]
+    pub(super) fn sharing_tests(&self, at: usize) -> BTreeSet<TestKey<'a>> {
+        if self.is_hook[at] {
+            tests_of_hook(self.tree, self.symbol(at)).unwrap_or_default()
         } else {
-            tests_of_hook(self.tree, symbol)
+            tests_of_suite(self.tree, self.path, &self.nesting, at)
         }
     }
 
-    /// Whether `range` touches a line of the shared test code at `at` that is not
-    /// blank and that no test or suite inside it holds.
+    /// Whether another class can run the Python test at `at`, because something names
+    /// the class around it.
     #[implements("FR-099-AC-22")]
-    pub(super) fn changes_own_code(&self, at: usize, range: LineRange) -> bool {
+    pub(super) fn is_inherited(&self, at: usize) -> bool {
+        self.symbol(at).language == SourceLanguage::Python
+            && self.nesting.suite_of(at).is_some_and(|suite| {
+                let class = self.symbol(suite).bare_name();
+                self.tree.classes().is_named(class)
+            })
+    }
+
+    /// Whether `range` touches a line of the shared test code at `at` that is not
+    /// blank and that no test or suite inside it holds alone.
+    #[implements("FR-099-AC-22")]
+    pub(super) fn changes_own_code(&self, at: usize, range: LineRange, layout: &Layout) -> bool {
         let symbol = self.symbol(at);
         let start = first_attached_line(symbol).max(range.start);
         let end = symbol.end_line.min(range.end).min(self.lines.len());
-        let mut own: Vec<bool> = (start..=end)
-            .map(|line| !self.lines[line - 1].trim().is_empty())
-            .collect();
+        let mut own: Vec<bool> = (start..=end).map(|line| !layout.is_blank(line)).collect();
         for inner in 0..self.parts.symbols.len() {
             let held = self.symbol(inner);
-            if self.nesting.holds(at, inner)
+            let lines = first_attached_line(held).max(start)..=held.end_line.min(end);
+            if !lines.is_empty()
                 && (held.kind == SymbolKind::TestFunction || self.nesting.is_suite(inner))
+                && self.nesting.holds(at, inner)
             {
-                for line in first_attached_line(held).max(start)..=held.end_line.min(end) {
+                for line in lines.filter(|line| !layout.is_crowded(*line)) {
                     own[line - start] = false;
                 }
             }

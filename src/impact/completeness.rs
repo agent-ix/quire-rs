@@ -1,7 +1,8 @@
 //! When a selection is complete (FR-099-AC-22). This module holds the whole rule:
 //!
 //! 1. each changed file was read in full: [`report_file`];
-//! 2. each changed line has an outcome: [`open_lines`];
+//! 2. each changed line has an outcome: [`open_lines`], and for shared test code
+//!    [`SharedTests`];
 //! 3. each test tag for a looked-up id was read: [`Lookup`].
 //!
 //! What a part does not find in order becomes a finding or an unmapped change, and
@@ -13,6 +14,7 @@ use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::files::{self, is_c_family, FileAnalysisStatus, TagRelation};
+use super::layout::Layout;
 use super::links::{self, FileLinks, SpecIds};
 use super::tree::Tree;
 use super::{
@@ -119,47 +121,72 @@ fn changes_test(path: &str, changes: &[&FileChange], base: &Tree, head: &Tree) -
     })
 }
 
-/// The lines of `changed` that led to nothing. `settled` are the symbols whose
-/// change has an outcome, and `untitled` the tests that are no symbol: what stands
-/// around such a test says nothing about it.
+/// The lines of `changed` that led to nothing. `settled` are the symbols whose change
+/// has an outcome.
 #[implements("FR-099-AC-2", "FR-099-AC-22")]
 pub(super) fn open_lines(
     changed: LineRange,
     settled: &[&Symbol],
-    untitled: &[LineRange],
+    layout: &Layout,
 ) -> Vec<LineRange> {
-    let mut open = uncovered_ranges(changed, settled);
-    for test in untitled {
-        let is_in_test = settled.iter().any(|symbol| {
-            symbol.kind == SymbolKind::TestFunction
-                && symbol.line <= test.start
-                && test.end <= symbol.end_line
-        });
-        let lines = LineRange {
-            start: test.start.max(changed.start),
-            end: test.end.min(changed.end),
-        };
-        if is_in_test || lines.start > lines.end {
-            continue;
-        }
-        let inside: Vec<&Symbol> = settled
-            .iter()
-            .copied()
-            .filter(|symbol| test.start < symbol.line && symbol.end_line < test.end)
-            .collect();
-        open.extend(uncovered_ranges(lines, &inside));
-    }
-    open.sort_unstable();
-    let mut merged: Vec<LineRange> = Vec::new();
-    for range in open {
-        match merged.last_mut() {
-            Some(last) if range.start <= last.end.saturating_add(1) => {
-                last.end = last.end.max(range.end);
+    uncovered_ranges(changed, settled)
+        .into_iter()
+        .filter_map(|mut lines| {
+            while lines.start <= lines.end && layout.is_blank(lines.start) {
+                lines.start += 1;
             }
-            _ => merged.push(range),
+            while lines.start < lines.end && layout.is_blank(lines.end) {
+                lines.end -= 1;
+            }
+            (lines.start <= lines.end).then_some(lines)
+        })
+        .collect()
+}
+
+/// The tests that run changed shared test code: a suite, or a hook of a Unity
+/// program.
+pub(super) struct SharedTests {
+    /// Path and name of each test found in the head revision.
+    pub(super) found: BTreeSet<(String, String)>,
+    /// Whether the syntax proves that there are no others. Finding a test proves
+    /// nothing about the next one, so without this the change has a finding.
+    pub(super) is_all: bool,
+}
+
+impl SharedTests {
+    /// The tests for the shared code at `at` of `links`, which is the base or the head
+    /// side of a file. For the base side these are the tests that ran it there and are
+    /// left, and those that run what is left of it.
+    #[implements("FR-099-AC-22", "FR-099-AC-24")]
+    pub(super) fn new(
+        links: &FileLinks,
+        layout: &Layout,
+        at: usize,
+        head: Option<(&FileLinks, &Layout)>,
+        head_tree: &Tree,
+    ) -> Self {
+        let symbol = links.symbol(at);
+        let mut tests = links.sharing_tests(at);
+        let mut is_all = layout.is_closed(symbol);
+        let mut left = BTreeSet::new();
+        if let Some((links, layout)) = head {
+            for other in links.named(&symbol.qualified_name) {
+                if links.is_shared(*other) {
+                    left.extend(links.sharing_tests(*other));
+                }
+                is_all &= layout.is_closed(links.symbol(*other));
+            }
+        }
+        tests.retain(|(path, name)| head_tree.has_test(path, name));
+        Self {
+            found: tests
+                .into_iter()
+                .chain(left)
+                .map(|(path, name)| (path.to_owned(), name.to_owned()))
+                .collect(),
+            is_all,
         }
     }
-    merged
 }
 
 fn uncovered_ranges(changed: LineRange, symbols: &[&Symbol]) -> Vec<LineRange> {
@@ -208,6 +235,9 @@ pub(super) struct Lookup<'a> {
     /// The unbound tokens of the head revision, by normalized id.
     mentions: BTreeMap<String, Vec<&'a Mention>>,
     links: BTreeMap<&'a str, Option<FileLinks<'a>>>,
+    /// The path and folded text of each file that the engine does not cover and that
+    /// can hold a test.
+    uncovered: Vec<(&'a str, String)>,
     /// The result of each id looked up so far, `None` where the search refused.
     results: BTreeMap<String, Option<SearchResult>>,
 }
@@ -237,6 +267,7 @@ impl<'a> Lookup<'a> {
             spec,
             forms,
             mentions,
+            uncovered: Vec::new(),
             links: BTreeMap::new(),
             results: BTreeMap::new(),
         }
@@ -252,6 +283,7 @@ impl<'a> Lookup<'a> {
         let key = normalized_trace_id(id);
         if !self.results.contains_key(&key) {
             if self.results.is_empty() {
+                self.uncovered = head_files_not_covered(self.head);
                 findings.extend(self.unread_languages());
             }
             findings.extend(self.unread_tags(id, &key));
@@ -335,20 +367,29 @@ impl<'a> Lookup<'a> {
                 });
             }
         }
-        findings.extend(
-            self.head
-                .snapshot
-                .files
-                .iter()
-                .filter(|(path, source)| {
-                    files::covered_language(path).is_none()
-                        && files::is_uncovered_test_language(path)
-                        && contains_upstream_item(source, id)
-                })
-                .map(|(path, _)| ImpactFinding::UnsupportedSource { path: path.clone() }),
-        );
+        let id = folded(id);
+        let naming = self
+            .uncovered
+            .iter()
+            .filter(|(_, text)| contains_upstream_item(text, &id));
+        findings.extend(naming.map(|(path, _)| ImpactFinding::UnsupportedSource {
+            path: (*path).to_owned(),
+        }));
         findings
     }
+}
+
+fn head_files_not_covered<'a>(head: &Tree<'a>) -> Vec<(&'a str, String)> {
+    let files = head.snapshot.files.iter();
+    files
+        .filter(|(path, _)| files::covered_language(path).is_none() && !files::holds_no_tests(path))
+        .map(|(path, source)| (path.as_str(), folded(source)))
+        .collect()
+}
+
+/// `text` in one spelling of ids: `fr_001_ac_1` is `FR-001-AC-1`.
+fn folded(text: &str) -> String {
+    text.to_ascii_uppercase().replace('_', "-")
 }
 
 /// Whether a C or C++ file includes a unit test framework.

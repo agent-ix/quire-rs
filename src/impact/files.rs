@@ -4,6 +4,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 #[cfg(any(
+    feature = "rust-symbols",
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
@@ -13,7 +14,7 @@ use quire_code_extraction::{parse_file, tree_sitter::Node, Language};
 use serde::Serialize;
 
 use super::tree::{FileParts, Tree};
-use super::{LineRange, RevisionSide};
+use super::RevisionSide;
 use crate::symbols::{language_of, DiagnosticSeverity, SourceFile, SymbolDiagnostic, SymbolKind};
 use crate::traceability::{DeclarationKind, SourceLanguage, TraceabilityModel};
 
@@ -80,17 +81,19 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
     })
 }
 
-/// Whether `path` is in a language that impact analysis does not cover and that
-/// tests are written in: shell or plain JavaScript.
+/// Whether files of the kind of `path` hold no tests: documents, data and
+/// specifications in QSL. Every other kind, a file without an ending included, can
+/// hold a test, so that a language nobody thought of is reported and not passed over.
 #[implements("FR-099-AC-23")]
-pub(super) fn is_uncovered_test_language(path: &str) -> bool {
-    language_of(Path::new(path)) == Some(SourceLanguage::Shell)
-        || Path::new(path)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                matches!(extension, "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts")
-            })
+pub(super) fn holds_no_tests(path: &str) -> bool {
+    const KINDS: [&str; 13] = [
+        "md", "markdown", "adoc", "rst", "txt", "json", "toml", "lock", "csv", "svg", "css", "qsl",
+        "native",
+    ];
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| KINDS.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
 /// Whether `language` is C or C++, whose tags are comments.
@@ -188,7 +191,9 @@ fn has_syntax_error(file: &SourceFile) -> bool {
         feature = "cpp-symbols"
     ))]
     {
-        with_tree(file, |root| root.has_error()).unwrap_or(false)
+        // A Rust file is extracted in full or not at all.
+        file.language != SourceLanguage::Rust
+            && with_tree(file, |root| root.has_error()).unwrap_or(false)
     }
     #[cfg(not(any(
         feature = "python-symbols",
@@ -203,9 +208,9 @@ fn has_syntax_error(file: &SourceFile) -> bool {
 }
 
 /// Read the syntax tree of a file that extraction accepted, as extraction read it.
-/// `None` for Rust, whose files extraction reads in full or not at all, and for a
-/// language that this build has no grammar for.
+/// `None` for a language that this build has no grammar for.
 #[cfg(any(
+    feature = "rust-symbols",
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
@@ -213,6 +218,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
 ))]
 pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) -> Option<T> {
     let grammar = match file.language {
+        #[cfg(feature = "rust-symbols")]
+        SourceLanguage::Rust => Language::Rust,
         #[cfg(feature = "python-symbols")]
         SourceLanguage::Python => Language::Python,
         #[cfg(feature = "typescript-symbols")]
@@ -237,6 +244,8 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
 
 /// Go through `root` in source order. `enter` says whether to go into a node.
 #[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
     feature = "cpp-symbols"
@@ -302,83 +311,6 @@ fn bare_code(line: &str) -> String {
     code.push_str(rest);
     code.retain(|c| !c.is_whitespace());
     code
-}
-
-/// The lines of each TypeScript test whose title extraction cannot read, because
-/// it is computed or spans lines. Such a test is no symbol (FR-051-AC-18).
-#[implements("FR-099-AC-22")]
-pub(super) fn untitled_tests(file: &SourceFile) -> Vec<LineRange> {
-    #[cfg(feature = "typescript-symbols")]
-    if file.language == SourceLanguage::Typescript {
-        return with_tree(file, |root| {
-            let mut found = Vec::new();
-            visit(root, |node| {
-                if is_untitled_test(node, &file.source) {
-                    found.push(LineRange {
-                        start: node.start_position().row + 1,
-                        end: node.end_position().row + 1,
-                    });
-                }
-                true
-            });
-            found
-        })
-        .unwrap_or_default();
-    }
-    let _ = file;
-    Vec::new()
-}
-
-#[cfg(feature = "typescript-symbols")]
-fn is_untitled_test(node: Node<'_>, source: &str) -> bool {
-    let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default();
-    if node.kind() != "call_expression" {
-        return false;
-    }
-    // `it.each(rows)` is only the callee of the call that registers.
-    let is_callee = node.parent().is_some_and(|outer| {
-        outer.kind() == "call_expression" && outer.child_by_field_name("function") == Some(node)
-    });
-    let mut callee = node.child_by_field_name("function");
-    let base = loop {
-        match callee {
-            Some(name) if name.kind() == "identifier" => break text(name),
-            Some(member) if member.kind() == "member_expression" => {
-                let is_suite = member
-                    .child_by_field_name("property")
-                    .is_some_and(|property| matches!(text(property), "describe" | "suite"));
-                if is_suite {
-                    return false;
-                }
-                callee = member.child_by_field_name("object");
-            }
-            Some(call) if call.kind() == "call_expression" => {
-                callee = call.child_by_field_name("function");
-            }
-            _ => return false,
-        }
-    };
-    if is_callee || !matches!(base, "test" | "it" | "xtest" | "xit") {
-        return false;
-    }
-    let Some(arguments) = node.child_by_field_name("arguments") else {
-        return false;
-    };
-    let mut cursor = arguments.walk();
-    let mut arguments = arguments.named_children(&mut cursor);
-    let Some(title) = arguments.next() else {
-        return false;
-    };
-    let is_read = title.kind() == "string"
-        || title.kind() == "template_string"
-            && title.start_position().row == title.end_position().row;
-    !is_read
-        && arguments.any(|argument| {
-            matches!(
-                argument.kind(),
-                "arrow_function" | "function_expression" | "identifier"
-            )
-        })
 }
 
 #[cfg(all(

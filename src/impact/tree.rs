@@ -1,8 +1,9 @@
 //! One revision of the source, indexed by path, symbol and Unity runner once, so
 //! that no lookup of the analysis scans the repository.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::suites::Classes;
 use super::unity::Runner;
 use super::{RevisionSide, SourceSnapshot};
 use crate::symbols::trace::{Mention, RangeInTraceTag, SymbolGraph, UnattachedSyntax};
@@ -14,12 +15,37 @@ use crate::traceability::SourceLanguage;
 pub(super) struct FileParts<'a> {
     /// The file as extraction read it, or `None` when it could not.
     pub(super) file: Option<&'a SourceFile>,
+    /// The first byte of each line of the file.
+    line_starts: Vec<usize>,
     pub(super) symbols: Vec<&'a Symbol>,
     pub(super) mentions: Vec<&'a Mention>,
     pub(super) diagnostics: Vec<&'a SymbolDiagnostic>,
     pub(super) unattached: Vec<&'a UnattachedSyntax>,
     /// Id ranges in tags, which bind nothing.
     pub(super) ranges: Vec<&'a RangeInTraceTag>,
+}
+
+impl<'a> FileParts<'a> {
+    /// The source from the declaration of `symbol` on.
+    pub(super) fn declaration(&self, symbol: &Symbol) -> &'a str {
+        self.file.map_or("", |file| {
+            from_symbol(&file.source, &self.line_starts, symbol)
+        })
+    }
+}
+
+/// The first byte of each line of `source`.
+pub(super) fn line_starts(source: &str) -> Vec<usize> {
+    let breaks = source.match_indices('\n').map(|(at, _)| at + 1);
+    std::iter::once(0).chain(breaks).collect()
+}
+
+/// `source` from the declaration of `symbol` on. `line_starts` are those of `source`.
+pub(super) fn from_symbol<'s>(source: &'s str, line_starts: &[usize], symbol: &Symbol) -> &'s str {
+    line_starts
+        .get(symbol.line.saturating_sub(1))
+        .and_then(|start| source.get(start + symbol.column.saturating_sub(1)..))
+        .unwrap_or_default()
 }
 
 /// The declaration line and the id of each relation, by symbol id.
@@ -33,7 +59,9 @@ pub(super) struct Tree<'a> {
     pub(super) graph: &'a SymbolGraph,
     /// Covered languages in the tree that this build cannot read.
     pub(super) unavailable: &'a [SourceLanguage],
-    pub(super) runners: &'a [Runner],
+    /// The runners in each file, and those that register a test of it.
+    runners: BTreeMap<&'a str, Vec<&'a Runner>>,
+    classes: Classes<'a>,
     files: BTreeMap<&'a str, FileParts<'a>>,
     /// The declarations of each path and qualified name.
     names: BTreeMap<(&'a str, &'a str), Vec<&'a Symbol>>,
@@ -52,7 +80,9 @@ impl<'a> Tree<'a> {
     ) -> Self {
         let mut files: BTreeMap<&str, FileParts> = BTreeMap::new();
         for file in &extraction.files {
-            files.entry(&file.path).or_default().file = Some(file);
+            let parts = files.entry(&file.path).or_default();
+            parts.file = Some(file);
+            parts.line_starts = line_starts(&file.source);
         }
         let mut names: BTreeMap<(&str, &str), Vec<&Symbol>> = BTreeMap::new();
         for symbol in &extraction.symbols {
@@ -86,13 +116,21 @@ impl<'a> Tree<'a> {
             let ids = implements.entry(&edge.symbol_id).or_default();
             ids.push((edge.line, edge.trace_id.as_str()));
         }
+        let mut runners_of: BTreeMap<&str, Vec<&Runner>> = BTreeMap::new();
+        for runner in runners {
+            let tests = runner.tests.iter().map(|(path, _)| path.as_str());
+            for path in tests.chain([runner.path.as_str()]).collect::<BTreeSet<_>>() {
+                runners_of.entry(path).or_default().push(runner);
+            }
+        }
         Self {
             side,
             snapshot,
             extraction,
             graph,
             unavailable,
-            runners,
+            runners: runners_of,
+            classes: Classes::new(&files),
             files,
             names,
             verifies,
@@ -127,6 +165,24 @@ impl<'a> Tree<'a> {
     ) -> impl Iterator<Item = &'a Symbol> + 's {
         let declared = self.names.get(&(path, name));
         declared.into_iter().flatten().copied()
+    }
+
+    /// The runners that register tests in `path` or of `path`.
+    pub(super) fn runners(&self, path: &str) -> &[&'a Runner] {
+        self.runners
+            .get(path)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn classes(&self) -> &Classes<'a> {
+        &self.classes
+    }
+
+    /// The source from the declaration of `symbol` on.
+    pub(super) fn declaration(&self, symbol: &Symbol) -> &'a str {
+        self.parts(&symbol.path)
+            .map_or("", |parts| parts.declaration(symbol))
     }
 
     /// Whether this revision holds the test `name` in `path`.

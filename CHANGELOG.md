@@ -35,15 +35,22 @@ bumps; once 1.0 ships, semver is strict.
   which the module declares no `verifies` form.
 - **Breaking:** `ImpactFinding::UnreadTestTag` and `ImpactFinding::UnreadLanguageTags`
   report test tags for a selected id that were not read, in unchanged files too
-  (FR-099-AC-23). A shell or JavaScript file that names such an id gives an
-  `UnsupportedSource` finding.
+  (FR-099-AC-23). Every file in an uncovered language that names such an id gives an
+  `UnsupportedSource` finding, except documents, data and QSL.
 - **Breaking:** a changed line of a test suite, fixture or Unity hook selects the tests
-  that run it, with `ImpactReason::SharedTestCode`. A line without any outcome, such as
-  a constant in a C++ namespace, is an unmapped change (FR-099-AC-22).
+  found to run it, with `ImpactReason::SharedTestCode`, and gives the finding
+  `ImpactFinding::SharedTestCodeChanged`: run the whole suite. A TypeScript `describe`
+  block that shows all its tests gives no such finding. A line without any outcome, such
+  as a constant in a C++ namespace, is an unmapped change (FR-099-AC-22).
+- A changed blank line is no unmapped change, in Rust too, unless it is in a string or a
+  comment, directly below a comment, or after a continued line (FR-099-AC-2).
 - A test that only loses lines is selected, and a symbol that loses its tag by a
   deletion is unlinked, in Rust too.
 - A Unity test that another supplied file or a helper of `main` registers is a test
-  (FR-099-AC-24).
+  (FR-099-AC-24). A file that defines or undefines `RUN_TEST` itself registers nothing
+  and gives a finding.
+- A test of the Unity fixture extension, `TEST(group, name)` in a C file, is not read as
+  a test. Its tag for a selected id gives an `UnreadTestTag` finding.
 - `impact::covered_language` names the language of a path that impact analysis covers.
 - An id on an exported TypeScript class or a first-line suite belongs to that symbol in
   trace search, not to the file (FR-077-AC-2).

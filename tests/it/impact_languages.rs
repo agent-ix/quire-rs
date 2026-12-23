@@ -7,7 +7,7 @@ use ix_trace_rs::trace;
 use quire_rs::impact::{
     analyze, covered_language, CallerSearchStatus, FileAnalysisStatus, FileChange, ImpactFinding,
     ImpactInput, ImpactReason, ImpactReport, LineRange, RevisionSide, SourceSnapshot, TagRelation,
-    TestFilter, UnmappedChange,
+    TestFilter,
 };
 use quire_rs::symbols::extract_file;
 use quire_rs::symbols::trace::bind;
@@ -172,6 +172,26 @@ fn unlinked(report: &ImpactReport) -> Vec<&str> {
         .collect()
 }
 
+/// The name in every finding about shared test code.
+fn shared(report: &ImpactReport) -> Vec<&str> {
+    report
+        .findings
+        .iter()
+        .filter_map(|finding| match finding {
+            ImpactFinding::SharedTestCodeChanged { symbol, .. } => Some(symbol.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every finding except those that only say that shared test code changed.
+fn tag_findings(report: &ImpactReport) -> Vec<&ImpactFinding> {
+    let is_shared =
+        |finding: &&ImpactFinding| matches!(finding, ImpactFinding::SharedTestCodeChanged { .. });
+    let findings = report.findings.iter();
+    findings.filter(|finding| !is_shared(finding)).collect()
+}
+
 fn selected(report: &ImpactReport) -> Vec<(&str, &str)> {
     report
         .selected_tests
@@ -224,8 +244,8 @@ fn added_test_with_an_unknown_requirement_is_a_finding_and_a_valid_tag_is_not() 
         let wrong = source.replace("ID", "FR-009-AC-1");
         let report = run(&[], &[(path, &wrong)]);
         assert_eq!(
-            report.findings,
-            [ImpactFinding::UnresolvedId {
+            tag_findings(&report),
+            [&ImpactFinding::UnresolvedId {
                 path: path.into(),
                 trace_id: "FR-009-AC-1".into(),
                 symbol: name.into(),
@@ -238,9 +258,11 @@ fn added_test_with_an_unknown_requirement_is_a_finding_and_a_valid_tag_is_not() 
 
         let valid = source.replace("ID", "FR-001-AC-1");
         let report = run(&[], &[(path, &valid)]);
-        assert_eq!(report.findings, [], "{path}");
+        assert_eq!(tag_findings(&report), [] as [&ImpactFinding; 0], "{path}");
         assert_eq!(selected(&report), [(path, name)]);
-        assert!(report.selection_complete, "{path}: {report:?}");
+        // Another file can extend a new class.
+        let is_class = name.starts_with("TestCart.");
+        assert_eq!(report.selection_complete, !is_class, "{path}: {report:?}");
     }
 }
 
@@ -281,9 +303,10 @@ fn a_wrong_tag_that_the_change_corrects_or_deletes_is_not_a_finding() {
     for (path, _, source) in TAGGED_TESTS {
         let wrong = source.replace("ID", "FR-009-AC-1");
         let valid = source.replace("ID", "FR-001-AC-1");
-        assert_eq!(run(&[(path, &wrong)], &[(path, &valid)]).findings, []);
+        let corrected = run(&[(path, &wrong)], &[(path, &valid)]);
+        assert!(tag_findings(&corrected).is_empty(), "{corrected:?}");
         let deleted = run(&[(path, &wrong)], &[]);
-        assert_eq!(deleted.findings, []);
+        assert!(tag_findings(&deleted).is_empty(), "{deleted:?}");
         assert_eq!(selected(&deleted), []);
     }
     let computed =
@@ -873,7 +896,10 @@ fn a_change_of_shared_test_code_selects_the_tests_that_run_it() {
                 changed_lines: LineRange { start: 2, end: 2 },
                 shared_symbol: suite.into(),
             }));
-        assert!(report.selection_complete, "{path}: {report:?}");
+        // A `describe` block shows its tests; a class can be extended elsewhere.
+        let is_closed = path.ends_with(".ts");
+        assert_eq!(shared(&report).is_empty(), is_closed);
+        assert_eq!(report.selection_complete, is_closed, "{path}: {report:?}");
     }
 
     // A blank line changes no test, and a line of one test is that test's alone.
@@ -918,23 +944,20 @@ fn a_change_of_a_base_suite_selects_the_tests_of_each_derived_suite() {
             ("t/test_b.py", "TestDerived.test_b")
         ]
     );
+    assert_eq!(shared(&report), ["TestBase"]);
+    assert!(!report.selection_complete);
 }
 
 #[trace("FR-099-AC-22")]
 #[test]
-fn a_change_in_a_test_with_a_computed_title_is_unmapped() {
-    let source = "describe(\"cart\", () => {\n  it(title, () => {\n    trace(\"FR-001-AC-1\");\n  });\n  it(\"adds\", () => {});\n});\n";
+fn a_change_in_a_test_with_a_computed_title_leaves_the_selection_open() {
+    let test = "it(title, () => {\n  trace(\"FR-001-AC-1\");\n});\n";
     let path = "t/b.test.ts";
+    assert_eq!(open_after(path, 2, test), [LineRange { start: 2, end: 2 }]);
+    let source = format!("describe(\"cart\", () => {{\n{test}  it(\"adds\", () => {{}});\n}});\n");
     let changes = head_lines(path, 3, 3);
-    let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
-    assert_eq!(
-        report.unmapped_changes,
-        [UnmappedChange {
-            path: path.into(),
-            side: RevisionSide::Head,
-            lines: LineRange { start: 3, end: 3 },
-        }]
-    );
+    let report = run_with(verifies_forms(), &[], &[(path, &source)], changes, None);
+    assert_eq!(shared(&report), ["cart"]);
     assert!(!report.selection_complete);
 }
 
@@ -1053,14 +1076,32 @@ fn a_language_whose_test_tags_cannot_be_read_makes_the_selection_incomplete() {
 #[trace("FR-099-AC-23")]
 #[test]
 fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
-    for path in ["t/a.test.js", "t/a.sh"] {
-        let named = "# FR-001-AC-1\n# FR-001-AC-1\n";
+    // No list of languages that hold tests can be complete.
+    for path in [
+        "t/a.test.js",
+        "t/a.sh",
+        "t/a.bash",
+        "t/a.zsh",
+        "t/run-tests",
+        "t/cart_test.go",
+        "t/CartTest.java",
+        "t/CartTests.cs",
+        "t/a.c++",
+        "T/A.CPP",
+        "t/a.unknown",
+    ] {
+        let named = "#!/bin/bash\n# FR-001-AC-1\nfr_001_ac_1() { true; }\n";
         let report = run_beside(verifies_forms(), path, named);
         let unsupported = ImpactFinding::UnsupportedSource { path: path.into() };
         assert_eq!(report.findings, [unsupported]);
         assert!(!report.selection_complete);
         let other = run_beside(verifies_forms(), path, "# FR-001-AC-10\n");
         assert_eq!(other.findings, [], "{path}");
+    }
+    // A document or data names an id and tests nothing.
+    for path in ["spec/FR-001.md", "README.MD", "matrix.json", "rules/a.qsl"] {
+        let report = run_beside(verifies_forms(), path, "FR-001-AC-1\n");
+        assert!(report.selection_complete, "{path}: {report:?}");
     }
 }
 
@@ -1117,4 +1158,147 @@ fn a_tag_that_a_class_or_a_suite_claims_is_not_a_mention_of_the_file_too() {
     assert_eq!(owners(class), (1, vec![]));
     let suite = "describe(\"cart\", () => {}); // FR-001-AC-1\n";
     assert_eq!(owners(suite), (0, vec![Some("cart".into())]));
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_block_that_could_hold_an_unread_test_leaves_the_selection_open() {
+    // The changed line is the hook on line 2 or, where there is none, that line.
+    let cases = [
+        // Closed: every member is a read test, a hook, a declaration or a closed block.
+        ("  beforeEach(() => reset());\n  const row = { a: 1 };\n  const make = () => cart();\n  // A comment.\n  it(\"adds\", async () => { await make(); });\n  it.each([1, 2])(\"adds %i\", () => {});\n  describe(\"rows\", () => {\n    it(\"drops\", () => {});\n  });\n", true),
+        // Computed title, unknown runner name, loop, call of a helper.
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  it(title, () => {});\n", false),
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  fit(\"drops\", () => {});\n", false),
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  for (const row of rows) it(row, () => {});\n", false),
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  contract(\"drops\");\n", false),
+        ("  beforeEach(() => reset());\n  const names = contract();\n  it(\"adds\", () => {});\n", false),
+        ("  beforeEach(contract());\n  it(\"adds\", () => {});\n", false),
+        // The open block is a member.
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  describe(\"rows\", () => {\n    it(title, () => {});\n  });\n", false),
+        ("  beforeEach(() => reset());\n  it(\"adds\", () => {});\n  describe(\"rows\", contract);\n", false),
+        // The only change is in the open block.
+        ("  describe(\"rows\", () => { beforeEach(() => reset());\n    contract(); });\n  it(\"adds\", () => {});\n", false),
+        // A read test on the same line.
+        ("  it(\"adds\", () => {}); it(title, () => {});\n", false),
+    ];
+    let path = "t/a.test.ts";
+    let run_line_2 = |source: &str| {
+        let changes = head_lines(path, 2, 2);
+        run_with(verifies_forms(), &[], &[(path, source)], changes, None)
+    };
+    for (members, is_complete) in cases {
+        let source = format!("describe(\"cart\", () => {{\n{members}}});\n");
+        let report = run_line_2(&source);
+        assert_eq!(report.selection_complete, is_complete, "{members}");
+        assert_eq!(shared(&report).is_empty(), is_complete, "{members}");
+        // Code around the block decides whether and where it runs.
+        for outer in ["for (const mode of modes) ", "export default "] {
+            let report = run_line_2(&format!("{outer}{source}"));
+            assert!(!report.selection_complete, "{outer}{members}");
+        }
+    }
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_hook_of_a_nested_suite_without_a_read_test_is_open() {
+    let source = "describe(\"cart\", () => {\n  it(\"adds\", () => {});\n  describe(\"rows\", () => {\n    beforeEach(() => reset());\n    for (const row of rows) it(row.name, () => check(row));\n  });\n});\n";
+    let path = "t/a.test.ts";
+    let changes = head_lines(path, 4, 4);
+    let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
+    assert_eq!(shared(&report), ["rows"]);
+    assert!(!report.selection_complete);
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_change_of_a_python_class_that_runs_inherited_tests_is_open() {
+    let source = "class TestBase:\n    def test_a(self):\n        pass\n\nclass TestFast(TestBase):\n    size = 1\n\n    def test_b(self):\n        pass\n";
+    let path = "t/test_a.py";
+    let change = |line| {
+        let changes = head_lines(path, line, line);
+        run_with(verifies_forms(), &[], &[(path, source)], changes, None)
+    };
+    assert_eq!(shared(&change(6)), ["TestFast"]);
+    // TestFast runs test_a too.
+    let inherited = change(3);
+    assert_eq!(selected(&inherited), [(path, "TestBase.test_a")]);
+    assert_eq!(shared(&inherited), ["TestBase.test_a"]);
+    // Nothing extends TestFast.
+    assert!(change(9).selection_complete);
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn an_edit_in_the_body_of_a_test_or_a_linked_function_gives_a_complete_selection() {
+    for (path, line, source, test) in [
+        ("t/a.rs", 3, "#[test]\nfn adds() {\n    check(1);\n}\n", "adds"),
+        ("t/a.test.ts", 4, "describe(\"cart\", () => {\n  beforeEach(contract());\n  it(\"adds\", () => {\n    check(1);\n  });\n  it(title, () => {});\n});\n", "adds"),
+        ("t/test_a.py", 6, "class TestCart:\n    def setup_method(self):\n        self.n = 0\n\n    def test_adds(self):\n        check(1)\n", "TestCart.test_adds"),
+        ("t/test_b.py", 2, "def test_adds():\n    check(1)\n", "test_adds"),
+    ] {
+        let report = run_with(
+            verifies_forms(),
+            &[],
+            &[(path, source)],
+            head_lines(path, line, line),
+            None,
+        );
+        assert_eq!(selected(&report), [(path, test)]);
+        assert!(report.selection_complete, "{path}: {report:?}");
+    }
+    // `run_beside` edits a linked function.
+    let test = "@pytest.mark.trace(\"FR-001-AC-1\")\ndef test_loads():\n    pass\n";
+    let report = run_beside(verifies_forms(), "t/test_a.py", test);
+    assert_eq!(selected(&report), [("t/test_a.py", "test_loads")]);
+    assert!(report.selection_complete, "{report:?}");
+}
+
+#[trace("FR-099-AC-2")]
+#[test]
+fn a_blank_line_between_declarations_changes_nothing() {
+    for (path, start, end, source) in [
+        ("src/a.rs", 3, 5, "#[implements(\"FR-001-AC-1\")]\nfn a() {}\n\n#[implements(\"FR-001-AC-1\")]\nfn b() {}\n"),
+        ("src/a.ts", 2, 3, "export const a = implementing(\"FR-001-AC-1\")(() => 1);\n\nexport const b = implementing(\"FR-001-AC-1\")(() => 2);\n"),
+        ("src/a.py", 4, 9, "@implements(\"FR-001-AC-1\")\ndef a():\n    return 1\n\n  \n@implements(\"FR-001-AC-1\")\ndef b():\n    return 2\n\n"),
+    ] {
+        let changes = head_lines(path, start, end);
+        let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
+        assert_eq!(report.unmapped_changes, [], "{path}");
+        assert!(report.selection_complete, "{path}: {report:?}");
+    }
+}
+
+/// The head lines without an outcome after a change of `line` alone.
+fn open_after(path: &str, line: usize, source: &str) -> Vec<LineRange> {
+    let changes = head_lines(path, line, line);
+    let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
+    let open = report.unmapped_changes.into_iter();
+    open.map(|change| change.lines).collect()
+}
+
+#[trace("FR-099-AC-2")]
+#[test]
+fn a_blank_line_or_white_space_that_means_something_is_a_change() {
+    for (path, line, source) in [
+        // In a string.
+        ("src/a.rs", 2, "const T: &str = \"a\n\nb\";\n"),
+        ("src/b.rs", 2, "const T: &str = r#\"a\n\nb\"#;\n"),
+        ("src/a.ts", 2, "const t = `a\n\nb`;\n"),
+        ("src/a.py", 2, "T = \"\"\"a\n\nb\"\"\"\n"),
+        // It parts a comment from what the comment is about.
+        ("src/b.ts", 2, "// The limit.\n\nconst t = 1;\n"),
+        ("src/b.py", 2, "# The limit.\n\nT = 1\n"),
+        // It ends a continued line.
+        ("src/c.py", 2, "T = 1 + \\\n\nU = 2\n"),
+        // Only the indentation differs from `b = 2` outside the condition.
+        ("src/d.py", 3, "if DEBUG:\n    a = 1\n    b = 2\n"),
+    ] {
+        let lines = LineRange {
+            start: line,
+            end: line,
+        };
+        assert_eq!(open_after(path, line, source), [lines], "{path}");
+    }
 }

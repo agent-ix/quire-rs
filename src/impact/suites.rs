@@ -2,12 +2,12 @@
 //! FR-099-AC-24).
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 
 use super::files::is_c_family;
-use super::tree::Tree;
+use super::tree::{FileParts, Tree};
 use crate::symbols::trace::is_file_symbol;
 use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -97,6 +97,11 @@ impl Nesting {
         self.is_suite[at]
     }
 
+    /// The innermost suite that holds `at`.
+    pub(super) fn suite_of(&self, at: usize) -> Option<usize> {
+        std::iter::successors(self.parent[at], |at| self.parent[*at]).find(|at| self.is_suite[*at])
+    }
+
     /// Whether `at` stands in a test or a suite.
     pub(super) fn is_in_test_code(&self, at: usize) -> bool {
         self.in_test_code[at]
@@ -113,8 +118,92 @@ fn encloses(outer: &Symbol, inner: &Symbol) -> bool {
     (outer.line, outer.column) < (inner.line, inner.column) && inner.end_line <= outer.end_line
 }
 
-/// The tests that run code of the suite `at` in `path`: its own, and those of
-/// every suite that names it as a base class.
+/// Which classes of one revision extend which others, read once.
+#[derive(Default)]
+pub(super) struct Classes<'a> {
+    /// The C++ and Python classes whose head names each word after their own name, as
+    /// path and position in the symbols of the file.
+    by_base: BTreeMap<&'a str, Vec<(&'a str, usize)>>,
+    /// The Python test classes that something besides their declaration names.
+    named: BTreeSet<&'a str>,
+}
+
+impl<'a> Classes<'a> {
+    pub(super) fn new(files: &BTreeMap<&'a str, FileParts<'a>>) -> Self {
+        let mut classes = Self::default();
+        // The Python test classes, with the number of their declarations.
+        let mut unnamed: BTreeMap<&str, usize> = BTreeMap::new();
+        let read = || {
+            files
+                .values()
+                .filter_map(|parts| Some((parts.file?, parts)))
+                .filter(|(file, _)| {
+                    matches!(file.language, SourceLanguage::Cpp | SourceLanguage::Python)
+                })
+        };
+        for (file, parts) in read() {
+            for (at, symbol) in parts.symbols.iter().enumerate() {
+                if symbol.kind != SymbolKind::Container || is_file_symbol(symbol) {
+                    continue;
+                }
+                for base in words(bases(parts.declaration(symbol), symbol)) {
+                    let place = (file.path.as_str(), at);
+                    classes.by_base.entry(base).or_default().push(place);
+                }
+                if symbol.language == SourceLanguage::Python {
+                    *unnamed.entry(symbol.bare_name()).or_default() += 1;
+                }
+            }
+        }
+        for (file, _) in read().filter(|(file, _)| file.language == SourceLanguage::Python) {
+            for word in words(&file.source) {
+                if let Some(left) = unnamed.get_mut(word) {
+                    if *left == 0 {
+                        classes.named.insert(word);
+                    }
+                    *left = left.saturating_sub(1);
+                }
+            }
+        }
+        classes
+    }
+
+    /// Whether another class can run the tests of the Python class `name`: something
+    /// names it, under an alias too.
+    pub(super) fn is_named(&self, name: &str) -> bool {
+        self.named.contains(name)
+    }
+
+    fn extending(&self, base: &str) -> &[(&'a str, usize)] {
+        self.by_base
+            .get(base)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c != '_' && !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+/// What stands between the name of the class `symbol` and its body. `declaration` is
+/// the source from the class on.
+fn bases<'s>(declaration: &'s str, symbol: &Symbol) -> &'s str {
+    let ends: &[char] = match symbol.language {
+        SourceLanguage::Cpp => &['{', ';'],
+        _ => &[':'],
+    };
+    declaration
+        .split(ends)
+        .next()
+        .and_then(|head| head.split_once(symbol.bare_name()))
+        .map_or("", |(_, bases)| bases)
+}
+
+/// The tests found that run code of the suite `at` in `path`: its own, and those of
+/// every suite that names it as a base class. There can be more: a class can be
+/// extended under another name, and inherits the tests of its own bases.
 #[implements("FR-099-AC-22")]
 pub(super) fn tests_of_suite<'a>(
     tree: &Tree<'a>,
@@ -122,6 +211,8 @@ pub(super) fn tests_of_suite<'a>(
     nesting: &Nesting,
     at: usize,
 ) -> BTreeSet<TestKey<'a>> {
+    #[cfg(test)]
+    tests::SEARCHES.with(|searches| searches.set(searches.get() + 1));
     let suite = tree.symbols(path)[at];
     let mut tests = own_tests(tree, path, nesting, at);
     if !matches!(suite.language, SourceLanguage::Cpp | SourceLanguage::Python) {
@@ -130,21 +221,16 @@ pub(super) fn tests_of_suite<'a>(
     let mut known = BTreeSet::from([(path, at)]);
     let mut bases = vec![suite.bare_name()];
     while let Some(base) = bases.pop() {
-        let holders = tree
-            .read_files()
-            .filter(|(file, _)| file.language == suite.language && file.source.contains(base));
-        for (file, parts) in holders {
-            let derived: Vec<usize> = (0..parts.symbols.len())
-                .filter(|other| has_base(&file.source, parts.symbols[*other], base))
-                .filter(|other| known.insert((file.path.as_str(), *other)))
-                .collect();
-            if derived.is_empty() {
-                continue;
-            }
-            let nesting = Nesting::new(&parts.symbols);
-            for other in derived {
-                tests.extend(own_tests(tree, &file.path, &nesting, other));
-                bases.push(parts.symbols[other].bare_name());
+        for &(path, other) in tree.classes().extending(base) {
+            let class = tree.symbols(path)[other];
+            if class.language == suite.language && known.insert((path, other)) {
+                tests.extend(own_tests(
+                    tree,
+                    path,
+                    &Nesting::new(tree.symbols(path)),
+                    other,
+                ));
+                bases.push(class.bare_name());
             }
         }
     }
@@ -174,38 +260,6 @@ fn own_tests<'a>(
         .collect()
 }
 
-/// Whether the head of the class `symbol` names `base` after its own name.
-fn has_base(source: &str, symbol: &Symbol, base: &str) -> bool {
-    if symbol.kind != SymbolKind::Container || is_file_symbol(symbol) {
-        return false;
-    }
-    let ends: &[char] = match symbol.language {
-        SourceLanguage::Cpp => &['{'],
-        _ => &[')', ':'],
-    };
-    declaration(source, symbol)
-        .split(ends)
-        .next()
-        .and_then(|head| head.split_once(symbol.bare_name()))
-        .is_some_and(|(_, bases)| {
-            bases
-                .split(|c: char| c != '_' && !c.is_alphanumeric())
-                .any(|word| word == base)
-        })
-}
-
-/// `source` from the declaration of `symbol` on.
-pub(super) fn declaration<'s>(source: &'s str, symbol: &Symbol) -> &'s str {
-    let line: usize = source
-        .split_inclusive('\n')
-        .take(symbol.line.saturating_sub(1))
-        .map(str::len)
-        .sum();
-    source
-        .get(line + symbol.column.saturating_sub(1)..)
-        .unwrap_or_default()
-}
-
 /// The tests that run together with the Unity hook `symbol`, or `None` when it is
 /// not one: `main`, `setUp` or `tearDown` of a file with Unity tests, or a
 /// function that registers tests.
@@ -218,7 +272,7 @@ pub(super) fn tests_of_hook<'a>(tree: &Tree<'a>, symbol: &Symbol) -> Option<BTre
         symbol.qualified_name.as_str(),
         "main" | "setUp" | "tearDown"
     );
-    let registers = tree.runners.iter().any(|runner| {
+    let registers = tree.runners(&symbol.path).iter().any(|runner| {
         runner.path == symbol.path
             && runner
                 .lines
@@ -232,9 +286,7 @@ pub(super) fn tests_of_hook<'a>(tree: &Tree<'a>, symbol: &Symbol) -> Option<BTre
         tree.symbols(&symbol.path).iter().copied().filter(|test| {
             test.kind == SymbolKind::TestFunction && test.language == SourceLanguage::C
         });
-    let registered = tree.runners.iter().filter(|runner| {
-        runner.path == symbol.path || runner.tests.iter().any(|(path, _)| *path == symbol.path)
-    });
+    let registered = tree.runners(&symbol.path).iter().copied();
     let tests: BTreeSet<TestKey> = of_file
         .map(|test| (test.path.as_str(), test.qualified_name.as_str()))
         .chain(
@@ -244,4 +296,69 @@ pub(super) fn tests_of_hook<'a>(tree: &Tree<'a>, symbol: &Symbol) -> Option<BTre
         )
         .collect();
     (!tests.is_empty()).then_some(tests)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    #[cfg(feature = "python-symbols")]
+    use ix_trace_rs::trace;
+
+    thread_local! {
+        /// How often the tests of a suite were searched for.
+        pub(super) static SEARCHES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[cfg(feature = "python-symbols")]
+    #[trace("FR-099-AC-22")]
+    #[test]
+    fn the_tests_of_a_suite_are_searched_once_and_only_for_its_own_code() {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        use crate::impact::{analyze, FileChange, ImpactInput, LineRange, SourceSnapshot};
+        use crate::traceability::TraceabilityModel;
+
+        let path = "t/test_a.py";
+        let methods = |name: &str| -> String {
+            (0..100)
+                .map(|at| format!("    def {name}{at}(self):\n        pass\n"))
+                .collect()
+        };
+        let source = format!("class TestA:\n{}{}", methods("test_"), methods("make_"));
+        let snapshot = |revision: &str| SourceSnapshot {
+            revision: revision.into(),
+            files: BTreeMap::from([(path.to_owned(), source.clone())]),
+        };
+        let (base, head) = (snapshot("base"), snapshot("head"));
+        let searches = |lines: std::ops::Range<usize>| {
+            let changes: Vec<FileChange> = lines
+                .step_by(2)
+                .map(|line| FileChange {
+                    path: path.into(),
+                    base: None,
+                    head: Some(LineRange {
+                        start: line,
+                        end: line,
+                    }),
+                })
+                .collect();
+            let before = SEARCHES.with(Cell::get);
+            let report = analyze(ImpactInput {
+                base: Some(&base),
+                head: Some(&head),
+                changes: &changes,
+                traceability: &TraceabilityModel::default(),
+                available_spec_ids: &BTreeSet::new(),
+                unavailable_spec_ids: &BTreeSet::new(),
+                caller_search_depth: None,
+            })
+            .unwrap();
+            assert_eq!(report.selected_tests.len(), 100);
+            SEARCHES.with(Cell::get) - before
+        };
+        // One change in each of a hundred tests, then in each of a hundred helpers.
+        assert_eq!(searches(3..203), 0);
+        assert_eq!(searches(203..403), 1);
+    }
 }
