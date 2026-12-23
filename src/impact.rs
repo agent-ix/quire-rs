@@ -1,8 +1,10 @@
 //! Source-diff impact selection using FR-062 bindings and FR-077 exact lookup.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "rust-symbols")]
-use std::{ops::Range, rc::Rc};
+use std::ops::Range;
+use std::rc::Rc;
 
 use ix_trace_rs::implements;
 #[cfg(feature = "rust-symbols")]
@@ -12,7 +14,7 @@ use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
 #[cfg(feature = "rust-symbols")]
-use crate::symbols::descent::{descend, Below, Place, MAX_SCOPES};
+use crate::symbols::descent::{descend, Below, Place};
 use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
@@ -1283,13 +1285,14 @@ impl SymbolKey {
 
 #[derive(Debug, Clone)]
 #[cfg(feature = "rust-symbols")]
-struct ParsedCall {
-    caller: SymbolKey,
-    /// The bytes of the call, and of its callee.
+struct ParsedCall<'s> {
+    caller: Rc<SymbolKey>,
+    /// The bytes of the call.
     call: Range<usize>,
-    callee: Range<usize>,
-    written: String,
-    callee_path: Option<String>,
+    /// The callee as the source has it, or `...` and its last name.
+    written: Cow<'s, str>,
+    /// The text of a callee that is a path.
+    callee_path: Option<&'s str>,
     callee_hint: Option<String>,
     line: usize,
     unresolved_reason: Option<&'static str>,
@@ -1297,13 +1300,13 @@ struct ParsedCall {
 
 #[derive(Debug, Clone)]
 struct CallerEdge {
-    caller: SymbolKey,
+    caller: Rc<SymbolKey>,
 }
 
 #[derive(Debug, Clone)]
-struct UnresolvedCall {
-    caller: SymbolKey,
-    written: String,
+struct UnresolvedCall<'a> {
+    caller: Rc<SymbolKey>,
+    written: Cow<'a, str>,
     hint: Option<String>,
     line: usize,
     reason: &'static str,
@@ -1312,7 +1315,7 @@ struct UnresolvedCall {
 #[derive(Debug, Default)]
 struct CallerCallGraph<'a> {
     callers_by_callee: BTreeMap<SymbolKey, Vec<CallerEdge>>,
-    unresolved: Vec<UnresolvedCall>,
+    unresolved: Vec<UnresolvedCall<'a>>,
     symbols_by_file: BTreeMap<String, Vec<&'a Symbol>>,
 }
 
@@ -1337,6 +1340,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 .push(symbol);
         }
     }
+    let functions = FunctionPaths::new(&functions_by_path);
     for file in &extraction.files {
         if file.language != SourceLanguage::Rust {
             continue;
@@ -1353,8 +1357,9 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
             .map(Vec::as_slice)
             .unwrap_or_default();
         let aliases = import_aliases(parsed.root_node(), &file.source);
+        let mut scopes: Option<(Rc<SymbolKey>, Vec<usize>)> = None;
         for call in collect_calls(parsed.root_node(), &file.source, file_symbols) {
-            let Some(callee_path) = call.callee_path.as_deref() else {
+            let Some(callee_path) = call.callee_path.map(normalize_call_path) else {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1364,7 +1369,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             };
-            if let Some(target) = aliases.get(callee_path) {
+            if let Some(target) = aliases.get(&callee_path) {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1374,10 +1379,16 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             }
-            match resolve_callee(callee_path, &call.caller, &functions_by_path) {
+            let (_, scopes) = match &mut scopes {
+                Some(known) if Rc::ptr_eq(&known.0, &call.caller) => known,
+                other => {
+                    other.insert((Rc::clone(&call.caller), functions.scopes(&call.caller.name)))
+                }
+            };
+            match functions.resolve(&callee_path, scopes) {
                 Ok(callee) => graph
                     .callers_by_callee
-                    .entry(callee)
+                    .entry(SymbolKey::from_symbol(callee))
                     .or_default()
                     .push(CallerEdge {
                         caller: call.caller,
@@ -1396,20 +1407,6 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
         callers.sort_by(|left, right| left.caller.cmp(&right.caller));
         callers.dedup_by(|left, right| left.caller == right.caller);
     }
-    graph.unresolved.sort_by(|left, right| {
-        (&left.caller, left.line, &left.written, left.reason).cmp(&(
-            &right.caller,
-            right.line,
-            &right.written,
-            right.reason,
-        ))
-    });
-    graph.unresolved.dedup_by(|left, right| {
-        left.caller == right.caller
-            && left.line == right.line
-            && left.written == right.written
-            && left.reason == right.reason
-    });
     graph
 }
 
@@ -1422,10 +1419,16 @@ fn caller_call_graph_unavailable(_extraction: &SymbolExtraction) -> CallerCallGr
     CallerCallGraph::default()
 }
 
+/// How many bytes of a file's callees that hold other calls are kept. In
+/// `a().b().c()` each callee repeats the one before it, so all of them together
+/// take the square of the length of a chain.
+#[cfg(feature = "rust-symbols")]
+const MAX_REPEATED_TEXT: usize = 1 << 20;
+
 /// Every call inside a function of the file, in source order.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9", "FR-051-AC-75")]
-fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCall> {
+#[implements("FR-099-AC-9", "FR-099-AC-22", "FR-051-AC-75")]
+fn collect_calls<'s>(root: Node, source: &'s str, symbols: &[&Symbol]) -> Vec<ParsedCall<'s>> {
     /// What encloses a node.
     #[derive(Clone, Default)]
     struct Here<'t> {
@@ -1436,9 +1439,21 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
         inside: Option<usize>,
         binder: InBinder<'t>,
     }
+    // By its line and column, the first function there.
+    let functions: BTreeMap<(usize, usize), &Symbol> = symbols
+        .iter()
+        .rev()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
+            )
+        })
+        .map(|symbol| ((symbol.line, symbol.column), *symbol))
+        .collect();
     let mut calls: Vec<ParsedCall> = Vec::new();
-    // For each call the one whose callee holds it.
-    let mut outer: Vec<Option<usize>> = Vec::new();
+    // Whether the callee of each call holds another call.
+    let mut holds_call: Vec<bool> = Vec::new();
     let mut bindings = Bindings::default();
     descend(root, Here::default(), |place, here| {
         let node = place.node();
@@ -1454,15 +1469,7 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
         if node.kind() == "function_item" {
             let line = node.start_position().row + 1;
             let column = node.start_position().column + 1;
-            let symbol = symbols.iter().find(|symbol| {
-                symbol.line == line
-                    && symbol.column == column
-                    && matches!(
-                        symbol.kind,
-                        SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
-                    )
-            });
-            if let Some(symbol) = symbol {
+            if let Some(symbol) = functions.get(&(line, column)) {
                 below.owner = Some(Rc::new(SymbolKey::from_symbol(symbol)));
             }
         }
@@ -1473,12 +1480,15 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
         ) {
             let (callee_path, callee_hint, unresolved_reason) = call_path(function, source);
             below.callee = Some((function, calls.len()));
-            outer.push(below.inside);
+            if let Some(outer) = below.inside {
+                holds_call[outer] = true;
+            }
+            holds_call.push(false);
+            let written = source.get(function.byte_range()).unwrap_or_default();
             calls.push(ParsedCall {
-                caller: SymbolKey::clone(caller),
+                caller: Rc::clone(caller),
                 call: node.byte_range(),
-                callee: function.byte_range(),
-                written: String::new(),
+                written: Cow::Borrowed(written.trim()),
                 callee_path,
                 callee_hint,
                 line: node.start_position().row + 1,
@@ -1488,28 +1498,24 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
         Below::Named(below)
     });
 
-    // How many callees nest inside the callee of each call. Their texts repeat
-    // one another, so the callee of a longer chain is cut to its last name.
-    let mut nested = vec![0_usize; calls.len()];
-    for (index, outer) in outer.iter().enumerate().rev() {
-        if let Some(outer) = *outer {
-            nested[outer] = nested[outer].max(nested[index] + 1);
-        }
-    }
     let bindings = bindings.sorted();
-    for (call, nested) in calls.iter_mut().zip(nested) {
-        call.written = if nested > MAX_SCOPES {
-            format!("...{}", call.callee_hint.as_deref().unwrap_or_default())
-        } else {
-            source
-                .get(call.callee.clone())
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        };
+    let mut left = MAX_REPEATED_TEXT;
+    // From the last call on, so that a callee comes after those inside it.
+    for (call, holds_call) in calls.iter_mut().zip(holds_call).rev() {
+        if holds_call {
+            if let Some(rest) = left.checked_sub(call.written.len()) {
+                left = rest;
+            } else {
+                let name = call.callee_hint.as_deref().unwrap_or_default();
+                call.written = Cow::Owned(format!("...{name}"));
+                if call.callee_path.take().is_some() {
+                    call.unresolved_reason = Some("no-exact-symbol-path");
+                }
+                continue;
+            }
+        }
         if call
             .callee_path
-            .as_deref()
             .is_some_and(|path| !path.contains("::") && bindings.hold(path, &call.call))
         {
             call.callee_path = None;
@@ -1706,15 +1712,17 @@ fn import_aliases(root: Node, source: &str) -> BTreeMap<String, String> {
 
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
-fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Option<&'static str>) {
+fn call_path<'s>(
+    node: Node,
+    source: &'s str,
+) -> (Option<&'s str>, Option<String>, Option<&'static str>) {
     match node.kind() {
         "identifier" | "scoped_identifier" | "scoped_type_identifier" => {
             let Some(text) = source.get(node.start_byte()..node.end_byte()) else {
                 return (None, None, Some("invalid-callee-span"));
             };
-            let path = normalize_call_path(text);
-            let hint = path.rsplit("::").next().map(str::to_string);
-            (Some(path), hint, None)
+            let hint = text.rsplit("::").next().map(normalize_call_path);
+            (Some(text), hint, None)
         }
         "generic_function" => match node.child_by_field_name("function") {
             Some(function) => call_path(function, source),
@@ -1734,55 +1742,81 @@ fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Optio
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
 fn normalize_call_path(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+    let is_word = |character: char| character.is_alphanumeric() || character == '_';
     let mut normalized = String::with_capacity(text.len());
-    for (index, character) in chars.iter().enumerate() {
-        if !character.is_whitespace() {
-            normalized.push(*character);
-            continue;
-        }
-        let previous = chars[..index]
-            .iter()
-            .rev()
-            .find(|next| !next.is_whitespace());
-        let next = chars[index + 1..].iter().find(|next| !next.is_whitespace());
-        if previous.is_some_and(|value| *value == ':') || next.is_some_and(|value| *value == ':') {
-            continue;
-        }
-        if previous.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && next.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && !normalized.ends_with(' ')
-        {
+    for part in text.split_whitespace() {
+        // A space stays only where it parts two words.
+        if normalized.ends_with(is_word) && part.starts_with(is_word) {
             normalized.push(' ');
         }
+        normalized.push_str(part);
     }
     normalized
 }
 
+/// The functions by the segments of their paths.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn resolve_callee(
-    callee_path: &str,
-    caller: &SymbolKey,
-    functions_by_path: &BTreeMap<String, Vec<&Symbol>>,
-) -> Result<SymbolKey, &'static str> {
-    let mut candidate_paths = Vec::new();
-    let mut prefix = Some(caller.name.as_str());
-    while let Some(scope) = prefix {
-        candidate_paths.push(format!("{scope}::{callee_path}"));
-        prefix = scope.rsplit_once("::").map(|(parent, _)| parent);
-    }
-    candidate_paths.push(callee_path.to_string());
+struct FunctionPaths<'a> {
+    /// By a segment and the number of the path before it, the number of the path
+    /// that ends with the segment. The empty path is 0.
+    longer: BTreeMap<&'a str, BTreeMap<usize, usize>>,
+    /// The functions of each path.
+    functions: Vec<&'a [&'a Symbol]>,
+}
 
-    for candidate in candidate_paths {
-        match functions_by_path.get(&candidate).map(Vec::as_slice) {
-            Some([symbol]) => return Ok(SymbolKey::from_symbol(symbol)),
-            None => {}
-            Some([]) => {}
-            Some(_) => return Err("ambiguous-symbol-path"),
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9", "FR-099-AC-22")]
+impl<'a> FunctionPaths<'a> {
+    fn new(functions_by_path: &'a BTreeMap<String, Vec<&'a Symbol>>) -> Self {
+        let mut paths = Self {
+            longer: BTreeMap::new(),
+            functions: vec![&[]],
+        };
+        for (path, functions) in functions_by_path {
+            let mut number = 0;
+            for segment in path.split("::") {
+                let longer = paths.longer.entry(segment).or_default();
+                number = *longer.entry(number).or_insert_with(|| {
+                    paths.functions.push(&[]);
+                    paths.functions.len() - 1
+                });
+            }
+            paths.functions[number] = functions;
         }
+        paths
     }
-    Err("no-exact-symbol-path")
+
+    /// The numbers of the path of a function and of each scope around it, from the
+    /// empty path on.
+    fn scopes(&self, function: &str) -> Vec<usize> {
+        let mut scopes = vec![0];
+        for segment in function.split("::") {
+            let longer = self.longer.get(segment);
+            match longer.and_then(|longer| longer.get(scopes.last()?)) {
+                Some(number) => scopes.push(*number),
+                None => break,
+            }
+        }
+        scopes
+    }
+
+    /// The function that `callee` names in the innermost of `scopes` that has one.
+    fn resolve(&self, callee: &str, scopes: &[usize]) -> Result<&'a Symbol, &'static str> {
+        let segments = callee.split("::").map(|segment| self.longer.get(segment));
+        let Some(segments) = segments.collect::<Option<Vec<_>>>() else {
+            return Err("no-exact-symbol-path");
+        };
+        for scope in scopes.iter().rev() {
+            let mut segments = segments.iter();
+            let number = segments.try_fold(*scope, |number, longer| longer.get(&number).copied());
+            match number.map_or(&[][..], |number| self.functions[number]) {
+                [] => {}
+                [function] => return Ok(function),
+                _ => return Err("ambiguous-symbol-path"),
+            }
+        }
+        Err("no-exact-symbol-path")
+    }
 }
 
 #[implements("FR-099-AC-9")]
@@ -1793,7 +1827,7 @@ fn search_callers(
     graph: &crate::symbols::trace::SymbolGraph,
     calls: &CallerCallGraph,
 ) -> CallerSearch {
-    let start = SymbolKey::from_symbol(changed);
+    let start = Rc::new(SymbolKey::from_symbol(changed));
     let mut frontier = vec![(start.clone(), vec![start.clone()])];
     let mut visited = BTreeSet::from([start.clone()]);
     let mut reached = Vec::new();
@@ -1815,13 +1849,13 @@ fn search_callers(
                 path: call.caller.path.clone(),
                 caller: call.caller.name.clone(),
                 line: call.line,
-                callee: call.written.clone(),
+                callee: call.written.to_string(),
                 reason: call.reason.to_string(),
             });
         }
         truncated = calls
             .callers_by_callee
-            .get(&start)
+            .get(&*start)
             .is_some_and(|callers| !callers.is_empty())
             || !unresolved.is_empty();
         return CallerSearch {
@@ -1852,11 +1886,11 @@ fn search_callers(
                     path: call.caller.path.clone(),
                     caller: call.caller.name.clone(),
                     line: call.line,
-                    callee: call.written.clone(),
+                    callee: call.written.to_string(),
                     reason: call.reason.to_string(),
                 });
             }
-            for edge in calls.callers_by_callee.get(&target).into_iter().flatten() {
+            for edge in calls.callers_by_callee.get(&*target).into_iter().flatten() {
                 if !visited.insert(edge.caller.clone()) {
                     continue;
                 }
@@ -1875,7 +1909,7 @@ fn search_callers(
                     .map(|relation| relation.trace_id.clone())
                     .collect();
                 if !linked_ids.is_empty() {
-                    let mut call_path: Vec<String> = path.iter().map(SymbolKey::display).collect();
+                    let mut call_path: Vec<String> = path.iter().map(|key| key.display()).collect();
                     call_path.push(edge.caller.display());
                     call_path.reverse();
                     linked_at_depth.push(LinkedCaller {
@@ -1900,7 +1934,7 @@ fn search_callers(
             truncated = next_frontier.iter().any(|(symbol, _)| {
                 calls
                     .callers_by_callee
-                    .get(symbol)
+                    .get(&**symbol)
                     .is_some_and(|callers| !callers.is_empty())
             });
             break;

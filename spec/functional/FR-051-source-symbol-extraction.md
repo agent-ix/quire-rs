@@ -317,8 +317,7 @@ byte-identical JSON ordering and stable record ids.
 > declarations have a limit because each carries the names of all around it, so
 > what they yield grows with the square of their depth; 4096 is more than was
 > read before. The Python grammar refuses more than some hundred indentations.
-> Caller search (FR-099-AC-9) reads the same files; it writes the callee of a call
-> behind more than 4096 others in one chain as `...` and its last name.
+> Caller search (FR-099-AC-9, FR-099-AC-22) reads the same files.
 
 > **CR note (PLAT-2536):** AC-71 and AC-72 are new; AC-57, AC-60, AC-62,
 > AC-67 and AC-70 refer to them. Two kinds of valid source made a whole file
