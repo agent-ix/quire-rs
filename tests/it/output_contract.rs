@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use jsonschema::Validator;
-use quire_rs::coverage::compute;
+use quire_rs::coverage::{compute, CoverageReport};
 use quire_rs::symbols::{extract_tree_excluding, trace as symbol_trace};
 use quire_rs::{Registry, Spec};
 use serde_json::{json, Value};
@@ -224,7 +224,7 @@ fn tc1082_guidance_is_complete_exclusive_and_additive() {
     );
 }
 
-#[trace("FR-055-AC-3")]
+#[trace("FR-055-AC-3", "FR-055-AC-10")]
 // the optional keys are covered by a payload that
 // actually carries them, not only by one that omits them — the way an optional
 // field quietly stops being described.
@@ -502,6 +502,41 @@ fn tc856_payload_carrying_every_optional_key_conforms() {
         "FR-055-AC-3: optional keys declared by the schema but absent from the \
          payload that exists to carry every optional key: {missing:?}",
     );
+
+    // `engine` is the host's key, not part of the engine's own type.
+    let mut own = full;
+    own.as_object_mut().expect("object").remove("engine");
+    let read: CoverageReport = serde_json::from_value(own.clone()).expect("reads");
+    assert_eq!(serde_json::to_value(read).expect("writes"), own);
+}
+
+/// Payloads that `quire coverage` and `quire properties` printed for the
+/// fixtures of this repository, by engine version.
+#[trace("FR-055-AC-9")]
+#[test]
+fn payloads_of_released_engines_stay_readable() {
+    let saved = repo().join("tests/fixtures/released_outputs");
+    for engine in ["0.62.2", "0.64.1"] {
+        for kind in ["coverage", "properties"] {
+            let path = saved.join(format!("{kind}-engine-{engine}.json"));
+            let text = std::fs::read_to_string(&path).expect("saved payload");
+            let payload: Value = serde_json::from_str(&text).expect("JSON");
+            let errs = errors(&compile(&format!("{kind}-v1.schema.json")), &payload);
+            assert!(errs.is_empty(), "{kind} of engine {engine}: {errs:#?}");
+
+            if kind == "properties" {
+                let documents = payload["documents"].as_array().expect("documents");
+                assert!(!documents.is_empty(), "{engine} saved no document");
+                continue;
+            }
+            assert_eq!(payload["engine"]["engine"], engine);
+            let mut own = payload;
+            own.as_object_mut().expect("object").remove("engine");
+            let read: CoverageReport = serde_json::from_value(own.clone()).expect("reads");
+            assert!(read.totals.total > 0, "{engine} saved no target");
+            assert_eq!(serde_json::to_value(read).expect("writes"), own, "{engine}");
+        }
+    }
 }
 
 #[trace("FR-055-AC-4")]
@@ -680,7 +715,7 @@ fn tc859_optional_and_required_split_matches_the_engine() {
 // the published contract accepts both payloads.
 #[test]
 fn tc947_implements_key_is_omitted_when_empty_and_carried_when_populated() {
-    use quire_rs::coverage::{CoverageReport, ImplementsRecord};
+    use quire_rs::coverage::ImplementsRecord;
 
     let schema = compile("coverage-v1.schema.json");
 
@@ -727,7 +762,7 @@ fn tc947_implements_key_is_omitted_when_empty_and_carried_when_populated() {
 // pre-line engine still conforms.
 #[test]
 fn tc957_line_keys_are_optional_in_both_directions() {
-    use quire_rs::coverage::{CoverageReport, UnbackedRow, UntrackedSymbol};
+    use quire_rs::coverage::{UnbackedRow, UntrackedSymbol};
 
     let schema = compile("coverage-v1.schema.json");
 

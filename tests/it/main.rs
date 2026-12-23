@@ -62,6 +62,7 @@ mod plain_language;
 mod plat_validation_batch;
 mod props_fr_040;
 mod props_metamorphic;
+mod props_writeback;
 mod qualified_trace_ids;
 mod quality_lints;
 mod record_carry;
