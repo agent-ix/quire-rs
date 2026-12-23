@@ -11,7 +11,8 @@ MUTANTS_RUN_ID := $(shell date -u +%Y%m%dT%H%M%S%N)-$(shell od -An -N8 -tx1 /dev
 endif
 MUTANTS_OUTPUT_DIR ?= $(HOME)/.local/state/quire-rs/mutations/$(MUTANTS_RUN_ID)
 
-# Fuzz targets run by `make fuzz` (NFR-011).
+# Limits of every fuzz run and the targets of `make fuzz` (NFR-011).
+FUZZ_LIMITS := -timeout=5 -malloc_limit_mb=100
 FUZZ_TARGETS := \
 	fuzz_load_repo \
 	fuzz_resolution \
@@ -24,7 +25,14 @@ FUZZ_TARGETS := \
 	fuzz_load_schema \
 	fuzz_assurance_export \
 	fuzz_evidence_record \
-	fuzz_trace_trailers
+	fuzz_trace_trailers \
+	fuzz_extract_symbols \
+	fuzz_coverage \
+	fuzz_semantic \
+	fuzz_path_query \
+	fuzz_lean_manifest \
+	fuzz_writeback \
+	fuzz_traceability_model
 
 .PHONY: help
 help:
@@ -48,6 +56,7 @@ help:
 	@echo "  make mutants          - Run behavioral mutants and retain results under MUTANTS_OUTPUT_DIR"
 	@echo "  make real-tool-test   - Report whether this repository has applicable real-tool tests"
 	@echo "  make fuzz             - 60s smoke run of each cargo-fuzz target"
+	@echo "  make kani             - Bounded proofs of small position and decision logic"
 	@echo "  make audit-static     - Run all scripts/audits/*.sh (globbed, #353)"
 	@echo "  make hardening        - Full pre-tag set: audit-static + cargo-audit + mutants + fuzz + loom"
 
@@ -376,7 +385,7 @@ fuzz:
 	fi
 	@for t in $(FUZZ_TARGETS); do \
 		echo "==> fuzzing $$t for 60s"; \
-		$(CARGO) +nightly fuzz run $$t -- -max_total_time=60 || exit $$?; \
+		$(CARGO) +nightly fuzz run $$t -- -max_total_time=60 $(FUZZ_LIMITS) || exit $$?; \
 	done
 
 # =============================================================================
@@ -386,6 +395,14 @@ fuzz:
 .PHONY: loom
 loom:
 	RUSTFLAGS="--cfg loom" cargo test --locked --test concurrency
+
+.PHONY: kani
+kani: ## Bounded proofs (NFR-022); needs cargo-kani
+	@mkdir -p target
+	$(CARGO) kani --lib > target/kani.log 2>&1 || { cat target/kani.log; exit 1; }
+	@awk '/^Checking harness|^VERIFICATION|Verification Time/ { print } \
+		/cover properties satisfied/ { print; if ($$2 != $$4) missed = 1 } \
+		END { if (missed) print "kani: a cover is not reached"; exit missed }' target/kani.log
 
 .PHONY: sanitize
 sanitize:

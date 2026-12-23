@@ -34,6 +34,7 @@ mod filament_core_fixtures;
 mod flow_rules;
 mod formalizes_relation;
 mod frontmatter_owned_keys;
+mod fuzz_targets;
 mod hardening_properties;
 mod id_column_lists;
 #[cfg(feature = "rust-symbols")]
@@ -95,6 +96,7 @@ mod source_symbols;
 #[cfg(feature = "rust-symbols")]
 mod source_walk;
 mod spec_dogfood;
+mod strict_decision;
 mod trace_dogfood;
 mod trace_reference_kinds;
 mod trace_references;
