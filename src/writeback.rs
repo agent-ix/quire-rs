@@ -179,6 +179,9 @@ fn splice_block(
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::parser::parse_document;

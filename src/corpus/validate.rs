@@ -842,7 +842,7 @@ fn validate_edge_targets(
 
 /// Per-document checks: base concept contract + (Strict only) full
 /// archetype validation against a known type.
-#[implements("FR-038-AC-14")]
+#[implements("FR-038-AC-14", "FR-024-AC-22")]
 fn validate_concept(
     doc: &LoadedDocument,
     registry: &Registry,
@@ -864,7 +864,8 @@ fn validate_concept(
             .and_then(|v| v.as_str())
             .and_then(|name| registry.archetype(name));
         let pin = crate::concept::selected_pin(artifact, object);
-        for err in crate::concept::validate_routed_record(fm, pin) {
+        let repeated = crate::validate_document::repeated_key_errors(doc.repeated_keys());
+        for err in repeated.chain(crate::concept::validate_routed_record(fm, pin)) {
             report.bridged(
                 GrammarSeverity::Error,
                 BundleFinding::bridged(err.reason.as_str(), doc.path.clone(), err.message)

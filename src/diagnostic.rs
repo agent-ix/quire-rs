@@ -70,6 +70,12 @@ pub enum Diagnostic {
     MissingUuid {
         path: PathBuf,
     },
+    /// The frontmatter of a loaded document gives a key more than once in one
+    /// mapping (FR-024-AC-22). The document has the last value.
+    RepeatedFrontmatterKey {
+        path: PathBuf,
+        key: crate::parser::RepeatedKey,
+    },
     /// A file discovered by `load_repo` could not be read (missing,
     /// permission denied, or not valid UTF-8). Non-fatal: the file is
     /// skipped and the rest of the repo loads (FR-024-AC-2).
@@ -291,6 +297,9 @@ impl std::fmt::Display for Diagnostic {
             Self::MissingUuid { path } => {
                 write!(f, "MissingUuid: {} has no frontmatter uuid", path.display())
             }
+            Self::RepeatedFrontmatterKey { path, key } => {
+                write!(f, "RepeatedFrontmatterKey {}: {key}", path.display())
+            }
             Self::DocumentUnreadable { path, reason } => {
                 write!(f, "DocumentUnreadable {}: {}", path.display(), reason)
             }
@@ -474,6 +483,13 @@ impl Diagnostic {
             Self::MissingUuid { path } => json!({
                 "kind": "MissingUuid",
                 "path": path.display().to_string(),
+            }),
+            Self::RepeatedFrontmatterKey { path, key } => json!({
+                "kind": "RepeatedFrontmatterKey",
+                "path": path.display().to_string(),
+                "key": key.path,
+                "line": key.line,
+                "first_line": key.first_line,
             }),
             Self::DocumentUnreadable { path, reason } => json!({
                 "kind": "DocumentUnreadable",

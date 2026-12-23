@@ -7,10 +7,84 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Change impact analysis (PLAT-2528)
+
+- `impact::analyze` covers TypeScript (`.ts`, `.tsx`), Python (`.py`), C and C++ as
+  well as Rust: changed symbols, edited tests, tests selected by exact id, related
+  code, and unlinked, non-binding and unresolved-id findings (FR-099-AC-12,
+  FR-099-AC-14, FR-099-AC-18, FR-099-AC-19).
+- C and C++ need `c-symbols` and `cpp-symbols`. Without them a changed C or C++ file
+  has the status `language_not_in_build` (FR-099-AC-20). A repository that holds a C or
+  C++ file then gives a `LanguagesUnavailable` finding for every change, because a test
+  in that file could be missed.
+- A changed test whose tag names no requirement of the supplied specification gives
+  an `UnresolvedId` finding, in Rust too (FR-099-AC-13). It gave none before.
+- A change of a tag, attribute or decorator line alone changes the symbol below it.
+- **Breaking:** `SelectedTest::filter` is a `TestFilter`, which names its runner: a
+  Rust test name, a pytest node id, a title pattern for `-t` of vitest and jest, a
+  name or pattern for `--gtest_filter`, the same for a disabled test, the arguments of
+  a CppUTest program, or inexpressible (FR-099-AC-15, FR-099-AC-21). The JSON gains `filter_kind`; `filter` stays a string
+  and is absent when no filter can be expressed.
+- **Breaking:** `ImpactReport::changed_files` gives the analysis status of each changed
+  file on each side, so that "checked, nothing found" differs from "not checked"
+  (FR-099-AC-17). JavaScript and other languages have the status `uncovered_language`
+  and an `UnsupportedSource` finding.
+- **Breaking:** `CallerSearch::status` says whether callers were searched. They are
+  for Rust only (FR-099-AC-16).
+- **Breaking:** `ImpactFinding::UnreadTags` reports a changed test in a language for
+  which the module declares no `verifies` form.
+- **Breaking:** `ImpactFinding::UnreadTestTag` and `ImpactFinding::UnreadLanguageTags`
+  report test tags for a selected id that were not read, in unchanged files too
+  (FR-099-AC-23). Every file in an uncovered language that names such an id gives an
+  `UnsupportedSource` finding, except documents, data and QSL.
+- **Breaking:** a changed line of a test suite, fixture or Unity hook selects the tests
+  found to run it, with `ImpactReason::SharedTestCode`, and gives the finding
+  `ImpactFinding::SharedTestCodeChanged`: run the whole suite. A TypeScript `describe`
+  block that shows all its tests gives no such finding. A line without any outcome, such
+  as a constant in a C++ namespace, is an unmapped change (FR-099-AC-25).
+- A changed blank line is no unmapped change, in Rust too, unless it is in a string or a
+  comment, directly below a comment, or after a continued line (FR-099-AC-2).
+- A test that only loses lines is selected, and a symbol that loses its tag by a
+  deletion is unlinked, in Rust too.
+- A Unity test that another supplied file or a helper of `main` registers is a test
+  (FR-099-AC-24). A file that defines or undefines `RUN_TEST` itself registers nothing
+  and gives a finding.
+- A C file with a test of the Unity fixture extension, `TEST(group, name)`, cannot be
+  read. It gives an `ExtractionUnavailable` finding for every change.
+- A line that a test or linked symbol shares with other code is an unmapped change.
+- `impact::covered_language` names the language of a path that impact analysis covers.
+- An id on an exported TypeScript class or a first-line suite belongs to that symbol in
+  trace search, not to the file (FR-077-AC-2).
+- A language left out of the build no longer stops test selection in the others.
+
+### C and C++
+
 These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- An unnamed `typedef struct { … } name_t;`, and the same for a union or enum, is
+  a container named `name_t`, so a trace mark above it binds (FR-051-AC-60,
+  FR-051-AC-61, PLAT-2832). It was listed nowhere and its mark was dropped.
+- A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every build
+  and language but shell it overflowed the stack and ended the process, and nothing
+  was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
+  about 1,200 chained calls (`b.a().a()`) or `else if` branches in TypeScript and
+  Rust, and 2,400 operators, brackets or parentheses; 1,460 `else if` branches or
+  2,930 operators in C and C++; 11,250 operators or brackets in Python. A smaller
+  stack, such as that of a spawned thread, held less. A file with more than 4,096
+  declarations nested in one another, or as many curried calls in TypeScript, is
+  reported as unreadable, and the others are read.
+- The Python binding refuses a value nested deeper than 128 levels, or one that holds
+  itself, with a `ValueError` (FR-023-AC-8). It overflowed the stack before.
+- A chain of `$ref`s through more than 128 schema files of a module, or a schema that
+  nests deeper than 256 levels when each `$ref` is followed, is refused with
+  `semantic.schema-ref-depth` (FR-069-AC-58, PLAT-2910). It overflowed the stack
+  before.
+- Caller search needs memory in proportion to the file (FR-099-AC-22). Generic
+  callees inside one another, chained calls and calls below nested modules took the
+  square of it. A callee beyond 1 MiB of repeated text is listed as `...` and its last
+  name.
 - A C++ header named `.h` is read as C++ in a build with both features when the C
   grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
   not (FR-051-AC-71). A class with a base, a template or an `enum class` made the
@@ -120,6 +194,51 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   leave both branches in place, and a disabled branch that holds text the grammar
   cannot read still makes the whole file unreadable, which is reported.
 
+### Fixed: criteria and frontmatter values that were left out
+
+- Quire read one table of a section and left the others out without a word, in every
+  release up to 0.73.1 (PLAT-2873). `quire properties`, the grammar and quality checks
+  and the assert facet took the first table after the heading. `coverage` and `matrix`
+  did not see a table under a deeper heading. Every reader now takes every table of
+  every section with the heading, in document order, also under a deeper heading
+  (FR-010-AC-12): criteria (FR-047-AC-20, FR-052-AC-21), coverage and obligations
+  (FR-049-AC-33), constraints and the other bound sections (FR-042-AC-11, FR-056-AC-14),
+  the locators and asserts of modules (FR-011-AC-23, FR-033-AC-23), lint rules
+  (FR-036-AC-8) and the glossary (FR-044-AC-9). A table in a fenced code block is an
+  example and is not read.
+- A criterion that Quire cannot read is named with its line instead of being passed
+  over: `unread-criterion` for an id without criterion text (FR-047-AC-21),
+  `id-outside-id-column` for an id in a table without the id column (FR-049-AC-34),
+  `obligation-row-states-nothing` for a row without the statement column
+  (FR-049-AC-35), and an `assert` error for a table that no locator reads
+  (FR-033-AC-24). `strict_decision` fails on such a report with the cause `unread-rows`
+  (FR-050-AC-84).
+  An id in its short form (`AC-2`) or with a link around it is read as the id it is,
+  and a row without outer pipes that stands in no table is named by the id in its
+  first cell.
+- `quire properties` gives the line of the row of each criterion. It could give an
+  earlier line that holds the same text.
+- A criterion row after the end of its table, as after a blank line, a sentence or a
+  comment, is named with its line (`unread-criterion`, `id-outside-id-column`), and an
+  id in emphasis or code marks without criterion text is named too (FR-047-AC-21,
+  FR-049-AC-34).
+- Of two equal frontmatter keys Quire kept the last value and said nothing, in every
+  release up to 0.73.1 (PLAT-2901), so a second `relationships:` list hid the first.
+  The document is still read with the last value, and each repeated key is named with
+  both lines, at any depth: `repeated_keys` of the parsed document (FR-005-AC-9), an
+  error of `validate` (FR-032-AC-14, FR-024-AC-22), a `repeated-frontmatter-key`
+  diagnostic of `coverage` and `matrix` (FR-050-AC-83) and `repeated_keys` in the
+  relation report (FR-084-AC-35). `strict_decision` fails with the cause
+  `repeated-frontmatter-keys`, and a path query is `partial` (FR-103-AC-12). A module
+  manifest, a clause set and a `## Layout` fence with a repeated key are refused
+  (FR-013-AC-23, FR-081-AC-25).
+
+**Coverage numbers can go down with this release**, because criteria are counted that
+were left out before, and a strict run or a validation that passed can fail. The new
+numbers are the right ones. Reports that an earlier release made for a document with
+more than one table in a criteria section, or with a repeated key, can lack criteria:
+make them again. `quire validate` and `quire coverage` name the affected files.
+
 ## [0.73.1] — 2026-12-22
 
 ### Fixed
@@ -153,9 +272,8 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   struct, an `extern "C"` function or a friend function binds the definition in it
   (FR-051-AC-61).
   A comment that stands above no definition is still dropped without a report: one
-  above a prototype, a forward declaration such as `struct lamp;`, an unnamed
-  `typedef struct { } x_t;` or an `extern "C" { }` block, and one with a blank line
-  before the definition.
+  above a prototype, a forward declaration such as `struct lamp;` or an
+  `extern "C" { }` block, and one with a blank line before the definition.
 - The members of a CppUTest `TEST_GROUP` carry the name of the group, `Lamps.setup`,
   so two groups no longer give one id twice.
 

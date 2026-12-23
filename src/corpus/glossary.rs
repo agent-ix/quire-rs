@@ -8,6 +8,8 @@
 
 use std::path::Path;
 
+use ix_trace_rs::implements;
+
 use crate::ast::QuireDocument;
 use crate::corpus::walk::{discover_files_observed, not_a_document, read_text, WalkOptions};
 use crate::corpus::Spec;
@@ -144,7 +146,7 @@ fn collect_doc_terms(doc: &QuireDocument, terms: &mut Vec<String>) {
     // `## Terms` table — a `Glossary` artifact.
     push_table_terms(doc, "Terms", terms);
     // `## Ubiquitous Language` — bullet form (`- **Term** — …`) …
-    if let Some(section) = query::section(doc, "Ubiquitous Language") {
+    for section in query::sections_named(doc, "Ubiquitous Language") {
         for item in query::parse_bullet_list(&section.content, Some(ListPattern::BoldDescription)) {
             push_term(&item.title, terms);
         }
@@ -153,20 +155,19 @@ fn collect_doc_terms(doc: &QuireDocument, terms: &mut Vec<String>) {
     push_table_terms(doc, "Ubiquitous Language", terms);
 }
 
-/// Push the `Term`/`Name` column of a named section's table into `out`.
+/// Push the `Term`/`Name` column of every table of a named section into `out`.
+#[implements("FR-044-AC-9")]
 fn push_table_terms(doc: &QuireDocument, heading: &str, out: &mut Vec<String>) {
-    let Some(table) = query::table_from_section(doc, heading) else {
-        return;
-    };
-    let Some(idx) = table.headers.iter().position(|h| {
-        let h = h.trim().to_ascii_lowercase();
-        h == "term" || h == "name"
-    }) else {
-        return;
-    };
-    for row in &table.rows {
-        if let Some(cell) = row.get(idx) {
-            push_term(cell, out);
+    for table in query::tables_under(doc, heading) {
+        let column = table.table.headers.iter().position(|h| {
+            let h = h.trim().to_ascii_lowercase();
+            h == "term" || h == "name"
+        });
+        let Some(column) = column else {
+            continue;
+        };
+        for (row, _) in table.rows() {
+            push_term(&row[column], out);
         }
     }
 }

@@ -69,6 +69,19 @@ Semantics match `agent-ix/quire/src/core/query.ts` exactly:
 
 - `search()` returns substring matches across heading and content, with section ID and byte offsets.
 
+### Every table of a section (PLAT-2873)
+
+A reader that takes a section by its heading and wants its tables SHALL use one
+rule, the rule of [FR-049](./FR-049-verification-reference-integrity.md) for
+declared tables: it reads **every** table of **every** section with that heading,
+in document order. A table under a deeper heading belongs to the section above it.
+A table in a fenced code block is an example and is not read. `parse_table` and
+`table_from_section` stay what their names say, the first table of a text, and no
+reader of the engine takes criteria, constraints, terms or records through them.
+
+A reader that cannot use one of these tables SHALL name it with its line when the
+table states something that is then in no result.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -84,6 +97,7 @@ Semantics match `agent-ix/quire/src/core/query.ts` exactly:
 | FR-010-AC-9 | (CR-008) Fences nested in list items (an ordered `1.  ` item and a nested bullet, whose content columns are 4 and 6) are returned by `extract_diagrams` with the right `line`, `source` and `section`; a fence indented four spaces past the item content is not a fence. | Test |
 | FR-010-AC-10 | (CR-008) `line` of a block in a document with CRLF line endings, and in one with a leading byte-order mark, equals the 1-based position of its opening fence line in the file text, with and without frontmatter. | Test |
 | FR-010-AC-11 | (CR-008) A fence left open inside a list item ends the block at the first non-blank line indented less than the item's content column (the block keeps the lines before it, and `section` follows later headings); a lazy continuation line keeps the item open. | Test |
+| FR-010-AC-12 | (PLAT-2873) The tables of a section are those of every section with the heading, in document order: a second table after a sentence, a table under a deeper heading and a table of a second section with the same heading are given with the line of each row. A table in a fenced code block, and one under the next heading of the same level, are not. | Test |
 
 ## Dependencies
 

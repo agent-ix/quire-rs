@@ -314,6 +314,29 @@ def test_validate_unknown_archetype_raises():
         reg.validate("no-such-archetype", {})
 
 
+@pytest.mark.trace("FR-023-AC-8")
+def test_value_nested_deeper_than_the_limit_raises(tmp_path):
+    """A deep value, or one that holds itself, is refused and does not abort."""
+    schema = tmp_path / "any.json"
+    schema.write_text("{}")
+
+    def nested(wrap, levels):
+        value = 1
+        for _ in range(levels):
+            value = wrap(value)
+        return value
+
+    cyclic = []
+    cyclic.append(cyclic)
+    too_deep = [cyclic]
+    for wrap in (lambda value: [value], lambda value: {"k": value}):
+        assert quire.validate_manifest(nested(wrap, 128), str(schema)) == []
+        too_deep += [nested(wrap, 129), nested(wrap, 100_000)]
+    for value in too_deep:
+        with pytest.raises(ValueError, match="deeper than 128 levels"):
+            quire.validate_manifest(value, str(schema))
+
+
 # ── Task 038: validate_document binding (FR-032) ─────────────────────
 
 REQ_MODULE = REPO_ROOT / "tests" / "fixtures" / "modules" / "req-fixture"

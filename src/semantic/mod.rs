@@ -21,6 +21,7 @@ pub mod model;
 pub mod properties;
 pub mod python_entry;
 pub mod record;
+pub(crate) mod ref_depth;
 pub mod relations;
 pub mod resolver;
 pub mod scan;

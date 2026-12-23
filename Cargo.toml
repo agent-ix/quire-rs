@@ -18,8 +18,8 @@ default-members = ["."]
 resolver = "2"
 
 [workspace.lints.rust]
-# `loom` is set by the scheduled concurrency lane (`make loom`).
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+# `loom` is set by `make loom`, `kani` by `make kani`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(kani)'] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -126,7 +126,7 @@ quire-code-extraction = { path = "crates/quire-code-extraction", optional = true
 # see src/semantic/embedded.rs for why this replaced a build.rs npm fetch.
 # filament-core-data is public, so this needs no registry auth, no npm, no
 # node, anywhere in this crate's build.
-agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "fb2f6ccdd8a24ad50821ddf60db39d04d31d18af" }
+agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "0c557b802b2eac3448c275d1c6f6fd903f6da75f" }
 
 [dev-dependencies]
 # FR-095: embed trace identities in test binaries so ix-trace-run can emit
@@ -262,6 +262,10 @@ harness = false
 
 [[bench]]
 name = "query"
+harness = false
+
+[[bench]]
+name = "deep_nesting"
 harness = false
 
 [[bench]]

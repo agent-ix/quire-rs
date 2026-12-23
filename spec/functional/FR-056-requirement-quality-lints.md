@@ -129,6 +129,7 @@ the report has to name what the author actually wrote.
 | FR-056-AC-11 | A prose statement carrying any of `shall`, `should`, `may` or `must` is judged by every check in the pack; a line carrying none of the four is judged by none. The collection gate admits exactly the modals the checks read. | Test |
 | FR-056-AC-12 | `agentless-passive` is suppressed by a named agent and **not** by `by <deadline>`, `by <sort key>` or `by <grouping axis>`; an agent wrapped in markdown emphasis or an inline code span still counts as named. | Test |
 | FR-056-AC-13 | An unknown key inside an `ambiguity_terms` entry fails module load naming the key, exactly as `verification_catalog` does. | Test |
+| FR-056-AC-14 | (PLAT-2873) The checks read the sections and tables that FR-042-AC-11 names, so a defect in a later table or section is found at its own line. | Test |
 
 ## Dependencies
 

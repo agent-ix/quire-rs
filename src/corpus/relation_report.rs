@@ -388,6 +388,47 @@ pub struct RelationReport {
     /// Generic flow report, present only when a loaded module declares rules.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<super::FlowReport>,
+    /// The frontmatter keys given more than once in one mapping. Only the last
+    /// value of each is in the report, so a relation stated in an earlier one
+    /// is in no row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repeated_keys: Vec<RepeatedKeyEntry>,
+}
+
+/// A repeated frontmatter key of one corpus member.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepeatedKeyEntry {
+    /// The member's identity; absent when it declares none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The document, relative to the member's root.
+    pub document: String,
+    /// The key and the lines that give it.
+    #[serde(flatten)]
+    pub key: crate::parser::RepeatedKey,
+}
+
+/// Every repeated frontmatter key of the corpus, in member and document order.
+#[implements("FR-084-AC-35")]
+fn repeated_keys(corpus: &Spec, roots: &[&Path]) -> Vec<RepeatedKeyEntry> {
+    roots
+        .iter()
+        .enumerate()
+        .flat_map(|(member, root)| {
+            let repo = corpus.member_identity(member).map(str::to_string);
+            let view = corpus.member_view(member);
+            view.documents()
+                .iter()
+                .flat_map(|document| {
+                    document.repeated_keys().iter().map(|key| RepeatedKeyEntry {
+                        repo: repo.clone(),
+                        document: relative_path(root, &document.path),
+                        key: key.clone(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 impl RelationReport {
@@ -468,6 +509,10 @@ pub fn design_join(
             unread_documents: unread_of(corpus, registry, members),
             unread_sources: unread_sources_of(corpus, members),
             flow: None,
+            repeated_keys: repeated_keys(
+                corpus,
+                &members.iter().map(|m| m.root).collect::<Vec<_>>(),
+            ),
         });
     };
     let relations = model
@@ -563,6 +608,7 @@ fn report_of(
         unread_documents: unread_of(corpus, registry, members),
         unread_sources: unread_sources_of(corpus, members),
         flow: super::flow_rules::flow_report(corpus, registry, &context.flow_edges, &roots),
+        repeated_keys: repeated_keys(corpus, &roots),
     }
 }
 

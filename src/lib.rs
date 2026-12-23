@@ -66,7 +66,7 @@ pub use clauses::{
 };
 pub use parser::{
     extract_frontmatter, parse_body, parse_document, parse_header, FrontmatterResult,
-    FrontmatterStatus, Header, Heading,
+    FrontmatterStatus, Header, Heading, RepeatedKey,
 };
 // Query API (FR-010).
 pub use query::{

@@ -711,7 +711,7 @@ pub(super) fn reconcile(
                 line: diagnostic
                     .line()
                     .or_else(|| origin.map(|origin| origin.line)),
-                value: None,
+                value: diagnostic.value().map(str::to_string),
                 guidance: None,
             };
             if let declared_tables::ScanDiagnostic::StatusColumnMatchesNothing {
@@ -865,13 +865,18 @@ pub(super) fn reconcile(
         declaration: row.source.clone(),
         reason: "obligation-row-states-nothing".to_string(),
         message: format!(
-            "row {} of '{}' states no obligation: the source's statement column \
-             is empty, so the row mints no record",
-            row.row, row.document
+            "row {} of '{}'{} states no obligation: the source's statement column is empty, \
+             or the table lacks that column or the id column, so the row mints no record",
+            row.row,
+            row.document,
+            row.value
+                .as_ref()
+                .map(|value| format!(" ('{value}')"))
+                .unwrap_or_default()
         ),
         path: Some(row.document.clone()),
-        line: None,
-        value: None,
+        line: Some(row.line),
+        value: row.value.clone(),
         guidance: None,
     }));
 

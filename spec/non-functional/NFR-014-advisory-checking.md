@@ -10,40 +10,42 @@ relationships:
 
 ## Statement
 
-`quire-rs` SHALL run `cargo-audit` against `Cargo.lock` on every PR and on a daily schedule. `cargo-audit` checks the RustSec Advisory Database for known vulnerabilities in dependencies.
+`quire-rs` SHALL provide a check of `Cargo.lock` against the RustSec Advisory Database with `cargo-audit`, on the local host and as a hosted job, that fails when a dependency has a known vulnerability.
 
-This is a separate signal from `cargo deny check advisories` ([NFR-004](./NFR-004-license-hygiene.md) / deny.toml). cargo-audit pulls the advisory database fresh on each run; cargo-deny uses whatever's in the local database. Both are run; the redundancy catches RustSec advisories filed between cargo-deny releases.
+`cargo-audit` fetches the advisory database on each run. `make deny` ([NFR-004](./NFR-004-license-hygiene.md)) checks licenses and bans and reads no advisory.
 
 ### Operational policy
 
-- CI job `audit:` in `.github/workflows/ci.yml`.
-- Triggers: `pull_request`, `push` to main, `schedule: cron: "0 6 * * *"` (daily 6am UTC).
-- Job uses `actions-rs/audit-check@v1` or `rustsec/audit-check@v1` action.
-- New advisory match = PR fails (block merge). On scheduled runs, new advisory = issue opened.
+- `make cargo-audit` runs the check on the local host. `make hardening` includes it; `make ci` does not.
+- The `audit:` job of `.github/workflows/ci.yml` runs the same command. The workflow starts by manual dispatch only, so no pull request, push or schedule runs the check and it blocks no merge.
 - Ignoring an advisory requires an explicit `[advisories.ignore]` entry in `deny.toml` with a one-line rationale (same convention as ECAZ).
 
 ## Rationale
 
-Supply-chain attacks on Rust crates have happened (e.g. `bincode` advisories, `serde_cbor` deprecation). Daily advisory checking ensures we hear about it before downstream consumers do.
+Supply-chain attacks on Rust crates have happened (e.g. `bincode` advisories, `serde_cbor` deprecation). A person who changes a dependency or prepares a release needs one command that says whether a known one is in the graph.
 
 ## Acceptance Criteria
 
+> **CR note (2026-12-22, PLAT-2754):** the texts said that the check runs on
+> every pull request and daily, and blocks a merge. The workflow starts by
+> manual dispatch only. AC-1, AC-3 and the table now name the command and what
+> it does when it runs.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-014-AC-1 | `.github/workflows/ci.yml` contains an `audit:` job running cargo-audit on PR + push + daily. | Inspection |
+| NFR-014-AC-1 | `make cargo-audit` and the `audit:` job of `.github/workflows/ci.yml` run `cargo audit` on the locked dependency graph. | Inspection |
 | NFR-014-AC-2 | An advisory ignored via `deny.toml` has a one-line rationale comment. | Inspection |
-| NFR-014-AC-3 | A test PR adding a crate with a known historical advisory (e.g. an old `chrono` version with the RUSTSEC-2020-0071 fix needed) fails the `audit:` job. | Demonstration |
+| NFR-014-AC-3 | `cargo audit` exits non-zero and names the advisory for a lockfile that holds a crate with a known vulnerability (e.g. `time` 0.1.43, RUSTSEC-2020-0071). | Demonstration |
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
 | Unaddressed RustSec advisories matching `Cargo.lock` | 0 | 0 | sca-sbom (cargo-audit) |
-| `audit:` job runs on PR + push + daily schedule | Pass | Pass | Inspection (CI workflow) |
+| Local target and hosted job run the same command | Pass | Pass | Inspection |
 | Ignored advisory carries one-line rationale in `deny.toml` | Pass | Pass | Inspection |
-| New advisory match blocks merge | Pass | Pass | sca-sbom (cargo-audit, CI-gated) |
+| A planted vulnerable crate fails the check | Pass | Pass | sca-sbom (cargo-audit) |
 
 ## Verification
 
-- CI workflow visible.
-- `make cargo-audit` local target invokes the same command.
+- `make cargo-audit` on the local host, or a manual dispatch of `.github/workflows/ci.yml`.

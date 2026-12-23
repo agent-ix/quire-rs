@@ -28,6 +28,10 @@ The engine must be cheap to use in hot paths (Filament editor live-preview, bulk
 > repositories. The Statement's no-recompile clause is replaced by the
 > behaviour `tests/it/no_hidden_recompile.rs` shows.
 
+> **CR note (2026-12-22, PLAT-2753, PLAT-2598):** the text said that the benches
+> run on every pull request. No step starts them: they run with
+> `make perf-check`, or when a person dispatches `ci.yml`.
+
 ## Acceptance Criteria
 
 > **CR note (2026-11-26):** The render and template runtime was removed with
@@ -52,5 +56,5 @@ The engine must be cheap to use in hot paths (Filament editor live-preview, bulk
 
 ## Verification
 
-- Criterion benches in `benches/load.rs` execute on every PR with stored baselines.
+- Criterion benches in `benches/load.rs`, run on demand with `make perf-check` against stored baselines.
 - `tests/it/no_hidden_recompile.rs` validates after the module source is moved away, so `validate_document` reads no schema file per call.

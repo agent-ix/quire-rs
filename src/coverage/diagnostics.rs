@@ -1,9 +1,15 @@
 //! Diagnostics derived after coverage reconciliation.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
+use ix_trace_rs::implements;
+
+use crate::corpus::declared_tables::{relative_path, ExcludeSet};
+use crate::corpus::Spec;
 use crate::metric::Metric;
 use crate::registry::Registry;
+use crate::traceability::TraceabilityModel;
 
 use super::{CoverageDiagnostic, CriteriaCounts};
 
@@ -78,6 +84,16 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             locus,
             "align the declared id_column with the table's actual identifier header",
         ),
+        "id-outside-id-column" => FindingGuidance::remedy(
+            format!("id `{value}`"),
+            locus,
+            "give the table the declared id column so that its rows are read, or correct the id if it is a reference",
+        ),
+        "repeated-frontmatter-key" => FindingGuidance::remedy(
+            format!("frontmatter key `{value}`"),
+            locus,
+            "keep one of the entries, and join their values when both are meant",
+        ),
         "low-symbol-binding" => FindingGuidance::diagnostic(
             format!("{value} evidence-symbol binding"),
             locus,
@@ -96,7 +112,7 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
         "obligation-row-states-nothing" => FindingGuidance::remedy(
             declaration,
             locus,
-            "fill the declared statement cell or remove the row if it states no obligation",
+            "put the id and the statement in the columns the source declares, or remove the row if it states no obligation",
         ),
         "legacy-implements-form" => FindingGuidance::remedy(
             declaration,
@@ -168,6 +184,37 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             "inspect the causal evidence and producer declaration before changing the source",
         ),
     }
+}
+
+/// One diagnostic for each frontmatter key that a document gives more than
+/// once in one mapping: the report is computed from the last value only.
+#[implements("FR-050-AC-83")]
+pub(super) fn repeated_key_diagnostics(
+    spec: &Spec,
+    model: &TraceabilityModel,
+    root: &Path,
+) -> Vec<CoverageDiagnostic> {
+    let exclude = ExcludeSet::compile_validated(&model.exclude);
+    spec.documents()
+        .iter()
+        .filter(|document| !document.repeated_keys().is_empty())
+        .filter(|document| !exclude.excludes(root, &document.path))
+        .flat_map(|document| {
+            let path = relative_path(root, &document.path);
+            document
+                .repeated_keys()
+                .iter()
+                .map(move |key| CoverageDiagnostic {
+                    declaration: "frontmatter".to_string(),
+                    reason: "repeated-frontmatter-key".to_string(),
+                    message: format!("{path}: {key}"),
+                    path: Some(path.clone()),
+                    line: Some(key.line),
+                    value: Some(key.path.clone()),
+                    guidance: None,
+                })
+        })
+        .collect()
 }
 
 /// Documents whose every extractable criterion is the `universal` catch-all

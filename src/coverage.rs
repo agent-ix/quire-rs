@@ -39,7 +39,7 @@ mod reconcile;
 mod row_binding;
 
 use declarations::criteria_counts;
-use diagnostics::{catch_all_documents, hollow_denominators};
+use diagnostics::{catch_all_documents, hollow_denominators, repeated_key_diagnostics};
 use reconcile::reconcile;
 
 /// Why a coverage run produced no report.
@@ -654,6 +654,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "function-not-evidence",
     "hollow-denominator",
     "id-column-matches-nothing",
+    "id-outside-id-column",
     "implements-syntax-unattached",
     "legacy-implements-form",
     "low-symbol-binding",
@@ -667,6 +668,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-children-all-match",
     "parent-target-has-no-children",
     "range-in-trace-tag",
+    "repeated-frontmatter-key",
     "section-holds-no-table",
     "section-matches-nothing",
     "status-column-matches-nothing",
@@ -1108,6 +1110,9 @@ fn compute_inner(
     report
         .diagnostics
         .extend(catch_all_documents(&report.criteria));
+    report
+        .diagnostics
+        .extend(repeated_key_diagnostics(spec, model, root));
     for diagnostic in &mut report.diagnostics {
         diagnostic.guidance = Some(diagnostics::guidance_for(diagnostic));
     }

@@ -49,12 +49,12 @@ Downstream consumers (Filament editor, CLI tools, future LLM adapters) need stab
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| `cargo-semver-checks` unexpected breaks vs previous published version | 0 | 0 | static-quality (cargo-semver-checks, CI-gated) |
-| Public enums marked `#[non_exhaustive]` | all | all | static-quality (compile-fail test) |
+| `cargo-semver-checks` unexpected breaks vs previous published version | 0 | 0 | static-quality (cargo-semver-checks) |
+| Public enums marked `#[non_exhaustive]` | all | all | static-quality (`tests/nfr_api_stability.rs`) |
 | `CHANGELOG.md` entries classified (Added/Changed/Deprecated/Removed/Fixed/Security) | every release | every release | Inspection |
 | Version bump matches semver policy for the change class | Pass | Pass | Inspection |
 
 ## Verification
 
-- `cargo-semver-checks` run in CI (opt-in via workflow_dispatch initially; promote to PR gate post-1.0).
+- `cargo-semver-checks`, run by hand; no make target or CI job runs it (PLAT-2755).
 - `CHANGELOG.md` reviewed at release time.
