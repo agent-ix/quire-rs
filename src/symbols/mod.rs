@@ -440,7 +440,7 @@ fn walk_entries(
     document_roots: std::sync::Arc<DocumentRoots>,
     honour_ignores: bool,
     template_files: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-) -> Vec<WalkedEntry> {
+) -> (Vec<WalkedEntry>, Vec<ignore::Error>) {
     let mut walk = ignore::WalkBuilder::new(root);
     walk.standard_filters(false)
         .hidden(true)
@@ -479,23 +479,64 @@ fn walk_entries(
         let candidate: &Path = canonical.as_deref().unwrap_or(path);
         !document_roots.canonical.iter().any(|ex| ex == candidate)
     });
-    walk.build()
-        .flatten()
-        .filter_map(|entry| {
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() {
-                return None;
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for result in walk.build() {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(error);
+                continue;
             }
-            let path = entry.path();
-            let rel = path.strip_prefix(root).unwrap_or(path);
-            Some(WalkedEntry {
-                relative: normalize_path(rel),
-                path: path.to_path_buf(),
-                symlink: file_type.is_symlink(),
-                regular_file: file_type.is_file(),
+        };
+        let Some(file_type) = entry.file_type().filter(|t| !t.is_dir()) else {
+            continue;
+        };
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        entries.push(WalkedEntry {
+            relative: normalize_path(rel),
+            path: path.to_path_buf(),
+            symlink: file_type.is_symlink(),
+            regular_file: file_type.is_file(),
+        });
+    }
+    (entries, errors)
+}
+
+/// One diagnostic for each directory that the source walk could not list
+/// (FR-051-AC-80): what it holds is not in the extraction.
+#[implements("FR-051-AC-80")]
+fn unlisted_directories(
+    root: &Path,
+    errors: &[ignore::Error],
+    globs: &crate::corpus::declared_tables::ExcludeSet,
+) -> Vec<SymbolDiagnostic> {
+    let mut out: Vec<SymbolDiagnostic> = errors
+        .iter()
+        .filter_map(|error| {
+            let path = crate::corpus::walk::walk_error_path(error).unwrap_or(root);
+            let relative = normalize_path(path.strip_prefix(root).unwrap_or(path));
+            (!globs.matches(&relative)).then(|| SymbolDiagnostic {
+                reason: format!(
+                    "unreadable-directory: {} cannot be listed, so the source below it is not \
+                     read: {}",
+                    if relative.is_empty() {
+                        "the root"
+                    } else {
+                        &relative
+                    },
+                    error
+                        .io_error()
+                        .map_or_else(|| error.to_string(), ToString::to_string),
+                ),
+                path: relative,
+                severity: DiagnosticSeverity::Error,
             })
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| (&a.path, &a.reason).cmp(&(&b.path, &b.reason)));
+    out
 }
 
 /// Extract every symbol under `root`, applying the FR-051 Source walk rules:
@@ -573,13 +614,15 @@ pub fn extract_tree_scoped(
     // sees what rule 3 removes, so the removal is counted rather than silent
     // (FR-051-AC-55). Template-tree files are tallied once, on that walk.
     let pruned_template_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let unignored = walk_entries(
+    let (unignored, _) = walk_entries(
         root,
         std::sync::Arc::clone(&excluded),
         false,
         Some(std::sync::Arc::clone(&pruned_template_files)),
     );
-    let surviving = walk_entries(root, excluded, true, None);
+    // An ignored directory is not entered, so only this walk's errors count.
+    let (surviving, errors) = walk_entries(root, excluded, true, None);
+    glob_diagnostics.extend(unlisted_directories(root, &errors, &globs));
     let kept: std::collections::BTreeSet<&str> =
         surviving.iter().map(|e| e.relative.as_str()).collect();
     let ignored_source_files = unignored
