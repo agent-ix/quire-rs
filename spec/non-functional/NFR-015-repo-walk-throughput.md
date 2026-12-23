@@ -51,4 +51,4 @@ Per-runner baselines stored separately (Apple Silicon M2 Pro canonical; Ubuntu x
 
 ## Verification
 
-- Criterion benches in `benches/load_repo.rs` execute on every PR with a stored baseline. Thread count is set via rayon pool configuration in the bench harness.
+- Criterion benches in `benches/load_repo.rs`, run on demand with `make perf-check` against a stored baseline; no pull request or schedule starts them. Thread count is set via rayon pool configuration in the bench harness.

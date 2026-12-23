@@ -88,6 +88,14 @@ impl LoadedDocument {
         }
     }
 
+    /// The keys its frontmatter gives more than once in one mapping (FR-006).
+    pub fn repeated_keys(&self) -> &[crate::parser::RepeatedKey] {
+        match &self.header {
+            Some(header) => &header.repeated_keys,
+            None => &self.seeded_body().repeated_keys,
+        }
+    }
+
     /// The document's concept type — frontmatter `type` as a string,
     /// exactly the [`crate::query::concept_type`] read, answered from
     /// the header tier without a body parse.
@@ -524,6 +532,7 @@ fn parse_text(path: &Path, text: String) -> Outcome {
             path: path.to_path_buf(),
         });
     }
+    diags.extend(repeated_key_diagnostics(path, &header));
 
     Outcome::Loaded {
         doc: Box::new(LoadedDocument {
@@ -537,6 +546,22 @@ fn parse_text(path: &Path, text: String) -> Outcome {
         }),
         diags,
     }
+}
+
+/// One diagnostic for each key the frontmatter of `path` repeats. The document
+/// is loaded all the same, with the last value.
+#[implements("FR-024-AC-22")]
+fn repeated_key_diagnostics<'h>(
+    path: &'h Path,
+    header: &'h crate::parser::Header,
+) -> impl Iterator<Item = Diagnostic> + 'h {
+    header
+        .repeated_keys
+        .iter()
+        .map(|key| Diagnostic::RepeatedFrontmatterKey {
+            path: path.to_path_buf(),
+            key: key.clone(),
+        })
 }
 
 #[cfg(test)]

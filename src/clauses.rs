@@ -612,6 +612,12 @@ pub(crate) fn load_clause_set(root: &Path, relative: &Path) -> Result<ClauseSet,
             reason: error.to_string(),
         })?
     } else {
+        crate::parser::repeated_keys::refuse_repeated_keys(&bytes, 1).map_err(|reason| {
+            ClauseSetError::Read {
+                path: canonical.display().to_string(),
+                reason,
+            }
+        })?;
         serde_yaml::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
             path: canonical.display().to_string(),
             reason: error.to_string(),
@@ -879,6 +885,9 @@ pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet> {
         .sort_by(|a, b| (&a.authority, &a.id, &a.version).cmp(&(&b.authority, &b.id, &b.version)));
     restricted
 }
+
+#[cfg(test)]
+mod combination_tests;
 
 #[cfg(test)]
 mod tests {

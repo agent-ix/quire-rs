@@ -1452,7 +1452,12 @@ impl Reader<'_> {
         let Some(fence) = fence else {
             return self.read(sec, &FENCE_KEYS, state, none);
         };
-        let (endianness, records) = match parse_layout(&fence.body) {
+        let parsed = crate::parser::repeated_keys::refuse_repeated_keys(
+            fence.body.as_bytes(),
+            fence.open_line + 1,
+        )
+        .and_then(|()| parse_layout(&fence.body));
+        let (endianness, records) = match parsed {
             Ok(parsed) => parsed,
             Err(why) => {
                 state.diagnostics.push(self.finding(

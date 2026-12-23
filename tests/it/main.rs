@@ -76,6 +76,7 @@ mod plain_language;
 mod plat_validation_batch;
 mod props_fr_040;
 mod props_metamorphic;
+mod props_writeback;
 mod qualified_trace_ids;
 mod quality_lints;
 mod record_carry;
@@ -83,11 +84,13 @@ mod record_carry;
 mod regression_schema_number_range;
 mod relation_report;
 mod release_workflow;
+mod repeated_keys;
 mod required_relations;
 mod required_relations_to_where;
 mod required_relations_when_any;
 mod required_relations_where;
 mod robustness;
+mod section_tables;
 mod semantic_boundary;
 mod semantic_bundle;
 mod semantic_clauses;
@@ -102,6 +105,8 @@ mod semantic_surface;
 mod semantic_systems;
 #[cfg(feature = "shell-symbols")]
 mod shell_symbols;
+#[cfg(feature = "rust-symbols")]
+mod skeptic_reading;
 #[cfg(any(
     feature = "rust-symbols",
     all(feature = "python-symbols", feature = "typescript-symbols")
@@ -110,6 +115,7 @@ mod source_symbols;
 #[cfg(feature = "rust-symbols")]
 mod source_walk;
 mod spec_dogfood;
+mod strict_decision;
 mod trace_dogfood;
 mod trace_reference_kinds;
 mod trace_references;

@@ -575,7 +575,8 @@ fn extract_semantic<'py>(
 }
 
 /// Extract frontmatter and body from `text` using the Rust FR-006 parser.
-/// Returns `{frontmatter: dict | None, body: str}`.
+/// Returns `{frontmatter: dict | None, body: str}`, and `repeated_keys` when
+/// the frontmatter gives a key more than once in one mapping.
 #[implements("FR-028-AC-8")]
 #[pyfunction]
 fn extract_frontmatter<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -593,7 +594,25 @@ fn extract_frontmatter<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, 
         }
     }
     out.set_item("body", result.body)?;
+    set_repeated_keys(&out, &result.repeated_keys)?;
     Ok(out)
+}
+
+/// Set `repeated_keys` on `out` when there is one, as the JSON form does:
+/// `[{path, line, first_line}, ...]`.
+fn set_repeated_keys(out: &Bound<'_, PyDict>, keys: &[crate::RepeatedKey]) -> PyResult<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let list = PyList::empty(out.py());
+    for key in keys {
+        let item = PyDict::new(out.py());
+        item.set_item("path", &key.path)?;
+        item.set_item("line", key.line)?;
+        item.set_item("first_line", key.first_line)?;
+        list.append(item)?;
+    }
+    out.set_item("repeated_keys", list)
 }
 
 /// Harvest `ix://` + frontmatter `relationships` edges off `doc` —
@@ -644,6 +663,7 @@ fn harvest_edges<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<Boun
                 sections: Vec::new(),
                 raw: String::new(),
                 frontmatter,
+                repeated_keys: Vec::new(),
             },
         };
         let loaded =
@@ -1166,6 +1186,7 @@ fn document_to_py<'py>(py: Python<'py>, doc: &QuireDocument) -> PyResult<Bound<'
         }
         None => out.set_item("frontmatter", py.None())?,
     }
+    set_repeated_keys(&out, &doc.repeated_keys)?;
     let sections = PyList::empty(py);
     for s in &doc.sections {
         sections.append(section_to_py(py, s)?)?;
@@ -1270,7 +1291,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::{check_grammar, classify_properties, py_to_json, QuireSchemaError};
-    use crate::grammar::property::{AcClassification, Span};
+    use crate::grammar::property::AcClassification;
     use crate::grammar::GrammarFinding;
 
     /// `Python::attach` for a test binary, which has to start the interpreter.
@@ -1279,38 +1300,8 @@ mod tests {
         Python::attach(body)
     }
 
-    fn span_json(span: Option<&Span>) -> Value {
-        span.map_or(Value::Null, |span| {
-            json!({
-                "start": span.start,
-                "end": span.end,
-                "text": span.text,
-            })
-        })
-    }
-
     fn rust_records_json(records: &[AcClassification]) -> Value {
-        Value::Array(
-            records
-                .iter()
-                .map(|record| {
-                    json!({
-                        "row_id": record.row_id,
-                        "statement": record.statement,
-                        "line": record.line,
-                        "shape": record.shape.as_str(),
-                        "property": record.property.as_str(),
-                        "extractable": record.extractable,
-                        "extraction": record.extraction.as_str(),
-                        "domain": span_json(record.domain.as_ref()),
-                        "precondition": span_json(record.precondition.as_ref()),
-                        "oracle": span_json(record.oracle.as_ref()),
-                        "signals": record.signals,
-                        "obligation": record.obligation,
-                    })
-                })
-                .collect(),
-        )
+        records.iter().map(AcClassification::to_record).collect()
     }
 
     fn rust_findings_json(findings: &[GrammarFinding]) -> Value {

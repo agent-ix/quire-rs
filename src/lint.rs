@@ -22,11 +22,12 @@
 //! an empty/absent list applies the rule to every document linted
 //! against the module.
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{QuireDocument, QuireSection};
-use crate::query::{section, table_from_section};
+use crate::query::{section, tables_under};
 
 /// Severity of a lint finding. Lint is advisory either way — severity
 /// is a reporting/exit-code distinction for CLI consumers, not a
@@ -253,6 +254,7 @@ fn eval_forbidden_section(
     });
 }
 
+#[implements("FR-036-AC-8")]
 #[allow(clippy::too_many_arguments)]
 fn eval_table_column_values(
     doc: &QuireDocument,
@@ -266,32 +268,34 @@ fn eval_table_column_values(
 ) {
     // Missing section/table/column is not a lint finding — structural
     // requirements are validation's job (FR-032), not lint's.
-    let Some(table) = table_from_section(doc, section) else {
-        return;
-    };
-    let Some(col_idx) = table.headers.iter().position(|h| h == column) else {
-        return;
-    };
+    let tables = tables_under(doc, section);
     let annotation_re = annotation_pattern.and_then(|p| Regex::new(&anchored(p)).ok());
 
-    for (row_n, row) in table.rows.iter().enumerate() {
-        let Some(cell) = row.get(col_idx) else {
+    for (table_n, table) in tables.iter().enumerate() {
+        let Some(col_idx) = table.column(column) else {
             continue;
         };
-        let cell = cell.trim();
-        if cell_is_valid(cell, allowed, annotation_re.as_ref()) {
-            continue;
+        let place = if tables.len() > 1 {
+            format!("table {} ", table_n + 1)
+        } else {
+            String::new()
+        };
+        for (row_n, (row, _)) in table.rows().enumerate() {
+            let cell = row[col_idx].trim();
+            if cell_is_valid(cell, allowed, annotation_re.as_ref()) {
+                continue;
+            }
+            findings.push(LintFinding {
+                rule: rule_id.to_string(),
+                severity,
+                message: format!(
+                    "section '{section}' {place}column '{column}' row {}: value '{cell}' \
+                     is not one of [{}]",
+                    row_n + 1,
+                    allowed.join(", "),
+                ),
+            });
         }
-        findings.push(LintFinding {
-            rule: rule_id.to_string(),
-            severity,
-            message: format!(
-                "section '{section}' column '{column}' row {}: value '{cell}' \
-                 is not one of [{}]",
-                row_n + 1,
-                allowed.join(", "),
-            ),
-        });
     }
 }
 

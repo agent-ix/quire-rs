@@ -214,3 +214,20 @@ fn result_is_unchanged_after_the_module_directory_is_deleted() {
     let outcome = module(dir.path(), "", &[]);
     assert!(check_publishable(&outcome.modules[0]).is_empty());
 }
+
+#[test]
+#[trace("FR-013-AC-23")]
+fn a_clause_set_with_a_repeated_key_is_refused() {
+    let once = clause_set_yaml("twice", "1", "original", "original", None, false);
+    let twice = once.replace("title:", "title: First\ntitle:");
+    assert_ne!(once, twice);
+    for (text, is_refused) in [(once, false), (twice, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let outcome = load(dir.path(), &[("twice.yaml", text)]);
+        let named = outcome
+            .failures
+            .iter()
+            .any(|failure| failure.reason.contains("'title' is given twice"));
+        assert_eq!(named, is_refused, "{:?}", outcome.failures);
+    }
+}

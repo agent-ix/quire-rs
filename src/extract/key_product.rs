@@ -6,49 +6,57 @@ use ix_trace_rs::implements;
 
 use crate::ast::QuireDocument;
 use crate::extract::locator::{ColumnSource, KeyProduct};
-use crate::query::{parse_tables, section as q_section, TableResult};
+use crate::query::{tables_under, LocatedTable};
 
 /// Missing combinations named one by one before the rest are only counted, so
 /// two long lists cannot turn one document into millions of findings.
 const MISSING_NAMED: usize = 20;
 
-/// A resolved rule column: where it sits in the asserted table and the values
+/// A resolved rule column: where it sits in each asserted table and the values
 /// its source lists.
 struct Column<'a> {
     name: &'a str,
-    index: usize,
+    indexes: Vec<usize>,
     source: &'a ColumnSource,
     listed: IndexSet<String>,
 }
 
-/// One failure found by the rule, located by data-row index (`None` for a
-/// table-scoped one).
+/// One failure found by the rule, located by the index of the table and of its
+/// data row (`None` for a table-scoped one).
 pub(super) struct Finding {
-    pub(super) row: Option<usize>,
+    pub(super) row: Option<(usize, usize)>,
     pub(super) message: String,
 }
 
-/// Evaluate `product` over `table`, reading each source from `doc`.
+/// Evaluate `product` over the rows of `tables` together, reading each source
+/// from `doc`.
 #[implements("FR-033-AC-19")]
 #[implements("FR-033-AC-20")]
 #[implements("FR-033-AC-21")]
 #[implements("FR-033-AC-22")]
 pub(super) fn evaluate(
     doc: &QuireDocument,
-    table: &TableResult,
+    tables: &[LocatedTable],
     product: &KeyProduct,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let keys = resolve(doc, table, &product.keys, &mut findings);
-    let references = resolve(doc, table, &product.references, &mut findings);
+    let keys = resolve(doc, tables, &product.keys, &mut findings);
+    let references = resolve(doc, tables, &product.references, &mut findings);
     // Without every key column there is no combination to judge.
     if keys.len() != product.keys.len() {
         return findings;
     }
 
     let mut seen: IndexSet<Vec<&str>> = IndexSet::new();
-    for (row, cells) in table.rows.iter().enumerate() {
-        let cell = |column: &Column| cells.get(column.index).map_or("", |c| c.trim());
+    let rows = tables.iter().enumerate().flat_map(|(at, table)| {
+        let rows = table.table.rows.iter().enumerate();
+        rows.map(move |(row, cells)| ((at, row), cells))
+    });
+    for (row, cells) in rows {
+        let cell = |column: &Column| {
+            let index = column.indexes[row.0];
+            cells.get(index).map_or("", |c| c.trim())
+        };
         let combination: Vec<&str> = keys.iter().map(cell).collect();
         for column in keys.iter().chain(&references) {
             let value = cell(column);
@@ -110,26 +118,30 @@ pub(super) fn evaluate(
     findings
 }
 
-/// Resolve each rule column against the asserted table and its source. A column
+/// Resolve each rule column against the asserted tables and its source. A column
 /// that cannot be read is reported and left out.
 fn resolve<'a>(
     doc: &QuireDocument,
-    table: &TableResult,
+    tables: &[LocatedTable],
     columns: &'a IndexMap<String, ColumnSource>,
     findings: &mut Vec<Finding>,
 ) -> Vec<Column<'a>> {
     let mut resolved = Vec::new();
     for (name, source) in columns {
-        let Some(index) = table.headers.iter().position(|h| h == name) else {
+        if let Some(table) = tables.iter().find(|table| table.column(name).is_none()) {
             findings.push(Finding {
                 row: None,
                 message: format!(
                     "column '{name}' not found in table headers {:?}",
-                    table.headers
+                    table.table.headers
                 ),
             });
             continue;
-        };
+        }
+        let indexes = tables
+            .iter()
+            .filter_map(|table| table.column(name))
+            .collect();
         let Some(listed) = listed_values(doc, source) else {
             findings.push(Finding {
                 row: None,
@@ -154,7 +166,7 @@ fn resolve<'a>(
         }
         resolved.push(Column {
             name,
-            index,
+            indexes,
             source,
             listed,
         });
@@ -162,23 +174,24 @@ fn resolve<'a>(
     resolved
 }
 
-/// The distinct non-blank cells of the source column, in authored order.
+/// The distinct non-blank cells of the source column over every table of its
+/// section that has it, in authored order. `None` when no table has it.
 fn listed_values(doc: &QuireDocument, source: &ColumnSource) -> Option<IndexSet<String>> {
-    let section = q_section(doc, &source.section)?;
-    parse_tables(&section.content)
+    let columns: Vec<(LocatedTable, usize)> = tables_under(doc, &source.section)
         .into_iter()
-        .find_map(|table| {
-            let index = table.headers.iter().position(|h| h == &source.column)?;
-            Some(
-                table
-                    .rows
-                    .iter()
-                    .filter_map(|row| row.get(index).map(|cell| cell.trim()))
-                    .filter(|cell| !cell.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-            )
+        .filter_map(|table| {
+            let index = table.column(&source.column)?;
+            Some((table, index))
         })
+        .collect();
+    (!columns.is_empty()).then(|| {
+        columns
+            .iter()
+            .flat_map(|(table, index)| table.rows().map(|(row, _)| row[*index].trim()))
+            .filter(|cell| !cell.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
 }
 
 /// The `ordinal`-th combination of the key values, the last key varying

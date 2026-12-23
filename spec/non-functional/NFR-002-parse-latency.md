@@ -27,12 +27,16 @@ Bulk extraction across the `spec-objects-business` corpus may parse thousands of
 
 ## Acceptance Criteria
 
+> **CR note (2026-12-22, PLAT-2753, PLAT-2598):** the texts said that the
+> benches run on every pull request. No step starts them: they run with
+> `make perf-check`, or when a person dispatches `ci.yml`.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-002-AC-1 | A criterion benchmark `bench_parse_5mb` loads a synthetic 5 MB document (real markdown content with ~5000 headings) and measures `parse_document`; median below 500 ms. | Analysis |
-| NFR-002-AC-2 | A regression test compares against a stored baseline; >10% slowdown fails CI. | Test |
+| NFR-002-AC-1 | The criterion benchmark `parse/five_megabytes` parses a synthetic 5 MB document (~5000 headings) and asserts a median below 500 ms. | Analysis |
+| NFR-002-AC-2 | `make perf-check` compares against a stored baseline and fails on a slowdown above 10%. | Test |
 | NFR-002-AC-3 | A correctness test on the same 5 MB document asserts the document round-trips: reconstructing the body from sections + preamble reproduces the input byte-for-byte (verifies [FR-008](../functional/FR-008-byte-exact-slicing.md) at scale). | Test |
-| NFR-002-AC-4 | A criterion benchmark `bench_validate_document` validates a typical authored artifact (under 32 KB, FR-sized: frontmatter + required sections + an AC table) against its archetype via `validate_document`; median below **1 ms** on the canonical baseline runner (warm `Registry`). A regression test compares against a stored baseline; >10% slowdown fails CI (same gate policy as NFR-002-AC-2). | Analysis |
+| NFR-002-AC-4 | A criterion benchmark `bench_validate_document` validates a typical authored artifact (under 32 KB, FR-sized: frontmatter + required sections + an AC table) against its archetype via `validate_document`; it asserts a median below **1 ms** (warm `Registry`) and is compared with a stored baseline as in NFR-002-AC-2. | Analysis |
 
 ## Measurement and Evaluation
 
@@ -45,4 +49,4 @@ Bulk extraction across the `spec-objects-business` corpus may parse thousands of
 
 ## Verification
 
-- Criterion benches in `benches/parse.rs` execute on every PR with a stored baseline.
+- Criterion benches in `benches/parse.rs`, run on demand with `make perf-check` against a stored baseline.

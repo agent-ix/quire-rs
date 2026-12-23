@@ -1,0 +1,16 @@
+---
+id: FR-001
+---
+# Title {#blk-1}
+
+preamble
+
+## Behaviour {#blk-2}
+
+```text
+# not a heading
+```
+
+### Empty
+## Last
+no newline at the end

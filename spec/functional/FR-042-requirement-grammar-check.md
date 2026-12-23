@@ -143,6 +143,7 @@ passive voice.
 | FR-042-AC-8 | Each finding carries the offending statement excerpt, a 1-based line number, the matched pattern, and a severity. | Test |
 | FR-042-AC-9 | Statements inside fenced code blocks, blockquotes, and reference lines are not segmented as normative statements and yield no findings. | Test |
 | FR-042-AC-10 | The framework entry point is exposed through the Python (PyO3) binding and returns the same findings as the in-process Rust call for a fixture document. | Test |
+| FR-042-AC-11 | (PLAT-2873) Every section with a bound heading is read, and of a table-bound section every table (FR-010-AC-12): a statement in a second `Constraints` table, under a deeper heading or in a second section with the same heading yields the findings it yields in the first table, at the line of its own row. | Test |
 
 ## Dependencies
 

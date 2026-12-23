@@ -1,0 +1,44 @@
+[
+  {
+    "name": "second-table-after-a-sentence",
+    "issue_ref": "PLAT-2873",
+    "tags": ["FR-047-AC-20", "FR-049-AC-29"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Pitch\n---\n\n# Pitch\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The pitch angle is limited to 90 degrees. |\n\nIn storm mode also:\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-2 | The rotor stops within 20 seconds. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 13], ["FR-001-AC-2", 19]],
+      "diagnostics": [],
+      "absent_diagnostic_reasons": ["id-outside-id-column"]
+    }
+  },
+  {
+    "name": "second-table-with-another-id-header",
+    "issue_ref": "PLAT-2873",
+    "tags": ["FR-049-AC-34"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Pitch\n---\n\n# Pitch\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The pitch angle is limited to 90 degrees. |\n\nIn storm mode also:\n\n| Case | Criteria |\n|------|----------|\n| FR-001-AC-2 | The rotor stops within 20 seconds. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 13]],
+      "diagnostics": [
+        ["id-outside-id-column", "FR-001-AC-2", 19],
+        ["obligation-row-states-nothing", "The rotor stops within 20 seconds.", 19]
+      ],
+      "absent_diagnostic_reasons": []
+    }
+  },
+  {
+    "name": "one-table-control",
+    "issue_ref": "PLAT-2873",
+    "tags": ["FR-049-AC-33"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Pitch\n---\n\n# Pitch\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The pitch angle is limited to 90 degrees. |\n| FR-001-AC-2 | The rotor stops within 20 seconds. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 13], ["FR-001-AC-2", 14]],
+      "diagnostics": [],
+      "absent_diagnostic_reasons": ["id-outside-id-column", "obligation-row-states-nothing"]
+    }
+  }
+]

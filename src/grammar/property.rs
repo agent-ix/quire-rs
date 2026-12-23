@@ -60,8 +60,10 @@
 
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::ac::{self, AcShape};
 use super::GrammarVocabularies;
@@ -335,10 +337,50 @@ pub struct AcClassification {
     /// none — classification is field-for-field unchanged either way, so a
     /// corpus that has not adopted obligations serializes exactly as before.
     ///
-    /// `AcClassification` is not `Serialize`; the JSON shape is built by hand
-    /// in `quire-cli`'s `record_json`, deliberately, so that adding a field
-    /// here is a decision about what consumers see rather than a side effect.
+    /// `AcClassification` is not `Serialize`; [`AcClassification::to_record`]
+    /// writes the JSON shape by hand, deliberately, so that adding a field here
+    /// is a decision about what consumers see rather than a side effect.
     pub obligation: Option<crate::obligation::CriterionObligation>,
+}
+
+impl AcClassification {
+    /// The `Criterion` record of the published `properties-v1` contract. Every
+    /// surface that emits JSON records calls this, so none can drift from it.
+    ///
+    /// Declared parameters are omitted when there are none: an empty map would
+    /// read as "declared and empty".
+    #[implements("FR-055-AC-4", "FR-072-AC-9")]
+    pub fn to_record(&self) -> Value {
+        let span = |span: &Option<Span>| match span {
+            None => Value::Null,
+            Some(s) => json!({"start": s.start, "end": s.end, "text": s.text}),
+        };
+        let obligation = self.obligation.as_ref().map(|o| {
+            let mut out = json!({
+                "source": o.source,
+                "method": o.method,
+                "criticality": o.criticality,
+            });
+            if !o.parameters.is_empty() {
+                out["parameters"] = json!(o.parameters);
+            }
+            out
+        });
+        json!({
+            "row_id": self.row_id,
+            "statement": self.statement,
+            "line": self.line,
+            "shape": self.shape.as_str(),
+            "property": self.property.as_str(),
+            "extractable": self.extractable,
+            "extraction": self.extraction.as_str(),
+            "domain": span(&self.domain),
+            "precondition": span(&self.precondition),
+            "oracle": span(&self.oracle),
+            "signals": self.signals,
+            "obligation": obligation,
+        })
+    }
 }
 
 /// The outcome of classifying one statement — everything
@@ -472,6 +514,9 @@ pub fn classify_document(
     ac::statements(archetype, doc, line_offset)
         .into_iter()
         .map(|stmt| {
+            if stmt.text.is_empty() {
+                return unread(stmt);
+            }
             // The FR-047 axis is carried through on the record unchanged; the
             // FR-052 axis is computed independently from the statement text.
             let shape = ac::classify(&stmt.text, vocab);
@@ -501,6 +546,26 @@ pub fn classify_document(
             }
         })
         .collect()
+}
+
+/// The record of a criterion of which only the id could be read: it counts as
+/// a criterion and has no property.
+#[implements("FR-052-AC-21")]
+fn unread(stmt: ac::Stmt) -> AcClassification {
+    AcClassification {
+        row_id: stmt.row_id,
+        statement: stmt.text,
+        line: stmt.line,
+        shape: AcShape::Unstructured,
+        property: PropertyShape::Unclassified,
+        extractable: false,
+        extraction: Extraction::derive(PropertyShape::Unclassified, false),
+        domain: None,
+        precondition: None,
+        oracle: None,
+        signals: vec!["criterion:no-statement"],
+        obligation: None,
+    }
 }
 
 // ─── Closed structural signals ──────────────────────────────────────────────

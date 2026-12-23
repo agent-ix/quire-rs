@@ -1886,6 +1886,9 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
     ];
     // NFR-140 (QSL-2517): registered by this engine ahead of the pinned corpus.
     const QUALIFIED_TRACE_REASONS: [&str; 1] = ["unresolved-qualified-trace-id"];
+    // Registered by this engine ahead of the pinned corpus; covered by
+    // `section_tables` and `repeated_keys`.
+    const LEFT_OUT_REASONS: [&str; 2] = ["id-outside-id-column", "repeated-frontmatter-key"];
     // SWM-247/248: these reasons require module-declared RoleSpec rows and are
     // covered by the dedicated integration contract, not qa-corpus fixtures.
     let registry = quire_rs::coverage::COVERAGE_DIAGNOSTIC_REASONS;
@@ -1894,12 +1897,14 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
         .copied()
         .chain(FORMALIZES_REASONS)
         .chain(QUALIFIED_TRACE_REASONS)
+        .chain(LEFT_OUT_REASONS)
         .chain(MODULE_DECLARED_DIAGNOSTIC_REASONS)
         .collect();
     assert_eq!(
         emitted.len()
             + FORMALIZES_REASONS.len()
             + QUALIFIED_TRACE_REASONS.len()
+            + LEFT_OUT_REASONS.len()
             + MODULE_DECLARED_DIAGNOSTIC_REASONS.len(),
         declared_and_engine_owned.len(),
         "corpus.yaml `emitted` must not already list an engine-ahead reason",
