@@ -74,8 +74,8 @@ all). See FR-032-AC-9.
 
 Frontmatter-schema success is **necessary but not sufficient**. Diagnostics SHALL
 be line-numbered and name the archetype, the offending locator/section, and a
-reason (`missing`, `empty`, `placeholder`, `assert`, `frontmatter`, or
-`duplicate-heading`). Object-layer **warnings** carry reason `unknown-object-type`.
+reason (`missing`, `empty`, `placeholder`, `assert`, `frontmatter`, `duplicate-heading`
+or `row-without-pipe`). Object-layer **warnings** carry reason `unknown-object-type`.
 The function is the single engine entry point; CLI,
 wheel, and wasm surfaces call it without re-implementing logic.
 
@@ -112,6 +112,7 @@ already has and keeps no list of its own:
 | FR-032-AC-13 | `ValidationResult` exposes both `errors: Vec<ValidationError>` and `warnings: Vec<ValidationWarning>`; `is_valid == errors.is_empty()` regardless of warnings. A document that is type-conformant and object-conformant returns no object errors; a document whose object archetype's required mermaid `diagram` body_extraction is missing returns an object error while the `type` portion still passes independently. | Test |
 | FR-032-AC-14 | (PLAT-2193) Every `ValidationError` and `ValidationWarning` carries a non-empty `code`, the stable name of the condition: the `semantic.*` code of a finding with reason `semantic`, the `<grammar>:<check>` severity key of a finding with reason `grammar`, and the reason itself for every other finding. `reason` and `message` are unchanged. | Test |
 | FR-032-AC-15 | (PLAT-1368) Every `ValidationError` and `ValidationWarning` carries a `source` with an optional `archetype`, `declaration` and `row_id`, filled from what the engine read and never from the message. `archetype` is the archetype whose contract failed: the `object:` archetype for a finding of the object layer. `declaration` is the `body_extraction` key of a locator finding, and of a record-schema finding about that key. `row_id` is the id of the row an assert failed on, or of the criterion an `ac` grammar finding is about. A member the engine does not know is `None`: a base-concept, duplicate-heading, unknown-object-type or edge-type finding has none of the three. | Test |
+| FR-032-AC-16 | (PLAT-2192) Where the header row of a table starts with `\|`, a line directly under the table that holds a pipe but does not start with one is an error with reason and code `row-without-pipe` at that line, because the line and every row after it are not read. No error is raised for a line that starts another block (a list item, a heading, a block quote, a code fence or an HTML comment), for a line without a pipe, for a table without outer pipes, or for a table inside a code fence. The error does not depend on the archetype or on a declaration, and is raised once per table. | Test |
 
 ## Dependencies
 
