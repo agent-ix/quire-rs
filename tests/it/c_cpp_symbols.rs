@@ -3150,7 +3150,6 @@ fn a_cpp_class_head_with_no_certain_name_lists_no_class() {
     for source in [
         "class LAMP_API LED { int on; };\nint after() { return 1; }\n",
         "class lamp_api Lamp { int on; };\nint after() { return 1; }\n",
-        "class first_api second_api Lamp { int on; };\nint after() { return 1; }\n",
     ] {
         assert_read(
             "src/lamp.hpp",
@@ -3169,15 +3168,24 @@ fn a_cpp_class_head_with_no_certain_name_lists_no_class() {
         "class LAMP_API Lamp;\n",
         "class LAMP_API Lamp *lamp;\n",
         "enum COLOUR one{red};\n",
-        "friend_t f(struct LAMP_API Lamp *lamp);\n",
     ] {
         let source = format!("{source}LAMP_API int after() {{ return 1; }}\n");
         assert_read("src/lamp.hpp", &source, &[("after", 2)], &[]);
     }
-    let unread = "class LAMP_API LED : public Device { int on; };\n";
-    let read = extract_file("src/lamp.hpp", SourceLanguage::Cpp, unread);
-    assert!(read.symbols.is_empty());
-    assert!(read.diagnostics[0].reason.starts_with("line 1: "));
+    // Where nothing can be replaced, or the macro stands in a parameter list,
+    // the file stays unreadable.
+    for unread in [
+        "class LAMP_API LED : public Device { int on; };\n",
+        "class first_api second_api Lamp { int on; };\n",
+        "friend_t f(struct LAMP_API Lamp *lamp);\n",
+    ] {
+        let read = extract_file("src/lamp.hpp", SourceLanguage::Cpp, unread);
+        assert!(read.symbols.is_empty(), "{unread}");
+        assert!(
+            read.diagnostics[0].reason.starts_with("line 1: "),
+            "{unread}"
+        );
+    }
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -3278,6 +3286,7 @@ fn a_macro_among_the_specifiers_is_not_the_name_of_the_function() {
                 ("seventh", 7),
                 ("eighth", 9),
                 ("ninth", 10),
+                ("lamp_state", 13),
                 ("tenth", 15),
                 ("baz", 16),
                 ("make", 18),

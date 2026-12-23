@@ -860,7 +860,39 @@ impl<'a> Scan<'a> {
         !self.is(body + 1, b'[')
             && self
                 .members(body)
-                .any(|at| self.is(at, b';') || self.is(at, b')') && self.is(at + 1, b'{'))
+                .any(|at| self.is(at, b';') || self.is(at, b')') && self.opens_body(at + 1))
+    }
+
+    /// Whether a function body opens at `at`, after what may stand between it
+    /// and the parameter list: `const`, `noexcept(true)`, `-> int`.
+    fn opens_body(&self, mut at: usize) -> bool {
+        loop {
+            let word = self.word(at);
+            if word == "noexcept" && self.is(at + 1, b'(') {
+                let Some(after) = self.after_group(at + 1) else {
+                    return false;
+                };
+                at = after;
+            } else if matches!(
+                word,
+                "const" | "volatile" | "noexcept" | "override" | "final"
+            ) || self.is(at, b'&')
+            {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        if self.is(at, b'-') && self.is(at + 1, b'>') {
+            at += 2;
+            while matches!(
+                self.kind(at),
+                Some(Kind::Word | Kind::Scope | Kind::Mark(b'<' | b'>' | b'*' | b'&'))
+            ) {
+                at += 1;
+            }
+        }
+        self.is(at, b'{')
     }
 
     /// Find the macros at `at` that stand for themselves in a class body, or in an
@@ -962,6 +994,17 @@ mod tests {
             ("class API Lamp : public D;\nclass { };", &[]),
             ("class API Lamp { int on; };", &["API"]),
             ("class API Lamp { void on() { } };", &["API"]),
+            ("class API Lamp { int on() const { } };", &["API"]),
+            ("class API Lamp { void on() noexcept(true) { } };", &["API"]),
+            (
+                "class API Lamp { void on() & override final { } };",
+                &["API"],
+            ),
+            (
+                "class API Lamp { auto on() -> room::T<int> * { } };",
+                &["API"],
+            ),
+            ("class API Lamp { (on) & mask{1} };", &[]),
             ("class API Lamp { on(1), 2 };", &[]),
             ("class API Lamp { [] { return 1; }() };", &[]),
             ("class API Lamp { {1; } };", &[]),
