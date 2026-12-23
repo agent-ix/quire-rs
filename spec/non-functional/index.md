@@ -27,4 +27,4 @@ description: "Index of artifacts in this directory."
 
 * [NFR-020: Filament extraction boundary](./NFR-020-filament-extraction-boundary.md)
 * [NFR-021: Semantic extraction boundary](./NFR-021-semantic-extraction-boundary.md)
-* [NFR-022: Bounded proofs of small position and decision logic](./NFR-022-bounded-proofs.md)
+* [NFR-022: Bounded checks of small position and decision logic](./NFR-022-bounded-proofs.md)

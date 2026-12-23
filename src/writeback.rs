@@ -195,8 +195,8 @@ fn splice_block(
     Ok(out)
 }
 
-#[cfg(kani)]
-mod proofs;
+#[cfg(test)]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {

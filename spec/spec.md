@@ -816,7 +816,7 @@ If the syncer violates this contract (non-atomic writes, malformed YAML, etc.), 
 | Public API stability (semver) | Consumer contract | [NFR-010](./non-functional/NFR-010-api-stability.md) |
 | **`cargo-fuzz` on untrusted-input surfaces** | Coverage-guided fuzzing (incl. v0.3 `load_repo` + resolution) | [NFR-011](./non-functional/NFR-011-fuzz-testing.md) |
 | ~~`cargo miri test --lib`~~ **RETIRED** (ADR 0006) | Removed — zero first-party `unsafe` (now compile-enforced by `forbid`); dependency UB → cargo-audit; Miri false-positived on rayon | [NFR-012](./non-functional/NFR-012-miri-ub-check.md) (retired) |
-| **`kani` on small position and decision logic** | Bounded proofs of byte ranges, columns, outcome combination and calendar dates; no proof of the parser or of coverage | [NFR-022](./non-functional/NFR-022-bounded-proofs.md) |
+| **`kani` and enumerating tests on small position and decision logic** | Bounded checks of byte ranges, columns, outcome combination and calendar dates; no proof of the parser or of coverage | [NFR-022](./non-functional/NFR-022-bounded-proofs.md) |
 | **`cargo-mutants` on high-value paths** | Test-quality validation | [NFR-013](./non-functional/NFR-013-mutation-testing.md) |
 | **`cargo-audit` on demand** | RustSec advisory check | [NFR-014](./non-functional/NFR-014-advisory-checking.md) |
 | **`TSAN` on the Python extension** *(v0.3)* | Data races in the GIL-release window ([FR-023](./functional/FR-023-python-binding-surface.md)) | [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) |
