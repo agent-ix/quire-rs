@@ -1255,7 +1255,7 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::{check_grammar, classify_properties, py_to_json, QuireSchemaError};
-    use crate::grammar::property::{AcClassification, Span};
+    use crate::grammar::property::AcClassification;
     use crate::grammar::GrammarFinding;
 
     /// `Python::attach` for a test binary, which has to start the interpreter.
@@ -1264,38 +1264,8 @@ mod tests {
         Python::attach(body)
     }
 
-    fn span_json(span: Option<&Span>) -> Value {
-        span.map_or(Value::Null, |span| {
-            json!({
-                "start": span.start,
-                "end": span.end,
-                "text": span.text,
-            })
-        })
-    }
-
     fn rust_records_json(records: &[AcClassification]) -> Value {
-        Value::Array(
-            records
-                .iter()
-                .map(|record| {
-                    json!({
-                        "row_id": record.row_id,
-                        "statement": record.statement,
-                        "line": record.line,
-                        "shape": record.shape.as_str(),
-                        "property": record.property.as_str(),
-                        "extractable": record.extractable,
-                        "extraction": record.extraction.as_str(),
-                        "domain": span_json(record.domain.as_ref()),
-                        "precondition": span_json(record.precondition.as_ref()),
-                        "oracle": span_json(record.oracle.as_ref()),
-                        "signals": record.signals,
-                        "obligation": record.obligation,
-                    })
-                })
-                .collect(),
-        )
+        records.iter().map(AcClassification::to_record).collect()
     }
 
     fn rust_findings_json(findings: &[GrammarFinding]) -> Value {

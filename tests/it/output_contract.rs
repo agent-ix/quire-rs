@@ -535,7 +535,7 @@ fn tc857_emitted_criteria_conform() {
     assert!(!records.is_empty(), "the fixture must produce records");
 
     for record in &records {
-        let value = record_json(record);
+        let value = record.to_record();
         let errs = errors(&compiled, &value);
         assert!(
             errs.is_empty(),
@@ -560,7 +560,7 @@ fn emitted_criterion_records_match_the_checked_in_golden() {
                | FR-001-AC-2 | Logging in with a magic link lands on the dashboard. | Demonstration | P3 |\n";
     let records: Vec<Value> = quire_rs::classify_document_criteria(&registry, archetype, doc, None)
         .iter()
-        .map(record_json)
+        .map(quire_rs::AcClassification::to_record)
         .collect();
     assert!(!records.is_empty(), "the fixture must produce records");
     let actual = format!("{}\n", serde_json::to_string_pretty(&records).unwrap());
@@ -574,45 +574,6 @@ fn emitted_criterion_records_match_the_checked_in_golden() {
         actual, expected,
         "regenerate with QUIRE_UPDATE_PROPERTIES_GOLDEN=1 if the change is intended"
     );
-}
-
-/// Mirror of `quire-cli`'s `record_json`. Duplicated deliberately and narrowly:
-/// the envelope lives in the CLI, and threading a serializer into the engine to
-/// avoid ten lines here would put the CLI's presentation choices in the engine.
-/// The CLI's own conformance test is the authoritative one for the envelope.
-fn record_json(r: &quire_rs::AcClassification) -> Value {
-    let span = |s: Option<&quire_rs::PropertySpan>| match s {
-        None => Value::Null,
-        Some(s) => json!({"start": s.start, "end": s.end, "text": s.text}),
-    };
-    let obligation = match r.obligation.as_ref() {
-        None => Value::Null,
-        Some(o) => {
-            let mut out = json!({
-                "source": o.source,
-                "method": o.method,
-                "criticality": o.criticality,
-            });
-            if !o.parameters.is_empty() {
-                out["parameters"] = json!(o.parameters);
-            }
-            out
-        }
-    };
-    json!({
-        "row_id": r.row_id,
-        "statement": r.statement,
-        "line": r.line,
-        "shape": r.shape.as_str(),
-        "property": r.property.as_str(),
-        "extractable": r.extractable,
-        "extraction": r.extraction.as_str(),
-        "domain": span(r.domain.as_ref()),
-        "precondition": span(r.precondition.as_ref()),
-        "oracle": span(r.oracle.as_ref()),
-        "signals": r.signals,
-        "obligation": obligation,
-    })
 }
 
 #[trace("FR-055-AC-5")]
