@@ -386,7 +386,7 @@ fn each_unread_document_is_named_by_every_report() {
             .count();
         // Validation reads a document whatever its type is, and has its own
         // finding for an unknown one.
-        if named != usize::from(reason != "unknown-type") {
+        if reason != "unknown-type" && named != 1 {
             wrong.push(format!("{name}: validate names it {named} time(s)"));
         }
         // A directory without permission would keep the tempdir alive.

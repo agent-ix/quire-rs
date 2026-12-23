@@ -383,7 +383,9 @@ fn leading_id(text: &str) -> Option<StatedId> {
         return None;
     }
     let elements = parts[number + 1..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take_while(|pair| is_kind(pair[0]) && is_number(pair[1]))
         .count();
     Some(StatedId {

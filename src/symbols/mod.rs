@@ -547,6 +547,14 @@ fn unlisted_directories(
 ) -> Vec<SymbolDiagnostic> {
     let mut out: Vec<SymbolDiagnostic> = errors
         .iter()
+        // What is not there holds nothing: a missing root or a directory that
+        // went away during the walk is not one that cannot be listed.
+        .filter(|error| {
+            use std::io::ErrorKind::{NotADirectory, NotFound};
+            !error
+                .io_error()
+                .is_some_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+        })
         .filter_map(|error| {
             let path = crate::corpus::walk::walk_error_path(error).unwrap_or(root);
             let relative = normalize_path(path.strip_prefix(root).unwrap_or(path));

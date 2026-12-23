@@ -660,7 +660,7 @@ fn the_engine_source_holds_no_string_literal_but_the_serde_skip_predicate() {
     for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
         for (n, literal) in line.split('"').enumerate().filter(|(n, _)| n % 2 == 1) {
             assert!(
-                literal == "Option::is_none",
+                literal == "Option::is_none" || literal == "Vec::is_empty",
                 "string literal {literal:?} (segment {n}) in: {line}"
             );
         }

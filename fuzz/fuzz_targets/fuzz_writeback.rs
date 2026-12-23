@@ -30,12 +30,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let read = extract_frontmatter(raw);
-    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
-    // PLAT-2550: below a fenced block that is not a mapping, an edit lands in
-    // the wrong place. Judge these inputs too once that is fixed.
-    if read.frontmatter.is_none() && (text.starts_with("---\n") || text.starts_with("---\r\n")) {
-        return;
-    }
     let base = raw.len() - read.body.len();
     let starts = support::line_starts(&read.body);
     let document = parse_document(raw);

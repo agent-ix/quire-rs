@@ -243,10 +243,12 @@ fn set_bits(bytes: &[u8], at: &mut usize, limit: usize) -> Option<Vec<usize>> {
     let words = usize::try_from(number(bytes, *at + 4)?).ok()?;
     let start = *at + 8;
     let end = start.checked_add(words.checked_mul(8)?)?;
-    let mut words = bytes.get(start..end)?.chunks_exact(8).map(|word| {
-        word.iter()
-            .fold(0u64, |value, byte| (value << 8) | u64::from(*byte))
-    });
+    let mut words = bytes
+        .get(start..end)?
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|word| u64::from_be_bytes(*word));
     let mut out = Vec::new();
     let mut position = 0usize;
     while let Some(marker) = words.next() {
@@ -323,7 +325,7 @@ mod tests {
             } else {
                 out.extend(name.bytes());
                 out.push(0);
-                while (out.len() - start) % 8 != 0 {
+                while !(out.len() - start).is_multiple_of(8) {
                     out.push(0);
                 }
             }

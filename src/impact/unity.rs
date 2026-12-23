@@ -186,6 +186,7 @@ mod registration {
                     file.path
                 ),
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
             }),
             Some((found, _)) => Ok(found),
             None => Ok(Vec::new()),

@@ -932,7 +932,7 @@ fn tc1098_repeated_projection_is_byte_identical() {
 #[trace("FR-068-CON-4")]
 #[test]
 fn tc_assurance_projection_orders_identity_tuples_and_nested_maps() {
-    let unrelated = "Initial unrelated text.";
+    let unrelated = "---\nid: FR-099\ntype: FR\n---\n\nInitial unrelated text.\n";
     let first = obligation_export(false, unrelated);
     let reversed = obligation_export(true, unrelated);
     let first_bytes = first.to_json_bytes().expect("serialize first export");
