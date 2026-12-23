@@ -3392,22 +3392,50 @@ fn a_header_keeps_its_language_when_its_macros_are_read() {
     assert_eq!(kinds(&direct), (vec![SourceLanguage::C], 3, 1, 0));
 }
 
-/// Nested classes behind a macro are read on a small stack like any others.
+/// A class behind a macro is read on a small stack, however deep the text around
+/// it nests.
 #[cfg(feature = "cpp-symbols")]
 #[trace("FR-051-AC-73", "FR-051-AC-75")]
 #[test]
-fn deeply_nested_classes_behind_a_macro_are_read() {
-    const LEVELS: usize = 1000;
-    let source = format!(
-        "{}int on;{}\n",
-        "struct LAMP_API Lamp { ".repeat(LEVELS),
-        " };".repeat(LEVELS)
-    );
-    let symbols = std::thread::Builder::new()
+fn a_class_behind_a_macro_is_read_in_a_deep_header() {
+    const CLASS: &str = "class LAMP_API Lamp : public Device { int on() { return 1; } };\n";
+    let branches = "if (a) { a--; } else ".repeat(20_000);
+    let cases = [
+        // Below a deep function, at the bottom of nested scopes, and nested itself.
+        (
+            format!("inline int f(int a) {{\n{branches}{{ }}\nreturn 0; }}\n{CLASS}"),
+            3,
+        ),
+        (
+            format!(
+                "{}\n{CLASS}{}\n",
+                "namespace a { ".repeat(1000),
+                "} ".repeat(1000)
+            ),
+            1002,
+        ),
+        (
+            format!(
+                "{}int on;{}\n",
+                "class LAMP_API Lamp : public Device { ".repeat(1000),
+                " };".repeat(1000)
+            ),
+            1000,
+        ),
+    ];
+    std::thread::Builder::new()
         .stack_size(2 << 20)
-        .spawn(move || extract_file("src/lamp.hpp", SourceLanguage::Cpp, &source).symbols)
+        .spawn(move || {
+            for path in cpp_header_paths() {
+                let language = language_of(Path::new(path)).expect("a header");
+                for (source, count) in &cases {
+                    let read = extract_file(path, language, source);
+                    assert!(read.diagnostics.is_empty(), "{path}: {count}");
+                    assert_eq!(read.symbols.len(), *count, "{path}");
+                }
+            }
+        })
         .expect("a thread starts")
         .join()
-        .expect("the file is read");
-    assert_eq!(symbols.len(), LEVELS);
+        .expect("each header is read");
 }
