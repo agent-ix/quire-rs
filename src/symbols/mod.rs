@@ -196,10 +196,14 @@ pub struct Symbol {
     pub end_line: usize,
     /// Qualified name of the containing symbol, when nested.
     pub container: Option<String>,
-    /// Grammar comment candidates owned by shell or C-family adapters. Shell
-    /// stores its tag channel; C-family adapters retain comments in the symbol
-    /// span so comment forms never inspect literal text.
+    /// The comment nodes that a comment form may read. Shell stores its tag
+    /// channel, C-family adapters the comments of the symbol span, and Rust,
+    /// Python and TypeScript those of a test's annotation block.
     pub tag_comments: Vec<SourceAttribute>,
+    /// The calls in the body of a TypeScript test that can be its marker
+    /// (FR-051-AC-76). Kept apart from [`Self::attributes`]: a call in a body
+    /// is marker syntax only where a declared form reads it.
+    pub body_calls: Vec<SourceAttribute>,
     /// The identity itself (FR-045 record-id convention): language, path,
     /// qualified name, kind.
     pub id: String,
@@ -382,6 +386,7 @@ pub(crate) struct RawSymbol {
     pub end_line: usize,
     pub container: Option<String>,
     pub tag_comments: Vec<SourceAttribute>,
+    pub body_calls: Vec<SourceAttribute>,
     pub ignored: bool,
 }
 
@@ -858,6 +863,7 @@ impl SymbolExtraction {
                 end_line: r.end_line,
                 container: r.container,
                 tag_comments: r.tag_comments,
+                body_calls: r.body_calls,
                 ignored: r.ignored,
             });
         }

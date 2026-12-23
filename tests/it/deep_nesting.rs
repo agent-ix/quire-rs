@@ -165,6 +165,7 @@ fn symbols(
         ];
         let lines = attributes
             .chain(&mut symbol.tag_comments)
+            .chain(&mut symbol.body_calls)
             .map(|attribute| &mut attribute.line);
         lines.chain(own).for_each(|line| *line = moved(*line));
         symbol

@@ -500,6 +500,21 @@ fn unlinked_production_code_is_reported_without_noise_from_encodings() {
     assert_eq!(report.findings.len(), 2, "{:?}", report.findings);
 }
 
+/// An id that a test passes as data is no tag, whatever the call is named.
+#[trace("FR-051-AC-76", "FR-099-AC-23")]
+#[test]
+fn an_id_passed_as_data_to_a_call_in_a_test_is_no_finding() {
+    for call in ["load(\"SKU-42\")", "api.load(\"SKU-42\")"] {
+        let source = format!("it(\"loads\", () => {{\n  {call};\n}});\n");
+        let empty = "it(\"loads\", () => {\n});\n";
+        let report = run(
+            &[("t/c.test.ts", empty)],
+            &[("t/c.test.ts", source.as_str())],
+        );
+        assert_eq!(unresolved(&report), [], "{call}: {:?}", report.findings);
+    }
+}
+
 #[trace("FR-099-AC-7", "FR-099-AC-14")]
 #[test]
 fn marker_syntax_that_does_not_bind_is_a_finding() {

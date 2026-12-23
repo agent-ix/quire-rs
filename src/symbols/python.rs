@@ -163,6 +163,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
         end_line: lines.len().max(1),
         container: None,
         tag_comments: Vec::new(),
+        body_calls: Vec::new(),
         ignored: false,
     }];
 
@@ -434,6 +435,7 @@ impl<'a> Walk<'a> {
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
                     tag_comments: Vec::new(),
+                    body_calls: Vec::new(),
                     ignored: class_ignored && is_suite,
                 });
                 let inside = Here {
@@ -492,6 +494,7 @@ impl<'a> Walk<'a> {
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
                     tag_comments,
+                    body_calls: Vec::new(),
                     ignored,
                 });
                 // A `def` is never a container for its own nested `def`s (see

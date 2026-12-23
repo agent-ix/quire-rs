@@ -2396,9 +2396,10 @@ fn verifies_form_ids(
         let Some(re) = patterns.marker(&marker.pattern) else {
             continue;
         };
+        let template_opens = writes_a_comment(marker, symbol.language);
         for candidate in marker_candidates(symbol, marker, re, &span) {
             let text = candidate.text.as_ref();
-            for caps in candidate.matches(re, symbol.language) {
+            for caps in candidate.matches(re, symbol.language, template_opens) {
                 if marker.syntax.is_some()
                     && !caps
                         .get(0)
@@ -2457,7 +2458,12 @@ struct Candidate<'a> {
 impl Candidate<'_> {
     /// The matches of `re` that stand where this candidate admits one.
     #[implements("FR-051-AC-76", "FR-051-AC-78")]
-    fn matches<'t>(&'t self, re: &Regex, language: SourceLanguage) -> Vec<regex::Captures<'t>> {
+    fn matches<'t>(
+        &'t self,
+        re: &Regex,
+        language: SourceLanguage,
+        template_opens: bool,
+    ) -> Vec<regex::Captures<'t>> {
         let text = self.text.as_ref();
         re.captures_iter(text)
             .filter(|caps| {
@@ -2467,28 +2473,65 @@ impl Candidate<'_> {
                 match self.place {
                     Place::Text => true,
                     Place::Marker => whole.start() == 0,
-                    Place::Comment => opens_comment_line(text, whole, language),
+                    Place::Comment => opens_comment_line(text, whole, language, template_opens),
                 }
             })
             .collect()
     }
 }
 
-/// Whether `found` begins with the comment's own opener, with only blank space
-/// before it on its line: `#` in Python, `//` or `/*` elsewhere, or the leading
-/// `*` of a later line of a block comment (FR-051-AC-78).
-fn opens_comment_line(comment: &str, found: regex::Match<'_>, language: SourceLanguage) -> bool {
+/// Whether `found` stands where a comment form reads: at the comment's own
+/// opener, or, for a form whose template writes the opener, right after it
+/// (FR-051-AC-78). The further slashes of a doc comment belong to the opener.
+/// The opener is `#` in Python, `//` or `/*` elsewhere, or the leading `*` of a
+/// later line of a block comment; a comment inside a comment opens nothing.
+#[implements("FR-051-AC-78")]
+fn opens_comment_line(
+    comment: &str,
+    found: regex::Match<'_>,
+    language: SourceLanguage,
+    template_opens: bool,
+) -> bool {
     let line_start = comment[..found.start()].rfind('\n').map_or(0, |at| at + 1);
-    if !comment[line_start..found.start()].trim().is_empty() {
+    let lead = comment[line_start..found.start()].trim_start();
+    let block = comment.starts_with("/*");
+    let found = found.as_str().trim_start();
+    let python = language == SourceLanguage::Python;
+    let named = if python {
+        found.starts_with('#')
+    } else {
+        found.starts_with("//") || found.starts_with("/*") || (block && found.starts_with('*'))
+    };
+    if named {
+        let fill = if python { '#' } else { '/' };
+        return lead.chars().all(|c| c == fill);
+    }
+    if !template_opens {
         return false;
     }
-    let found = found.as_str().trim_start();
-    if language == SourceLanguage::Python {
-        return found.starts_with('#');
+    let lead = lead.trim_end();
+    let later_line = block && line_start > 0;
+    if lead.is_empty() {
+        return later_line;
     }
-    found.starts_with("//")
-        || found.starts_with("/*")
-        || (found.starts_with('*') && comment.starts_with("/*"))
+    if python {
+        return lead.chars().all(|c| c == '#');
+    }
+    let rest = |opener, fill: char| {
+        lead.strip_prefix(opener)
+            .is_some_and(|rest: &str| rest.chars().all(|c| c == fill || c == '!'))
+    };
+    rest("//", '/') || rest("/*", '*') || (later_line && lead == "*")
+}
+
+/// Whether the template that `marker` declares writes a comment of `language`.
+fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool {
+    let openers: &[&str] = match language {
+        SourceLanguage::Python => &["#"],
+        _ => &["//", "/*"],
+    };
+    let template = marker.template.as_deref().unwrap_or_default().trim_start();
+    openers.iter().any(|opener| template.starts_with(opener))
 }
 
 /// Where a `verifies` form is applied on `symbol` (FR-051-AC-76). In Rust,
@@ -2511,7 +2554,8 @@ fn marker_candidates<'a>(
     };
     match symbol.language {
         SourceLanguage::Rust | SourceLanguage::Python | SourceLanguage::Typescript => {
-            let written = symbol.attributes.iter().map(|node| Candidate {
+            let nodes = symbol.attributes.iter().chain(&symbol.body_calls);
+            let written = nodes.map(|node| Candidate {
                 text: without_trailing_commas(&node.text),
                 line: node.line,
                 place: Place::Marker,

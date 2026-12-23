@@ -625,6 +625,201 @@ fn a_marker_binds_on_an_rstest_and_on_a_wasm_bindgen_test() {
     assert_claims(quoted_forms, "tests/a.rs", cases);
 }
 
+/// Comment forms that name no opener in the pattern and write it in the
+/// template, as a module declares them.
+fn templated_forms() -> Vec<Value> {
+    let templated = |name: &str, language: &str, pattern: &str, template: &str| json!({ "name": name, "language": language, "pattern": pattern, "template": template });
+    vec![
+        templated(
+            "rust-line",
+            "rust",
+            r"Trace:\s*([A-Z0-9-]+(?:\s*,\s*[A-Z0-9-]+)*)",
+            "/// Trace: {ids}",
+        ),
+        templated(
+            "python-line",
+            "python",
+            r"trace:\s*([A-Z0-9-]+)",
+            "# trace: {ids}",
+        ),
+    ]
+}
+
+#[trace("FR-051-AC-78")]
+#[test]
+fn a_form_whose_template_writes_the_opener_binds_from_that_comment() {
+    let one: &[(&str, &str)] = &[("t", "FR-001-AC-1")];
+    let cases: &[Case] = &[
+        (
+            "its own template",
+            "/// Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "line comment",
+            "// Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "inner doc opener",
+            "//! Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "block line",
+            "/**\n * Trace: FR-001-AC-1\n */\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "block line without a star",
+            "/*\n  Trace: FR-001-AC-1\n*/\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "one-line block",
+            "/* Trace: FR-001-AC-1 */\n#[test]\nfn t() {}\n",
+            one,
+        ),
+        (
+            "commented out",
+            "// /// Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+        (
+            "in a sentence",
+            "/// about Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+        (
+            "in the body",
+            "#[test]\nfn t() {\n    // Trace: FR-001-AC-1\n}\n",
+            &[],
+        ),
+        (
+            "in a string",
+            "#[doc = \"Trace: FR-001-AC-1\"]\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+    ];
+    assert_claims(templated_forms, "tests/a.rs", cases);
+    let cases: &[Case] = &[
+        (
+            "its own template",
+            "# trace: FR-001-AC-1\ndef test_t():\n    pass\n",
+            &[("test_t", "FR-001-AC-1")],
+        ),
+        (
+            "commented out",
+            "# # trace: FR-001-AC-1\ndef test_t():\n    pass\n",
+            &[],
+        ),
+    ];
+    assert_claims(templated_forms, "tests/test_a.py", cases);
+}
+
+/// The example of AC-78, as written there.
+#[trace("FR-051-AC-78")]
+#[test]
+fn the_slashes_of_a_doc_comment_belong_to_the_opener() {
+    let forms: fn() -> Vec<Value> = || vec![form("rust-line", "rust", r"//\s*Trace:\s*(.+)")];
+    let cases: &[Case] = &[
+        (
+            "doc comment",
+            "/// Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "line comment",
+            "// Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "commented out",
+            "// // Trace: FR-001-AC-1\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+    ];
+    assert_claims(forms, "tests/a.rs", cases);
+}
+
+#[trace("FR-051-AC-77", "FR-051-AC-78")]
+#[test]
+fn a_fuzz_target_takes_the_markers_of_the_function_it_calls() {
+    let one: &[(&str, &str)] = &[("fuzz_target", "FR-001-AC-1")];
+    let cases: &[Case] = &[
+        ("helper", "#![no_main]\n\n#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\n\nfuzz_target!(|data: &[u8]| helper(data));\n", one),
+        ("helper in a block", "#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| {\n    helper(data);\n});\n", one),
+        ("helper below the target", "fuzz_target!(|data: &[u8]| helper(data));\n#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\n", one),
+        ("not called", "#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| other(data));\n", &[]),
+        ("a method of that name", "#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| data.helper(1));\n", &[]),
+        ("a path ending in that name", "#[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| other::helper(data));\n", &[]),
+        ("a test", "#[test]\n#[trace(\"FR-001-AC-1\")]\nfn helper() {}\nfuzz_target!(|data: &[u8]| helper());\n", &[("helper", "FR-001-AC-1")]),
+    ];
+    assert_claims(quoted_forms, "tests/a.rs", cases);
+    let cases: &[Case] = &[(
+        "comment on the helper",
+        "/// Trace: FR-001-AC-1\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| helper(data));\n",
+        one,
+    )];
+    assert_claims(templated_forms, "tests/a.rs", cases);
+}
+
+#[trace("FR-051-AC-77")]
+#[test]
+fn a_typescript_wrapper_around_a_call_that_registers_nothing_binds() {
+    let cases: &[Case] = &[
+        (
+            "argument",
+            "it(\"a\", trace(\"FR-001-AC-1\")(waitFor(run)));\n",
+            &[("a", "FR-001-AC-1")],
+        ),
+        (
+            "body",
+            "it(\"a\", async () => { await trace(\"FR-001-AC-1\")(load()); });\n",
+            &[("a", "FR-001-AC-1")],
+        ),
+        (
+            "around a registration",
+            "test(\"o\", async () => { await trace(\"FR-001-AC-1\")(test(\"s\", () => {})); });\n",
+            &[("s", "FR-001-AC-1")],
+        ),
+    ];
+    assert_claims(quoted_forms, "tests/a.test.ts", cases);
+}
+
+#[trace("FR-051-AC-76", "FR-051-AC-77")]
+#[test]
+fn a_typescript_call_in_a_nested_declaration_binds_nothing() {
+    let cases: &[Case] = &[
+        (
+            "function expression",
+            "it(\"a\", () => { const h = function () { trace(\"FR-001-AC-1\"); }; });\n",
+            &[],
+        ),
+        (
+            "bare arrow",
+            "it(\"a\", () => { const h = x => { trace(\"FR-001-AC-1\"); }; });\n",
+            &[],
+        ),
+        (
+            "generator",
+            "it(\"a\", () => { function* h() { trace(\"FR-001-AC-1\"); } });\n",
+            &[],
+        ),
+        (
+            "class expression",
+            "it(\"a\", () => { const C = class { m() { trace(\"FR-001-AC-1\"); } }; });\n",
+            &[],
+        ),
+        (
+            "callback",
+            "it(\"a\", () => { run(() => trace(\"FR-001-AC-1\")); });\n",
+            &[("a", "FR-001-AC-1")],
+        ),
+    ];
+    assert_claims(quoted_forms, "tests/a.test.ts", cases);
+}
+
 /// The reported defect end to end: the coverage report over a tree.
 #[trace("FR-051-AC-76", "FR-051-AC-77", "FR-051-AC-79")]
 #[test]

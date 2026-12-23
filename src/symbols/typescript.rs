@@ -244,6 +244,7 @@ pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, Strin
         end_line: line_count,
         container: None,
         tag_comments: Vec::new(),
+        body_calls: Vec::new(),
         ignored: false,
     }];
 
@@ -434,18 +435,36 @@ fn has_one_argument(arguments: Node) -> bool {
     values.take(2).count() == 1
 }
 
-/// Whether `place` is the callee of a call whose one argument is itself a call:
-/// a marker around a registration, which belongs to that registration.
-fn wraps_a_call(place: Place<'_, '_>) -> bool {
-    place.parent().is_some_and(|outer| {
-        let outer = outer.node();
-        callee_call(outer) == Some(place.node())
-            && outer
-                .child_by_field_name("arguments")
-                .filter(|arguments| has_one_argument(*arguments))
-                .and_then(|arguments| arguments.named_child(0))
-                .is_some_and(|argument| argument.kind() == "call_expression")
-    })
+/// The one argument of `call`, when it has exactly one and it is a call.
+fn sole_call_argument(call: Node) -> Option<Node> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut values = arguments
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() != "comment");
+    let value = values.next()?;
+    (values.next().is_none() && value.kind() == "call_expression").then_some(value)
+}
+
+/// Whether `place` is the callee of a call that wraps a registration, however
+/// many wrappers lie between: a marker that belongs to that registration and
+/// not to the test around it. A wrapper around any other call is no such thing.
+fn wraps_a_registration(place: Place<'_, '_>, source: &str, callees: &mut Callees) -> bool {
+    let Some(outer) = place
+        .parent()
+        .map(Place::node)
+        .filter(|outer| callee_call(*outer) == Some(place.node()))
+    else {
+        return false;
+    };
+    let mut wrapped = sole_call_argument(outer);
+    while let Some(call) = wrapped {
+        if registration(call, source, callees).is_some() {
+            return true;
+        }
+        wrapped = callee_call(call).and_then(|_| sole_call_argument(call));
+    }
+    false
 }
 
 /// The marker candidates of the calls that wrap the registration at `place`
@@ -785,6 +804,7 @@ impl Scope {
             end_line: node.end_position().row + 1,
             container: Some(self.container.to_string()),
             tag_comments: Vec::new(),
+            body_calls: Vec::new(),
             ignored,
         }
     }
@@ -866,15 +886,15 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
             "lexical_declaration" | "variable_declaration" => {
                 mint_arrow_const_declarators(place, source, scope, out);
             }
-            // Its declaration mints the symbol; what it encloses is that
-            // symbol's code.
-            "variable_declarator" if declares_function(node) => inside.test = None,
+            // What a nested declaration encloses is its own code (AC-77).
+            "variable_declarator" if names_a_function_or_class(node) => inside.test = None,
+            "generator_function_declaration" => inside.test = None,
             "call_expression" => {
                 let found = registration(node, source, &mut callees);
-                if found.is_none() && !wraps_a_call(place) {
+                if found.is_none() && !wraps_a_registration(place, source, &mut callees) {
                     let test = scope.test.and_then(|at| out.get_mut(at));
                     if let Some(test) = test {
-                        test.attributes
+                        test.body_calls
                             .extend(marker_call(node, source, &namespaces));
                     }
                 }
@@ -920,8 +940,10 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
     outcome
 }
 
-/// Whether [`mint_arrow_const_declarators`] mints a symbol for `declarator`.
-fn declares_function(declarator: Node) -> bool {
+/// Whether `declarator` binds a name to a function or a class, a symbol of its
+/// own or not (FR-051-AC-77).
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn names_a_function_or_class(declarator: Node) -> bool {
     let named = declarator
         .child_by_field_name("name")
         .is_some_and(|name| name.kind() == "identifier");
@@ -929,11 +951,9 @@ fn declares_function(declarator: Node) -> bool {
         && declarator
             .child_by_field_name("value")
             .is_some_and(|value| {
-                if value.kind() == "arrow_function" {
-                    value.child_by_field_name("parameters").is_some()
-                } else {
-                    wrapper_chain(value).is_some()
-                }
+                value.kind() == "class"
+                    || is_function_value(value)
+                    || wrapper_chain(value).is_some()
             })
 }
 

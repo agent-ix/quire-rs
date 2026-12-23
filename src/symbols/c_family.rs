@@ -765,6 +765,7 @@ fn make_symbol(
         } else {
             claims
         },
+        body_calls: Vec::new(),
         ignored,
     }
 }
