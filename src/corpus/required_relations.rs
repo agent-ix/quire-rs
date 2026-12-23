@@ -28,6 +28,7 @@ use super::spec::Spec;
 use super::validate::{pack, semantic_index_of, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
+use crate::finding::FindingSource;
 use crate::grammar::GrammarSeverity;
 use crate::ix_ref::IxRef;
 use crate::registry::Registry;
@@ -40,6 +41,9 @@ use crate::validate_document::relationship_rows;
 /// The `trace:` check token of a resolved edge whose target kind is outside a
 /// relation's `to` (FR-085).
 const KIND_MISMATCH: &str = "target-kind-mismatch";
+
+/// Path, sort key, check, message and source, in the order findings sort by.
+type Found = (PathBuf, String, String, String, FindingSource);
 
 /// Implements: FR-058
 /// Check every declared required relation, plus any declared acyclic edge sets.
@@ -73,7 +77,7 @@ pub(crate) fn validate_required_relations(
 
     // Collected before pushing so order is a property of the bundle rather than
     // of the walk (the FR-049-AC-8 discipline).
-    let mut findings: Vec<(PathBuf, String, String, String)> = Vec::new();
+    let mut findings: Vec<Found> = Vec::new();
 
     for relation in &model.required_relations {
         check_declaration_is_live(spec, registry, relation, root, &mut findings);
@@ -93,6 +97,7 @@ pub(crate) fn validate_required_relations(
                     "design_relations entry '{entry}' names no required relation declared by any \
                      loaded module, so the design-element join cannot report it"
                 ),
+                FindingSource::declaration(entry.as_str()),
             ));
         }
     }
@@ -102,11 +107,11 @@ pub(crate) fn validate_required_relations(
 
     findings.sort();
     findings.dedup();
-    for (path, _key, check, message) in findings {
+    for (path, _key, check, message, source) in findings {
         report.route(
             severity,
             GrammarSeverity::Warning,
-            BundleFinding::in_pack(pack::TRACE, check, path, message),
+            BundleFinding::in_pack(pack::TRACE, check, path, message).from_source(source),
         );
     }
 }
@@ -142,7 +147,7 @@ fn check_declaration_is_live(
     registry: &Registry,
     relation: &RequiredRelation,
     root: &Path,
-    out: &mut Vec<(PathBuf, String, String, String)>,
+    out: &mut Vec<Found>,
 ) {
     // A kind is live if a module declares it OR a document in the bundle is
     // one. Either alone is enough: a declared kind with no documents yet is a
@@ -172,6 +177,7 @@ fn check_declaration_is_live(
                 relation.name,
                 dead.join(", ")
             ),
+            FindingSource::declaration(relation.name.as_str()),
         ));
     }
     // The `other` kinds of a `when_any` are checked like `to`.
@@ -192,6 +198,7 @@ fn check_declaration_is_live(
                 relation.name,
                 dead_other.iter().copied().collect::<Vec<_>>().join("', '")
             ),
+            FindingSource::declaration(relation.name.as_str()),
         ));
     }
     if let Some(selector) = &relation.selector {
@@ -210,7 +217,7 @@ fn check_selector_is_live(
     relation: &RequiredRelation,
     selector: &WhereSelector,
     root: &Path,
-    out: &mut Vec<(PathBuf, String, String, String)>,
+    out: &mut Vec<Found>,
 ) {
     let field = selector.field();
     let docs = spec.corpus_by_type(&relation.from);
@@ -226,6 +233,7 @@ fn check_selector_is_live(
             String::new(),
             "undeclared-relation-vocabulary".to_string(),
             message,
+            FindingSource::declaration(relation.name.as_str()),
         ));
     };
 
@@ -274,7 +282,7 @@ fn check_relation(
     relation: &RequiredRelation,
     root: &Path,
     model_exclude: &ExcludeSet,
-    out: &mut Vec<(PathBuf, String, String, String)>,
+    out: &mut Vec<Found>,
 ) {
     // Owned, not leaked. The check token is the `<check>` half of a
     // `trace:<check>` severity key and comes from the manifest, so it cannot be
@@ -283,6 +291,8 @@ fn check_relation(
     // `Cow<'static, str>` for exactly this: literals stay borrowed and cost
     // nothing, a declared token is owned.
     let check = relation.check.clone();
+    let source =
+        FindingSource::archetype(relation.from.as_str()).declared_by(relation.name.as_str());
 
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
 
@@ -332,6 +342,7 @@ fn check_relation(
                         relation.to.join("/"),
                         relation.name
                     ),
+                    source.clone(),
                 ));
             }
         }
@@ -407,7 +418,13 @@ fn check_relation(
                 sel.field()
             ));
         }
-        out.push((doc.path.clone(), doc.id.clone(), check.clone(), message));
+        out.push((
+            doc.path.clone(),
+            doc.id.clone(),
+            check.clone(),
+            message,
+            source.clone(),
+        ));
     }
 }
 
@@ -590,12 +607,7 @@ pub(crate) fn rejected_by_to_where<'a>(
 /// cycle is reported **once**, keyed on its lexicographically smallest member,
 /// so a three-node cycle is one finding rather than three.
 #[implements("FR-058-AC-53")]
-fn check_acyclic(
-    spec: &Spec,
-    registry: &Registry,
-    verb: &str,
-    out: &mut Vec<(PathBuf, String, String, String)>,
-) {
+fn check_acyclic(spec: &Spec, registry: &Registry, verb: &str, out: &mut Vec<Found>) {
     let check = format!("cyclic-{verb}");
 
     // Adjacency over the declared verb only, resolved edges only — a dangling
@@ -664,6 +676,7 @@ fn check_acyclic(
                  {verb}s itself states nothing",
                 path.join(" → ")
             ),
+            FindingSource::default(),
         ));
     }
 }

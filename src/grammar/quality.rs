@@ -149,6 +149,7 @@ fn check_statement(stmt: &Stmt, ambiguous: &AmbiguityTerms, out: &mut Vec<Gramma
             pattern: None,
             message,
             line: stmt.line,
+            row_id: None,
             statement: excerpt(&stmt.text),
             severity: DEFAULT_SEVERITY,
         });

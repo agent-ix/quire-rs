@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use jsonschema::Validator;
 use serde_json::{json, Map, Value};
 
+use crate::finding::FindingSource;
 use crate::loader::compile::{schema_options, CompiledArchetype};
 use crate::validate_document::{ValidationError, ValidationReason};
 
@@ -285,6 +286,7 @@ fn validate_with_profile(
             message,
             line: None,
             code: ValidationReason::Frontmatter.as_str().into(),
+            source: FindingSource::default(),
             reason: ValidationReason::Frontmatter,
         }),
     );
@@ -303,6 +305,7 @@ fn run(validator: &'static Validator, frontmatter: &Map<String, Value>) -> Vec<V
             ),
             line: None,
             code: ValidationReason::Frontmatter.as_str().into(),
+            source: FindingSource::default(),
             reason: ValidationReason::Frontmatter,
         })
         .collect()

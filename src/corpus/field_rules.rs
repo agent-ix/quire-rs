@@ -17,6 +17,7 @@ use super::spec::Spec;
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
+use crate::finding::FindingSource;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{
@@ -90,6 +91,7 @@ struct Found {
     via: String,
     target: String,
     message: String,
+    source: FindingSource,
 }
 
 /// Everything one run reads.
@@ -138,7 +140,7 @@ pub(crate) fn validate_field_rules(
     };
 
     for message in std::mem::take(&mut run.carried.mismatches) {
-        run.module_level(VOCABULARY_MISMATCH, message);
+        run.module_level(VOCABULARY_MISMATCH, FindingSource::default(), message);
     }
     run.check_carried_fields(model);
     for rule in &model.field_consistency {
@@ -161,7 +163,8 @@ pub(crate) fn validate_field_rules(
         report.route(
             severity,
             GrammarSeverity::Warning,
-            BundleFinding::in_pack(pack::TRACE, found.check, found.path, found.message),
+            BundleFinding::in_pack(pack::TRACE, found.check, found.path, found.message)
+                .from_source(found.source),
         );
     }
 }
@@ -210,6 +213,14 @@ fn standing(doc: &LoadedDocument, key: &str, order: &[String]) -> Standing {
     }
 }
 
+/// The rule `name`, failed by `doc`.
+fn rule_source(doc: &LoadedDocument, name: &str) -> FindingSource {
+    FindingSource {
+        archetype: doc.concept_type().map(str::to_string),
+        ..FindingSource::declaration(name)
+    }
+}
+
 /// The distinct names, sorted.
 fn sorted(names: &[String]) -> Vec<&str> {
     names
@@ -221,13 +232,14 @@ fn sorted(names: &[String]) -> Vec<&str> {
 }
 
 impl Run<'_> {
-    fn module_level(&mut self, check: &str, message: String) {
+    fn module_level(&mut self, check: &str, source: FindingSource, message: String) {
         self.found.push(Found {
             check: check.to_string(),
             path: self.root.to_path_buf(),
             via: String::new(),
             target: String::new(),
             message,
+            source,
         });
     }
 
@@ -323,6 +335,7 @@ impl Run<'_> {
         problems.sort();
         self.module_level(
             UNDECLARED_VOCABULARY,
+            FindingSource::declaration(name),
             format!(
                 "{kind} entry '{name}' names something nothing has: {} — it matches nothing",
                 problems.join("; ")
@@ -485,6 +498,10 @@ impl Run<'_> {
                  it is not compared",
                 doc.id
             ),
+            source: FindingSource {
+                archetype: doc.concept_type().map(str::to_string),
+                ..FindingSource::default()
+            },
         });
     }
 
@@ -550,6 +567,7 @@ impl Run<'_> {
                          '{target_id}'{through} — declared by '{}'",
                         from.id, rule.field, rule.to_field, rule.name
                     ),
+                    source: rule_source(from, &rule.name),
                 });
             }
         }
@@ -582,6 +600,7 @@ impl Run<'_> {
                         "'{}' states no `{}` — declared by '{}'",
                         doc.id, rule.field, rule.name
                     ),
+                    source: rule_source(doc, &rule.name),
                 });
             }
         }
@@ -618,6 +637,7 @@ impl Run<'_> {
                     allowed.join(", "),
                     rule.name
                 ),
+                source: rule_source(doc, &rule.name),
             });
         }
     }

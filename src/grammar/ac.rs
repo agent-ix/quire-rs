@@ -84,7 +84,7 @@ const DEFAULT_SEVERITY: GrammarSeverity = GrammarSeverity::Warning;
 const CRITERIA_COLUMN: &str = "Criteria";
 
 /// The column carrying the criterion's own id (`FR-047-AC-3`). Read for the
-/// FR-052 classification record's `row_id`; the checks do not use it.
+/// `row_id` of a finding and of the FR-052 classification record.
 const ID_COLUMN: &str = "ID";
 
 /// Where an archetype's **binding criteria** live, and what sub-id kind their
@@ -136,10 +136,9 @@ pub(super) struct Stmt {
     /// criteria table, or the `### <doc-id>-<kind>-N` supplement heading.
     /// `None` when the source carries neither.
     ///
-    /// The `ac` checks do not read it: a finding is located by line and
-    /// statement. The FR-052 property classifier carries it onto its record,
-    /// because without the criterion id a downstream generator cannot emit the
-    /// tracking tag coverage reconciliation keys on.
+    /// A finding carries it beside its line. The FR-052 property classifier
+    /// carries it onto its record, because without the criterion id a downstream
+    /// generator cannot emit the tracking tag coverage reconciliation keys on.
     pub(super) row_id: Option<String>,
 }
 
@@ -197,6 +196,7 @@ fn check_statement(stmt: &Stmt, vocab: GrammarVocabularies<'_>, out: &mut Vec<Gr
             pattern: label.clone(),
             message,
             line: stmt.line,
+            row_id: stmt.row_id.clone(),
             statement: ears::excerpt(&stmt.text),
             severity: DEFAULT_SEVERITY,
         });

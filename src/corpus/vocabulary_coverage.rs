@@ -27,6 +27,7 @@ use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
 use super::walk::LoadedDocument;
 use crate::coverage::{CoverageDiagnostic, VocabularyValueRecord, VocabularyValueState};
+use crate::finding::FindingSource;
 use crate::registry::Registry;
 use crate::traceability::VocabularyCoverage;
 
@@ -51,7 +52,7 @@ pub(crate) fn validate_vocabulary_coverage(
 
     let severity = registry.grammar_severity();
     let model_exclude = ExcludeSet::compile_validated(&model.exclude);
-    let mut findings: Vec<(PathBuf, String, String)> = Vec::new();
+    let mut findings: Vec<(PathBuf, String, String, FindingSource)> = Vec::new();
 
     for coverage in &model.vocabulary_coverage {
         if should_skip(spec, registry, coverage) {
@@ -69,11 +70,11 @@ pub(crate) fn validate_vocabulary_coverage(
 
     findings.sort();
     findings.dedup();
-    for (path, check, message) in findings {
+    for (path, check, message, source) in findings {
         report.route(
             severity,
             posture_tier(posture),
-            BundleFinding::in_pack(pack::TRACE, check, path, message),
+            BundleFinding::in_pack(pack::TRACE, check, path, message).from_source(source),
         );
     }
 }
@@ -287,8 +288,10 @@ fn check_coverage(
     coverage: &VocabularyCoverage,
     root: &Path,
     model_exclude: &ExcludeSet,
-    out: &mut Vec<(PathBuf, String, String)>,
+    out: &mut Vec<(PathBuf, String, String, FindingSource)>,
 ) {
+    let source =
+        FindingSource::archetype(coverage.from.as_str()).declared_by(coverage.name.as_str());
     let check = coverage.check.clone();
 
     let Some(classification) = classify(spec, registry, coverage, root, model_exclude) else {
@@ -299,6 +302,7 @@ fn check_coverage(
             root.to_path_buf(),
             "undeclared-coverage-vocabulary".to_string(),
             dead_declaration_message(coverage),
+            source,
         ));
         return;
     };
@@ -344,6 +348,7 @@ fn check_coverage(
                     None => String::new(),
                 }
             ),
+            source.clone(),
         ));
         return;
     }
@@ -365,6 +370,7 @@ fn check_coverage(
                     None => String::new(),
                 }
             ),
+            source.clone(),
         ));
     }
 }

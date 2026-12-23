@@ -113,6 +113,7 @@ fn check_statement(
             pattern: label.clone(),
             message,
             line: stmt.line,
+            row_id: None,
             statement: excerpt(&stmt.text),
             severity: DEFAULT_SEVERITY,
         });

@@ -80,6 +80,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   stable name of the condition: the `semantic.*` code, the `<grammar>:<check>` or
   `<pack>:<check>` severity key, or the reason (FR-032-AC-14, FR-057-AC-12). Code that
   builds one of these structs must set it (PLAT-2193).
+- The same three structs have a `source`: the archetype, the declaration and the row id
+  the finding is about, each only where the engine knows it (FR-032-AC-15, FR-057-AC-13).
+  `GrammarFinding` has a `row_id` for it (PLAT-1368).
 - `Diagnostic::to_json` has a `code` for every variant, and `Diagnostic::kind`, `code`
   and `severity` give the parts (FR-013-AC-22, FR-013-AC-23).
 - A table whose header row starts with a pipe ends at the first line that does not. A

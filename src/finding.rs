@@ -54,6 +54,48 @@ pub enum FindingNextMove {
     NextDiagnosticStep { next_diagnostic_step: String },
 }
 
+/// What the engine knows about where a finding comes from, in the names the
+/// module and the document use. Document and bundle findings share it, and a
+/// surface leaves out each member that is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindingSource {
+    /// The archetype whose contract the finding fails, or that the declaration
+    /// selects documents by.
+    pub archetype: Option<String>,
+    /// The name the module gives the failed declaration: a `body_extraction`
+    /// key, or the `name` of a traceability declaration.
+    pub declaration: Option<String>,
+    /// The id the document gives the table row or criterion.
+    pub row_id: Option<String>,
+}
+
+impl FindingSource {
+    /// A finding about the contract of `archetype`.
+    pub(crate) fn archetype(archetype: impl Into<String>) -> Self {
+        Self {
+            archetype: Some(archetype.into()),
+            ..Self::default()
+        }
+    }
+
+    /// A finding about a declaration that names no one archetype.
+    pub(crate) fn declaration(declaration: impl Into<String>) -> Self {
+        Self::default().declared_by(declaration)
+    }
+
+    /// This source, narrowed to one declaration.
+    pub(crate) fn declared_by(mut self, declaration: impl Into<String>) -> Self {
+        self.declaration = Some(declaration.into());
+        self
+    }
+
+    /// This source, narrowed to one row where the row has an id.
+    pub(crate) fn at_row(mut self, row_id: Option<String>) -> Self {
+        self.row_id = row_id.filter(|id| !id.trim().is_empty());
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

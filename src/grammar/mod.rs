@@ -750,6 +750,8 @@ pub struct GrammarFinding {
     pub message: String,
     /// 1-based document line of the offending statement, when known.
     pub line: Option<usize>,
+    /// The id of the criterion the statement is, when it is one and has an id.
+    pub row_id: Option<String>,
     /// The offending statement excerpt.
     pub statement: String,
     /// Severity (advisory `Warning` by default in v1).
@@ -850,6 +852,7 @@ mod tests {
             pattern: None,
             message: "m".to_string(),
             line: Some(1),
+            row_id: None,
             statement: "s".to_string(),
             severity: GrammarSeverity::Warning,
         }

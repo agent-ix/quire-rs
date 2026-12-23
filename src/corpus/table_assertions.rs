@@ -6,6 +6,7 @@ use std::path::Path;
 use super::declared_tables::{self, ExcludeSet, ScanContext, ScannedRow};
 use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
+use crate::finding::FindingSource;
 use crate::registry::Registry;
 use crate::traceability::{TableAssertion, TraceTarget};
 use ix_trace_rs::implements;
@@ -104,7 +105,12 @@ pub(crate) fn validate_table_assertions(
                                     "table assertion '{name}' found duplicate id '{id}' in target '{target}' (first at line {first_line})"
                                 ),
                             )
-                            .at_line(Some(row.line)),
+                            .at_line(Some(row.line))
+                            .from_source(
+                                FindingSource::archetype(declaration.archetype.as_str())
+                                    .declared_by(name.as_str())
+                                    .at_row(Some(id.to_string())),
+                            ),
                         );
                     } else {
                         seen.insert((document, id.to_string()), row.line);
@@ -147,6 +153,15 @@ pub(crate) fn validate_table_assertions(
                         let right_id = right_id_column
                             .and_then(|column| right.cell(column))
                             .unwrap_or("(no row id)");
+                        let right_source = FindingSource {
+                            archetype: targets
+                                .get(right_target.as_str())
+                                .map(|target| target.archetype.clone()),
+                            declaration: Some(name.clone()),
+                            row_id: right_id_column
+                                .and_then(|column| right.cell(column))
+                                .map(str::to_string),
+                        };
                         report.route(
                             severity,
                             posture_tier(posture),
@@ -158,7 +173,8 @@ pub(crate) fn validate_table_assertions(
                                     "table assertion '{name}' found equal values in {left_target} row '{left_id}' and {right_target} row '{right_id}'"
                                 ),
                             )
-                            .at_line(Some(right.line)),
+                            .at_line(Some(right.line))
+                            .from_source(right_source),
                         );
                     }
                 }

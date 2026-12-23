@@ -108,7 +108,7 @@ pub use contract::{
 pub use extract::dsl::{ExtractionDsl, IterateKind, IterateOver, YieldPattern};
 pub use extract::locator::{Locator, LocatorAssert, LocatorKind, LocatorPrimitive};
 pub use extract::{extract, ExtractionResult};
-pub use finding::{FindingGuidance, FindingNextMove};
+pub use finding::{FindingGuidance, FindingNextMove, FindingSource};
 // Canonical Filament core-data extraction (FR-045 / FR-046).
 pub use filament::{
     extract_filament_core, CoreExtractionDiagnostic, CoreExtractionResult, CoreGraphEdgeRef,

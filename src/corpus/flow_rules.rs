@@ -11,6 +11,7 @@ use super::resolve::Resolution;
 use super::spec::{artifact_key, Spec};
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::walk::LoadedDocument;
+use crate::finding::FindingSource;
 use crate::grammar::{GrammarSeverity, GrammarSeverityLevel};
 use crate::registry::Registry;
 use crate::traceability::{
@@ -254,7 +255,12 @@ pub(crate) fn validate_flow_rules(
                         rule.check.clone(),
                         doc.path.clone(),
                         message,
-                    ),
+                    )
+                    .from_source(FindingSource {
+                        archetype: doc.concept_type().map(str::to_string),
+                        declaration: Some(rule.name.clone()),
+                        row_id: None,
+                    }),
                 );
             }
         }

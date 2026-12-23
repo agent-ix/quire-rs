@@ -20,6 +20,7 @@ use regex::Regex;
 use super::declared_tables;
 use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
+use crate::finding::FindingSource;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{DocumentReference, TraceTarget, TraceTargetEvidence};
@@ -79,7 +80,8 @@ pub(crate) fn validate_trace_references(
     // Collect findings before pushing so their order is a property of the
     // bundle, not of the walk (FR-049-AC-8).
     // Ordered by (path, id, reason, message, line) (FR-049-AC-17, AC-21).
-    let mut findings: Vec<(PathBuf, String, &'static str, String, usize)> = Vec::new();
+    let mut findings: Vec<(PathBuf, String, &'static str, String, usize, FindingSource)> =
+        Vec::new();
     for declaration in &model.document_references {
         let Ok(pattern) = Regex::new(&declaration.pattern) else {
             continue; // patterns are validated at module load
@@ -92,6 +94,9 @@ pub(crate) fn validate_trace_references(
         }
         let scanned = referencing_rows(spec, root, declaration, &model_exclude, &mut ctx);
         for row in scanned {
+            let source = FindingSource::archetype(declaration.archetype.as_str())
+                .declared_by(declaration.name.as_str())
+                .at_row(row.row_id.clone());
             let kind_subset = row
                 .kind
                 .as_deref()
@@ -128,6 +133,7 @@ pub(crate) fn validate_trace_references(
                                     subset.join("/")
                                 ),
                                 row.line,
+                                source.clone(),
                             ));
                         }
                     }
@@ -143,6 +149,7 @@ pub(crate) fn validate_trace_references(
                         declaration.targets.join("/")
                     ),
                     row.line,
+                    source.clone(),
                 ));
             }
         }
@@ -169,17 +176,20 @@ pub(crate) fn validate_trace_references(
                 declared_tables::scan_reason(&diagnostic),
                 path,
                 message,
-            ),
+            )
+            .from_source(FindingSource::declaration(declaration)),
         );
     }
 
     findings.sort();
     findings.dedup();
-    for (path, _, reason, message, line) in findings {
+    for (path, _, reason, message, line, source) in findings {
         report.route(
             severity,
             posture_tier(posture),
-            BundleFinding::in_pack(pack::TRACE, reason, path, message).at_line(Some(line)),
+            BundleFinding::in_pack(pack::TRACE, reason, path, message)
+                .at_line(Some(line))
+                .from_source(source),
         );
     }
 }

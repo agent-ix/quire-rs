@@ -30,6 +30,7 @@ use crate::corpus::relation_edges::RelationContext;
 use crate::corpus::resolve::Resolution;
 use crate::corpus::spec::{CorpusError, Spec};
 use crate::corpus::walk::LoadedDocument;
+use crate::finding::FindingSource;
 use crate::grammar::{GrammarSeverity, GrammarSeverityLevel, GrammarSeverityMap};
 use crate::query::section;
 use crate::registry::Registry;
@@ -113,6 +114,9 @@ pub struct BundleFinding {
     /// Identity of the corpus member holding the source document, omitted for
     /// a member that declares none (FR-085).
     pub repo: Option<String>,
+    /// The archetype, declaration and row the finding is about, as far as the
+    /// engine knows them (FR-057-AC-13).
+    pub source: FindingSource,
 }
 
 impl BundleFinding {
@@ -133,6 +137,7 @@ impl BundleFinding {
             severity: GrammarSeverity::Warning,
             line: None,
             repo: None,
+            source: FindingSource::default(),
         }
     }
 
@@ -159,7 +164,15 @@ impl BundleFinding {
             severity: GrammarSeverity::Error,
             line: None,
             repo: None,
+            source: FindingSource::default(),
         }
+    }
+
+    /// This finding about `source`.
+    #[implements("FR-057-AC-13")]
+    pub(crate) fn from_source(mut self, source: FindingSource) -> Self {
+        self.source = source;
+        self
     }
 
     /// This bridged finding under the code of the document finding it carries.
@@ -318,7 +331,8 @@ fn dropped_declaration_report(registry: &Registry) -> BundleReport {
                     declaration.item,
                     failure.reason
                 ),
-            ),
+            )
+            .from_source(FindingSource::declaration(declaration.item.as_str())),
         );
     }
     report
@@ -892,7 +906,8 @@ fn validate_concept(
                 GrammarSeverity::Error,
                 BundleFinding::bridged(err.reason.as_str(), doc.path.clone(), err.message)
                     .at_line(err.line)
-                    .with_code(err.code),
+                    .with_code(err.code)
+                    .from_source(err.source),
             );
         }
     }
@@ -931,7 +946,8 @@ fn validate_concept(
                                 err.message,
                             )
                             .at_line(err.line)
-                            .with_code(err.code),
+                            .with_code(err.code)
+                            .from_source(err.source),
                         );
                     }
                     for warn in result.warnings {
@@ -943,7 +959,8 @@ fn validate_concept(
                                 warn.message,
                             )
                             .at_line(warn.line)
-                            .with_code(warn.code),
+                            .with_code(warn.code)
+                            .from_source(warn.source),
                         );
                     }
                 }

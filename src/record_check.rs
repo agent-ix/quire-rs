@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::ast::QuireDocument;
 use crate::extract::match_value_lines;
+use crate::finding::FindingSource;
 use crate::loader::compile::CompiledArchetype;
 use crate::semantic::RECORD_INVALID;
 use crate::validate_document::ValidationError;
@@ -82,9 +83,15 @@ pub(crate) fn record_findings(
                     .unwrap_or(absence),
                 _ => absence,
             };
+            // A key of the record is the `match` key that yields it.
+            let source = FindingSource {
+                declaration: at.property.filter(|p| match_map.contains_key(p)),
+                ..FindingSource::archetype(archetype.name.as_str())
+            };
             let detail = crate::validate::schema_validation_detail(&err);
             Some(ValidationError::semantic(
                 RECORD_INVALID,
+                source,
                 &format!(
                     "[{}] yield record fails the record schema at {} ({}): {}",
                     archetype.name,

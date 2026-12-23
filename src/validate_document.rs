@@ -32,6 +32,7 @@ use crate::ast::{QuireDocument, QuireSection};
 use crate::extract::assert_eval::{evaluate_assert, AssertReason};
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
+use crate::finding::FindingSource;
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
 use crate::semantic::RECORD_INVALID;
@@ -114,12 +115,16 @@ pub struct ValidationError {
     /// `<grammar>:<check>` severity key of a grammar finding, and `reason`
     /// itself for every other finding (FR-032-AC-14).
     pub code: Cow<'static, str>,
+    /// The archetype, declaration and row the finding is about, as far as the
+    /// engine knows them (FR-032-AC-15).
+    pub source: FindingSource,
 }
 
 impl ValidationError {
     /// A semantic finding (FR-072). Its message opens with its code.
     pub(crate) fn semantic(
         code: impl Into<Cow<'static, str>>,
+        source: FindingSource,
         detail: &str,
         line: Option<usize>,
     ) -> Self {
@@ -128,6 +133,7 @@ impl ValidationError {
             message: format!("{code}: {detail}"),
             line,
             code,
+            source,
             reason: ValidationReason::Semantic,
         }
     }
@@ -151,6 +157,9 @@ pub struct ValidationWarning {
     /// `<grammar>:<check>` severity key of a grammar finding, and `reason`
     /// itself for every other finding (FR-032-AC-14).
     pub code: Cow<'static, str>,
+    /// The archetype, declaration and row the finding is about, as far as the
+    /// engine knows them (FR-032-AC-15).
+    pub source: FindingSource,
 }
 
 /// Outcome of [`validate_document`] / [`validate_document_in_registry`].
@@ -255,7 +264,7 @@ fn run_grammar(
     // FR-048: key each finding against the merged map before routing — `off`
     // drops here, so a suppressed check reaches neither list nor the summary.
     for f in crate::grammar::apply_severity(findings, severity) {
-        route_grammar_finding(f, errors, warnings);
+        route_grammar_finding(&archetype.name, f, errors, warnings);
     }
 }
 
@@ -321,23 +330,27 @@ pub fn classify_document_criteria(
 /// blocks. Split out from [`run_grammar`] so the severity routing is unit
 /// testable without a `CompiledArchetype`.
 fn route_grammar_finding(
+    archetype: &str,
     f: crate::grammar::GrammarFinding,
     errors: &mut Vec<ValidationError>,
     warnings: &mut Vec<ValidationWarning>,
 ) {
     let message = format!("[{}:{}] {}", f.grammar, f.check, f.message);
     let code = crate::grammar::severity_key(&f.grammar, &f.check).into();
+    let source = FindingSource::archetype(archetype).at_row(f.row_id);
     match f.severity {
         crate::grammar::GrammarSeverity::Warning => warnings.push(ValidationWarning {
             message,
             line: f.line,
             code,
+            source,
             reason: ValidationReason::Grammar,
         }),
         crate::grammar::GrammarSeverity::Error => errors.push(ValidationError {
             message,
             line: f.line,
             code,
+            source,
             reason: ValidationReason::Grammar,
         }),
     }
@@ -472,12 +485,14 @@ fn semantic_findings(
             (&built.0, &built.1)
         }
     };
+    let source = FindingSource::archetype(arch.name.as_str());
     let record = crate::semantic::extract_semantic(doc_text, ctx, required);
     for d in &record.diagnostics {
         match d.severity {
             SemanticSeverity::Error => {
                 errors.push(ValidationError::semantic(
                     d.code.clone(),
+                    source.clone(),
                     &d.message,
                     d.line,
                 ));
@@ -486,6 +501,7 @@ fn semantic_findings(
                 message: format!("{}: {}", d.code, d.message),
                 line: d.line,
                 code: d.code.clone().into(),
+                source: source.clone(),
                 reason: ValidationReason::Semantic,
             }),
         }
@@ -556,6 +572,7 @@ fn semantic_findings(
         for (message, line) in findings {
             errors.push(ValidationError::semantic(
                 RECORD_INVALID,
+                source.clone(),
                 &message,
                 Some(line),
             ));
@@ -1042,6 +1059,7 @@ fn validate_in_registry_core(
                 ),
                 line: None,
                 code: ValidationReason::UnknownObjectType.as_str().into(),
+                source: FindingSource::default(),
                 reason: ValidationReason::UnknownObjectType,
             }),
         }
@@ -1107,6 +1125,7 @@ fn validate_in_registry_core(
                 ),
                 line: None,
                 code: ValidationReason::DisallowedEdgeType.as_str().into(),
+                source: FindingSource::default(),
                 reason: ValidationReason::DisallowedEdgeType,
             });
         }
@@ -1260,6 +1279,7 @@ fn validate_frontmatter(
             message,
             line: None,
             code: ValidationReason::Frontmatter.as_str().into(),
+            source: FindingSource::archetype(archetype.name.as_str()),
             reason: ValidationReason::Frontmatter,
         });
     }
@@ -1323,7 +1343,7 @@ fn validate_body(
     flagged
 }
 
-#[implements("FR-032-AC-10")]
+#[implements("FR-032-AC-10", "FR-032-AC-15")]
 fn validate_required_locator(
     archetype: &CompiledArchetype,
     doc: &QuireDocument,
@@ -1333,6 +1353,7 @@ fn validate_required_locator(
     errors: &mut Vec<ValidationError>,
 ) {
     let frontmatter = doc.frontmatter.as_ref();
+    let source = FindingSource::archetype(archetype.name.as_str()).declared_by(key);
 
     let (values, position) = crate::extract::locator::eval_locator(doc, locator);
     let primitive = match locator {
@@ -1369,6 +1390,7 @@ fn validate_required_locator(
                 ),
                 line: locator_line(doc, primitive, line_offset),
                 code: ValidationReason::Regex.as_str().into(),
+                source: source.clone(),
                 reason: ValidationReason::Regex,
             });
             return;
@@ -1386,6 +1408,7 @@ fn validate_required_locator(
                     ),
                     line: locator_line(doc, primitive, line_offset),
                     code: ValidationReason::Missing.as_str().into(),
+                    source: source.clone(),
                     reason: ValidationReason::Missing,
                 });
                 // No content to assert against; stop here for this key.
@@ -1400,6 +1423,7 @@ fn validate_required_locator(
                     ),
                     line: locator_line(doc, primitive, line_offset),
                     code: ValidationReason::Empty.as_str().into(),
+                    source: source.clone(),
                     reason: ValidationReason::Empty,
                 });
             }
@@ -1412,6 +1436,7 @@ fn validate_required_locator(
                     ),
                     line: locator_line(doc, primitive, line_offset),
                     code: ValidationReason::Placeholder.as_str().into(),
+                    source: source.clone(),
                     reason: ValidationReason::Placeholder,
                 });
             }
@@ -1445,6 +1470,7 @@ fn validate_required_locator(
                     .or_else(|| failure.line.map(|l| to_doc_line(line_offset, l)))
                     .or_else(|| locator_line(doc, primitive, line_offset)),
                 code: reason.as_str().into(),
+                source: source.clone().at_row(failure.row_id),
                 reason,
             });
         }
@@ -1638,6 +1664,7 @@ fn check_heading_uniqueness(
                     ),
                     line: Some(to_doc_line(line_offset, s.start_line)),
                     code: ValidationReason::DuplicateHeading.as_str().into(),
+                    source: FindingSource::default(),
                     reason: ValidationReason::DuplicateHeading,
                 });
             }
@@ -1810,12 +1837,14 @@ yield_pattern:
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
         route_grammar_finding(
+            "FR",
             crate::grammar::GrammarFinding {
                 grammar: "ears".into(),
                 check: "non-singular".into(),
                 pattern: None,
                 message: "x".into(),
                 line: Some(3),
+                row_id: None,
                 statement: "s".into(),
                 severity: crate::grammar::GrammarSeverity::Error,
             },
@@ -1847,6 +1876,7 @@ yield_pattern:
                 pattern: Some("unclassifiable".into()),
                 message: "criteria cell matches no canonical shape".into(),
                 line: Some(9),
+                row_id: None,
                 statement: "It works".into(),
                 severity: crate::grammar::GrammarSeverity::Warning,
             },
@@ -1856,6 +1886,7 @@ yield_pattern:
                 pattern: None,
                 message: "vague response".into(),
                 line: Some(4),
+                row_id: None,
                 statement: "The system shall support it.".into(),
                 severity: crate::grammar::GrammarSeverity::Warning,
             },
@@ -1864,7 +1895,7 @@ yield_pattern:
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
         for f in crate::grammar::apply_severity(emitted, &map) {
-            route_grammar_finding(f, &mut errors, &mut warnings);
+            route_grammar_finding("FR", f, &mut errors, &mut warnings);
         }
 
         assert_eq!(errors.len(), 1);
