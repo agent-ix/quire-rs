@@ -338,17 +338,25 @@ fn registry_policy_requires_one_disposition_per_family_and_one_declaration_per_v
     let duplicate_disposition = |first: &str, second: &str| {
         format!("{start}  path_policies:\n{policy_start}{first}{second}")
     };
-    for manifest in [
-        omit,
-        duplicate,
-        duplicate_disposition(&present, refusal),
-        duplicate_disposition(refusal, &present),
-    ] {
+    for manifest in [omit, duplicate] {
         let modules = PathQueryModules::from_registry(&registry(&manifest));
         let error = query_paths(None, &modules, &request(&request_body()))
             .expect_err("invalid loaded policy");
         assert_eq!(error.code, PathQueryErrorCode::InvalidPolicy);
         assert_eq!(error.subject, "acme/telemetry@1");
+    }
+    for manifest in [
+        duplicate_disposition(&present, refusal),
+        duplicate_disposition(refusal, &present),
+    ] {
+        let error = Registry::from_inline_parts(manifest.as_bytes(), &BTreeMap::new())
+            .expect_err("a family given twice is a repeated key");
+        assert!(
+            error
+                .to_string()
+                .contains("acme/paths:telemetry' is given twice"),
+            "{error}"
+        );
     }
 }
 
@@ -384,6 +392,35 @@ fn revision_checks_precede_seeds_and_unreadable_declarations_degrade_coverage() 
         report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>(),
         [GapCode::MissingMember, GapCode::PartialSource]
     );
+}
+
+#[test]
+#[trace("FR-103-AC-12")]
+fn a_repeated_frontmatter_key_makes_its_member_partial() {
+    let registry = registry(MANIFEST);
+    let modules = PathQueryModules::from_registry(&registry);
+    let gaps = |fields: &str| {
+        let source = format!("---\nid: NODE\nobject: node\ntype: node\n{fields}---\n");
+        let spec = Spec::from_members(vec![CorpusMember {
+            identity: Some("acme/turbine".to_owned()),
+            load: load_documents(vec![(PathBuf::from("spec/source.md"), source)]),
+        }])
+        .unwrap();
+        let snapshots = [SnapshotMember {
+            repo: "acme/turbine".to_owned(),
+            revision: "production-2".to_owned(),
+            coverage: Coverage::Complete,
+        }];
+        let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+        let mut input = request_body();
+        input["members"][0]["revision"] = json!("production-2");
+        input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+        input["steps"] = json!([]);
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>()
+    };
+    assert!(gaps("status: a\nstatus: b\n").contains(&GapCode::PartialSource));
+    assert!(!gaps("status: a\n").contains(&GapCode::PartialSource));
 }
 
 #[test]

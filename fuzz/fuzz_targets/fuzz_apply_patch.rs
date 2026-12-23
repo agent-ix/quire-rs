@@ -1,8 +1,9 @@
 #![no_main]
-//! NFR-011 fuzz target — `apply_patch` on the demo archetype must not panic.
+//! NFR-011 fuzz target — `apply_patch` on the demo archetype must not panic, and
+//! a patch it accepts gives a value the archetype's schema accepts (FR-002-AC-4).
 
 use libfuzzer_sys::fuzz_target;
-use quire_rs::{apply_patch, Registry};
+use quire_rs::{apply_patch, validate, Registry};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -33,5 +34,10 @@ fuzz_target!(|data: &[u8]| {
         Some(a) => a,
         None => return,
     };
-    let _ = apply_patch(arch, &Value::Object(Default::default()), &patch);
+    if let Ok(patched) = apply_patch(arch, &Value::Object(Default::default()), &patch) {
+        assert!(
+            validate(arch, &patched).is_ok(),
+            "an accepted patch gives a value the schema refuses"
+        );
+    }
 });

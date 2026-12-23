@@ -120,7 +120,22 @@ When a `table_row`, `list_item`, or `code_block` locator omits `under_section`, 
 substrate is the **document body** formed by joining all section bodies (in document
 order). For `table_row` specifically, resolution is **first-table-then-any**: the
 first markdown table found in the joined substrate is used; subsequent tables are
-considered only if the first yields nothing for a required column. (`code_block`'s
+considered only if the first yields nothing for a required column. Without a named
+section there is no list of tables that belong together.
+
+### Tables of a named section (PLAT-2873)
+
+A `table_row` locator with `under_section` yields the rows of every table that it
+selects among the tables of the section (FR-010-AC-12), in document order:
+
+1. with an `assert.columns`, the tables whose header conforms, so that several
+   locators can each read their own tables under one heading;
+2. otherwise, with a `column`, the tables that have the column;
+3. otherwise, or when no table conforms, every table for a locator without
+   `assert.columns` and the first table for one with it.
+
+`iterate_over` with the kind `table_row` gives one unit for each row of every table
+of the section, also when the path leads to more than one section. (`code_block`'s
 section-owned model under multi-yield is unchanged — see CR-003 above.)
 
 ### Yield patterns (single XOR multi)
@@ -241,6 +256,7 @@ Single-yield DSLs return `records.len() <= 1`; multi-yield returns one record pe
 | FR-011-AC-20 | (CR-005) A `from: heading` locator resolves and projects the section-number-normalized heading text: against a document with `## 2. Scope`, a `regex: ^Scope$` heading locator matches (and a level-only heading locator projects `Scope`, not `2. Scope`) — the same `\d+(\.\d+)*\.?` normalization `section_body`/`after_heading` applies. A bare `## Scope` matches identically. | Test |
 | FR-011-AC-21 | (CR-006) A locator with `multiple: true` yields every resolved value as a JSON array, in document order — a `code_block(mermaid under Workflow)` locator against a section holding two mermaid blocks yields both. Without the flag the same locator yields only the first (unchanged first-wins contract). In a fallback chain the flag is read from the hit primitive; under multi-yield each iteration unit keeps its own full list. | Test |
 | FR-011-AC-22 | (CR-004a) A `code_block` locator resolves a fence nested in an ordered list item and in a nested bullet, measured from the item content column, and its `at` line is the opening fence line. | Test |
+| FR-011-AC-23 | (PLAT-2873) A `table_row` locator with `under_section` yields the rows of every selected table, in document order and each with the line of its row, from a second table, a table under a deeper heading and a second section with the same heading; two locators with different `assert.columns` under one heading each yield the rows of their own tables; `iterate_over` with the kind `table_row` yields a unit for each of these rows. | Test |
 
 ## Dependencies
 

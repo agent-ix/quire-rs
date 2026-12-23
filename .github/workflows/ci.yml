@@ -290,7 +290,7 @@ jobs:
       - name: Run benches against stored baseline
         run: |
           if [[ -d target/criterion/parse/small/main && \
-                -d target/criterion/load/registry_load_from_demo/main && \
+                -d target/criterion/load/registry_load_from_synthetic_corpus/main && \
                 -d target/criterion/load_repo_1k/threads_1/main && \
                 -d target/criterion/load_repo_1k/threads_8/main && \
                 -d target/criterion/load_repo_1k_bodies/threads_1/main && \

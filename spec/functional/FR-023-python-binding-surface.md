@@ -64,6 +64,7 @@ The `python` feature SHALL expose, as a Python module `quire`:
 | FR-023-AC-5 | A test runs two concurrent Python threads each calling `quire.load_repo` and confirms they execute concurrently (wall-clock < 2× single-call), demonstrating GIL release ([NFR-016](../non-functional/NFR-016-binding-overhead.md)). | Test |
 | FR-023-AC-6 | A single abi3 wheel built once imports successfully under two different CPython 3.x minor versions in CI ([StR-005-AC-5](../stakeholder/StR-005-native-python-bindings.md)). | Test |
 | FR-023-AC-7 | A test asserts no `subprocess`, `Popen`, or socket usage exists on the binding's data path ([StR-005-AC-4](../stakeholder/StR-005-native-python-bindings.md)). | Inspection |
+| FR-023-AC-8 | A Python value whose lists and dicts nest 128 levels deep is read. One that nests 129 or 100,000 levels deep, or that holds itself, raises a `ValueError` that names the limit, and the process does not end. | Test |
 
 ## Dependencies
 

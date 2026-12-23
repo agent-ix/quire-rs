@@ -18,6 +18,8 @@
 
 use serde_json::{Map, Value};
 
+use super::repeated_keys::{checked_keys, RepeatedKey};
+
 /// Why [`extract_frontmatter`] produced (or did not produce) a frontmatter
 /// mapping. This is the single authority for distinguishing an *absent*
 /// frontmatter block from a *present-but-malformed* one, so boundary
@@ -53,6 +55,9 @@ pub struct FrontmatterResult {
     pub body: String,
     /// Why `frontmatter` is `None`, or that it parsed. See [`FrontmatterStatus`].
     pub status: FrontmatterStatus,
+    /// The keys given more than once in one mapping. `frontmatter` has the last
+    /// value of each.
+    pub repeated_keys: Vec<RepeatedKey>,
 }
 
 /// Borrowed-body result of [`extract_frontmatter_ref`] — identical semantics
@@ -64,6 +69,7 @@ pub(crate) struct FrontmatterRef<'a> {
     pub frontmatter: Option<Map<String, Value>>,
     pub body: &'a str,
     pub status: FrontmatterStatus,
+    pub repeated_keys: Vec<RepeatedKey>,
 }
 
 /// Extract YAML frontmatter from a markdown string per FR-006.
@@ -75,6 +81,7 @@ pub fn extract_frontmatter(markdown: &str) -> FrontmatterResult {
         frontmatter: r.frontmatter,
         body: r.body.to_string(),
         status: r.status,
+        repeated_keys: r.repeated_keys,
     }
 }
 
@@ -90,10 +97,16 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
         Ok(Value::Null) => return no_frontmatter(stripped, FrontmatterStatus::Absent),
         _ => return no_frontmatter(stripped, FrontmatterStatus::Malformed),
     };
+    // The opening fence is line 1. A block whose keys cannot be checked is not
+    // one that can be read.
+    let Ok(repeated_keys) = checked_keys(yaml_str, 2) else {
+        return no_frontmatter(stripped, FrontmatterStatus::Malformed);
+    };
     FrontmatterRef {
         frontmatter: Some(frontmatter),
         body,
         status: FrontmatterStatus::Present,
+        repeated_keys,
     }
 }
 
@@ -138,6 +151,7 @@ fn no_frontmatter(stripped: &str, status: FrontmatterStatus) -> FrontmatterRef<'
         frontmatter: None,
         body: stripped,
         status,
+        repeated_keys: Vec::new(),
     }
 }
 

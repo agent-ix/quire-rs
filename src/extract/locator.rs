@@ -10,14 +10,16 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ast::QuireDocument;
+use crate::extract::assert_eval::headers_conform;
 use crate::query::{
-    diagrams_from_content, parse_bullet_list_with_lines, parse_tables_with_lines,
-    section as q_section, sections as q_sections, ListPattern, TableResult,
+    diagrams_from_content, parse_bullet_list_with_lines, section as q_section,
+    sections as q_sections, ListPattern, LocatedTable,
 };
 
 /// A DSL Locator value — either a single [`LocatorPrimitive`] or a
@@ -646,9 +648,15 @@ fn eval_unfiltered<'a>(
             under_section,
             column,
             regex,
+            assert,
             ..
         } => (
-            eval_table_row(doc, under_section.as_deref(), column.as_ref()),
+            eval_table_row(
+                doc,
+                under_section.as_deref(),
+                column.as_ref(),
+                assert.as_deref(),
+            ),
             regex.as_deref(),
         ),
         LocatorPrimitive::ListItem {
@@ -815,25 +823,53 @@ fn eval_code_block(
         .collect()
 }
 
-/// The first table a table locator reads, with the body line of each data row:
-/// the named section's first table, or the first table of the first section
-/// that has one.
-fn find_table(
+/// Which tables a `table_row` locator reads (FR-011-AC-23, FR-033-AC-23). Of a
+/// named section: those that conform to the asserted columns, the first table
+/// when none does; without asserted columns those that have the projected
+/// column; without either, all. With no section named, one table of the first
+/// section that has any.
+#[implements("FR-011-AC-23", "FR-033-AC-23")]
+pub(super) fn select_tables(
     doc: &QuireDocument,
     under_section: Option<&str>,
-) -> Option<(TableResult, Vec<usize>)> {
-    let pick = |s: &crate::ast::QuireSection| {
-        parse_tables_with_lines(&s.content)
-            .into_iter()
-            .next()
-            .map(|(table, row_lines, _)| {
-                let body = row_lines.iter().map(|rel| s.start_line + 1 + rel).collect();
-                (table, body)
-            })
+    column: Option<&ColumnRef>,
+    assert: Option<&LocatorAssert>,
+) -> Vec<LocatedTable> {
+    let mut tables = match under_section {
+        Some(heading) => crate::query::tables_under(doc, heading),
+        None => doc
+            .sections
+            .iter()
+            .map(crate::query::tables_of)
+            .find(|tables| !tables.is_empty())
+            .unwrap_or_default(),
     };
-    match under_section {
-        Some(h) => q_section(doc, h).and_then(pick),
-        None => doc.sections.iter().find_map(pick),
+    let columns = assert.and_then(|assert| assert.columns.as_deref());
+    let optional = assert
+        .and_then(|assert| assert.optional_columns.as_deref())
+        .unwrap_or(&[]);
+    let is_read = |table: &LocatedTable| match (columns, column) {
+        (Some(columns), _) => headers_conform(&table.table.headers, columns, optional),
+        (None, Some(column)) => column_index(table, column).is_some(),
+        (None, None) => true,
+    };
+    if tables.iter().any(is_read) {
+        tables.retain(is_read);
+        if under_section.is_none() {
+            tables.truncate(1);
+        }
+    } else {
+        tables.truncate(1);
+    }
+    tables
+}
+
+fn column_index(table: &LocatedTable, column: &ColumnRef) -> Option<usize> {
+    match column {
+        ColumnRef::Name(name) => table.column(name),
+        ColumnRef::Index(n) => n
+            .checked_sub(1)
+            .filter(|index| *index < table.table.headers.len()),
     }
 }
 
@@ -841,36 +877,25 @@ fn eval_table_row(
     doc: &QuireDocument,
     under_section: Option<&str>,
     column: Option<&ColumnRef>,
+    assert: Option<&LocatorAssert>,
 ) -> Vec<Located> {
-    let Some((table, row_lines)) = find_table(doc, under_section) else {
-        return Vec::new();
-    };
-    let rows = table.rows.into_iter().zip(row_lines);
-    if let Some(col) = column {
-        let idx = match col {
-            ColumnRef::Name(name) => match table.headers.iter().position(|h| h == name) {
-                Some(i) => i,
-                None => return Vec::new(),
-            },
-            ColumnRef::Index(n) => match n.checked_sub(1) {
-                Some(i) if i < table.headers.len() => i,
-                _ => return Vec::new(),
-            },
+    let mut out = Vec::new();
+    for table in select_tables(doc, under_section, column, assert) {
+        let index = match column.map(|column| column_index(&table, column)) {
+            // The table does not have the column.
+            Some(None) => continue,
+            Some(index) => index,
+            None => None,
         };
-        rows.filter_map(|(r, line)| {
-            r.get(idx).cloned().map(|cell| Located {
-                value: Value::String(cell),
-                at: At::Body(line),
-            })
-        })
-        .collect()
-    } else {
-        rows.map(|(r, line)| Located {
-            value: Value::String(r.join("\t")),
+        out.extend(table.rows().map(|(row, line)| Located {
+            value: Value::String(match index {
+                Some(index) => row[index].clone(),
+                None => row.join("\t"),
+            }),
             at: At::Body(line),
-        })
-        .collect()
+        }));
     }
+    out
 }
 
 fn eval_list_item(

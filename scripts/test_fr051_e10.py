@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/fr051-e10"
-RS_REV = "8a0ec153a097036e257cdc8e0ba391bf4dea93d1"
+RS_REV = "9eef9db8656726039e56b185b4905a9b832e290d"
 PY_REV = "508f18379a7f28e8be1429b93b97e633a9766ae7"
 TS_PACKAGE = "@agent-ix/ix-trace-ts@0.1.1"
 QUOIN_PACKAGE = "@agent-ix/quoin@0.37.0"

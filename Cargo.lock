@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=fb2f6ccdd8a24ad50821ddf60db39d04d31d18af#fb2f6ccdd8a24ad50821ddf60db39d04d31d18af"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=0c557b802b2eac3448c275d1c6f6fd903f6da75f#0c557b802b2eac3448c275d1c6f6fd903f6da75f"
 
 [[package]]
 name = "ahash"
@@ -1031,7 +1031,7 @@ dependencies = [
 [[package]]
 name = "quire-code-parse"
 version = "0.4.0"
-source = "git+https://github.com/agent-ix/quire-code-rs?rev=3bbfe8723ab6b4b78eecb6f247733c2fb6ae010c#3bbfe8723ab6b4b78eecb6f247733c2fb6ae010c"
+source = "git+https://github.com/agent-ix/quire-code-rs?rev=eca56515b4854085743af22dfb4985b9d8228c5e#eca56515b4854085743af22dfb4985b9d8228c5e"
 dependencies = [
  "ix-trace-rs",
  "thiserror",
