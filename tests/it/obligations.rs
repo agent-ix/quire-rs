@@ -694,6 +694,87 @@ fn a_link_that_is_not_followed_leaves_the_inventory_incomplete() {
     assert_eq!(excluded.terminal(), InventoryTerminal::Complete);
 }
 
+/// A directory that is not followed or cannot be listed counts for nothing when
+/// the globs of the model match everything below it.
+#[cfg(unix)]
+#[trace("FR-053-AC-18", "FR-024-AC-13")]
+#[test]
+fn an_excluded_directory_leaves_the_inventory_complete() {
+    use quire_rs::obligation::inventory::InventoryTerminal;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let root = tempfile::tempdir().expect("directory");
+    let other = tempfile::tempdir().expect("directory");
+    symlink(other.path(), root.path().join("vendor")).expect("symlink");
+    let closed = root.path().join("closed");
+    std::fs::create_dir(&closed).expect("directory");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let terminal = |globs: &[&str]| {
+        let mut model = model_of("obligations");
+        model.exclude = globs.iter().map(|glob| glob.to_string()).collect();
+        let names = ["acceptance-criterion"];
+        quire_rs::obligation::inventory(root.path(), &model, &names, Default::default()).terminal()
+    };
+    assert_eq!(terminal(&["closed/**"]), InventoryTerminal::Incomplete);
+    assert_eq!(terminal(&["vendor/**"]), InventoryTerminal::Incomplete);
+    assert_eq!(
+        terminal(&["vendor/**", "closed/**"]),
+        InventoryTerminal::Complete
+    );
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// The inventory selects by the exact type, so one in another letter case is a
+/// document that it passed over.
+#[trace("FR-053-AC-33")]
+#[test]
+fn a_type_in_another_letter_case_leaves_the_inventory_incomplete() {
+    use quire_rs::obligation::inventory::{
+        InventoryCauseCode, InventoryCauseDetail, InventoryTerminal,
+    };
+    let root = tempfile::tempdir().expect("directory");
+    let text = |id: &str, kind: &str| {
+        format!(
+            "---\nid: {id}\ntype: {kind}\n---\n\n## Acceptance Criteria\n\n| ID | Criteria | Verification |\n|---|---|---|\n| {id}-AC-1 | It holds. | Test |\n"
+        )
+    };
+    write(root.path(), "FR-001.md", &text("FR-001", "FR"));
+    write(root.path(), "FR-003.md", &text("FR-003", "Idea"));
+    assert_eq!(
+        selected_at(root.path()).terminal(),
+        InventoryTerminal::Complete
+    );
+    write(root.path(), "FR-002.md", &text("FR-002", "fr"));
+    let inventory = selected_at(root.path());
+    assert_eq!(inventory.terminal(), InventoryTerminal::Incomplete);
+    let [cause] = inventory.causes() else {
+        panic!("{:?}", inventory.causes());
+    };
+    assert_eq!(cause.code(), InventoryCauseCode::UnclassifiableDocument);
+    assert!(cause
+        .document()
+        .is_some_and(|path| path.ends_with("FR-002.md")));
+    assert!(
+        matches!(cause.detail(), InventoryCauseDetail::TypeCase { stated, archetype } if stated == "fr" && archetype == "FR")
+    );
+    assert_eq!(
+        cause.detail().to_string(),
+        "the type `fr` differs from the archetype FR in letter case"
+    );
+
+    // Neither the model nor the source takes a document that it excludes.
+    let mut models = [model_of("obligations"), model_of("obligations")];
+    models[0].exclude.push("FR-002.md".to_string());
+    for source in &mut models[1].obligations {
+        source.exclude.push("FR-002.md".to_string());
+    }
+    for model in &models {
+        let names = ["acceptance-criterion"];
+        let inventory =
+            quire_rs::obligation::inventory(root.path(), model, &names, Default::default());
+        assert_eq!(inventory.terminal(), InventoryTerminal::Complete);
+    }
+}
+
 #[trace("FR-053-AC-15")]
 #[test]
 fn selected_inventory_validates_the_real_request() {

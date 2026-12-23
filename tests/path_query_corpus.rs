@@ -604,6 +604,19 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
     // Frontmatter without its closing fence.
     let unclosed = source.replace("---\n# Sensor\n", "\nThe sensor.\n");
     assert_eq!(gaps_of(load(&unclosed)), [gap("spec/sensor.md")]);
+    // The same below a comment and below a blank line, and a block that lost its
+    // opening fence.
+    for damaged in [
+        unclosed.replacen("---\n", "---\n# grant record\n", 1),
+        unclosed.replacen("---\n", "---\n\n", 1),
+        source.replacen("---\n", "", 1),
+    ] {
+        assert_eq!(
+            gaps_of(load(&damaged)),
+            [gap("spec/sensor.md")],
+            "{damaged}"
+        );
+    }
     // No frontmatter at all, under a heading that states an id.
     assert_eq!(
         gaps_of(load("# SENSOR-1\n\nThe sensor.\n")),

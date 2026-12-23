@@ -504,14 +504,15 @@ fn unread_of(
 /// The unread source files of every member, each with the member's identity.
 #[implements("FR-084-AC-34")]
 fn unread_sources_of(corpus: &Spec, members: &[RelationReportMember<'_>]) -> Vec<UnreadInput> {
-    let of_member = |(index, member): (usize, &RelationReportMember<'_>)| {
-        let repo = corpus.member_identity(index).map(str::to_string);
-        member.unread_sources.iter().map(move |unread| UnreadInput {
-            repo: repo.clone(),
+    let mut out = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let repo = corpus.member_identity(index);
+        out.extend(member.unread_sources.iter().map(|unread| UnreadInput {
+            repo: repo.map(str::to_string),
             ..unread.clone()
-        })
-    };
-    members.iter().enumerate().flat_map(of_member).collect()
+        }));
+    }
+    out
 }
 
 fn check_members(

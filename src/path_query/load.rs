@@ -134,7 +134,7 @@ impl<'a> OccurrenceLoader<'a> {
 
     fn load_member(&mut self, member: usize, snapshot: &mut SnapshotMember) {
         let view = self.spec.member_view(member);
-        let root = view.documents().into_iter().find_map(|document| {
+        let root = view.documents().iter().find_map(|document| {
             let relative = document.provenance_path();
             let depth = relative.components().count();
             (relative != document.path)

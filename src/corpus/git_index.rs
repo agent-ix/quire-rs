@@ -16,6 +16,8 @@ pub(crate) struct Tracked {
     /// Relative to that directory.
     pub(crate) path: PathBuf,
     pub(crate) kind: Kind,
+    /// A sparse checkout leaves it out of the work tree.
+    pub(crate) sparse: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +26,8 @@ pub(crate) enum Kind {
     Link,
     /// A directory with an index of its own.
     Submodule,
-    /// A directory of a sparse index: none of it is in the work tree.
-    Absent,
+    /// A directory that a sparse index lists as a whole, without its files.
+    Directory,
 }
 
 impl Kind {
@@ -34,7 +36,7 @@ impl Kind {
             0o100_000 => Some(Self::File),
             0o120_000 => Some(Self::Link),
             0o160_000 => Some(Self::Submodule),
-            0o040_000 => Some(Self::Absent),
+            0o040_000 => Some(Self::Directory),
             _ => None,
         }
     }
@@ -46,29 +48,42 @@ impl Kind {
 pub(crate) fn tracked_below(root: &Path) -> Result<Vec<Tracked>, String> {
     let named = |what: &str, error: &dyn std::fmt::Display| format!("{what}: {error}");
     let root = std::fs::canonicalize(root).map_err(|e| named("the directory", &e))?;
-    let Some(tree) = root.ancestors().find(|dir| dir.join(".git").exists()) else {
+    let holds_git = |dir: &&Path| dir.join(".git").symlink_metadata().is_ok();
+    let Some(tree) = root.ancestors().find(holds_git) else {
         return Ok(Vec::new());
     };
     let git_dir = git_dir(tree).map_err(|e| named("the .git entry", &e))?;
     let bytes = match std::fs::read(git_dir.join("index")) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // Nothing was added yet. A git directory that is not there says nothing.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && git_dir.is_dir() => {
+            return Ok(Vec::new());
+        }
         Err(error) => return Err(named("the git index", &error)),
     };
     let malformed = || "the git index: its format is not known".to_string();
-    let index = Index::parse(&bytes).ok_or_else(malformed)?;
-    let mut entries = index.entries;
-    if let Some(shared) = index.shared {
-        let bytes = std::fs::read(git_dir.join(format!("sharedindex.{shared}")))
+    let mut index = Index::parse(&bytes).ok_or_else(malformed)?;
+    if let Some(link) = index.link.take() {
+        let bytes = std::fs::read(git_dir.join(format!("sharedindex.{}", link.shared)))
             .map_err(|e| named("the shared git index", &e))?;
-        entries.extend(Index::parse(&bytes).ok_or_else(malformed)?.entries);
+        let shared = Index::parse(&bytes).ok_or_else(malformed)?;
+        index = index.over(shared, &link.bitmaps).ok_or_else(malformed)?;
+    }
+    if index.entries.iter().any(|entry| entry.name.is_empty()) {
+        return Err(malformed());
     }
     let below = root.strip_prefix(tree).unwrap_or(Path::new(""));
-    Ok(entries
+    Ok(index
+        .entries
         .into_iter()
-        .filter_map(|(kind, name)| {
-            let path = path_of(name)?.strip_prefix(below).ok()?.to_path_buf();
-            Some(Tracked { path, kind })
+        .filter_map(|Entry { kind, sparse, name }| {
+            let name = path_of(name)?;
+            let path = if kind == Kind::Directory && below.starts_with(&name) {
+                PathBuf::new()
+            } else {
+                name.strip_prefix(below).ok()?.to_path_buf()
+            };
+            Some(Tracked { path, kind, sparse })
         })
         .collect())
 }
@@ -96,13 +111,55 @@ fn path_of(name: Vec<u8>) -> Option<PathBuf> {
     Some(OsString::from(String::from_utf8(name).ok()?).into())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    kind: Kind,
+    sparse: bool,
+    /// Empty in a split index for an entry that replaces a shared one.
+    name: Vec<u8>,
+}
+
 struct Index {
-    entries: Vec<(Kind, Vec<u8>)>,
-    /// The id of the shared index that a split index adds to.
-    shared: Option<String>,
+    entries: Vec<Entry>,
+    /// What a split index adds to.
+    link: Option<Link>,
+}
+
+struct Link {
+    /// The id of the shared index.
+    shared: String,
+    /// Which of its entries are deleted, and which are replaced.
+    bitmaps: Vec<u8>,
 }
 
 impl Index {
+    /// The whole index of which `self` is the split part. Its first entries take
+    /// the places of the replaced ones, in order and without a name.
+    fn over(self, shared: Self, bitmaps: &[u8]) -> Option<Self> {
+        let mut base = shared.entries;
+        let mut own = self.entries.into_iter();
+        let mut deleted = Vec::new();
+        if !bitmaps.is_empty() {
+            let mut at = 0;
+            deleted = set_bits(bitmaps, &mut at, base.len())?;
+            for position in set_bits(bitmaps, &mut at, base.len())? {
+                let new = own.next().filter(|entry| entry.name.is_empty())?;
+                let old = base.get_mut(position)?;
+                (old.kind, old.sparse) = (new.kind, new.sparse);
+            }
+        }
+        let mut position = 0;
+        base.retain(|_| {
+            position += 1;
+            deleted.binary_search(&(position - 1)).is_err()
+        });
+        base.extend(own);
+        Some(Self {
+            entries: base,
+            link: None,
+        })
+    }
+
     /// The index does not say how long its object ids are. With the other length
     /// the name of an entry does not have the length that its flags state.
     fn parse(bytes: &[u8]) -> Option<Self> {
@@ -117,7 +174,7 @@ impl Index {
         if !body.starts_with(b"DIRC") || !(2..=4).contains(&version) {
             return None;
         }
-        let mut entries: Vec<(Kind, Vec<u8>)> = Vec::new();
+        let mut entries: Vec<Entry> = Vec::new();
         let mut name: Vec<u8> = Vec::new();
         let mut at = 12;
         for _ in 0..number(body, 8)? {
@@ -125,7 +182,13 @@ impl Index {
             let flags = at + 40 + id_length;
             let flag = u16::from_be_bytes(body.get(flags..flags + 2)?.try_into().ok()?);
             let extended = flag & 0x4000 != 0;
-            let mut start = flags + if extended { 4 } else { 2 };
+            let mut start = flags + 2;
+            let mut sparse = false;
+            if extended {
+                // Its second bit is git's "skip-worktree".
+                sparse = body.get(start)? & 0x40 != 0;
+                start += 2;
+            }
             if version == 4 {
                 let dropped = offset(body, &mut start)?;
                 name.truncate(name.len().checked_sub(dropped)?);
@@ -143,25 +206,26 @@ impl Index {
                 // Padded with one to eight NULs to a multiple of eight.
                 at + (start + length - at + 8) / 8 * 8
             };
-            // A split index leaves out a name that the shared one has.
-            if !name.is_empty() {
-                entries.push((kind, name.clone()));
-            }
+            entries.push(Entry {
+                kind,
+                sparse,
+                name: name.clone(),
+            });
         }
-        let mut shared = None;
+        let mut link = None;
         while at < body.len() {
             let size = usize::try_from(number(body, at + 4)?).ok()?;
             let data = body.get(at + 8..(at + 8).checked_add(size)?)?;
             if body[at..].starts_with(b"link") {
-                let id = data.get(..id_length)?;
-                shared = id
-                    .iter()
-                    .any(|byte| *byte != 0)
-                    .then(|| id.iter().map(|byte| format!("{byte:02x}")).collect());
+                let (id, bitmaps) = data.split_at_checked(id_length)?;
+                link = id.iter().any(|byte| *byte != 0).then(|| Link {
+                    shared: id.iter().map(|byte| format!("{byte:02x}")).collect(),
+                    bitmaps: bitmaps.to_vec(),
+                });
             }
             at += 8 + size;
         }
-        (at == body.len()).then_some(Self { entries, shared })
+        (at == body.len()).then_some(Self { entries, link })
     }
 }
 
@@ -169,6 +233,45 @@ impl Index {
 fn number(bytes: &[u8], at: usize) -> Option<u32> {
     let bytes = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(bytes.try_into().ok()?))
+}
+
+/// The positions of the bits that are set in the EWAH bitmap at `at`, in order.
+/// The bitmap is a sequence of 64-bit words: a marker word that says how many
+/// words are all zeros or all ones and how many follow as they are, then those.
+/// `None` when a bit at or after `limit` is set.
+fn set_bits(bytes: &[u8], at: &mut usize, limit: usize) -> Option<Vec<usize>> {
+    let words = usize::try_from(number(bytes, *at + 4)?).ok()?;
+    let start = *at + 8;
+    let end = start.checked_add(words.checked_mul(8)?)?;
+    let mut words = bytes.get(start..end)?.chunks_exact(8).map(|word| {
+        word.iter()
+            .fold(0u64, |value, byte| (value << 8) | u64::from(*byte))
+    });
+    let mut out = Vec::new();
+    let mut position = 0usize;
+    while let Some(marker) = words.next() {
+        let run = usize::try_from((marker >> 1) & 0xffff_ffff).ok()?;
+        let run_end = position.checked_add(run.checked_mul(64)?)?;
+        if marker & 1 == 1 {
+            if run_end > limit.next_multiple_of(64) {
+                return None;
+            }
+            out.extend(position..run_end);
+        }
+        position = run_end;
+        for _ in 0..marker >> 33 {
+            let word = words.next()?;
+            out.extend(
+                (0..64)
+                    .filter(|bit| (word >> bit) & 1 == 1)
+                    .map(|bit| position + bit),
+            );
+            position = position.checked_add(64)?;
+        }
+    }
+    // The bitmap ends with the position of its last marker word.
+    *at = end.checked_add(4).filter(|end| *end <= bytes.len())?;
+    out.last().is_none_or(|last| *last < limit).then_some(out)
 }
 
 /// The variable-length number of git's pack offsets.
@@ -189,7 +292,7 @@ fn offset(bytes: &[u8], at: &mut usize) -> Option<usize> {
 mod tests {
     use ix_trace_rs::trace;
 
-    use super::{offset, Index, Kind};
+    use super::{offset, set_bits, Entry, Index, Kind};
 
     const FILE: u32 = 0o100_644;
     const SUBMODULE: u32 = 0o160_000;
@@ -241,22 +344,36 @@ mod tests {
             (FILE, "a", 0, "a"),
             (FILE, "spec/FR-1.md", 1, "spec/FR-1.md"),
             (SUBMODULE, "spec/FR-22", 4, "22"),
-            (FILE, "", 10, ""),
-            (FILE, long.as_str(), 0, long.as_str()),
+            (FILE, long.as_str(), 10, long.as_str()),
         ];
         for version in 2..=4 {
             for id_length in [20, 32] {
                 let bytes = close(index(version, id_length, &entries), id_length);
                 let read = Index::parse(&bytes).expect("an index");
-                let names: Vec<_> = read.entries.iter().map(|(_, name)| name.clone()).collect();
+                let names: Vec<_> = read.entries.iter().map(|e| e.name.clone()).collect();
                 let named = ["a", "spec/FR-1.md", "spec/FR-22", long.as_str()];
                 assert_eq!(names, named.map(|name| name.as_bytes().to_vec()));
-                let kinds = read.entries.iter().map(|(kind, _)| *kind);
+                let kinds = read.entries.iter().map(|entry| entry.kind);
                 let file = Kind::File;
                 assert!(kinds.eq([file, file, Kind::Submodule, file]));
-                assert_eq!(read.shared, None);
+                assert!(read.link.is_none());
+                assert!(read.entries.iter().all(|entry| !entry.sparse));
             }
         }
+    }
+
+    /// A bitmap as git writes it: the words, each marker word as its bit, the
+    /// length of its run and the count of the words after it.
+    fn bitmap(words: &[u64]) -> Vec<u8> {
+        let mut out = 640u32.to_be_bytes().to_vec();
+        out.extend(u32::try_from(words.len()).expect("count").to_be_bytes());
+        out.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        out.extend([0; 4]);
+        out
+    }
+
+    fn marker(bit: u64, run: u64, literals: u64) -> u64 {
+        bit | (run << 1) | (literals << 33)
     }
 
     #[trace("FR-024-AC-18")]
@@ -267,11 +384,85 @@ mod tests {
             bytes.extend(b"TREE\0\0\0\x03abc");
             bytes.extend(b"link\0\0\0\x16");
             bytes.extend([id; 20]);
-            bytes.extend([0; 2]);
-            Index::parse(&close(bytes, 20)).expect("an index").shared
+            bytes.extend([7; 2]);
+            Index::parse(&close(bytes, 20)).expect("an index").link
         };
-        assert_eq!(with_link(0xab), Some("ab".repeat(20)));
-        assert_eq!(with_link(0), None);
+        let link = with_link(0xab).expect("a link");
+        assert_eq!((link.shared, link.bitmaps), ("ab".repeat(20), vec![7, 7]));
+        assert!(with_link(0).is_none());
+    }
+
+    #[trace("FR-024-AC-18", "FR-024-AC-21")]
+    #[test]
+    fn a_split_index_deletes_and_replaces_shared_entries() {
+        let entry = |kind, sparse, name: &str| Entry {
+            kind,
+            sparse,
+            name: name.into(),
+        };
+        let index = |entries: &[Entry]| Index {
+            entries: entries.to_vec(),
+            link: None,
+        };
+        let file = |name: &str| entry(Kind::File, false, name);
+        let shared = [file("a"), file("b"), file("c"), file("d")];
+        let own = [entry(Kind::Link, true, ""), file("e")];
+        let over = |own: &[Entry], deleted: &[u64], replaced: &[u64]| {
+            let bitmaps = [bitmap(deleted), bitmap(replaced)].concat();
+            let whole = index(own).over(index(&shared), &bitmaps)?;
+            Some(whole.entries)
+        };
+        let literal = |word: u64| [marker(0, 0, 1), word];
+        assert_eq!(
+            over(&own, &literal(0b0101), &literal(0b1000)).expect("an index"),
+            [file("b"), entry(Kind::Link, true, "d"), file("e")]
+        );
+        let none = [marker(0, 1, 0)];
+        assert_eq!(over(&own[1..], &none, &none).expect("an index").len(), 5);
+        let without = index(&own[1..]).over(index(&shared), &[]);
+        assert_eq!(without.expect("an index").entries.len(), 5);
+        // More replaced entries than the split part has, a name on a
+        // replacement, and a position after the last shared entry.
+        assert_eq!(over(&own[..1], &none, &literal(0b11)), None);
+        assert_eq!(over(&own[1..], &none, &literal(0b1)), None);
+        assert_eq!(over(&own, &literal(0b1_0000), &none), None);
+    }
+
+    #[trace("FR-024-AC-18")]
+    #[test]
+    fn a_bitmap_is_read_as_git_writes_it() {
+        let words = [marker(0, 1, 2), 1, 1 << 63, marker(1, 1, 1), 0b10];
+        let mut expected = vec![64, 191];
+        expected.extend(192..256);
+        expected.push(257);
+        let bytes = [bitmap(&words), bitmap(&[])].concat();
+        let mut at = 0;
+        assert_eq!(set_bits(&bytes, &mut at, 258), Some(expected));
+        assert_eq!(at, 8 + 5 * 8 + 4);
+        assert_eq!(set_bits(&bytes, &mut at, 258), Some(vec![]));
+        assert_eq!(at, bytes.len());
+        assert_eq!(set_bits(&bytes, &mut 0, 257), None, "a bit too far");
+        for length in 0..8 + 5 * 8 + 4 {
+            assert_eq!(set_bits(&bytes[..length], &mut 0, 258), None, "{length}");
+        }
+        // A run of ones over the whole number range gives no list of that size.
+        let long = bitmap(&[marker(1, 0xffff_ffff, 0)]);
+        assert_eq!(set_bits(&long, &mut 0, 258), None);
+        assert_eq!(set_bits(&bitmap(&[marker(0, 0, 1)]), &mut 0, 258), None);
+    }
+
+    #[trace("FR-024-AC-21")]
+    #[test]
+    fn an_entry_that_a_sparse_checkout_leaves_out_has_its_mark() {
+        for version in [3, 4] {
+            let entries = [(FILE, "a", 0, "a"), (0o040_000, "b/", 1, "b/")];
+            let mut bytes = index(version, 20, &entries);
+            // The extended flags stand after the 62 bytes of the fixed part.
+            bytes[12 + 62] = 0x40;
+            let read = Index::parse(&close(bytes, 20)).expect("an index").entries;
+            let read: Vec<_> = read.iter().map(|e| (e.kind, e.sparse)).collect();
+            assert_eq!(read, [(Kind::File, true), (Kind::Directory, false)]);
+        }
     }
 
     #[trace("FR-024-AC-18")]

@@ -45,17 +45,16 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   release up to 0.73.1 (PLAT-2550, PLAT-2581). `quire coverage`, `matrix` and
   `relations` could then pass `--strict`, and a path query could say `complete`.
   This holds for a file that is not UTF-8 or cannot be opened, a directory that
-  cannot be listed, a frontmatter block that is not a YAML mapping, is not closed or
-  does not begin on the first line, a missing block, a symbolic link that is not
-  followed, and a `type` in the wrong letter case. The coverage, relation and
-  design matrix reports name each such document in `unread_documents`
-  (FR-024-AC-13 to AC-17, FR-050-AC-80), `strict_decision` fails on it
-  (FR-050-AC-81), and a path query is `partial` and names its path
-  (FR-103-AC-11), as it does for a document with a relationship that cannot be
-  read. `validate` warns about it, under `unreadable` or `unreadable-directory`
-  where it said nothing before. A README and an index of loaded documents stay
-  what they were. A strict run can fail now that passed before: read the documents
-  it names.
+  cannot be listed, a frontmatter block that is not a YAML mapping, is not closed,
+  has lost its opening line or does not begin on the first line, a missing block, a
+  symbolic link that is not followed, and a `type` in the wrong letter case. The
+  coverage, relation and design matrix reports name each such document in
+  `unread_documents` (FR-024-AC-13 to AC-17, FR-050-AC-80), `strict_decision` fails
+  on it (FR-050-AC-81), and a path query is `partial` and names its path
+  (FR-103-AC-11), as it does for a document with a relationship that cannot be read.
+  `validate` warns about it, under `unreadable` or `unreadable-directory` where it
+  said nothing before. A README and an index of loaded documents stay what they
+  were. A strict run can fail now that passed before: read the documents it names.
 - An edit by heading or block id in a document whose `---` block is not a YAML
   mapping changed another section and reported success, in every release up to
   0.73.1. It changes the named one (FR-022-AC-8).
@@ -68,7 +67,13 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   purpose, such as a test fixture, needs a `source_exclude` for it.
 - A document that git tracks was left out without a word when an ignore rule matched
   it or its extension was `.MD`. It is read (FR-024-AC-18, AC-20). A submodule below
-  the document root that is not checked out is an unread directory (FR-024-AC-19).
+  the document root that is not checked out is an unread directory (FR-024-AC-19),
+  and so is every document that a sparse checkout leaves out (FR-024-AC-21).
+- The assurance export left out unread source files, and unread documents when no
+  module declares a required relation, without a word. It is refused and names them
+  (FR-068-AC-10).
+- The selected obligation inventory said `Complete` although it had passed over a
+  document whose type differs from the archetype only in letter case (FR-053-AC-33).
 
 ### Added
 
@@ -81,7 +86,8 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 - `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_id`, and
   `malformed` is true too for a block that is not closed or does not begin on the
   first line. `StrictCause` has two new variants, `UnreadDocuments` and
-  `UnreadSources`. `RelationReportMember` has a third field, `unread_sources`, and
+  `UnreadSources`, `AssuranceError` one, `InputsUnread`, and `InventoryCauseDetail`
+  one, `TypeCase`. `RelationReportMember` has a third field, `unread_sources`, and
   `SymbolDiagnostic` a fourth, `unread`.
 - `make ci` runs the test suite with `c-symbols` and `cpp-symbols` too
   (`make test-c-family`).

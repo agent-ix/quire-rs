@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use ix_trace_rs::implements;
 
 use crate::corpus::declared_tables::{self, ExcludeSet, ScannedRow, ScannedTable};
+use crate::corpus::unread::{out_of_scope, UnreadReason};
 use crate::corpus::walk::{self, LoadedDocument, Outcome, WalkOptions};
 use crate::diagnostic::Diagnostic;
 use crate::traceability::{
@@ -86,6 +87,8 @@ pub enum InventoryCauseDetail {
     Walk(ignore::Error),
     /// The original public loader diagnostic; parser error text is not invented.
     Diagnostic(Diagnostic),
+    /// A type that is the archetype of a selected source in another letter case.
+    TypeCase { stated: String, archetype: String },
     /// The original validation reason from `TraceabilityModel::validate`.
     Model(String),
     /// The invalid selector, if the failure names one.
@@ -140,6 +143,10 @@ impl fmt::Display for InventoryCauseDetail {
                     "loader classification diagnostic (see structured detail)"
                 ),
             },
+            Self::TypeCase { stated, archetype } => write!(
+                formatter,
+                "the type `{stated}` differs from the archetype {archetype} in letter case"
+            ),
             Self::Model(reason) => write!(formatter, "{reason}"),
             Self::Selection { reason, name } => {
                 let description = match reason {
@@ -952,12 +959,14 @@ pub fn inventory(
     // A link that is not followed can hide a document, so the inventory is not
     // complete either.
     for diagnostic in discovery.skipped {
-        let path = match &diagnostic {
-            Diagnostic::DocumentUnreadable { path, .. }
-            | Diagnostic::SearchPathUnreadable { path, .. } => path.clone(),
+        let (path, reason) = match &diagnostic {
+            Diagnostic::DocumentUnreadable { path, .. } => (path.clone(), UnreadReason::Unreadable),
+            Diagnostic::SearchPathUnreadable { path, .. } => {
+                (path.clone(), UnreadReason::UnreadableDirectory)
+            }
             _ => continue,
         };
-        if !excluded_from_all(&canonical, &path, &model_exclude, &excludes) {
+        if !unread_excluded_from_all(&canonical, &path, reason, &model_exclude, &excludes) {
             result.cause(
                 InventoryCauseCode::DocumentUnreadable,
                 None,
@@ -997,6 +1006,17 @@ pub fn inventory(
                 result.advisories.extend(diags);
                 if selected_document(&canonical, &doc, model, &sources, &excludes, &model_exclude) {
                     documents.push(*doc);
+                } else if let Some((stated, archetype)) =
+                    type_in_other_case(&canonical, &doc, model, &sources, &excludes)
+                {
+                    result.cause(
+                        InventoryCauseCode::UnclassifiableDocument,
+                        None,
+                        Some(&path),
+                        None,
+                        None,
+                        InventoryCauseDetail::TypeCase { stated, archetype },
+                    );
                 }
             }
             Outcome::Failed { diag } => result.cause(
@@ -1479,8 +1499,41 @@ fn selected_document(
         })
 }
 
+/// The type of `document` and the archetype of a source that takes it from this
+/// path, when only letter case keeps the two apart.
+#[implements("FR-053-AC-33")]
+fn type_in_other_case(
+    root: &Path,
+    document: &LoadedDocument,
+    model: &TraceabilityModel,
+    sources: &[SelectedSource],
+    excludes: &[ExcludeSet],
+) -> Option<(String, String)> {
+    let stated = document.concept_type()?;
+    sources
+        .iter()
+        .zip(excludes)
+        .filter(|(_, exclude)| !exclude.excludes(root, &document.path))
+        .filter_map(|(source, _)| resolve(&source.declaration, model))
+        .find(|resolved| resolved.archetype.eq_ignore_ascii_case(stated))
+        .map(|resolved| (stated.to_string(), resolved.archetype.to_string()))
+}
+
 fn excluded_from_all(root: &Path, path: &Path, model: &ExcludeSet, sources: &[ExcludeSet]) -> bool {
     model.excludes(root, path) || sources.iter().all(|exclude| exclude.excludes(root, path))
+}
+
+/// The same for an entry that was not read, which can be a directory.
+fn unread_excluded_from_all(
+    root: &Path,
+    path: &Path,
+    reason: UnreadReason,
+    model: &ExcludeSet,
+    sources: &[ExcludeSet],
+) -> bool {
+    let relative = declared_tables::relative_path(root, path);
+    let excluded = |exclude: &ExcludeSet| out_of_scope(exclude, &relative, reason);
+    excluded(model) || sources.iter().all(excluded)
 }
 
 fn walk_error_excluded(
@@ -1493,7 +1546,13 @@ fn walk_error_excluded(
         ignore::Error::Partial(errors) => errors
             .iter()
             .all(|error| walk_error_excluded(error, root, model, sources)),
-        _ => walk::walk_error_path(error)
-            .is_some_and(|path| excluded_from_all(root, path, model, sources)),
+        _ => walk::walk_error_path(error).is_some_and(|path| {
+            let reason = if path.is_dir() {
+                UnreadReason::UnreadableDirectory
+            } else {
+                UnreadReason::Unreadable
+            };
+            unread_excluded_from_all(root, path, reason, model, sources)
+        }),
     }
 }

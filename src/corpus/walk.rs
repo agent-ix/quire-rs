@@ -34,7 +34,7 @@ use crate::corpus::body_cache::LazyBody;
 use crate::corpus::git_index::{tracked_below, Kind, Tracked};
 use crate::corpus::unread::{opens_frontmatter, row_ids, stated_ids, StatedId};
 use crate::diagnostic::Diagnostic;
-use crate::parser::Header;
+use crate::parser::{FrontmatterStatus, Header};
 
 /// One loaded document: its read identity plus the two parse tiers —
 /// the eager header tier (verbatim text + frontmatter, FR-005/CR-046)
@@ -576,7 +576,7 @@ impl Found {
     /// Add what git tracks in the work tree of `tree` and the walk passed over.
     /// An ignore rule does not apply to a tracked file, so the file is read, and
     /// not to a submodule, which has rules and an index of its own.
-    #[implements("FR-024-AC-18", "FR-024-AC-19")]
+    #[implements("FR-024-AC-18", "FR-024-AC-19", "FR-024-AC-21")]
     fn add_tracked(&mut self, tree: &Path, opts: &WalkOptions) {
         let tracked = match tracked_below(tree) {
             Ok(tracked) => tracked,
@@ -590,15 +590,22 @@ impl Found {
                 return;
             }
         };
-        for Tracked { path, kind } in tracked {
+        for Tracked { path, kind, sparse } in tracked {
             let is_document = || has_allowed_extension(&path, &opts.extensions);
-            if kind == Kind::Absent || (kind == Kind::File && !is_document()) {
+            if kind == Kind::File && !is_document() {
                 continue;
             }
             let left_out = |name: &std::ffi::OsStr| {
                 let hidden = name.as_encoded_bytes().starts_with(b".");
                 (hidden && !opts.include_hidden) || is_template_dir(name)
             };
+            if kind == Kind::Directory && !path.iter().any(left_out) {
+                self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                    path: tree.join(&path),
+                    reason: SPARSE.to_string(),
+                });
+                continue;
+            }
             let full = tree.join(&path);
             if self.files.contains(&full) || path.iter().any(left_out) {
                 continue;
@@ -611,9 +618,26 @@ impl Found {
             {
                 continue;
             }
-            // An entry that the author removed is no document.
-            let Ok(metadata) = full.symlink_metadata() else {
-                continue;
+            let metadata = match full.symlink_metadata() {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    use std::io::ErrorKind::{NotADirectory, NotFound};
+                    if !matches!(error.kind(), NotFound | NotADirectory) {
+                        self.add_closed(&full, &error);
+                    } else if sparse && kind == Kind::Submodule {
+                        self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                            path: full,
+                            reason: SPARSE.to_string(),
+                        });
+                    } else if sparse && (is_document() || path.extension().is_none()) {
+                        self.unlisted.push(Diagnostic::DocumentUnreadable {
+                            path: full,
+                            reason: SPARSE.to_string(),
+                        });
+                    }
+                    // Any other entry was removed by its author.
+                    continue;
+                }
             };
             if metadata.is_dir() {
                 if kind == Kind::Submodule {
@@ -629,6 +653,26 @@ impl Found {
                     path: full,
                 });
             }
+        }
+    }
+
+    /// Name the directory that keeps a tracked document from being seen, once.
+    /// The walk names it itself when no ignore rule matches it.
+    #[implements("FR-024-AC-18")]
+    fn add_closed(&mut self, document: &Path, error: &std::io::Error) {
+        let is_seen = |path: &&Path| path.symlink_metadata().is_ok();
+        let closed = document.ancestors().skip(1).find(is_seen);
+        let closed = closed.unwrap_or(document);
+        let by_walk = self
+            .errors
+            .iter()
+            .any(|error| walk_error_path(error) == Some(closed));
+        let named = |diagnostic: &Diagnostic| matches!(diagnostic, Diagnostic::SearchPathUnreadable { path, .. } if path == closed);
+        if !by_walk && !self.unlisted.iter().any(named) {
+            self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                path: closed.to_path_buf(),
+                reason: format!("this directory holds tracked documents, {error}"),
+            });
         }
     }
 
@@ -648,6 +692,9 @@ impl Found {
         self.add_tracked(&tree, opts);
     }
 }
+
+/// Why a tracked document or directory is not in the work tree.
+const SPARSE: &str = "a sparse checkout leaves this out of the work tree";
 
 /// A link or special file that the walk met and did not open.
 struct Unopened {
@@ -739,20 +786,35 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
     }
 }
 
-/// The corpus-membership rule, in one place (CR-044): a markdown file is a
-/// document iff it carries a frontmatter block.
-///
-/// Shared with [`glossary_terms_from_path`](crate::glossary_terms_from_path),
-/// which scans raw text rather than building a `Spec` but must agree on what
-/// counts as a document — otherwise a `README.md` could define a repository's
-/// ubiquitous language while not being part of its corpus.
-pub(crate) fn is_document(text: &str) -> bool {
-    // The borrowing extraction: this decides membership for every file the
-    // glossary harvester sees, and the owning variant copied the whole body
-    // to answer a yes/no question (CR-046 leftover, removed CR-055).
-    crate::parser::frontmatter::extract_frontmatter_ref(text)
-        .frontmatter
-        .is_some()
+/// The text of a file under a document name. Shared with
+/// [`glossary_terms_from_path`](crate::glossary_terms_from_path), which scans
+/// raw text rather than building a `Spec`.
+pub(crate) fn read_text(path: &Path) -> Result<String, Diagnostic> {
+    std::fs::read_to_string(path).map_err(|error| Diagnostic::DocumentUnreadable {
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    })
+}
+
+/// What a text without a frontmatter block is, by the status of its extraction
+/// (CR-044: a markdown file is a document iff it carries a block). Shared with
+/// the glossary scan too, or a `README.md` could define a repository's ubiquitous
+/// language while not being part of its corpus.
+#[implements("FR-024-AC-13")]
+pub(crate) fn not_a_document(path: &Path, text: &str, status: FrontmatterStatus) -> Diagnostic {
+    // UTF-16 without a byte order mark is valid UTF-8 with a NUL beside
+    // every ASCII letter, so it gets here instead of failing the read.
+    if text.contains('\0') {
+        return Diagnostic::DocumentUnreadable {
+            path: path.to_path_buf(),
+            reason: "the file has NUL characters, so it is not UTF-8 text".to_string(),
+        };
+    }
+    Diagnostic::DocumentWithoutFrontmatter {
+        path: path.to_path_buf(),
+        malformed: status == FrontmatterStatus::Malformed || opens_frontmatter(text),
+        stated_id: None,
+    }
 }
 
 fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {
@@ -765,19 +827,10 @@ fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {
 }
 
 pub(crate) fn parse_one(path: &Path) -> Outcome {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) => {
-            return Outcome::Failed {
-                diag: Diagnostic::DocumentUnreadable {
-                    path: path.to_path_buf(),
-                    reason: e.to_string(),
-                },
-            }
-        }
-    };
-
-    parse_text(path, text)
+    match read_text(path) {
+        Ok(text) => parse_text(path, text),
+        Err(diag) => Outcome::Failed { diag },
+    }
 }
 
 fn parse_text(path: &Path, text: String) -> Outcome {
@@ -809,25 +862,13 @@ fn parse_text(path: &Path, text: String) -> Outcome {
     // second, copying `extract_frontmatter` over the whole text (CR-055).
     let (header, status) = crate::parser::parse_header_status(&text);
     let Some(header) = header else {
-        // UTF-16 without a byte order mark is valid UTF-8 with a NUL beside
-        // every ASCII letter, so it gets here instead of failing the read.
-        if text.contains('\0') {
-            return Outcome::Failed {
-                diag: Diagnostic::DocumentUnreadable {
-                    path: path.to_path_buf(),
-                    reason: "the file has NUL characters, so it is not UTF-8 text".to_string(),
-                },
-            };
-        }
-        let malformed =
-            status == crate::parser::FrontmatterStatus::Malformed || opens_frontmatter(&text);
+        let diag = not_a_document(path, &text, status);
+        let Diagnostic::DocumentWithoutFrontmatter { malformed, .. } = diag else {
+            return Outcome::Failed { diag };
+        };
         return Outcome::NotADocument {
             path: path.to_path_buf(),
-            diag: Diagnostic::DocumentWithoutFrontmatter {
-                path: path.to_path_buf(),
-                malformed,
-                stated_id: None,
-            },
+            diag,
             stated: if malformed {
                 Vec::new()
             } else {

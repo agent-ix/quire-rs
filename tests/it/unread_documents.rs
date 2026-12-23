@@ -93,7 +93,7 @@ fn unread(root: &Path) -> [(&'static str, Value); 3] {
 /// Each case: a name, the change, and the one unread entry it must give.
 type Case = (&'static str, fn(&Path), &'static str, &'static str);
 
-const UNREAD: [Case; 24] = [
+const UNREAD: [Case; 29] = [
     (
         "one byte that is not UTF-8",
         |root| {
@@ -158,6 +158,48 @@ const UNREAD: [Case; 24] = [
         },
         "spec/lost.md",
         "malformed-frontmatter",
+    ),
+    (
+        "frontmatter without the closing fence, below a comment",
+        |root| {
+            write(
+                root,
+                "spec/lost.md",
+                "---\n# grant record\nid: RULE-002\nrelationships: []\n\nIt holds.\n",
+            );
+        },
+        "spec/lost.md",
+        "malformed-frontmatter",
+    ),
+    (
+        "frontmatter without the closing fence, below a blank line",
+        |root| write(root, "spec/lost.md", "---\n\nid: RULE-002\ntype: Rule\n"),
+        "spec/lost.md",
+        "malformed-frontmatter",
+    ),
+    (
+        "frontmatter without the opening fence",
+        |root| write(root, "spec/lost.md", LOST.replacen("---\n", "", 1)),
+        "spec/lost.md",
+        "malformed-frontmatter",
+    ),
+    (
+        "frontmatter without fences",
+        |root| write(root, "spec/lost.md", LOST.replace("---\n", "\n")),
+        "spec/lost.md",
+        "no-frontmatter",
+    ),
+    (
+        "the id is in a line of its own below the heading",
+        |root| {
+            write(
+                root,
+                "spec/lost.md",
+                "# Two\n\nid: RULE-002\n\nThe rule holds.\n",
+            )
+        },
+        "spec/lost.md",
+        "no-frontmatter",
     ),
     (
         "frontmatter below a blank line",
@@ -362,7 +404,7 @@ fn each_unread_document_is_named_by_every_report() {
 #[test]
 fn a_file_that_was_never_meant_as_a_document_is_not_unread() {
     type Control = (&'static str, fn(&Path));
-    let controls: [Control; 16] = [
+    let controls: [Control; 18] = [
         ("the repository itself", |_| {}),
         ("the document in good order", |root| {
             write(root, "spec/RULE-002.md", LOST)
@@ -380,6 +422,16 @@ fn a_file_that_was_never_meant_as_a_document_is_not_unread() {
                 "spec/README.md",
                 "---\n\n# Rules\n\nNote: see below.\n",
             )
+        }),
+        ("a page that shows the frontmatter of a rule", |root| {
+            write(
+                root,
+                "spec/README.md",
+                "# Rules\n\n```\nid: RULE-002\ntype: Rule\n```\n",
+            )
+        }),
+        ("a note on a loaded document", |root| {
+            write(root, "spec/note.md", "# Note\n\nid: RULE-001\n")
         }),
         ("an index of loaded documents", |root| {
             write(
@@ -498,6 +550,9 @@ fn the_published_schema_has_the_unread_documents() {
 fn the_glossary_walk_names_what_it_could_not_read() {
     let dir = repository(|root| {
         write(root, "spec/terms.md", [0xff]);
+        let terms = "---\nid: TERMS\ntype: Glossary\n---\n## Terms\n\n| Term |\n|--|\n| Dose |\n";
+        let wide: Vec<u8> = terms.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        write(root, "spec/wide.md", wide);
         symlink("gone.md", root.join("spec/linked.md")).expect("symlink");
     });
     let (_, diagnostics) = glossary_terms_from_path_with_diagnostics(&dir.path().join("spec"));
@@ -509,7 +564,8 @@ fn the_glossary_walk_names_what_it_could_not_read() {
         })
         .collect();
     let spec = dir.path().join("spec");
-    assert_eq!(named, [spec.join("linked.md"), spec.join("terms.md")]);
+    let expected = ["linked.md", "terms.md", "wide.md"].map(|name| spec.join(name));
+    assert_eq!(named, expected);
 }
 
 /// A source directory that cannot be listed is named, and the rest is read.
@@ -538,12 +594,13 @@ fn a_source_directory_that_cannot_be_listed_is_named() {
     );
     // Outside the declared scope nothing is missed.
     chmod(&dir.path().join("src/closed"), 0o000);
-    let globs = ["src/closed".to_string()];
-    let excluded = extract_tree_scoped(dir.path(), &[Path::new("spec")], &globs);
+    let excluded = ["src/closed", "src/closed/**", "src/**"].map(|glob| {
+        extract_tree_scoped(dir.path(), &[Path::new("spec")], &[glob.to_string()]).diagnostics
+    });
     write(dir.path(), ".gitignore", "closed/\n");
     let ignored = extract_tree_scoped(dir.path(), &[Path::new("spec")], &[]);
     chmod(&dir.path().join("src/closed"), 0o755);
-    assert_eq!(excluded.diagnostics, []);
+    assert_eq!(excluded, [vec![], vec![], vec![]]);
     assert_eq!(ignored.diagnostics, []);
 }
 
@@ -602,8 +659,16 @@ fn an_unread_entry_states_path_reason_and_message() {
 fn an_unread_file_that_the_model_excludes_is_not_named() {
     let dir = repository(|root| {
         write(root, "spec/fixtures/RULE-002.md", [0xff]);
+        write(root, "spec/fixtures/closed/RULE-004.md", LOST);
+        write(root, "spec/closed/RULE-005.md", LOST);
         write(root, "spec/RULE-003.md", [0xff]);
+        write(root, "shared/RULE-006.md", LOST);
+        symlink("../shared", root.join("spec/vendor")).expect("symlink");
+        symlink("gone", root.join("spec/third")).expect("symlink");
+        chmod(&root.join("spec/fixtures/closed"), 0o000);
+        chmod(&root.join("spec/closed"), 0o000);
     });
+    let globs = "['spec/fixtures/**', 'spec/closed/**', 'spec/vendor/**', 'spec/third/**']";
     let manifest = fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/traceability/relation-report/manifest.yaml"),
@@ -611,7 +676,7 @@ fn an_unread_file_that_the_model_excludes_is_not_named() {
     .expect("manifest")
     .replace(
         "traceability:\n",
-        "traceability:\n  exclude: ['spec/fixtures/**']\n",
+        &format!("traceability:\n  exclude: {globs}\n"),
     );
     let registry = Registry::from_inline_parts(manifest.as_bytes(), &Default::default())
         .expect("module loads");
@@ -619,6 +684,9 @@ fn an_unread_file_that_the_model_excludes_is_not_named() {
     let model = registry.traceability().expect("model");
     let graph = sym_trace::bind(&extract_tree(&dir.path().join("src")), model);
     let coverage = compute(&spec, &registry, &graph, dir.path()).expect("coverage");
+    for closed in ["spec/fixtures/closed", "spec/closed"] {
+        chmod(&dir.path().join(closed), 0o755);
+    }
     let coverage = serde_json::to_value(coverage).expect("json");
     let paths: Vec<_> = coverage["unread_documents"]
         .as_array()
@@ -807,6 +875,151 @@ fn the_index_of_the_work_tree_decides_and_a_broken_one_is_named() {
     for (report, entries) in unread(dir.path()) {
         assert_eq!(entries[0]["path"], "spec", "{report}: {entries}");
         assert_eq!(entries[0]["reason"], "unreadable-directory", "{report}");
+    }
+}
+
+/// A git directory that is not there says nothing about what is tracked. One
+/// without an index says that nothing is.
+#[trace("FR-024-AC-18")]
+#[test]
+fn a_missing_git_directory_is_named_and_an_empty_one_is_not() {
+    let dir = repository(|root| {
+        write(root, ".gitignore", "RULE-002.md\n");
+        write(root, "spec/RULE-002.md", LOST);
+        write(root, ".git", "gitdir: ../moved/.git/worktrees/tree\n");
+    });
+    for (report, entries) in unread(dir.path()) {
+        assert_eq!(entries.as_array().map(Vec::len), Some(1), "{report}");
+        assert_eq!(entries[0]["path"], "spec", "{report}");
+        assert_eq!(entries[0]["reason"], "unreadable-directory", "{report}");
+    }
+    fs::remove_file(dir.path().join(".git")).expect("remove");
+    assert_eq!(unread(dir.path())[0].1, Value::Null, "no work tree");
+    symlink("moved", dir.path().join(".git")).expect("symlink");
+    assert_eq!(
+        unread(dir.path())[0].1[0]["path"],
+        "spec",
+        "a dangling link"
+    );
+    fs::remove_file(dir.path().join(".git")).expect("remove");
+    git(dir.path(), &["init", "-q"]);
+    assert_eq!(unread(dir.path())[0].1, Value::Null, "nothing was added");
+}
+
+/// The split part of an index says which entries of the shared part are gone or
+/// have changed.
+#[trace("FR-024-AC-18", "FR-024-AC-21")]
+#[test]
+fn a_split_index_with_changes_names_what_is_tracked_now() {
+    let dir = repository(|root| {
+        write(root, ".gitignore", "build/\n");
+        for id in ["002", "003", "004", "005"] {
+            let text = LOST.replace("RULE-002", &format!("RULE-{id}"));
+            write(root, &format!("spec/build/RULE-{id}.md"), text);
+        }
+    });
+    let root = dir.path();
+    let of = |id: &str| format!("spec/build/RULE-{id}.md");
+    let [two, three, four, five] = ["002", "003", "004", "005"].map(of);
+    git(root, &["init", "-q"]);
+    git(root, &["add", "."]);
+    git(root, &["add", "-f", &two, &three, &four]);
+    // Git writes the shared part anew when a fifth of the entries changed.
+    git(root, &["config", "splitIndex.maxPercentChange", "100"]);
+    git(root, &["update-index", "--split-index"]);
+    git(root, &["rm", "-q", "--cached", &two]);
+    git(root, &["add", "-f", &five]);
+    git(root, &["update-index", "--skip-worktree", &four]);
+    fs::remove_file(root.join(&four)).expect("remove");
+    assert!(
+        fs::read_dir(root.join(".git"))
+            .expect("the git directory")
+            .flatten()
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("sharedindex.")),
+        "the index is split"
+    );
+    let (documents, unread) = counted(root);
+    assert_eq!(documents, ["spec/RULE-001.md", &three, &five]);
+    for (report, entries) in unread {
+        assert_eq!(entries.as_array().map(Vec::len), Some(1), "{report}");
+        assert_eq!(entries[0]["path"], four.as_str(), "{report}");
+    }
+}
+
+/// The walk does not enter an ignored directory, so only the index says that
+/// something is missing when it is closed.
+#[trace("FR-024-AC-18")]
+#[test]
+fn a_closed_directory_with_tracked_documents_is_named_once() {
+    let dir = repository(|root| {
+        write(root, ".gitignore", "build/\n");
+        write(root, "spec/build/deep/RULE-002.md", LOST);
+        let third = LOST.replace("RULE-002", "RULE-003");
+        write(root, "spec/build/deep/RULE-003.md", third);
+    });
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-f", "spec"]);
+    let closed = root.join("spec/build");
+    for ignored in [true, false] {
+        chmod(&closed, 0o000);
+        let named = unread(root);
+        chmod(&closed, 0o755);
+        for (report, entries) in named {
+            let case = format!("{report}, ignored: {ignored}");
+            assert_eq!(entries.as_array().map(Vec::len), Some(1), "{case}");
+            assert_eq!(entries[0]["path"], "spec/build", "{case}");
+            assert_eq!(entries[0]["reason"], "unreadable-directory", "{case}");
+        }
+        write(root, ".gitignore", "");
+    }
+}
+
+/// Git left these documents out of the work tree, not their author.
+#[trace("FR-024-AC-21")]
+#[test]
+fn a_document_that_a_sparse_checkout_leaves_out_is_named() {
+    for form in ["--no-sparse-index", "--sparse-index"] {
+        let dir = repository(|root| {
+            write(root, "spec/usecase/RULE-002.md", LOST);
+            write(root, "spec/usecase/picture.png", [0xff]);
+            write(root, "spec/functional/RULE-003.md", LOST);
+        });
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        git(root, &["add", "."]);
+        git(root, &["commit", "-q", "-m", "one"]);
+        git(
+            root,
+            &[
+                "sparse-checkout",
+                "set",
+                "--cone",
+                form,
+                "src",
+                "spec/functional",
+            ],
+        );
+        assert!(!root.join("spec/usecase").exists(), "{form}");
+        let named = if form == "--sparse-index" {
+            ("spec/usecase", "unreadable-directory")
+        } else {
+            ("spec/usecase/RULE-002.md", "unreadable")
+        };
+        for (report, entries) in unread(root) {
+            let case = format!("{report}, {form}");
+            assert_eq!(entries.as_array().map(Vec::len), Some(1), "{case}");
+            assert_eq!(entries[0]["path"], named.0, "{case}");
+            assert_eq!(entries[0]["reason"], named.1, "{case}");
+        }
+        // The author removed this one.
+        fs::remove_file(root.join("spec/functional/RULE-003.md")).expect("remove");
+        assert_eq!(unread(root)[0].1.as_array().map(Vec::len), Some(1));
+        git(root, &["sparse-checkout", "disable"]);
+        assert_eq!(unread(root)[0].1, Value::Null, "{form}");
     }
 }
 

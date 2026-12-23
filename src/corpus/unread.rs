@@ -212,11 +212,24 @@ pub(crate) fn unread_in(view: &Spec, registry: Option<&Registry>, root: &Path) -
         unread.extend(unknown_types(view, registry, root));
         if let Some(model) = registry.traceability() {
             let exclude = ExcludeSet::compile_validated(&model.exclude);
-            unread.retain(|entry| !exclude.matches(&entry.path));
+            unread.retain(|entry| !out_of_scope(&exclude, &entry.path, entry.reason));
         }
     }
     unread.sort();
     unread
+}
+
+/// Do the globs take an entry that the walk did not read from the corpus? A
+/// name without a dot is one of a directory too: a link to nothing does not say
+/// what it was a link to.
+#[implements("FR-024-AC-13")]
+pub(crate) fn out_of_scope(exclude: &ExcludeSet, relative: &str, reason: UnreadReason) -> bool {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    if reason == UnreadReason::UnreadableDirectory || !name.contains('.') {
+        exclude.matches_directory(relative, "~.md")
+    } else {
+        exclude.matches(relative)
+    }
 }
 
 /// The files and directories that the load of `view` could not read.
@@ -381,9 +394,10 @@ fn leading_id(text: &str) -> Option<StatedId> {
 }
 
 /// The ids that a markdown file claims for itself: the one its name begins
-/// with, the one its first heading begins with, and those that its table rows
-/// define. A row defines the id in its first cell when that is an element of
-/// an artifact, or when another cell of the row names such an element.
+/// with, the one its first heading begins with, those of its `id:` lines, and
+/// those that its table rows define. A row defines the id in its first cell
+/// when that is an element of an artifact, or when another cell of the row
+/// names such an element.
 #[implements("FR-024-AC-14")]
 pub(crate) fn stated_ids(path: &Path, text: &str) -> Vec<StatedId> {
     let stem = path.file_stem().and_then(|stem| stem.to_str());
@@ -391,9 +405,11 @@ pub(crate) fn stated_ids(path: &Path, text: &str) -> Vec<StatedId> {
     let defines = |line: &&str| {
         row_id(line).is_some_and(|id| id.is_element()) || cells(line).any(names_element)
     };
+    let key_lines = unfenced_lines(text).filter_map(|line| line.strip_prefix("id:"));
     stem.and_then(leading_id)
         .into_iter()
         .chain(heading.and_then(leading_id))
+        .chain(key_lines.filter_map(leading_id))
         .chain(prose_lines(text).filter(defines).filter_map(row_id))
         .collect()
 }
@@ -403,14 +419,20 @@ pub(crate) fn row_ids(text: &str) -> impl Iterator<Item = StatedId> + '_ {
     prose_lines(text).filter_map(row_id)
 }
 
-/// The lines outside fenced code blocks, without their indentation.
-fn prose_lines(text: &str) -> impl Iterator<Item = &str> {
+/// The lines outside fenced code blocks.
+fn unfenced_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut fenced = false;
-    text.lines().map(str::trim).filter(move |line| {
+    text.lines().filter(move |line| {
+        let line = line.trim_start();
         let fence = line.starts_with("```") || line.starts_with("~~~");
         fenced ^= fence;
         !fence && !fenced
     })
+}
+
+/// The same without their indentation.
+fn prose_lines(text: &str) -> impl Iterator<Item = &str> {
+    unfenced_lines(text).map(str::trim)
 }
 
 /// The cells of a table row; nothing for any other line.
@@ -432,8 +454,7 @@ fn names_element(cell: &str) -> bool {
 }
 
 /// Does a text without a readable frontmatter block show that its author meant
-/// one? A `---` line directly before a `key:` line, with nothing but blank
-/// lines and HTML comments above it.
+/// one? Nothing but blank lines and HTML comments may stand above it.
 #[implements("FR-024-AC-13")]
 pub(crate) fn opens_frontmatter(text: &str) -> bool {
     let blank = |c: char| c.is_whitespace() || c == '\u{feff}';
@@ -444,24 +465,45 @@ pub(crate) fn opens_frontmatter(text: &str) -> bool {
         };
         rest = after.trim_start_matches(blank);
     }
-    let Some(rest) = rest.strip_prefix("---") else {
+    let is_fence = |line: &str| line.trim_end() == "---";
+    let is_filler = |line: &str| line.trim().is_empty() || line.starts_with('#');
+    let is_record_key = |line: &str| key_of(line).is_some_and(|key| RECORD_KEYS.contains(&key));
+    let mut lines = rest.split("\r\n").flat_map(|part| part.split(['\n', '\r']));
+    let Some(first) = lines.next() else {
         return false;
     };
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let Some(block) = ["\r\n", "\n", "\r"]
-        .iter()
-        .find_map(|end| rest.strip_prefix(end))
-    else {
-        return false;
-    };
-    let first = block.split(['\n', '\r']).next().unwrap_or_default();
-    first.split_once(':').is_some_and(|(key, value)| {
-        !key.is_empty()
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            && (value.is_empty() || value.starts_with(char::is_whitespace))
-    })
+    if is_fence(first) {
+        let mut lines = lines.peekable();
+        // Below a blank line or a comment, `Note: see below` is prose.
+        return lines.peek().is_some_and(|line| key_of(line).is_some())
+            || lines
+                .find(|line| !is_filler(line))
+                .is_some_and(is_record_key);
+    }
+    // The opening line is gone, the one that closes the block is there.
+    is_record_key(first)
+        && lines
+            .find(|line| {
+                let in_block = is_filler(line)
+                    || line.starts_with([' ', '\t'])
+                    || line.starts_with("- ")
+                    || key_of(line).is_some();
+                !in_block
+            })
+            .is_some_and(is_fence)
+}
+
+/// The keys that tell the start of a record from prose with a colon.
+const RECORD_KEYS: [&str; 4] = ["id", "type", "object", "relationships"];
+
+/// The key of a YAML `key: value` line that is not indented.
+fn key_of(line: &str) -> Option<&str> {
+    let (key, value) = line.split_once(':')?;
+    let is_key = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    (!key.is_empty()
+        && key.bytes().all(is_key)
+        && (value.is_empty() || value.starts_with(char::is_whitespace)))
+    .then_some(key)
 }
 
 #[cfg(test)]
@@ -471,7 +513,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::{
-        id_kind, leading_id, opens_frontmatter, pattern_kind, row_ids, stated_ids, IdKinds,
+        id_kind, leading_id, opens_frontmatter, out_of_scope, pattern_kind, row_ids, stated_ids,
+        ExcludeSet, IdKinds, UnreadReason,
     };
 
     #[trace("FR-024-AC-14")]
@@ -525,6 +568,10 @@ mod tests {
         assert_eq!(of("a.md", "| x | FR-2-AC-1 |\nFR-2-AC-1 |\n"), [""; 0]);
         assert_eq!(of("a.md", "```\n# FR-2\n```\n# FR-3\n"), ["FR-3"]);
         assert_eq!(of("a.md", "~~~\n| FR-2-AC-1 |\n~~~\n"), [""; 0]);
+        assert_eq!(of("a.md", "id: FR-2\ntype: FR\n# Login\n"), ["FR-2"]);
+        assert_eq!(of("a.md", "# Login\nid: \"FR-2\" # two\n"), ["FR-2"]);
+        assert_eq!(of("a.md", "```\nid: FR-2\n```\n"), [""; 0]);
+        assert_eq!(of("a.md", "  id: FR-2\nThe id: FR-3\n"), [""; 0]);
         let rows: Vec<String> = row_ids("| FR-2 | x |\n|--|--|\n| x |\n")
             .map(|id| id.whole)
             .collect();
@@ -552,6 +599,44 @@ mod tests {
 
     #[trace("FR-024-AC-13")]
     #[test]
+    fn a_directory_is_out_of_scope_when_everything_below_it_is() {
+        let of = |glob: &str, path: &str, reason| {
+            let exclude = ExcludeSet::compile(&[glob.to_string()]).expect("a glob");
+            out_of_scope(&exclude, path, reason)
+        };
+        let directory = UnreadReason::UnreadableDirectory;
+        for glob in [
+            "spec/vendor/**",
+            "spec/vendor/**/*",
+            "spec/vendor/**/*.md",
+            "spec/{vendor,more}/**",
+            "spec/vendor",
+            "**",
+        ] {
+            assert!(of(glob, "spec/vendor", directory), "{glob}");
+            // A link to nothing.
+            assert!(of(glob, "spec/vendor", UnreadReason::Unreadable), "{glob}");
+        }
+        assert!(of("spec/v1.2/**", "spec/v1.2", directory));
+        assert!(of("**/*.md", ".", directory));
+        for glob in [
+            "spec/vendor/a/**",
+            "spec/vendor/RULE-*.md",
+            "spec/vendor/**/*.txt",
+            "spec/vendo/**",
+            "vendor/**",
+        ] {
+            assert!(!of(glob, "spec/vendor", directory), "{glob}");
+        }
+        // Every directory below `spec`, not a file or an ignore file in it.
+        for name in ["spec/a.md", "spec/.gitignore"] {
+            assert!(!of("spec/*/**", name, UnreadReason::Unreadable), "{name}");
+        }
+        assert!(of("spec/*.md", "spec/a.md", UnreadReason::Unreadable));
+    }
+
+    #[trace("FR-024-AC-13")]
+    #[test]
     fn a_fence_directly_before_a_key_opens_frontmatter() {
         for text in [
             "---\nid: x",
@@ -562,6 +647,11 @@ mod tests {
             "\u{feff}\n---\nid: x",
             "  ---\nid: x",
             "<!-- a\n---\n b --> <!-- c -->\n---\nmy-key_1: x",
+            "---\n\nid: x",
+            "---\r\n\r\nid: x",
+            "---\n# grant record\n\n# two\nrelationships:\n",
+            "id: FR-002\ntype: FR\n---\n# Login\n",
+            "\ntype: FR\r\nrelationships:\r\n  - target: x\r\n\r\n# more\r\n- y\r\n---\r\n",
         ] {
             assert!(opens_frontmatter(text), "{text:?}");
         }
@@ -569,8 +659,13 @@ mod tests {
             "",
             "---",
             "---\n",
-            "---\n\nid: x",
-            "---\r\n\r\nid: x",
+            "---\n\n# Rules\n\nNote: see below",
+            "---\n\n  id: x",
+            "id: FR-002",
+            "id: FR-002\ntype: FR\n",
+            "id: FR-002\nSome text.\n---\n",
+            "status: open\n---\n",
+            "# Login\nid: FR-002\n---\n",
             "--- a\nid: x",
             "----\nid: x",
             "---\nSee the note: it is long",

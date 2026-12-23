@@ -541,7 +541,7 @@ fn unlisted_directories(
         .filter_map(|error| {
             let path = crate::corpus::walk::walk_error_path(error).unwrap_or(root);
             let relative = normalize_path(path.strip_prefix(root).unwrap_or(path));
-            (!globs.matches(&relative)).then(|| SymbolDiagnostic {
+            (!globs.matches_directory(&relative, "~")).then(|| SymbolDiagnostic {
                 reason: format!(
                     "unreadable-directory: {} cannot be listed, so the source below it is not \
                      read: {}",

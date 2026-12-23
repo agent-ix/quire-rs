@@ -485,6 +485,53 @@ fn tc2063_export_refuses_an_unavailable_language() {
     assert!(err.to_string().contains("rust"));
 }
 
+/// The export names an unread document in the observations of the required
+/// relations. It is refused for an input that no record of it could name.
+#[trace("FR-068-AC-10")]
+#[test]
+fn an_unread_input_is_named_or_the_export_is_refused() {
+    let mut fixture = Fixture::new();
+    let export = fixture
+        .export()
+        .expect("the observations name the document");
+    assert!(export
+        .relation_observations
+        .iter()
+        .any(|observation| observation.subject.as_deref() == Some("unread.md")));
+
+    // The same corpus under a module without required relations.
+    fixture.registry = Registry::from_inline_parts(
+        b"name: no-relations\nversion: 1.0.0\nartifact_types:\n- name: FR\n- name: StR\n",
+        &BTreeMap::new(),
+    )
+    .expect("registry");
+    let refused = fixture.export().expect_err("nothing names the document");
+    assert!(matches!(refused, AssuranceError::InputsUnread(_)));
+    let message = refused.to_string();
+    assert!(
+        message.contains("unread.md (permission denied)"),
+        "{message}"
+    );
+    let root = fixture._tmp.path().to_path_buf();
+    fixture.spec = Spec::from_repo(load_repo(&root.join("spec")));
+    fixture.export().expect("every input was read");
+
+    // A source file with a byte that is not UTF-8, under both modules.
+    fs::write(
+        root.join("src/bytes.rs"),
+        b"#[test]\nfn holds() {} // \xff\n",
+    )
+    .expect("write fixture");
+    fixture.symbols = extract_tree(&root);
+    for registry in [registry(), fixture.registry.clone()] {
+        fixture.registry = registry;
+        let refused = fixture.export().expect_err("a source file was not read");
+        assert!(matches!(refused, AssuranceError::InputsUnread(_)));
+        let message = refused.to_string();
+        assert!(message.contains("src/bytes.rs ("), "{message}");
+    }
+}
+
 #[trace("FR-067-AC-3")]
 #[trace("FR-067-AC-5")]
 #[test]
