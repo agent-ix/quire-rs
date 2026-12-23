@@ -228,14 +228,14 @@ impl<'a> FileLinks<'a> {
 
     /// Whether the symbol is shared test code: a suite, or a hook of a Unity program.
     /// In Rust such code is a production symbol.
-    #[implements("FR-099-AC-22")]
+    #[implements("FR-099-AC-25")]
     pub(super) fn is_shared(&self, at: usize) -> bool {
         self.symbol(at).language != SourceLanguage::Rust
             && (self.nesting.is_suite(at) || self.is_hook[at])
     }
 
     /// The tests found in this revision that run the shared test code at `at`.
-    #[implements("FR-099-AC-22")]
+    #[implements("FR-099-AC-25")]
     pub(super) fn sharing_tests(&self, at: usize) -> BTreeSet<TestKey<'a>> {
         if self.is_hook[at] {
             tests_of_hook(self.tree, self.symbol(at)).unwrap_or_default()
@@ -246,7 +246,7 @@ impl<'a> FileLinks<'a> {
 
     /// Whether another class can run the Python test at `at`, because something names
     /// the class around it.
-    #[implements("FR-099-AC-22")]
+    #[implements("FR-099-AC-25")]
     pub(super) fn is_inherited(&self, at: usize) -> bool {
         self.symbol(at).language == SourceLanguage::Python
             && self.nesting.suite_of(at).is_some_and(|suite| {
@@ -257,7 +257,7 @@ impl<'a> FileLinks<'a> {
 
     /// Whether `range` touches a line of the shared test code at `at` that is not
     /// blank and that no test or suite inside it holds alone.
-    #[implements("FR-099-AC-22")]
+    #[implements("FR-099-AC-25")]
     pub(super) fn changes_own_code(&self, at: usize, range: LineRange, layout: &Layout) -> bool {
         let symbol = self.symbol(at);
         let start = first_attached_line(symbol).max(range.start);

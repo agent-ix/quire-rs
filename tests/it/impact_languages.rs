@@ -842,7 +842,7 @@ fn a_test_that_only_loses_lines_is_selected() {
     }
 }
 
-#[trace("FR-099-AC-7", "FR-099-AC-22")]
+#[trace("FR-099-AC-7", "FR-099-AC-25")]
 #[test]
 fn a_symbol_that_loses_its_link_by_deletion_is_unlinked() {
     let base = "@implements(\"FR-001-AC-1\")\ndef load():\n    x = 1\n    return 1\n";
@@ -867,7 +867,7 @@ fn a_symbol_that_loses_its_link_by_deletion_is_unlinked() {
     assert_eq!(with_tag.caller_searches, []);
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_change_of_shared_test_code_selects_the_tests_that_run_it() {
     let typescript = "describe(\"cart\", () => {\n  beforeEach(() => reset());\n\n  it(\"adds\", () => { trace(\"FR-001-AC-1\"); });\n  it(\"drops\", () => {});\n});\nit(\"other\", () => {});\n";
@@ -922,7 +922,7 @@ fn a_change_of_shared_test_code_selects_the_tests_that_run_it() {
     assert_eq!(selected(&one), [("t/a.test.ts", "drops")]);
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_change_of_a_base_suite_selects_the_tests_of_each_derived_suite() {
     let head: Files = &[
@@ -948,7 +948,7 @@ fn a_change_of_a_base_suite_selects_the_tests_of_each_derived_suite() {
     assert!(!report.selection_complete);
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_change_in_a_test_with_a_computed_title_leaves_the_selection_open() {
     let test = "it(title, () => {\n  trace(\"FR-001-AC-1\");\n});\n";
@@ -1012,7 +1012,7 @@ fn unread_test_tags(report: &ImpactReport) -> Vec<(&str, usize)> {
         .collect()
 }
 
-#[trace("FR-099-AC-22", "FR-099-AC-23")]
+#[trace("FR-099-AC-25", "FR-099-AC-23")]
 #[test]
 fn an_unread_tag_of_a_looked_up_id_in_an_unchanged_file_is_a_finding() {
     let cases = [
@@ -1118,7 +1118,7 @@ fn a_wrong_typescript_tag_beside_a_valid_one_is_a_finding() {
     assert_eq!(report.findings.len(), 1);
 }
 
-#[trace("FR-099-AC-13", "FR-099-AC-22")]
+#[trace("FR-099-AC-13", "FR-099-AC-25")]
 #[test]
 fn a_range_in_a_changed_tag_binds_nothing_and_is_a_finding() {
     let path = "t/test_a.py";
@@ -1160,7 +1160,7 @@ fn a_tag_that_a_class_or_a_suite_claims_is_not_a_mention_of_the_file_too() {
     assert_eq!(owners(suite), (0, vec![Some("cart".into())]));
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_block_that_could_hold_an_unread_test_leaves_the_selection_open() {
     // The changed line is the hook on line 2 or, where there is none, that line.
@@ -1200,7 +1200,7 @@ fn a_block_that_could_hold_an_unread_test_leaves_the_selection_open() {
     }
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_hook_of_a_nested_suite_without_a_read_test_is_open() {
     let source = "describe(\"cart\", () => {\n  it(\"adds\", () => {});\n  describe(\"rows\", () => {\n    beforeEach(() => reset());\n    for (const row of rows) it(row.name, () => check(row));\n  });\n});\n";
@@ -1211,7 +1211,7 @@ fn a_hook_of_a_nested_suite_without_a_read_test_is_open() {
     assert!(!report.selection_complete);
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_change_of_a_python_class_that_runs_inherited_tests_is_open() {
     let source = "class TestBase:\n    def test_a(self):\n        pass\n\nclass TestFast(TestBase):\n    size = 1\n\n    def test_b(self):\n        pass\n";
@@ -1229,7 +1229,7 @@ fn a_change_of_a_python_class_that_runs_inherited_tests_is_open() {
     assert!(change(9).selection_complete);
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn an_edit_in_the_body_of_a_test_or_a_linked_function_gives_a_complete_selection() {
     for (path, line, source, test) in [
@@ -1303,7 +1303,7 @@ fn a_blank_line_or_white_space_that_means_something_is_a_change() {
     }
 }
 
-#[trace("FR-099-AC-22")]
+#[trace("FR-099-AC-25")]
 #[test]
 fn a_line_that_a_test_shares_with_code_that_was_not_read_is_open() {
     let line_1 = [LineRange { start: 1, end: 1 }];

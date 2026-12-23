@@ -1,6 +1,10 @@
 //! Source-diff impact selection using FR-062 bindings and FR-077 exact lookup.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "rust-symbols")]
+use std::ops::Range;
+use std::rc::Rc;
 
 use ix_trace_rs::implements;
 #[cfg(feature = "rust-symbols")]
@@ -9,6 +13,8 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
+#[cfg(feature = "rust-symbols")]
+use crate::symbols::descent::{descend, Below, Place};
 use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
@@ -1349,7 +1355,7 @@ fn shared_code_finding(symbol: &Symbol, side: RevisionSide, range: LineRange) ->
 /// The finding for a base-side test or linked symbol whose tag or test syntax the
 /// change deletes, so that what the head file `links` holds of it has no link. A
 /// head symbol with changed lines of its own is judged by those.
-#[implements("FR-099-AC-7", "FR-099-AC-22")]
+#[implements("FR-099-AC-7", "FR-099-AC-25")]
 fn lost_link(
     head: &Tree,
     links: &FileLinks,
@@ -1394,10 +1400,14 @@ impl SymbolKey {
 
 #[derive(Debug, Clone)]
 #[cfg(feature = "rust-symbols")]
-struct ParsedCall {
-    caller: SymbolKey,
-    written: String,
-    callee_path: Option<String>,
+struct ParsedCall<'s> {
+    caller: Rc<SymbolKey>,
+    /// The bytes of the call.
+    call: Range<usize>,
+    /// The callee as the source has it, or `...` and its last name.
+    written: Cow<'s, str>,
+    /// The text of a callee that is a path.
+    callee_path: Option<&'s str>,
     callee_hint: Option<String>,
     line: usize,
     unresolved_reason: Option<&'static str>,
@@ -1405,13 +1415,13 @@ struct ParsedCall {
 
 #[derive(Debug, Clone)]
 struct CallerEdge {
-    caller: SymbolKey,
+    caller: Rc<SymbolKey>,
 }
 
 #[derive(Debug, Clone)]
-struct UnresolvedCall {
-    caller: SymbolKey,
-    written: String,
+struct UnresolvedCall<'a> {
+    caller: Rc<SymbolKey>,
+    written: Cow<'a, str>,
     hint: Option<String>,
     line: usize,
     reason: &'static str,
@@ -1420,7 +1430,7 @@ struct UnresolvedCall {
 #[derive(Debug, Default)]
 struct CallerCallGraph<'a> {
     callers_by_callee: BTreeMap<SymbolKey, Vec<CallerEdge>>,
-    unresolved: Vec<UnresolvedCall>,
+    unresolved: Vec<UnresolvedCall<'a>>,
     symbols_by_file: BTreeMap<String, Vec<&'a Symbol>>,
 }
 
@@ -1449,6 +1459,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 .push(symbol);
         }
     }
+    let functions = FunctionPaths::new(&functions_by_path);
     for file in &extraction.files {
         if file.language != SourceLanguage::Rust {
             continue;
@@ -1465,16 +1476,9 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
             .map(Vec::as_slice)
             .unwrap_or_default();
         let aliases = import_aliases(parsed.root_node(), &file.source);
-        let mut calls = Vec::new();
-        collect_calls(
-            parsed.root_node(),
-            &file.source,
-            file_symbols,
-            None,
-            &mut calls,
-        );
-        for call in calls {
-            let Some(callee_path) = call.callee_path.as_deref() else {
+        let mut scopes: Option<(Rc<SymbolKey>, Vec<usize>)> = None;
+        for call in collect_calls(parsed.root_node(), &file.source, file_symbols) {
+            let Some(callee_path) = call.callee_path.map(normalize_call_path) else {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1484,7 +1488,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             };
-            if let Some(target) = aliases.get(callee_path) {
+            if let Some(target) = aliases.get(&callee_path) {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1494,10 +1498,16 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             }
-            match resolve_callee(callee_path, &call.caller, &functions_by_path) {
+            let (_, scopes) = match &mut scopes {
+                Some(known) if Rc::ptr_eq(&known.0, &call.caller) => known,
+                other => {
+                    other.insert((Rc::clone(&call.caller), functions.scopes(&call.caller.name)))
+                }
+            };
+            match functions.resolve(&callee_path, scopes) {
                 Ok(callee) => graph
                     .callers_by_callee
-                    .entry(callee)
+                    .entry(SymbolKey::from_symbol(callee))
                     .or_default()
                     .push(CallerEdge {
                         caller: call.caller,
@@ -1516,20 +1526,6 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
         callers.sort_by(|left, right| left.caller.cmp(&right.caller));
         callers.dedup_by(|left, right| left.caller == right.caller);
     }
-    graph.unresolved.sort_by(|left, right| {
-        (&left.caller, left.line, &left.written, left.reason).cmp(&(
-            &right.caller,
-            right.line,
-            &right.written,
-            right.reason,
-        ))
-    });
-    graph.unresolved.dedup_by(|left, right| {
-        left.caller == right.caller
-            && left.line == right.line
-            && left.written == right.written
-            && left.reason == right.reason
-    });
     graph
 }
 
@@ -1542,245 +1538,310 @@ fn caller_call_graph_unavailable(_extraction: &SymbolExtraction) -> CallerCallGr
     CallerCallGraph::default()
 }
 
+/// How many bytes of a file's callees that hold other calls are kept. In
+/// `a().b().c()` each callee repeats the one before it, so all of them together
+/// take the square of the length of a chain.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn collect_calls(
-    node: Node,
-    source: &str,
-    symbols: &[&Symbol],
-    owner: Option<SymbolKey>,
-    calls: &mut Vec<ParsedCall>,
-) {
-    let owner = if node.kind() == "function_item" {
-        let line = node.start_position().row + 1;
-        let column = node.start_position().column + 1;
-        symbols
-            .iter()
-            .find(|symbol| {
-                symbol.line == line
-                    && symbol.column == column
-                    && matches!(
-                        symbol.kind,
-                        SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
-                    )
-            })
-            .map(|symbol| SymbolKey::from_symbol(symbol))
-            .or(owner)
-    } else {
-        owner
-    };
+const MAX_REPEATED_TEXT: usize = 1 << 20;
 
-    if node.kind() == "call_expression" {
-        if let (Some(caller), Some(function)) =
-            (owner.clone(), node.child_by_field_name("function"))
-        {
-            if let Some(written) = source.get(function.start_byte()..function.end_byte()) {
-                let written = written.trim().to_string();
-                let (mut callee_path, hint, mut unresolved_reason) = call_path(function, source);
-                if callee_path.as_deref().is_some_and(|path| {
-                    !path.contains("::") && shadows_local_binding(node, path, source)
-                }) {
-                    callee_path = None;
-                    unresolved_reason = Some("local-binding-shadows-symbol");
-                }
-                calls.push(ParsedCall {
-                    caller,
-                    written,
-                    callee_path,
-                    callee_hint: hint,
-                    line: node.start_position().row + 1,
-                    unresolved_reason,
-                });
-            }
-        }
-    }
-
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect_calls(child, source, symbols, owner.clone(), calls);
-    }
-}
-
+/// Every call inside a function of the file, in source order.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn shadows_local_binding(call: Node, name: &str, source: &str) -> bool {
-    let mut child = call;
-    let mut ancestor = call.parent();
-    while let Some(parent) = ancestor {
-        if parent.kind() == "block" {
-            let mut sibling = parent.named_child(0);
-            while let Some(statement) = sibling {
-                if statement.end_byte() <= call.start_byte()
-                    && statement.kind() == "let_declaration"
-                    && statement
-                        .child_by_field_name("pattern")
-                        .is_some_and(|pattern| pattern_binds_name(pattern, name, source))
-                {
-                    return true;
-                }
-                if statement.id() == child.id() {
-                    break;
-                }
-                sibling = statement.next_named_sibling();
-            }
-        }
-
-        let binding_pattern = match parent.kind() {
-            "function_item" => parent
-                .child_by_field_name("parameters")
-                .map(|parameters| (parameters, parent.child_by_field_name("body"))),
-            "closure_expression" => parent
-                .child_by_field_name("parameters")
-                .or_else(|| {
-                    let mut cursor = parent.walk();
-                    let closure_parameters = parent
-                        .named_children(&mut cursor)
-                        .find(|node| node.kind() == "closure_parameters");
-                    closure_parameters
-                })
-                .map(|parameters| (parameters, parent.child_by_field_name("body"))),
-            "for_expression" => parent
-                .child_by_field_name("pattern")
-                .map(|pattern| (pattern, parent.child_by_field_name("body"))),
-            _ => None,
+#[implements("FR-099-AC-9", "FR-099-AC-22", "FR-051-AC-75")]
+fn collect_calls<'s>(root: Node, source: &'s str, symbols: &[&Symbol]) -> Vec<ParsedCall<'s>> {
+    /// What encloses a node.
+    #[derive(Clone, Default)]
+    struct Here<'t> {
+        owner: Option<Rc<SymbolKey>>,
+        /// The callee that the parent calls, and the call whose callee holds the
+        /// parent, as its index in `calls`.
+        callee: Option<(Node<'t>, usize)>,
+        inside: Option<usize>,
+        binder: InBinder<'t>,
+    }
+    // By its line and column, the first function there.
+    let functions: BTreeMap<(usize, usize), &Symbol> = symbols
+        .iter()
+        .rev()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
+            )
+        })
+        .map(|symbol| ((symbol.line, symbol.column), *symbol))
+        .collect();
+    let mut calls: Vec<ParsedCall> = Vec::new();
+    // Whether the callee of each call holds another call.
+    let mut holds_call: Vec<bool> = Vec::new();
+    let mut bindings = Bindings::default();
+    descend(root, Here::default(), |place, here| {
+        let node = place.node();
+        let mut below = Here {
+            binder: bindings.note(place, &here.binder, source),
+            owner: here.owner.clone(),
+            callee: None,
+            inside: match here.callee {
+                Some((callee, call)) if callee == node => Some(call),
+                _ => here.inside,
+            },
         };
-        if let Some((pattern, body)) = binding_pattern {
-            let in_body = body.is_some_and(|body| {
-                body.start_byte() <= call.start_byte() && call.end_byte() <= body.end_byte()
+        if node.kind() == "function_item" {
+            let line = node.start_position().row + 1;
+            let column = node.start_position().column + 1;
+            if let Some(symbol) = functions.get(&(line, column)) {
+                below.owner = Some(Rc::new(SymbolKey::from_symbol(symbol)));
+            }
+        }
+        if let ("call_expression", Some(caller), Some(function)) = (
+            node.kind(),
+            &here.owner,
+            node.child_by_field_name("function"),
+        ) {
+            let (callee_path, callee_hint, unresolved_reason) = call_path(function, source);
+            below.callee = Some((function, calls.len()));
+            if let Some(outer) = below.inside {
+                holds_call[outer] = true;
+            }
+            holds_call.push(false);
+            let written = source.get(function.byte_range()).unwrap_or_default();
+            calls.push(ParsedCall {
+                caller: Rc::clone(caller),
+                call: node.byte_range(),
+                written: Cow::Borrowed(written.trim()),
+                callee_path,
+                callee_hint,
+                line: node.start_position().row + 1,
+                unresolved_reason,
             });
-            if in_body && pattern_binds_name(pattern, name, source) {
-                return true;
+        }
+        Below::Named(below)
+    });
+
+    let bindings = bindings.sorted();
+    let mut left = MAX_REPEATED_TEXT;
+    // From the last call on, so that a callee comes after those inside it.
+    for (call, holds_call) in calls.iter_mut().zip(holds_call).rev() {
+        if holds_call {
+            if let Some(rest) = left.checked_sub(call.written.len()) {
+                left = rest;
+            } else {
+                let name = call.callee_hint.as_deref().unwrap_or_default();
+                call.written = Cow::Owned(format!("...{name}"));
+                if call.callee_path.take().is_some() {
+                    call.unresolved_reason = Some("no-exact-symbol-path");
+                }
+                continue;
             }
         }
+        if call
+            .callee_path
+            .is_some_and(|path| !path.contains("::") && bindings.hold(path, &call.call))
+        {
+            call.callee_path = None;
+            call.unresolved_reason = Some("local-binding-shadows-symbol");
+        }
+    }
+    calls
+}
 
-        let conditional_pattern = match parent.kind() {
-            "if_expression" => {
-                let in_consequence =
-                    parent
-                        .child_by_field_name("consequence")
-                        .is_some_and(|body| {
-                            body.start_byte() <= call.start_byte()
-                                && call.end_byte() <= body.end_byte()
-                        });
-                in_consequence
-                    && parent
-                        .child_by_field_name("condition")
-                        .is_some_and(|condition| condition_binds_name(condition, name, source))
-            }
-            "while_expression" => {
-                let in_body = parent.child_by_field_name("body").is_some_and(|body| {
-                    body.start_byte() <= call.start_byte() && call.end_byte() <= body.end_byte()
-                });
-                in_body
-                    && parent
-                        .child_by_field_name("condition")
-                        .is_some_and(|condition| condition_binds_name(condition, name, source))
-            }
-            "match_arm" => parent
-                .child_by_field_name("pattern")
-                .is_some_and(|pattern| {
-                    pattern.end_byte() <= call.start_byte()
-                        && pattern_binds_name(pattern, name, source)
-                }),
-            _ => false,
+/// Where each name bound by a pattern is in scope, as byte ranges of the source.
+#[cfg(feature = "rust-symbols")]
+#[derive(Default)]
+struct Bindings<'s> {
+    scopes: BTreeMap<&'s str, Vec<Range<usize>>>,
+    binders: Vec<Binder>,
+    /// The names and binders that need no second look, with whether the name
+    /// stood in the pattern of a `let` condition.
+    seen: BTreeSet<(&'s str, usize, bool)>,
+}
+
+/// A node whose identifiers are names that hold elsewhere: the pattern of a
+/// `let`, `for` or match arm, the parameters of a function or closure, or the
+/// condition of an `if` or `while`.
+#[cfg(feature = "rust-symbols")]
+struct Binder {
+    /// Where the names hold.
+    scope: Range<usize>,
+    /// Whether it is a condition, which binds only what a `let` pattern in it names.
+    is_condition: bool,
+    /// The binder around it, as its index in [`Bindings`].
+    outer: Option<usize>,
+}
+
+/// Where a node stands among the binders.
+#[cfg(feature = "rust-symbols")]
+#[derive(Clone, Copy, Default)]
+struct InBinder<'t> {
+    /// The innermost binder around the node, as its index in [`Bindings`].
+    innermost: Option<usize>,
+    /// The child of the parent that is a binder, with its index.
+    next: Option<(Node<'t>, usize)>,
+    /// The child of the parent that is the pattern of a `let` condition.
+    pattern: Option<Node<'t>>,
+    /// Whether the node stands in such a pattern.
+    in_pattern: bool,
+}
+
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9")]
+impl<'s> Bindings<'s> {
+    /// Record what the node at `place` binds, which stands at `here` among the
+    /// binders. Returns where its children stand.
+    fn note<'t>(
+        &mut self,
+        place: Place<'_, 't>,
+        here: &InBinder<'t>,
+        source: &'s str,
+    ) -> InBinder<'t> {
+        let node = place.node();
+        let innermost = match here.next {
+            Some((binder, index)) if binder == node => Some(index),
+            _ => here.innermost,
         };
-        if conditional_pattern {
-            return true;
+        let in_pattern = here.in_pattern || here.pattern == Some(node);
+        if node.kind() == "identifier" {
+            let name = source.get(node.byte_range()).unwrap_or_default();
+            let mut around = innermost;
+            // What was seen in one binder was seen in all around it.
+            while let Some(index) = around.filter(|i| self.seen.insert((name, *i, in_pattern))) {
+                let binder = &self.binders[index];
+                if in_pattern || !binder.is_condition {
+                    let scopes = self.scopes.entry(name).or_default();
+                    scopes.push(binder.scope.clone());
+                }
+                around = binder.outer;
+            }
         }
-
-        child = parent;
-        ancestor = parent.parent();
+        let next = binder(place).map(|(child, scope)| {
+            self.binders.push(Binder {
+                scope,
+                is_condition: matches!(node.kind(), "if_expression" | "while_expression"),
+                outer: innermost,
+            });
+            (child, self.binders.len() - 1)
+        });
+        let pattern = Some(node)
+            .filter(|node| node.kind() == "let_condition")
+            .and_then(|node| node.child_by_field_name("pattern"));
+        InBinder {
+            innermost,
+            next,
+            pattern,
+            in_pattern,
+        }
     }
-    false
+
+    /// The same scopes by their start, each ending where the last of those that
+    /// start no later ends.
+    fn sorted(mut self) -> Self {
+        for scopes in self.scopes.values_mut() {
+            scopes.sort_unstable_by_key(|scope| scope.start);
+            let mut end = 0;
+            for scope in scopes {
+                end = end.max(scope.end);
+                scope.end = end;
+            }
+        }
+        self
+    }
+
+    /// Whether `name` is bound over the whole of `span`. Needs [`Self::sorted`].
+    fn hold(&self, name: &str, span: &Range<usize>) -> bool {
+        self.scopes.get(name).is_some_and(|scopes| {
+            let after = scopes.partition_point(|scope| scope.start <= span.start);
+            after > 0 && span.end <= scopes[after - 1].end
+        })
+    }
+}
+
+/// The child of the node at `place` that binds names, and where they hold.
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9")]
+fn binder<'t>(place: Place<'_, 't>) -> Option<(Node<'t>, Range<usize>)> {
+    let node = place.node();
+    let field = |name| node.child_by_field_name(name);
+    let (child, holds) = match node.kind() {
+        "let_declaration" => {
+            let block = place.parent()?.node();
+            let scope = node.end_byte()..block.end_byte();
+            return (block.kind() == "block").then_some((field("pattern")?, scope));
+        }
+        "match_arm" => {
+            let pattern = field("pattern")?;
+            return Some((pattern, pattern.end_byte()..node.end_byte()));
+        }
+        "function_item" => (field("parameters"), field("body")),
+        "closure_expression" => {
+            let mut cursor = node.walk();
+            let parameters = field("parameters").or_else(|| {
+                node.named_children(&mut cursor)
+                    .find(|child| child.kind() == "closure_parameters")
+            });
+            (parameters, field("body"))
+        }
+        "for_expression" => (field("pattern"), field("body")),
+        "if_expression" => (field("condition"), field("consequence")),
+        "while_expression" => (field("condition"), field("body")),
+        _ => return None,
+    };
+    Some((child?, holds?.byte_range()))
 }
 
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
-fn condition_binds_name(condition: Node, name: &str, source: &str) -> bool {
-    if condition.kind() == "let_condition"
-        && condition
-            .child_by_field_name("pattern")
-            .is_some_and(|pattern| pattern_binds_name(pattern, name, source))
-    {
-        return true;
-    }
-    let mut cursor = condition.walk();
-    let binds_name = condition
-        .named_children(&mut cursor)
-        .any(|child| condition_binds_name(child, name, source));
-    binds_name
-}
-
-#[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn pattern_binds_name(pattern: Node, name: &str, source: &str) -> bool {
-    if pattern.kind() == "identifier"
-        && source
-            .get(pattern.start_byte()..pattern.end_byte())
-            .is_some_and(|identifier| identifier == name)
-    {
-        return true;
-    }
-    let mut cursor = pattern.walk();
-    let binds_name = pattern
-        .named_children(&mut cursor)
-        .any(|child| pattern_binds_name(child, name, source));
-    binds_name
-}
-
-#[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn import_aliases(node: Node, source: &str) -> BTreeMap<String, String> {
+fn import_aliases(root: Node, source: &str) -> BTreeMap<String, String> {
     let mut aliases = BTreeMap::new();
-    if node.kind() == "use_declaration" {
-        if let Some(text) = source.get(node.start_byte()..node.end_byte()) {
-            let declaration = text
-                .trim()
-                .strip_prefix("use ")
-                .unwrap_or(text.trim())
-                .trim_end_matches(';')
-                .trim();
-            if !declaration.contains('{') && !declaration.contains('*') {
-                let (target, alias) = match declaration.split_once(" as ") {
-                    Some((target, alias)) => (target.trim(), alias.trim()),
-                    None => (
-                        declaration,
-                        declaration
-                            .rsplit("::")
-                            .next()
-                            .unwrap_or(declaration)
-                            .trim(),
-                    ),
-                };
-                let target = normalize_call_path(target);
-                let alias: String = alias
-                    .chars()
-                    .filter(|character| !character.is_whitespace())
-                    .collect();
-                if !target.is_empty() && !alias.is_empty() {
-                    aliases.insert(alias, target);
+    descend(root, (), |place, ()| {
+        let node = place.node();
+        if node.kind() == "use_declaration" {
+            if let Some(text) = source.get(node.start_byte()..node.end_byte()) {
+                let declaration = text
+                    .trim()
+                    .strip_prefix("use ")
+                    .unwrap_or(text.trim())
+                    .trim_end_matches(';')
+                    .trim();
+                if !declaration.contains('{') && !declaration.contains('*') {
+                    let (target, alias) = match declaration.split_once(" as ") {
+                        Some((target, alias)) => (target.trim(), alias.trim()),
+                        None => (
+                            declaration,
+                            declaration
+                                .rsplit("::")
+                                .next()
+                                .unwrap_or(declaration)
+                                .trim(),
+                        ),
+                    };
+                    let target = normalize_call_path(target);
+                    let alias: String = alias
+                        .chars()
+                        .filter(|character| !character.is_whitespace())
+                        .collect();
+                    if !target.is_empty() && !alias.is_empty() {
+                        aliases.insert(alias, target);
+                    }
                 }
             }
         }
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        aliases.extend(import_aliases(child, source));
-    }
+        Below::Named(())
+    });
     aliases
 }
 
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
-fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Option<&'static str>) {
+fn call_path<'s>(
+    node: Node,
+    source: &'s str,
+) -> (Option<&'s str>, Option<String>, Option<&'static str>) {
     match node.kind() {
         "identifier" | "scoped_identifier" | "scoped_type_identifier" => {
             let Some(text) = source.get(node.start_byte()..node.end_byte()) else {
                 return (None, None, Some("invalid-callee-span"));
             };
-            let path = normalize_call_path(text);
-            let hint = path.rsplit("::").next().map(str::to_string);
-            (Some(path), hint, None)
+            let hint = text.rsplit("::").next().map(normalize_call_path);
+            (Some(text), hint, None)
         }
         "generic_function" => match node.child_by_field_name("function") {
             Some(function) => call_path(function, source),
@@ -1800,55 +1861,81 @@ fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Optio
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
 fn normalize_call_path(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+    let is_word = |character: char| character.is_alphanumeric() || character == '_';
     let mut normalized = String::with_capacity(text.len());
-    for (index, character) in chars.iter().enumerate() {
-        if !character.is_whitespace() {
-            normalized.push(*character);
-            continue;
-        }
-        let previous = chars[..index]
-            .iter()
-            .rev()
-            .find(|next| !next.is_whitespace());
-        let next = chars[index + 1..].iter().find(|next| !next.is_whitespace());
-        if previous.is_some_and(|value| *value == ':') || next.is_some_and(|value| *value == ':') {
-            continue;
-        }
-        if previous.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && next.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && !normalized.ends_with(' ')
-        {
+    for part in text.split_whitespace() {
+        // A space stays only where it parts two words.
+        if normalized.ends_with(is_word) && part.starts_with(is_word) {
             normalized.push(' ');
         }
+        normalized.push_str(part);
     }
     normalized
 }
 
+/// The functions by the segments of their paths.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn resolve_callee(
-    callee_path: &str,
-    caller: &SymbolKey,
-    functions_by_path: &BTreeMap<String, Vec<&Symbol>>,
-) -> Result<SymbolKey, &'static str> {
-    let mut candidate_paths = Vec::new();
-    let mut prefix = Some(caller.name.as_str());
-    while let Some(scope) = prefix {
-        candidate_paths.push(format!("{scope}::{callee_path}"));
-        prefix = scope.rsplit_once("::").map(|(parent, _)| parent);
-    }
-    candidate_paths.push(callee_path.to_string());
+struct FunctionPaths<'a> {
+    /// By a segment and the number of the path before it, the number of the path
+    /// that ends with the segment. The empty path is 0.
+    longer: BTreeMap<&'a str, BTreeMap<usize, usize>>,
+    /// The functions of each path.
+    functions: Vec<&'a [&'a Symbol]>,
+}
 
-    for candidate in candidate_paths {
-        match functions_by_path.get(&candidate).map(Vec::as_slice) {
-            Some([symbol]) => return Ok(SymbolKey::from_symbol(symbol)),
-            None => {}
-            Some([]) => {}
-            Some(_) => return Err("ambiguous-symbol-path"),
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9", "FR-099-AC-22")]
+impl<'a> FunctionPaths<'a> {
+    fn new(functions_by_path: &'a BTreeMap<String, Vec<&'a Symbol>>) -> Self {
+        let mut paths = Self {
+            longer: BTreeMap::new(),
+            functions: vec![&[]],
+        };
+        for (path, functions) in functions_by_path {
+            let mut number = 0;
+            for segment in path.split("::") {
+                let longer = paths.longer.entry(segment).or_default();
+                number = *longer.entry(number).or_insert_with(|| {
+                    paths.functions.push(&[]);
+                    paths.functions.len() - 1
+                });
+            }
+            paths.functions[number] = functions;
         }
+        paths
     }
-    Err("no-exact-symbol-path")
+
+    /// The numbers of the path of a function and of each scope around it, from the
+    /// empty path on.
+    fn scopes(&self, function: &str) -> Vec<usize> {
+        let mut scopes = vec![0];
+        for segment in function.split("::") {
+            let longer = self.longer.get(segment);
+            match longer.and_then(|longer| longer.get(scopes.last()?)) {
+                Some(number) => scopes.push(*number),
+                None => break,
+            }
+        }
+        scopes
+    }
+
+    /// The function that `callee` names in the innermost of `scopes` that has one.
+    fn resolve(&self, callee: &str, scopes: &[usize]) -> Result<&'a Symbol, &'static str> {
+        let segments = callee.split("::").map(|segment| self.longer.get(segment));
+        let Some(segments) = segments.collect::<Option<Vec<_>>>() else {
+            return Err("no-exact-symbol-path");
+        };
+        for scope in scopes.iter().rev() {
+            let mut segments = segments.iter();
+            let number = segments.try_fold(*scope, |number, longer| longer.get(&number).copied());
+            match number.map_or(&[][..], |number| self.functions[number]) {
+                [] => {}
+                [function] => return Ok(function),
+                _ => return Err("ambiguous-symbol-path"),
+            }
+        }
+        Err("no-exact-symbol-path")
+    }
 }
 
 /// The caller-search result of a symbol in a language without a call graph.
@@ -1873,7 +1960,7 @@ fn search_callers(
     graph: &crate::symbols::trace::SymbolGraph,
     calls: &CallerCallGraph,
 ) -> CallerSearch {
-    let start = SymbolKey::from_symbol(changed);
+    let start = Rc::new(SymbolKey::from_symbol(changed));
     let mut frontier = vec![(start.clone(), vec![start.clone()])];
     let mut visited = BTreeSet::from([start.clone()]);
     let mut reached = Vec::new();
@@ -1895,13 +1982,13 @@ fn search_callers(
                 path: call.caller.path.clone(),
                 caller: call.caller.name.clone(),
                 line: call.line,
-                callee: call.written.clone(),
+                callee: call.written.to_string(),
                 reason: call.reason.to_string(),
             });
         }
         truncated = calls
             .callers_by_callee
-            .get(&start)
+            .get(&*start)
             .is_some_and(|callers| !callers.is_empty())
             || !unresolved.is_empty();
         return CallerSearch {
@@ -1933,11 +2020,11 @@ fn search_callers(
                     path: call.caller.path.clone(),
                     caller: call.caller.name.clone(),
                     line: call.line,
-                    callee: call.written.clone(),
+                    callee: call.written.to_string(),
                     reason: call.reason.to_string(),
                 });
             }
-            for edge in calls.callers_by_callee.get(&target).into_iter().flatten() {
+            for edge in calls.callers_by_callee.get(&*target).into_iter().flatten() {
                 if !visited.insert(edge.caller.clone()) {
                     continue;
                 }
@@ -1956,7 +2043,7 @@ fn search_callers(
                     .map(|relation| relation.trace_id.clone())
                     .collect();
                 if !linked_ids.is_empty() {
-                    let mut call_path: Vec<String> = path.iter().map(SymbolKey::display).collect();
+                    let mut call_path: Vec<String> = path.iter().map(|key| key.display()).collect();
                     call_path.push(edge.caller.display());
                     call_path.reverse();
                     linked_at_depth.push(LinkedCaller {
@@ -1981,7 +2068,7 @@ fn search_callers(
             truncated = next_frontier.iter().any(|(symbol, _)| {
                 calls
                     .callers_by_callee
-                    .get(symbol)
+                    .get(&**symbol)
                     .is_some_and(|callers| !callers.is_empty())
             });
             break;

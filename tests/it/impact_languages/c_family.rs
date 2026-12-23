@@ -208,7 +208,7 @@ mod with_extractors {
         }])
     }
 
-    #[trace("FR-099-AC-2", "FR-099-AC-22")]
+    #[trace("FR-099-AC-2", "FR-099-AC-25")]
     #[test]
     fn a_line_of_a_namespace_outside_its_members_is_unmapped() {
         let source = |value: &str| {
@@ -232,7 +232,7 @@ mod with_extractors {
         assert_eq!(unlinked(&member), ["pitch.load"]);
     }
 
-    #[trace("FR-099-AC-22")]
+    #[trace("FR-099-AC-25")]
     #[test]
     fn a_changed_fixture_selects_its_tests_and_those_of_derived_fixtures() {
         let base = format!("{GTEST}class CartTest : public ::testing::Test {{\n public:\n  int count = 1;\n}};\nTEST_F(CartTest, Adds) {{}}\nTEST(Other, Runs) {{}}\n");
@@ -278,7 +278,7 @@ mod with_extractors {
         assert!(!report.selection_complete);
     }
 
-    #[trace("FR-099-AC-22", "FR-099-AC-23")]
+    #[trace("FR-099-AC-25", "FR-099-AC-23")]
     #[test]
     fn a_test_that_was_not_read_in_an_unchanged_file_makes_the_selection_incomplete() {
         let broken =
@@ -397,7 +397,7 @@ mod with_extractors {
         assert_eq!(report.changed_symbols[0].kind, "function");
     }
 
-    #[trace("FR-099-AC-18", "FR-099-AC-22", "FR-099-AC-24")]
+    #[trace("FR-099-AC-18", "FR-099-AC-25", "FR-099-AC-24")]
     #[test]
     fn a_change_of_a_unity_hook_selects_the_tests_of_its_program() {
         let tests = "#include \"unity.h\"\nvoid setUp(void) { reset(); }\nvoid tearDown(void) {}\nvoid test_empty(void) {}\n";
@@ -425,7 +425,7 @@ mod with_extractors {
         assert_eq!(open_after("src/a.c", 3, plain), []);
     }
 
-    #[trace("FR-099-AC-22")]
+    #[trace("FR-099-AC-25")]
     #[test]
     fn an_edit_in_the_body_of_a_test_gives_a_complete_selection() {
         let google = format!("{GTEST}class CartTest : public ::testing::Test {{}};\nTEST_F(CartTest, Adds) {{\n  EXPECT_EQ(1, 1);\n}}\n");
@@ -441,7 +441,7 @@ mod with_extractors {
         }
     }
 
-    #[trace("FR-099-AC-22")]
+    #[trace("FR-099-AC-25")]
     #[test]
     fn a_line_that_a_test_shares_with_other_code_is_open() {
         let mixed = format!("{GTEST}TEST(Cart, Adds) {{}} int limit = 1;\n");
@@ -456,7 +456,7 @@ mod with_extractors {
         assert_eq!(open_after("t/a.cpp", 2, &single), []);
     }
 
-    #[trace("FR-099-AC-22")]
+    #[trace("FR-099-AC-25")]
     #[test]
     fn a_fixture_under_an_alias_leaves_the_selection_open() {
         let source = format!("{GTEST}class CartTest : public ::testing::Test {{\n public:\n  int n = 1;\n}};\nusing CartDeathTest = CartTest;\nTEST_F(CartTest, Adds) {{}}\nTEST_F(CartDeathTest, Dies) {{}}\n");
@@ -468,7 +468,7 @@ mod with_extractors {
         assert!(!report.selection_complete);
     }
 
-    #[trace("FR-099-AC-22", "FR-099-AC-24")]
+    #[trace("FR-099-AC-25", "FR-099-AC-24")]
     #[test]
     fn a_test_that_loses_its_registration_leaves_the_selection_open() {
         let tests = "#include \"unity.h\"\nvoid test_a(void) {}\n// trace: FR-001-AC-1\nvoid test_b(void) {}\n";

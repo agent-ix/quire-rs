@@ -1,4 +1,4 @@
-//! Which symbols are shared test code, and which tests run them (FR-099-AC-22,
+//! Which symbols are shared test code, and which tests run them (FR-099-AC-25,
 //! FR-099-AC-24).
 
 use std::cmp::Reverse;
@@ -204,7 +204,7 @@ fn bases<'s>(declaration: &'s str, symbol: &Symbol) -> &'s str {
 /// The tests found that run code of the suite `at` in `path`: its own, and those of
 /// every suite that names it as a base class. There can be more: a class can be
 /// extended under another name, and inherits the tests of its own bases.
-#[implements("FR-099-AC-22")]
+#[implements("FR-099-AC-25")]
 pub(super) fn tests_of_suite<'a>(
     tree: &Tree<'a>,
     path: &'a str,
@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[cfg(feature = "python-symbols")]
-    #[trace("FR-099-AC-22")]
+    #[trace("FR-099-AC-25")]
     #[test]
     fn the_tests_of_a_suite_are_searched_once_and_only_for_its_own_code() {
         use std::collections::{BTreeMap, BTreeSet};

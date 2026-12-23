@@ -1,4 +1,4 @@
-//! When a selection is complete (FR-099-AC-22). This module holds the whole rule:
+//! When a selection is complete (FR-099-AC-25). This module holds the whole rule:
 //!
 //! 1. each changed file was read in full: [`report_file`];
 //! 2. each changed line has an outcome: [`open_lines`], and for shared test code
@@ -26,7 +26,7 @@ use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
 /// Whether the report leaves nothing open.
-#[implements("FR-099-AC-8", "FR-099-AC-22")]
+#[implements("FR-099-AC-8", "FR-099-AC-25")]
 pub(super) fn is_complete(report: &ImpactReport) -> bool {
     report.findings.is_empty() && report.unmapped_changes.is_empty()
 }
@@ -124,7 +124,7 @@ fn changes_test(path: &str, changes: &[&FileChange], base: &Tree, head: &Tree) -
 /// The lines of `changed` that led to nothing. `settled` are the symbols whose change
 /// has an outcome. A line that such a symbol shares with other code is open too: a
 /// line range does not tell which of them changed.
-#[implements("FR-099-AC-2", "FR-099-AC-22")]
+#[implements("FR-099-AC-2", "FR-099-AC-25")]
 pub(super) fn open_lines(
     changed: LineRange,
     settled: &[&Symbol],
@@ -173,7 +173,7 @@ impl SharedTests {
     /// The tests for the shared code at `at` of `links`, which is the base or the head
     /// side of a file. For the base side these are the tests that ran it there and are
     /// left, and those that run what is left of it.
-    #[implements("FR-099-AC-22", "FR-099-AC-24")]
+    #[implements("FR-099-AC-25", "FR-099-AC-24")]
     pub(super) fn new(
         links: &FileLinks,
         layout: &Layout,

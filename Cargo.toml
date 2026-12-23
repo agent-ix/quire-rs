@@ -265,6 +265,10 @@ name = "query"
 harness = false
 
 [[bench]]
+name = "deep_nesting"
+harness = false
+
+[[bench]]
 name = "apply_patch"
 harness = false
 

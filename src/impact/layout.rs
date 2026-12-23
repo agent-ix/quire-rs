@@ -1,6 +1,6 @@
 //! What the syntax tree of a changed file says about its lines: which blank ones
 //! change nothing, and which `describe` blocks show all their tests
-//! (FR-099-AC-2, FR-099-AC-22).
+//! (FR-099-AC-2, FR-099-AC-25).
 
 use std::collections::BTreeSet;
 
@@ -113,7 +113,7 @@ mod syntax {
     use crate::traceability::SourceLanguage;
 
     impl Layout {
-        #[implements("FR-099-AC-2", "FR-099-AC-22")]
+        #[implements("FR-099-AC-2", "FR-099-AC-25")]
         pub(in crate::impact) fn new(file: &SourceFile, symbols: &[&Symbol]) -> Self {
             let blank = blank_lines(file);
             let registrations = registrations(symbols);
