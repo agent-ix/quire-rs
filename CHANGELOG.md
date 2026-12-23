@@ -63,6 +63,10 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- A clause that does not apply names the context values that decided it, such as
+  `wireless-access is "absent"`, in `reasons` of the `clause-binding-v1` report
+  (FR-073-AC-13). The list was empty before, so no report could say why a clause does
+  not apply.
 - An unnamed `typedef struct { … } name_t;`, and the same for a union or enum, is
   a container named `name_t`, so a trace mark above it binds (FR-051-AC-60,
   FR-051-AC-61, PLAT-2832). It was listed nowhere and its mark was dropped.
