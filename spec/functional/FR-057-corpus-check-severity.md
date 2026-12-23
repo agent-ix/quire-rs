@@ -106,6 +106,7 @@ already guarantees is preserved (NFR-006).
 | FR-057-AC-10 | Findings appear in the same order with and without a severity map, and repeated runs over one bundle are identical (NFR-006). | Test |
 | FR-057-AC-11 | `trace:reference-kind-mismatch` follows the same registry rules as `trace:dangling-trace-reference`: unconfigured it is an error under `Strict` and a warning under `Okf`; `error`, `warning` and `off` override it in both postures without affecting the sibling `trace:dangling-trace-reference` count. | Test |
 | FR-057-AC-12 | (PLAT-2193) Every `BundleFinding` carries a `code`: the `<pack>:<check>` key for a finding of a pack, the `code` of the document finding for a bridged document result ([FR-032](./FR-032-validate-document.md)-AC-14), and the reason for a bridged result of the bundle itself, such as `unknown-type`. | Test |
+| FR-057-AC-13 | (PLAT-1368) Every `BundleFinding` carries the same `source` type as a document finding ([FR-032](./FR-032-validate-document.md)-AC-15). A bridged document result keeps the source of the document finding. A finding of a named traceability declaration has the name as `declaration`, the archetype it selects documents by as `archetype`, and the id of the row it is about as `row_id`, each where there is one. A member the check does not know is `None`. | Test |
 
 ## Constraints
 
