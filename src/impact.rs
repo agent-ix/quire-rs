@@ -2776,17 +2776,20 @@ mod tests {
     fn unsupported_changed_source_marks_selection_incomplete() {
         let base = SourceSnapshot {
             revision: "base".into(),
-            files: BTreeMap::from([("src/lib.py".into(), "def changed(): pass\n".into())]),
+            files: BTreeMap::from([("src/lib.go".into(), "func changed() {}\n".into())]),
         };
         let head = SourceSnapshot {
             revision: "head".into(),
-            files: BTreeMap::from([("src/lib.py".into(), "def changed(): return 1\n".into())]),
+            files: BTreeMap::from([(
+                "src/lib.go".into(),
+                "func changed() int { return 1 }\n".into(),
+            )]),
         };
         let report = analyze(ImpactInput {
             base: Some(&base),
             head: Some(&head),
             changes: &[FileChange {
-                path: "src/lib.py".into(),
+                path: "src/lib.go".into(),
                 base: Some(LineRange { start: 1, end: 1 }),
                 head: Some(LineRange { start: 1, end: 1 }),
             }],
@@ -2797,7 +2800,7 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(
-            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.py")
+            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.go")
         ));
         assert!(!report.selection_complete);
         assert!(report.selected_tests.is_empty());
