@@ -183,6 +183,21 @@ impl ExcludeSet {
         self.set.as_ref().is_some_and(|set| set.is_match(relative))
     }
 
+    /// True when the directory `relative` is excluded: by its own name, or
+    /// because the globs match everything below it. `spec/vendor/**` does not
+    /// match the name `spec/vendor`. `child` stands for any name that counts
+    /// below the directory.
+    pub(crate) fn matches_directory(&self, relative: &str, child: &str) -> bool {
+        let below = match relative {
+            "" | "." => String::new(),
+            _ => format!("{relative}/"),
+        };
+        self.matches(relative)
+            || [format!("{below}{child}"), format!("{below}~/{child}")]
+                .iter()
+                .all(|path| self.matches(path))
+    }
+
     /// True when `path` is excluded, deriving the scope-relative form only
     /// when there is something to match it against.
     pub(crate) fn excludes(&self, root: &Path, path: &Path) -> bool {

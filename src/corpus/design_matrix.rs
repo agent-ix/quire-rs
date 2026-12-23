@@ -22,6 +22,7 @@ use super::relation_report::{
     RelationReportError, RelationReportMember, RelationRow, RowState,
 };
 use super::spec::Spec;
+use super::unread::{require_all_read, InputsUnread, UnreadInput};
 use crate::coverage::{CoverageMatrixCriterion, CoverageMatrixRequirement};
 use crate::registry::Registry;
 
@@ -153,6 +154,23 @@ pub struct DesignMatrix {
     pub entries: Vec<DesignMatrixEntry>,
     /// Required relations dropped while loading their declaring modules.
     pub errors: Vec<DroppedRelation>,
+    /// Documents this result does not contain because they were not read
+    /// (FR-024-AC-13). Omitted when every document was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_documents: Vec<UnreadInput>,
+    /// Source files that this result does not contain because they were not
+    /// read (FR-051-AC-81): their tests back nothing. Omitted when every one
+    /// was read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_sources: Vec<UnreadInput>,
+}
+
+impl DesignMatrix {
+    /// Refuse a result that a document or a source file is missing from. A strict consumer
+    /// calls this first: no number of an incomplete result can pass.
+    pub fn require_all_read(&self) -> Result<(), InputsUnread> {
+        require_all_read(&self.unread_documents, &self.unread_sources)
+    }
 }
 
 /// Implements: FR-092
@@ -174,6 +192,8 @@ pub fn design_matrix(
 ) -> Result<DesignMatrix, RelationReportError> {
     let join = design_join(corpus, registry, members)?;
     let errors = join.errors;
+    let unread_documents = join.unread_documents;
+    let unread_sources = join.unread_sources;
 
     // The obliged document's id and blocks per (repo, document path), the
     // blocks in section (design_relations) order.
@@ -227,7 +247,12 @@ pub fn design_matrix(
         });
     }
     entries.sort_by(|a, b| (&a.repo, &a.document).cmp(&(&b.repo, &b.document)));
-    Ok(DesignMatrix { entries, errors })
+    Ok(DesignMatrix {
+        entries,
+        errors,
+        unread_documents,
+        unread_sources,
+    })
 }
 
 fn entry_of(

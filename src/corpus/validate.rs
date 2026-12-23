@@ -29,7 +29,9 @@ use std::path::{Path, PathBuf};
 use crate::corpus::relation_edges::RelationContext;
 use crate::corpus::resolve::Resolution;
 use crate::corpus::spec::{CorpusError, Spec};
+use crate::corpus::unread::{unread_input, UnreadReason};
 use crate::corpus::walk::LoadedDocument;
+use crate::diagnostic::Diagnostic;
 use crate::grammar::{GrammarSeverity, GrammarSeverityLevel, GrammarSeverityMap};
 use crate::query::section;
 use crate::registry::Registry;
@@ -573,39 +575,28 @@ fn validate_view_findings(
     let severity = registry.grammar_severity();
 
     // CR-048: a frontmatter-less markdown file under the document root is a
-    // warning naming the path — in BOTH postures (never an error: the file
-    // is not a document, so nothing structural can be wrong with it as one).
-    // Walk diagnostics live on `Spec`, not in this report, so the finding is
-    // bridged here or `quire validate` would never show it.
-    for diag in spec.load_diagnostics() {
-        if let crate::diagnostic::Diagnostic::DocumentWithoutFrontmatter { path, malformed } = diag
-        {
-            // The two flavors carry distinct reasons (CR-051): a consumer
-            // triaging the machine surface acts differently on "this file was
-            // never meant to be a document" than on "someone wrote a
-            // frontmatter block and it does not parse as a mapping". The
-            // engine already distinguishes them (`malformed: bool` on the
-            // diagnostic); dropping that at this boundary made the second
-            // indistinguishable from the first.
-            let (message, reason) = if *malformed {
-                (
-                    "frontmatter block is not a YAML mapping; file is not a document and was not loaded",
-                    "malformed-frontmatter",
-                )
-            } else {
-                (
-                    "no frontmatter block; file is not a document and was not loaded",
-                    "no-frontmatter",
-                )
-            };
-            // Fixed warning tier in both postures (CR-048) — the file is not a
-            // document, so nothing structural can be wrong with it as one.
-            report.route(
-                severity,
-                GrammarSeverity::Warning,
-                BundleFinding::in_pack(pack::BUNDLE, reason, path.clone(), message.to_string()),
-            );
-        }
+    // warning naming the path, in both postures, never an error: the file is
+    // not a document, so nothing structural can be wrong with it as one. The
+    // same holds for every input the walk could not read (FR-024-AC-16). Walk
+    // diagnostics live on `Spec`, not in this report, so the findings are
+    // bridged here or `quire validate` would never show them. The two
+    // frontmatter flavors carry distinct reasons (CR-051), so a consumer can
+    // tell a README from a block that does not parse.
+    for diagnostic in spec.load_diagnostics() {
+        let (path, reason, message) = match (unread_input(diagnostic), diagnostic) {
+            (Some(input), _) => (input.path, input.reason, input.message),
+            (None, Diagnostic::DocumentWithoutFrontmatter { path, .. }) => (
+                path.as_path(),
+                UnreadReason::NoFrontmatter,
+                "no frontmatter block; file is not a document and was not loaded".to_string(),
+            ),
+            _ => continue,
+        };
+        report.route(
+            severity,
+            GrammarSeverity::Warning,
+            BundleFinding::in_pack(pack::BUNDLE, reason.as_str(), path.to_path_buf(), message),
+        );
     }
 
     report_duplicate_identities(spec, severity, &mut report);

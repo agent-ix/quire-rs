@@ -726,6 +726,7 @@ pub fn load_from_default() -> LoadOutcome {
 
 /// Walk one search-path root looking for module sub-directories
 /// (each containing a `manifest.yaml`).
+#[implements("FR-013-AC-22")]
 fn walk_search_root(
     root: &Path,
     modules: &mut Vec<LoadedModule>,
@@ -734,9 +735,19 @@ fn walk_search_root(
     visited: &mut Vec<PathBuf>,
     manifest_errors: &mut Vec<ManifestFailure>,
 ) {
+    let unlisted = |path: &Path, error: std::io::Error| ManifestFailure {
+        path: path.to_path_buf(),
+        message: format!(
+            "cannot read the module directory {}: {error}",
+            path.display()
+        ),
+    };
     let canonical = match std::fs::canonicalize(root) {
         Ok(p) => p,
-        Err(_) => return,
+        Err(error) => {
+            manifest_errors.push(unlisted(root, error));
+            return;
+        }
     };
     if visited.iter().any(|p| p == &canonical) {
         diagnostics.push(Diagnostic::SymlinkLoop { path: canonical });
@@ -744,9 +755,14 @@ fn walk_search_root(
     }
     visited.push(canonical.clone());
 
-    let entries = match std::fs::read_dir(&canonical) {
-        Ok(e) => e,
-        Err(_) => return,
+    let listed: std::io::Result<Vec<_>> =
+        std::fs::read_dir(&canonical).and_then(|entries| entries.collect());
+    let entries = match listed {
+        Ok(entries) => entries,
+        Err(error) => {
+            manifest_errors.push(unlisted(root, error));
+            return;
+        }
     };
     // `read_dir` yields in filesystem order, which is unspecified and differs
     // between machines. Every merge in the registry is **first-wins**, so that
@@ -755,11 +771,17 @@ fn walk_search_root(
     // how a directory happens to be laid out (NFR-006). Sorting by canonical
     // path makes module load order, and therefore first-wins, deterministic.
     let mut candidates: Vec<std::path::PathBuf> =
-        entries.flatten().map(|entry| entry.path()).collect();
+        entries.into_iter().map(|entry| entry.path()).collect();
     candidates.sort();
     for candidate in candidates {
-        if !candidate.is_dir() {
-            continue;
+        match std::fs::metadata(&candidate) {
+            Ok(metadata) if metadata.is_dir() => {}
+            // A root that can be listed and not entered hides what each entry is.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                manifest_errors.push(unlisted(&candidate, error));
+                continue;
+            }
+            _ => continue,
         }
         let canon = match std::fs::canonicalize(&candidate) {
             Ok(c) => c,
@@ -790,8 +812,15 @@ fn walk_search_root(
     }
 }
 
+/// Is this a module directory? One that does not let the engine see whether it
+/// has a manifest counts as one, so the load fails with the reason instead of
+/// passing the module over (FR-013-AC-22).
+#[implements("FR-013-AC-22")]
 fn canonical_has_manifest(path: &Path) -> bool {
-    path.join("manifest.yaml").is_file()
+    match std::fs::metadata(path.join("manifest.yaml")) {
+        Ok(metadata) => metadata.is_file(),
+        Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
+    }
 }
 
 /// Load a single module directory: parse manifest, compile every

@@ -243,6 +243,7 @@ fn the_relation_report_names_the_key_of_a_lost_value() {
         let members = [RelationReportMember {
             root: &root,
             matrix: &matrix,
+            unread_sources: &[],
         }];
         let report = relation_report(&spec, &registry, &members, &[]).expect("report");
         serde_json::to_value(report).expect("json")

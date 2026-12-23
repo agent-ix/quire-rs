@@ -139,6 +139,7 @@ fn report(dir: &TempDir, registry: &Registry) -> Value {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )

@@ -1535,3 +1535,76 @@ fn documents_nested_deeper_than_the_stack_do_not_overflow_it() {
         },
     );
 }
+
+/// A recursive schema goes round its cycle once for each level of the document, so
+/// the levels the library calls itself for are far more than the schema nests.
+#[trace("FR-069-AC-59")]
+#[test]
+fn a_recursive_schema_over_a_deep_document_is_validated() {
+    in_child(
+        "a_recursive_schema_over_a_deep_document_is_validated",
+        || {
+            use quire_rs::{validate, validate_document, Registry, ValidationReason};
+            use serde_json::{json, Map, Value};
+            const DEFINITIONS: usize = 200;
+            const DOCUMENT: usize = 100;
+
+            let mut defs = Map::new();
+            for definition in 1..DEFINITIONS {
+                let next = format!("#/definitions/{}", definition + 1);
+                defs.insert(definition.to_string(), json!({ "$ref": next }));
+            }
+            defs.insert(
+                DEFINITIONS.to_string(),
+                json!({
+                    "type": ["object", "integer"],
+                    "properties": { "a": { "$ref": "#/definitions/1" } },
+                }),
+            );
+            let schema = json!({
+                "type": "object",
+                "properties": { "x": { "$ref": "#/definitions/1" } },
+                "definitions": Value::Object(defs),
+            });
+
+            let root = tempfile::tempdir().expect("a directory");
+            std::fs::create_dir(root.path().join("schemas")).expect("schemas");
+            std::fs::write(root.path().join("schemas/chain.json"), schema.to_string())
+                .expect("a schema file");
+            std::fs::write(
+                root.path().join("manifest.yaml"),
+                "name: deep\nversion: 0.1.0\ndescription: deep\narchetypes:\n\
+                 - name: chain\n  frontmatter_schema_ref: schemas/chain.json\n",
+            )
+            .expect("a manifest");
+            let registry = Registry::load_module(root.path()).expect("the module loads");
+            let archetype = registry.archetype("chain").expect("the archetype");
+
+            let errors = |levels: usize, leaf: &str| {
+                let value = ["{a: ".repeat(levels), leaf.into(), "}".repeat(levels)].concat();
+                let text = format!("---\nx: {value}\n---\n# Deep\n");
+                let found = validate_document(archetype, &text).errors;
+                found
+                    .into_iter()
+                    .filter(|error| error.reason == ValidationReason::Frontmatter)
+                    .map(|error| error.message)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(errors(DOCUMENT, "1"), Vec::<String>::new());
+            let found = errors(DOCUMENT, "no");
+            assert!(
+                found.len() == 1 && found[0].contains("is not of type"),
+                "{found:?}"
+            );
+
+            // A value deeper than any document that can be read is refused, not passed.
+            let mut value = json!(1);
+            for _ in 0..200 {
+                value = json!({ "a": value });
+            }
+            let refused = validate(archetype, &json!({ "x": value })).expect_err("refused");
+            let reason = refused.to_string();
+            assert!(reason.contains("nests deeper than 160 levels"), "{reason}");
+        },
+    );
+}

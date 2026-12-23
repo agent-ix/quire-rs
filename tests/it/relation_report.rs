@@ -109,6 +109,7 @@ fn report_of(dir: &TempDir, registry: &Registry, names: &[&str]) -> RelationRepo
         &[RelationReportMember {
             root: dir.path(),
             matrix: &coverage.coverage_matrix,
+            unread_sources: &[],
         }],
         &names,
     )
@@ -150,6 +151,7 @@ fn report_over(
         &[RelationReportMember {
             root: dir.path(),
             matrix,
+            unread_sources: &[],
         }],
         &[],
     )
@@ -496,6 +498,7 @@ fn naming_an_undeclared_relation_is_an_error_and_a_declared_one_is_alone() {
     let member = [RelationReportMember {
         root: dir.path(),
         matrix: &[],
+        unread_sources: &[],
     }];
     let err = relation_report(
         &spec,
@@ -646,10 +649,12 @@ fn serialization_is_exactly_the_stated_shape_and_order_across_members() {
                 RelationReportMember {
                     root: a.path(),
                     matrix: &matrix,
+                    unread_sources: &[],
                 },
                 RelationReportMember {
                     root: b.path(),
                     matrix: &[],
+                    unread_sources: &[],
                 },
             ],
             &[],
@@ -675,6 +680,7 @@ fn a_module_declaring_no_relation_yields_an_empty_report() {
         &[RelationReportMember {
             root: dir.path(),
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )
@@ -695,6 +701,7 @@ fn a_member_input_count_that_differs_from_the_corpus_is_an_error() {
         &[RelationReportMember {
             root: a.path(),
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )
@@ -906,10 +913,12 @@ fn rows_carry_the_member_identity_and_link_across_members() {
             RelationReportMember {
                 root: a.path(),
                 matrix: &matrix,
+                unread_sources: &[],
             },
             RelationReportMember {
                 root: b.path(),
                 matrix: &[],
+                unread_sources: &[],
             },
         ],
         &[],
@@ -1014,6 +1023,7 @@ fn dropped_record_key_relation_is_reported_with_its_valid_sibling() {
         &[RelationReportMember {
             root: root.path(),
             matrix: &evidence_coverage.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect("evidence-backed design matrix retains dropped-relation errors");
@@ -1095,6 +1105,7 @@ fn dropped_record_key_relation_is_reported_with_its_valid_sibling() {
         &[RelationReportMember {
             root: root.path(),
             matrix: &partial_coverage.coverage_matrix,
+            unread_sources: &[],
         }],
     )
     .expect("computed matrix retains the valid relation");
@@ -1112,6 +1123,7 @@ fn dropped_record_key_relation_is_reported_with_its_valid_sibling() {
         &[RelationReportMember {
             root: root.path(),
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )
@@ -1136,6 +1148,7 @@ fn dropped_record_key_relation_is_reported_with_its_valid_sibling() {
         &[RelationReportMember {
             root: root.path(),
             matrix: &[],
+            unread_sources: &[],
         }],
     )
     .expect("valid sibling relation still produces a matrix");

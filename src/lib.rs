@@ -50,6 +50,7 @@ pub mod symbols;
 pub mod traceability;
 pub mod validate;
 pub mod validate_document;
+mod validation_stack;
 pub mod vocab;
 pub mod writeback;
 
@@ -160,3 +161,4 @@ pub use corpus::{
 };
 // Unlinked-reference detection + autofix suggestions (FR-039, ADR 0007).
 pub use corpus::{unlinked_references, UnlinkedFix, UnlinkedReason, UnlinkedReference};
+pub use corpus::{InputsUnread, UnreadInput, UnreadReason};

@@ -324,6 +324,7 @@ fn tc_the_report_row_honours_to_where() {
         &[RelationReportMember {
             root: &root,
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )
@@ -432,6 +433,7 @@ fn tc_rejected_counterparts_are_ordered_by_id_not_by_file_path() {
         &[RelationReportMember {
             root: &root,
             matrix: &[],
+            unread_sources: &[],
         }],
         &[],
     )

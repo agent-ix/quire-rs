@@ -81,7 +81,6 @@ fn an_edit_and_the_reader_agree_where_the_body_starts() {
 /// a list, broken YAML), which the reader returns whole, as body.
 #[trace("FR-006-AC-3", "FR-022-AC-4", "NFR-022-AC-1")]
 #[test]
-#[ignore = "PLAT-2550: below a fenced block that is no mapping, an edit lands in the wrong place"]
 fn an_edit_counts_the_lines_of_a_block_that_is_no_mapping() {
     let mut blocks = 0_u32;
     for_every_document(|text, read, no_mapping| {

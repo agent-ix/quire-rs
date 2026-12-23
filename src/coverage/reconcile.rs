@@ -1069,6 +1069,9 @@ pub(super) fn reconcile(
         // FR-064: carried by the graph, because the binder is where the
         // extraction and the symbol kinds are both in hand.
         suspicions: graph.suspicions.clone(),
+        // Filled by `compute`, which holds the `Registry`.
+        unread_documents: Vec::new(),
+        unread_sources: graph.unread_sources.clone(),
         totals,
     };
     (report, minting_census)

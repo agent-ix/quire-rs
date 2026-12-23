@@ -84,7 +84,7 @@ pub fn query_paths(
     })
 }
 
-#[implements("FR-103-AC-4", "FR-103-AC-6")]
+#[implements("FR-103-AC-4", "FR-103-AC-6", "FR-103-AC-11")]
 fn effective_members(
     corpus: Option<&PathQueryCorpus>,
     request: &PathQueryRequest,
@@ -109,10 +109,21 @@ fn effective_members(
             Coverage::Stale => GapCode::StaleSource,
             Coverage::Unavailable => GapCode::MissingMember,
         };
-        gaps.insert(PathGap {
-            repo: Some(member.repo.clone()),
-            ..PathGap::new(code)
-        });
+        let unread = corpus.and_then(|corpus| corpus.unread.get(&member.repo));
+        for path in unread.into_iter().flatten() {
+            gaps.insert(PathGap {
+                repo: Some(member.repo.clone()),
+                reference: Some(path.clone()),
+                ..PathGap::new(GapCode::PartialSource)
+            });
+        }
+        // The named paths say why the member is partial.
+        if unread.is_none() || code != GapCode::PartialSource {
+            gaps.insert(PathGap {
+                repo: Some(member.repo.clone()),
+                ..PathGap::new(code)
+            });
+        }
     }
     Ok(members)
 }
