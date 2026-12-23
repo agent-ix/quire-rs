@@ -11,28 +11,8 @@ MUTANTS_RUN_ID := $(shell date -u +%Y%m%dT%H%M%S%N)-$(shell od -An -N8 -tx1 /dev
 endif
 MUTANTS_OUTPUT_DIR ?= $(HOME)/.local/state/quire-rs/mutations/$(MUTANTS_RUN_ID)
 
-# Limits of every fuzz run and the targets of `make fuzz` (NFR-011).
+# Limits of every fuzz run (NFR-011).
 FUZZ_LIMITS := -timeout=5 -malloc_limit_mb=100
-FUZZ_TARGETS := \
-	fuzz_load_repo \
-	fuzz_resolution \
-	fuzz_validate_extract_query \
-	fuzz_parse_document \
-	fuzz_extract_frontmatter \
-	fuzz_apply_patch \
-	fuzz_extract_dsl \
-	fuzz_load_manifest \
-	fuzz_load_schema \
-	fuzz_assurance_export \
-	fuzz_evidence_record \
-	fuzz_trace_trailers \
-	fuzz_extract_symbols \
-	fuzz_coverage \
-	fuzz_semantic \
-	fuzz_path_query \
-	fuzz_lean_manifest \
-	fuzz_writeback \
-	fuzz_traceability_model
 
 .PHONY: help
 help:
@@ -383,7 +363,9 @@ fuzz:
 		echo "fuzz: nightly toolchain not installed. Run: rustup toolchain install nightly && cargo install cargo-fuzz"; \
 		exit 1; \
 	fi
-	@for t in $(FUZZ_TARGETS); do \
+	@targets=$$($(CARGO) fuzz list) || exit 1; \
+	test -n "$$targets" || { echo "fuzz: cargo fuzz lists no target"; exit 1; }; \
+	for t in $$targets; do \
 		echo "==> fuzzing $$t for 60s"; \
 		$(CARGO) +nightly fuzz run $$t -- -max_total_time=60 $(FUZZ_LIMITS) || exit $$?; \
 	done
