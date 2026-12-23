@@ -93,7 +93,7 @@ fn unread(root: &Path) -> [(&'static str, Value); 3] {
 /// Each case: a name, the change, and the one unread entry it must give.
 type Case = (&'static str, fn(&Path), &'static str, &'static str);
 
-const UNREAD: [Case; 22] = [
+const UNREAD: [Case; 24] = [
     (
         "one byte that is not UTF-8",
         |root| {
@@ -185,6 +185,26 @@ const UNREAD: [Case; 22] = [
                 "spec/lost.md",
                 "\n# `RULE-002`: Two\n\nThe rule holds.\n",
             )
+        },
+        "spec/lost.md",
+        "no-frontmatter",
+    ),
+    (
+        "no frontmatter, and a loaded overview lists the id",
+        |root| {
+            write(root, "spec/RULE-002-two.md", "# Two\n\nThe rule holds.\n");
+            let rows = "\n| Rule | Title |\n|--|--|\n| RULE-002 | Two |\n";
+            write(root, "spec/CON-001.md", format!("{CONCERN}{rows}"));
+        },
+        "spec/RULE-002-two.md",
+        "no-frontmatter",
+    ),
+    (
+        "no frontmatter, and a loaded overview lists the id of the heading",
+        |root| {
+            write(root, "spec/lost.md", "# RULE-002: Two\n\nThe rule holds.\n");
+            let rows = "\n| Rule | Title |\n|--|--|\n| RULE-002-AC-1 | Two |\n| RULE-002 | Two |\n";
+            write(root, "spec/CON-001.md", format!("{CONCERN}{rows}"));
         },
         "spec/lost.md",
         "no-frontmatter",
@@ -342,7 +362,7 @@ fn each_unread_document_is_named_by_every_report() {
 #[test]
 fn a_file_that_was_never_meant_as_a_document_is_not_unread() {
     type Control = (&'static str, fn(&Path));
-    let controls: [Control; 15] = [
+    let controls: [Control; 16] = [
         ("the repository itself", |_| {}),
         ("the document in good order", |root| {
             write(root, "spec/RULE-002.md", LOST)
@@ -367,6 +387,11 @@ fn a_file_that_was_never_meant_as_a_document_is_not_unread() {
                 "spec/README.md",
                 "# RULE-001 and others\n\n| Id | Title |\n|--|--|\n| RULE-001 | One |\n| [CON-001](CON-001.md) | One |\n| RULE-001-AC-1 | It holds |\n| other | RULE-009 |\n",
             )
+        }),
+        ("a copy of rows that a loaded document has", |root| {
+            let rows = "\n| Note | Of |\n|--|--|\n| NOTE-001 | RULE-001-AC-1 |\n";
+            write(root, "spec/tables.md", rows);
+            write(root, "spec/CON-001.md", format!("{CONCERN}{rows}"));
         }),
         ("notes beside a loaded document", |root| {
             write(root, "spec/RULE-001-notes.md", "# Notes\n")
@@ -626,6 +651,12 @@ fn a_module_directory_that_cannot_be_read_is_an_error() {
         let refused = refused.expect_err("a directory is closed").to_string();
         assert!(refused.contains(&closed.display().to_string()), "{refused}");
     }
+    // Listed, but not entered.
+    chmod(&root, 0o444);
+    let refused = load();
+    chmod(&root, 0o755);
+    let refused = refused.expect_err("a directory is closed").to_string();
+    assert!(refused.contains(&root.display().to_string()), "{refused}");
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -781,7 +812,7 @@ fn the_index_of_the_work_tree_decides_and_a_broken_one_is_named() {
 
 #[trace("FR-024-AC-19")]
 #[test]
-fn a_submodule_that_is_not_checked_out_is_named() {
+fn a_submodule_is_read_by_its_own_rules_or_named() {
     let rules = TempDir::new().expect("tempdir");
     write(rules.path(), "RULE-002.md", LOST);
     git(rules.path(), &["init", "-q"]);
@@ -794,6 +825,27 @@ fn a_submodule_that_is_not_checked_out_is_named() {
     let both = ["spec/RULE-001.md", "spec/more/RULE-002.md"];
     assert_eq!(counted(dir.path()).0, both);
 
+    // Ignored outside and below: the submodule has rules of its own, and none of
+    // them applies to what it tracks.
+    write(dir.path(), ".gitignore", "more/\nRULE-004.md\n");
+    let rules = "RULE-003.md\nRULE-005.md\n";
+    write(dir.path(), "spec/more/.gitignore", rules);
+    for id in ["RULE-003", "RULE-004", "RULE-005"] {
+        let text = LOST.replace("RULE-002", id);
+        write(dir.path(), &format!("spec/more/{id}.md"), text);
+    }
+    let more = dir.path().join("spec/more");
+    git(&more, &["add", "-f", "RULE-003.md"]);
+    let (documents, named) = counted(dir.path());
+    let added = ["spec/more/RULE-003.md", "spec/more/RULE-004.md"];
+    assert_eq!(documents, [both, added].concat());
+    assert_eq!(named[0].1, Value::Null);
+    write(&more, "RULE-003.md", [0xff]);
+    for (report, entries) in unread(dir.path()) {
+        assert_eq!(entries.as_array().map(Vec::len), Some(1), "{report}");
+        assert_eq!(entries[0]["path"], "spec/more/RULE-003.md", "{report}");
+    }
+
     git(
         dir.path(),
         &["submodule", "deinit", "-q", "-f", "spec/more"],
@@ -803,6 +855,39 @@ fn a_submodule_that_is_not_checked_out_is_named() {
         assert_eq!(entries[0]["path"], "spec/more", "{report}");
         assert_eq!(entries[0]["reason"], "unreadable-directory", "{report}");
     }
+}
+
+/// A merge conflict lists a path once for each side.
+#[trace("FR-024-AC-19")]
+#[test]
+fn a_document_in_a_merge_conflict_is_loaded_once() {
+    let dir = repository(|root| {
+        write(root, ".gitignore", "RULE-002.md\n");
+        write(root, "spec/RULE-002.md", LOST);
+    });
+    let root = dir.path();
+    let commit = |title: &str| {
+        write(root, "spec/RULE-002.md", LOST.replace("title: Two", title));
+        git(root, &["add", "-f", ".gitignore", "spec"]);
+        git(root, &["commit", "-q", "-m", title]);
+    };
+    git(root, &["init", "-q", "-b", "first"]);
+    commit("title: Base");
+    git(root, &["checkout", "-q", "-b", "second"]);
+    commit("title: Second");
+    git(root, &["checkout", "-q", "first"]);
+    commit("title: First");
+    let merge = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+        .args(["merge", "-q", "second"])
+        .current_dir(root)
+        .output()
+        .expect("git runs");
+    assert!(!merge.status.success(), "the merge has a conflict");
+    write(root, "spec/RULE-002.md", LOST);
+    let spec = Spec::from_path(&root.join("spec"));
+    let ids: Vec<_> = spec.documents().iter().map(|doc| doc.id.clone()).collect();
+    assert_eq!(ids, ["CON-001", "RULE-001", "RULE-002"]);
 }
 
 #[trace("FR-024-AC-20")]

@@ -72,10 +72,11 @@ the repository root, a `reason` and a `message`:
   the id, when its first heading begins with it, or when a table row defines it:
   the first cell is the id of an element (`FR-002-AC-1`), or is an id in a row
   that names such an element in another cell. The id counts when no loaded
-  document has it, as its own id or in the first cell of a table row, and when
-  its kind (`FR`) is one that an archetype's `id_pattern` or a loaded document
-  uses. A file that states no such id is not a document and not unread: a
-  README, an index of loaded documents, a note.
+  document has it as its own id, and when its kind (`FR`) is one that an archetype's `id_pattern` or a loaded document
+  uses. An id that the file states in a table row does not count either when a
+  loaded document has it in the first cell of a row; an overview that lists
+  `FR-002` does not stand in for a file whose name or heading states it. A file
+  that states no such id is not a document and not unread: a README, an index of loaded documents, a note.
 - A document belongs to an archetype when its `type` differs from the
   archetype's name only in letter case, or its `id` is of the kind that the
   archetype's `id_pattern` produces. A document of a type that no module knows,
@@ -130,12 +131,12 @@ the repository root, a `reason` and a `message`:
 | FR-024-AC-11 | `glossary_terms_from_path` applies the same membership rule as the walk: a frontmatter-less file carrying a `## Terms` or `## Ubiquitous Language` heading contributes no project term, while the same content in a document does. | Test |
 | FR-024-AC-12 | `validate_bundle` bridges each walk `DocumentWithoutFrontmatter` diagnostic into exactly one `BundleReport` **warning** naming the path — in both postures, never an error and never affecting `is_valid()` — and the two flavors carry distinct machine reasons: `no-frontmatter` for an absent block, `malformed-frontmatter` for a block that is not a YAML mapping (CR-051). | Test |
 | FR-024-AC-13 | One file or directory of each of these kinds, added to a readable corpus, gives exactly one unread document with its path and reason: a byte that is not UTF-8, UTF-16 with and without a byte order mark, no read permission on the file or on its directory, a block that is not YAML, a block without its closing fence, a block below a blank line, a fence with a trailing space, a link to a file or directory that the walk does not read, a link to nothing, a socket under a document name, and an ignore file with a line that is not a pattern. A file that the model's `exclude` matches gives none. | Test |
-| FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has: by its name, by its first heading, or by a table row that defines it. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. | Test |
+| FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has: by its name, by its first heading, or by a table row that defines it. A loaded overview that lists the id in a table hides the file only when the file too states it in a row alone. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. | Test |
 | FR-024-AC-15 | A loaded document whose `type` differs from an archetype's name only in letter case, or whose `type` is absent or unknown while its id is of the kind that an archetype's `id_pattern` produces, is an unread document with reason `unknown-type`. A document of an unknown type under an id of no known kind is not. | Test |
 | FR-024-AC-16 | `validate_bundle` gives one warning of the `bundle` pack for each file or directory that the walk could not read, with the reason of the unread document and in both postures, beside the frontmatter warnings of AC-12. | Test |
 | FR-024-AC-17 | Each report that carries unread documents and unread source files has one check that succeeds when there are none and otherwise fails with an error that names every path. | Test |
 | FR-024-AC-18 | In a git work tree, a linked one included, a tracked document that an ignore rule matches, by its own name or through its directory, is loaded, and the coverage, relation and design matrix reports count it as without the rule. An untracked document under the same rule is neither loaded nor unread, and a hidden or template directory stays outside the corpus. The same holds for each version (2 to 4), object format and split form of the git index. An index that cannot be read makes the document root an unread directory. | Test |
-| FR-024-AC-19 | A submodule below the document root that is not checked out is one unread directory. | Test |
+| FR-024-AC-19 | A submodule below the document root that is not checked out is one unread directory. In one that is checked out, nested submodules included, the documents are loaded as in a repository of their own: an ignore rule of the outer repository that matches the submodule does not apply, and a tracked document that a rule of the submodule matches is loaded (AC-18). A document is loaded once, also while a merge conflict lists it more than once in the index. | Test |
 | FR-024-AC-20 | A document whose extension is written `.MD` is loaded and counted like one with `.md`. | Test |
 
 > **PLAT-2550 note (2026-12-22):** The walk named what it could not read in
