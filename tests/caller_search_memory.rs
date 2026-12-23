@@ -116,15 +116,16 @@ fn caller_search_needs_memory_in_proportion_to_the_source() {
 
     // Each call can mean a function of every module around it. The names of the
     // modules around the caller are 3,000 bytes, and nothing may copy them for
-    // each call and module.
-    let modules = |calls: usize| {
+    // each call and module. What the rest of the analysis asks for with each line is
+    // taken out by a source of the same lines without a call.
+    let modules = |line: &str| {
         let (open, close) = ("mod a {\n".repeat(1_000), "}\n".repeat(1_000));
-        let calls = "b();\n".repeat(calls);
+        let lines = line.repeat(500);
         search(&format!(
-            "fn b() {{}}\nmod c {{\n{open}fn f() {{\n{calls}}}\n{close}}}\n"
+            "fn b() {{}}\nmod c {{\n{open}fn f() {{\n{lines}}}\n{close}}}\n"
         ))
     };
-    let (few, many) = (modules(1), modules(500));
-    let asked = many.asked - few.asked;
+    let (calls, others) = (modules("b();\n"), modules("b  ;\n"));
+    let asked = calls.asked.saturating_sub(others.asked);
     assert!(asked < 500 * 40_000, "500 calls asked for {asked} bytes");
 }

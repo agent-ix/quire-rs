@@ -23,7 +23,7 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 - The Python binding refuses a value nested deeper than 128 levels, or one that holds
   itself, with a `ValueError` (FR-023-AC-8). It overflowed the stack before.
 - A chain of `$ref`s through more than 128 schema files of a module, or a schema that
-  nests deeper than 512 levels when each `$ref` is followed, is refused with
+  nests deeper than 256 levels when each `$ref` is followed, is refused with
   `semantic.schema-ref-depth` (FR-069-AC-58, PLAT-2910). It overflowed the stack
   before.
 - Caller search needs memory in proportion to the file (FR-099-AC-22). Generic

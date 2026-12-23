@@ -14,8 +14,10 @@ use serde_json::Value;
 pub(crate) const MAX_SCHEMA_FILES: usize = 128;
 
 /// How many levels a schema may nest with each `$ref` followed. The schema library
-/// calls itself for each level, both when it compiles and when it validates.
-pub(crate) const MAX_SCHEMA_DEPTH: usize = 512;
+/// calls itself for each level, both when it compiles and when it validates. A stack of
+/// 2 MiB, which a spawned thread has, held 345 levels of the kind that needs most in a
+/// debug build, and 800 in a release build.
+pub(crate) const MAX_SCHEMA_DEPTH: usize = 256;
 
 const REFERENCES: [&str; 3] = ["$ref", "$dynamicRef", "$recursiveRef"];
 /// Keywords with schemas that apply only where a reference names them.
@@ -619,8 +621,8 @@ mod tests {
             |at: usize| json!({ "items": { "$ref": format!("#/$defs/{}", at.max(2) - 1) } });
         for back in [&to_root as &dyn Fn(usize) -> Value, &to_last] {
             // Each step from one to the next has three levels.
-            let within = depth(&row(80, back), &[]).expect("within the limit");
-            assert!(within >= 240, "{within}");
+            let within = depth(&row(40, back), &[]).expect("within the limit");
+            assert!(within >= 120, "{within}");
             for count in [200, 20_000] {
                 assert_eq!(depth(&row(count, back), &[]), Err("u:row".to_string()));
             }
@@ -648,6 +650,6 @@ mod tests {
         }
         let chain = chain(MAX_SCHEMA_DEPTH);
         let failure = check_ref_depth(&chain, &BTreeMap::new(), Draft::Draft7);
-        assert!(failure.is_err_and(|reason| reason.contains("u:chain nests deeper than 512")));
+        assert!(failure.is_err_and(|reason| reason.contains("u:chain nests deeper than 256")));
     }
 }

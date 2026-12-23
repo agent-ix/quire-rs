@@ -61,10 +61,12 @@ impl Form {
         let lines = |text: &str| text.matches('\n').count();
         let (open, close) = (lines(self.open), lines(self.close));
         let below = lines(self.head) + 3 * open;
-        let after = below + lines(self.middle) + 3 * close;
+        let has_open_line = !self.middle.is_empty() && !self.middle.ends_with('\n');
+        let closing = below + lines(self.middle) + usize::from(has_open_line);
         match line - 1 {
             line if line < below => line + 1,
-            line if line < after => line + 1 + (levels - 3) * open,
+            line if line < closing => line + 1 + (levels - 3) * open,
+            // The end of an outer declaration comes after all lines that close a level.
             line => line + 1 + (levels - 3) * (open + close),
         }
     }
@@ -822,8 +824,8 @@ fn a_chain_of_urls_is_read_up_to_the_limit_and_reported_beyond_it() {
             type Compile<'a> = &'a dyn Fn(usize) -> Result<jsonschema::Validator, String>;
             let kinds: [(Compile, usize, &str); 3] = [
                 (&files, 128, "is file 129 of one schema"),
-                (&ids, 512, "nests deeper than 512 levels"),
-                (&hidden_ids, 512, "nests deeper than 512 levels"),
+                (&ids, 256, "nests deeper than 256 levels"),
+                (&hidden_ids, 256, "nests deeper than 256 levels"),
             ];
             for (compile, limit, reason) in kinds {
                 let schema = compile(limit).expect("it compiles");
@@ -910,7 +912,7 @@ fn a_chain_inside_a_schema_file_is_read_up_to_the_limit_and_reported_beyond_it()
             for keyword in ["$ref", "$dynamicRef"] {
                 for (wrap, levels) in wraps {
                     // The last schema has one level itself.
-                    let hops = (512 - 1) / levels;
+                    let hops = (256 - 1) / levels;
                     let schema = compile(wrap, keyword, hops).expect("it compiles");
                     assert!(schema.is_valid(&json!("text")) && !schema.is_valid(&json!(1)));
                     assert!(schema.validate(&json!(1)).is_err());
