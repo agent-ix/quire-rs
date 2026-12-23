@@ -856,7 +856,14 @@ fn generated_deep_mixes_are_read_with_their_symbols() {
 fn chains() -> Vec<(&'static str, String)> {
     [
         #[cfg(feature = "c-symbols")]
-        form("deep.c", "int x = 1", " + 1", "", "", C_TAIL),
+        form(
+            "deep.c",
+            "int x = 1",
+            " + 1",
+            "",
+            "",
+            ";\nint after(void) { return 1; }\n",
+        ),
         #[cfg(feature = "cpp-symbols")]
         form(
             "deep.cpp",
