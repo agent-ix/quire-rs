@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+use crate::semantic::ref_depth::check_ref_depth;
 use crate::semantic::resolver::{compile_with_imports, import_package};
 use crate::semantic::SemanticFailure;
 
@@ -610,7 +611,9 @@ pub(crate) fn compile_schema_recording(
     schema: &Value,
     retrieved: &RetrievedDocuments,
 ) -> Result<Validator, String> {
-    check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
+    check_number_range(schema)
+        .and_then(|()| check_ref_depth(schema, &Default::default()))
+        .map_err(|e| format!("schema compile error: {e}"))?;
     schema_options(schema, retrieved)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
@@ -700,6 +703,7 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         let path = path.trim_start_matches('/');
         let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
         check_number_range(&document)?;
+        check_ref_depth(&document, &Default::default())?;
         let mut retrieved = self.0.lock().map_err(|e| e.to_string())?;
         retrieved.push((uri.to_string(), document.clone()));
         Ok(document)

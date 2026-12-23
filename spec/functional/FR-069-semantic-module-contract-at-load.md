@@ -154,8 +154,11 @@ Refusals, in evaluation order:
   that name whatever its version segment (`semantic.schema-ref-version` is
   removed); a `$ref` naming no shipped file with
   `semantic.schema-ref-unshipped`; a cycle in the reference graph with
-  `semantic.schema-ref-cycle`. A `$ref` to the
-  document's own `$id` is a fragment, not a cycle.
+  `semantic.schema-ref-cycle`; and a chain of `$ref`s through more than 128
+  schema files, or a schema that nests deeper than 512 levels when each `$ref`
+  is followed, with `semantic.schema-ref-depth`, because the schema library
+  calls itself for each level. Schemas that name one another count once each. A
+  `$ref` to the document's own `$id` is a fragment, not a cycle.
 - The resolver SHALL admit a `$ref` whose URL is under the schema base
   `https://schemas.agent-ix.org/<org>/<repo>/` of a package the module declares
   in `semantic.imports` (a declared-import reference) without following it into
@@ -640,6 +643,7 @@ stricter of the two.
 | FR-069-AC-55 | The extension with `true`, `"list"` or an unknown value fails its archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the position, at the schema root, under each applicator keyword the check does not read, below such a keyword through a `$ref`, and in a schema that a recursive `$ref` applies again. The same positions without the extension load, and so do a property with the name of the extension, the name inside `default`, `const`, `enum` and `examples`, and a marked definition that nothing references. | Test |
 | FR-069-AC-56 | For an object type with a `semantic` context, `extract_filament_core` reports a value that names no row, and a `"list"` member that names a scalar row, as an `error` diagnostic `semantic.record-invalid` naming the member and the value, with the member's authored line as its locus. A value that names a suitable row gives no diagnostic. An unknown value of the extension, and the extension at a position the check does not read, refuse the object type with `semantic.invalid-value` and no node. | Test |
 | FR-069-AC-57 | When a document of a `data_schema` holds the name of the extension, each of these on a schema that applies to the record fails the archetype with `semantic.invalid-value` at `<section>[<type>].data_schema`, naming the extension, the nearest member and the reference: a `$ref` with a relative URL, to an anchor, to an `$id` inside the document, or with a pointer through a schema that has its own `$id`; `$dynamicRef`, `$recursiveRef` and `$dynamicAnchor`; an `$id` of any schema below the document root, applied or not, also when the root document has a definition of the same name or the `$id` is the URL of a shipped file; a `$schema` of any schema below the document root; a referenced document whose `$id` is another URL; and a `file:` URL that the validator reads, also when only the file it names, or a file behind that one, has the extension. An `$id` or a `$schema` that is the name of a property, or inside `const`, `default`, `enum` or `examples`, is not refused. The result is the same for `true`, `"list"` and an unknown value. The name counts wherever it is a key, also as the name of a property or in a definition that nothing references, and an unmarked member with a `$ref` to an anchor is refused in such a document. The same schemas without the extension load. A `$ref` by the document's own absolute `$id`, a semantic-core `$ref` with another version segment and a declared-import `$ref` load beside a marked member, which is checked. | Test |
+| FR-069-AC-58 | A chain of `$ref`s through 128 schema files compiles, and so does a schema that nests 512 levels when each `$ref` is followed: inside one file or over several, by pointer, by anchor or by `$dynamicRef`. One file more, one level more, or a chain of 20,000 of either is refused with `semantic.schema-ref-depth`, which names a file of the chain, in whatever order the files are read, and the process does not end. A schema without a `semantic` block has the same limit of levels. | Test |
 
 ## Dependencies
 
