@@ -30,6 +30,11 @@ is `all`, `any`, `not`, `eq`, `in`, and `at_least`. Evaluation returns one of
 value, or incomparable value remains unresolved and never silently becomes
 false.
 
+Each `not_binding` clause carries the reason in `reasons`: for each context value that
+decided the outcome, one entry with the code `context_value`, the dimension and the
+value. A reader of a report can then see why a clause does not apply. A `binding` clause
+carries no reason.
+
 Clause text is loadable only when the file declares `rights.text` as `original`,
 `explicitly_cleared` or `licensed`. Explicit clearance carries a review
 reference. `licensed` text may be loaded and used locally, needs no
@@ -88,6 +93,7 @@ and its schema SHALL declare that member.
 | FR-073-AC-10 | A catalog entry whose `producers` contains a kind that no fixture or engine list defines (for example `vendor-experiment`) loads without error. | Test |
 | FR-073-AC-11 | Diff of two versions that differ in `outputCatalog` reports an entry present only in the later version under `outputCatalog.added`, one present only in the earlier under `outputCatalog.removed`, and an entry whose `kind`, `description` or `producers` differs under `outputCatalog.changed` with its name and before/after values; identical catalogs yield three empty arrays. | Test |
 | FR-073-AC-12 | A diff document that carries `outputCatalog` conforms to `clause-diff-v1`, and a document without the member does not. | Test |
+| FR-073-AC-13 | A `not_binding` clause names each context value that decided it, once: the value that failed an `eq`, `in` or `at_least`, the first failing term of an `all`, every term of an `any`, and the value that matched under a `not`. A `binding` clause has no reason, and an `unresolved` clause names only what is missing, unknown or incomparable. | Test |
 
 ## Dependencies
 
