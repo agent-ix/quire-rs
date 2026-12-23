@@ -161,7 +161,9 @@ named snapshot is unavailable, the engine emits `missing_member`. Partial or
 stale snapshots emit `partial_source` or `stale_source`. A loader-detected
 loss of coverage takes precedence over a claim of completeness. A file or
 directory that the load of a member could not read
-([FR-024](./FR-024-parallel-repo-walk.md), AC-13 and AC-14) is such a loss. It
+([FR-024](./FR-024-parallel-repo-walk.md), AC-13 to AC-15) is such a loss, and
+so is a loaded document with a relationship that gives no occurrence because its
+entry, its row or the document's own id cannot be read. Each
 emits one `partial_source` with the path in `reference`, in place of the one
 without a `reference`. The caller of `load_documents` SHALL add a diagnostic for
 every document of the snapshot that it does not hand over. Known paths
@@ -498,7 +500,7 @@ constructs the normalized engine inputs and comparisons as follows.
 | FR-103-AC-8 | The machine-readable [conformance vectors](../assets/path-query-v1-vectors.json) can be consumed as test data without any domain-specific behavior in the traversal engine. | Test |
 | FR-103-AC-9 | A loaded corpus with a located relationship row and YAML relationship of the same verb and target yields two witnesses with their full original byte spans. A malformed row and a dangling cross-repository row survive loading as nontraversable occurrences. Module-mapped metadata supplies filtering, validity and verification without reparsing. | Test |
 | FR-103-AC-10 | An integer outside the signed 64-bit range, an unknown required evidence kind, or a malformed binding returns `invalid_request` with the exact offending JSON Pointer. | Test |
-| FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, or with a linked document or directory gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none. | Test |
+| FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, with a linked document or directory, with a document of an unknown type (FR-024-AC-15), or with a `relationships` entry that cannot be read gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none. | Test |
 
 ## Dependencies
 

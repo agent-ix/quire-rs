@@ -189,22 +189,11 @@ impl Spec {
         registry: Option<&Registry>,
         roots: &[&Path],
     ) -> Vec<UnreadInput> {
-        let exclude = registry
-            .and_then(Registry::traceability)
-            .map_or_else(ExcludeSet::default, |model| {
-                ExcludeSet::compile_validated(&model.exclude)
-            });
         let mut out = Vec::new();
         for member in 0..self.member_count() {
             let root = roots.get(member).or(roots.last());
             let root = root.copied().unwrap_or(Path::new(""));
-            let view = self.member_view(member);
-            let mut unread = unread_inputs(&view, registry, root);
-            if let Some(registry) = registry {
-                unread.extend(unknown_types(&view, registry, root));
-            }
-            unread.retain(|entry| !exclude.matches(&entry.path));
-            unread.sort();
+            let unread = unread_in(&self.member_view(member), registry, root);
             let repo = self.member_identity(member);
             out.extend(unread.into_iter().map(|entry| UnreadInput {
                 repo: repo.map(str::to_string),
@@ -215,13 +204,24 @@ impl Spec {
     }
 }
 
+/// What the corpus of one member does not contain, ordered by path.
+#[implements("FR-024-AC-13", "FR-024-AC-14", "FR-024-AC-15")]
+pub(crate) fn unread_in(view: &Spec, registry: Option<&Registry>, root: &Path) -> Vec<UnreadInput> {
+    let mut unread = unread_inputs(view, registry, root);
+    if let Some(registry) = registry {
+        unread.extend(unknown_types(view, registry, root));
+        if let Some(model) = registry.traceability() {
+            let exclude = ExcludeSet::compile_validated(&model.exclude);
+            unread.retain(|entry| !exclude.matches(&entry.path));
+        }
+    }
+    unread.sort();
+    unread
+}
+
 /// The files and directories that the load of `view` could not read.
 #[implements("FR-024-AC-13", "FR-024-AC-14")]
-pub(crate) fn unread_inputs(
-    view: &Spec,
-    registry: Option<&Registry>,
-    root: &Path,
-) -> Vec<UnreadInput> {
+fn unread_inputs(view: &Spec, registry: Option<&Registry>, root: &Path) -> Vec<UnreadInput> {
     let kinds = IdKinds::of(view, registry);
     view.load_diagnostics()
         .iter()

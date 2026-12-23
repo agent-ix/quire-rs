@@ -609,6 +609,16 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
         gaps_of(load("# SENSOR-1\n\nThe sensor.\n")),
         [gap("spec/sensor.md")]
     );
+    // A document of a type in the wrong letter case, and one with a relationship
+    // that cannot be read.
+    for (from, to) in [
+        ("\ntype: node", "\ntype: Node"),
+        ("- type: telemetry", "- type: false"),
+    ] {
+        let text = source.replace(from, to);
+        assert_ne!(text, source);
+        assert_eq!(gaps_of(load(&text)), [gap("spec/sensor.md")], "{to}");
+    }
     // A document that the caller of the engine could not read.
     let mut skipped = load(source);
     skipped.diagnostics.push(Diagnostic::DocumentUnreadable {

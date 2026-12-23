@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
 use ix_trace_rs::implements;
@@ -13,7 +13,7 @@ use super::wire::{
     normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
 };
 use crate::corpus::resolve::extract_target_id;
-use crate::corpus::unread::unread_inputs;
+use crate::corpus::unread::unread_in;
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
 use crate::registry::Registry;
@@ -95,8 +95,8 @@ struct OccurrenceLoader<'a> {
     frontmatter: FamilyList<'a>,
     rows: FamilyList<'a>,
     members: Vec<SnapshotMember>,
-    /// The paths each member's load could not read.
-    unread: BTreeMap<String, Vec<String>>,
+    /// The paths that each member's load could not read, or not whole.
+    unread: BTreeMap<String, BTreeSet<String>>,
     nodes: Vec<SourceNode>,
     occurrences: Vec<SourceOccurrence>,
 }
@@ -141,15 +141,11 @@ impl<'a> OccurrenceLoader<'a> {
                 .then(|| document.path.ancestors().nth(depth))
                 .flatten()
         });
-        let unread: Vec<String> =
-            unread_inputs(&view, Some(self.registry), root.unwrap_or(Path::new("")))
+        let mut unread: BTreeSet<String> =
+            unread_in(&view, Some(self.registry), root.unwrap_or(Path::new("")))
                 .into_iter()
                 .map(|unread| unread.path)
                 .collect();
-        let mut partial = !unread.is_empty();
-        if partial {
-            self.unread.insert(snapshot.repo.clone(), unread);
-        }
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())
             .then(|| crate::corpus::validate::semantic_index_of(&view, self.registry));
@@ -158,9 +154,12 @@ impl<'a> OccurrenceLoader<'a> {
                 continue;
             };
             let Some(source) = Address::new(&snapshot.repo, &document.id) else {
-                partial |= frontmatter.contains_key("relationships");
+                if frontmatter.contains_key("relationships") {
+                    unread.insert(provenance_path(document));
+                }
                 continue;
             };
+            let mut partial = false;
             let kind = frontmatter
                 .get("object")
                 .or_else(|| frontmatter.get("type"))
@@ -210,10 +209,17 @@ impl<'a> OccurrenceLoader<'a> {
                     );
                 }
             }
+            if partial {
+                unread.insert(path);
+            }
         }
-        if partial && snapshot.coverage == Coverage::Complete {
+        if unread.is_empty() {
+            return;
+        }
+        if snapshot.coverage == Coverage::Complete {
             snapshot.coverage = Coverage::Partial;
         }
+        self.unread.insert(snapshot.repo.clone(), unread);
     }
 }
 

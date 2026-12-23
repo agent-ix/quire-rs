@@ -51,7 +51,7 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   design matrix reports name each such document in `unread_documents`
   (FR-024-AC-13 to AC-17, FR-050-AC-80), `strict_decision` fails on it
   (FR-050-AC-81), and a path query is `partial` and names its path
-  (FR-103-AC-11). `validate` warns about it, under `unreadable` or
+  (FR-103-AC-11), and so it does for a relationship entry that cannot be read. `validate` warns about it, under `unreadable` or
   `unreadable-directory` where it said nothing before. A README and an index of
   loaded documents stay what they were. A strict run can fail now that passed
   before: read the documents it names.
