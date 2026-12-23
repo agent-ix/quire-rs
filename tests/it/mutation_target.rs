@@ -10,7 +10,9 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
     let temp = tempfile::tempdir().expect("temporary directory");
     let fake_cargo = temp.path().join("fake-cargo");
     let capture = temp.path().join("invocation.txt");
-    let output_dir = temp.path().join("mutation-output");
+    // No parent exists yet, as on a machine that never ran the lane, and
+    // cargo-mutants creates only the last level.
+    let output_dir = temp.path().join("state/mutations/run");
     fs::write(
         &fake_cargo,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\nprintf 'CARGO_BUILD_JOBS=%s\\n' \"$CARGO_BUILD_JOBS\" >> \"$CAPTURE_FILE\"\nexit \"$FAKE_CARGO_STATUS\"\n",
@@ -29,6 +31,7 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
         .output()
         .expect("run make against fake cargo");
     let captured = fs::read_to_string(capture).expect("captured cargo invocation");
+    assert!(output_dir.is_dir(), "the output directory was not created");
     (temp, output, captured)
 }
 

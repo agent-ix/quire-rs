@@ -306,6 +306,7 @@ audit-static:
 .PHONY: mutants
 mutants:
 	@echo "Mutation results: $(MUTANTS_OUTPUT_DIR)"
+	@mkdir -p "$(MUTANTS_OUTPUT_DIR)"
 	@mutation_jobs="$${CARGO_BUILD_JOBS:-2}"; \
 	  echo "Mutation worker jobs: $$mutation_jobs"; \
 	  CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)" $(MUTANTS_ARGS)
@@ -350,6 +351,7 @@ mutants-fr:
 	fi; \
 	echo "$(FR) mutation scope:"; echo "$$files" | sed 's/^/  /'; \
 	args=""; for f in $$files; do args="$$args --file $$f"; done; \
+	mkdir -p "$(MUTANTS_OUTPUT_DIR)/$(FR)"; \
 	$(CARGO) mutants -p quire-rs $$args --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)/$(FR)" $(MUTANTS_ARGS)
 
 .PHONY: mutants-scope
