@@ -22,13 +22,15 @@
 //! one: these fire on *test* code, and a check that can fail somebody's build
 //! over a heuristic about their assertions will be turned off within a week.
 
-use std::collections::{BTreeSet, HashMap};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::symbols::{Symbol, SymbolExtraction, SymbolKind};
+use crate::symbols::{steps, Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::SourceLanguage;
 
 /// What kind of doubt this is.
@@ -361,6 +363,7 @@ pub fn oracle_copies(pairs: &[(OracleUnderTest, &str)]) -> Vec<Suspicion> {
 /// compound shapes stand down instead of manufacturing a plausible pair.
 pub fn oracle_copies_in(extraction: &SymbolExtraction) -> Vec<Suspicion> {
     let mut out = Vec::new();
+    let mut named_functions: Option<NamedFunctions> = None;
     // The helper-oracle path compares against Rust functions. Prepare their
     // expressions once, then use an inverted token index to avoid rescoring
     // every function for every helper candidate.
@@ -378,10 +381,11 @@ pub fn oracle_copies_in(extraction: &SymbolExtraction) -> Vec<Suspicion> {
         let masked = crate::symbols::trace::mask_source_string_contents(&span, test.language);
         let code = strip_source_comments(&masked, test.language);
         if let Some(candidate) = oracle_candidate(&code, test.language) {
-            if let Some((implementation, expression)) =
-                resolve_named_implementation(extraction, test, &candidate.function)
+            if let Some((implementation, expression)) = named_functions
+                .get_or_insert_with(|| NamedFunctions::new(extraction))
+                .resolve(test, &candidate.function)
             {
-                let score = token_similarity(&candidate.expression, &expression);
+                let score = token_similarity(&candidate.expression, expression);
                 if score >= ORACLE_SIMILARITY_FLOOR {
                     out.push(Suspicion {
                         kind: SuspicionKind::OracleResemblesImplementation
@@ -525,37 +529,70 @@ pub fn oracle_copies_in(extraction: &SymbolExtraction) -> Vec<Suspicion> {
     out
 }
 
-fn resolve_named_implementation<'a>(
+/// The production functions of an extraction by language and bare name, so that a
+/// test finds the subject of its assertion without a pass over every symbol.
+struct NamedFunctions<'a> {
     extraction: &'a SymbolExtraction,
-    test: &Symbol,
-    function: &str,
-) -> Option<(&'a Symbol, String)> {
-    let implementations: Vec<(&Symbol, String)> = extraction
-        .symbols
-        .iter()
-        .filter(|symbol| {
-            symbol.language == test.language
-                && symbol.kind == SymbolKind::Function
-                && simple_name(&symbol.qualified_name) == function
-        })
-        .filter_map(|symbol| {
-            implementation_expression_for(extraction, symbol).map(|expression| (symbol, expression))
-        })
-        .collect();
+    by_name: BTreeMap<(SourceLanguage, &'a str), SameName<'a>>,
+}
 
-    // A textual call name is not enough to disambiguate overloads or two
-    // modules exporting the same function. Prefer the same file, but stand
-    // down unless that produces exactly one subject.
-    let same_file: Vec<_> = implementations
-        .iter()
-        .filter(|(symbol, _)| symbol.path == test.path)
-        .collect();
-    if same_file.len() == 1 {
-        Some((same_file[0].0, same_file[0].1.clone()))
-    } else if same_file.is_empty() && implementations.len() == 1 {
-        Some((implementations[0].0, implementations[0].1.clone()))
-    } else {
-        None
+#[derive(Default)]
+struct SameName<'a> {
+    functions: Vec<&'a Symbol>,
+    /// The functions that consist of one expression, by file. Filled when a test
+    /// first asks for the name.
+    expressions: OnceCell<BTreeMap<&'a str, Vec<(&'a Symbol, String)>>>,
+}
+
+impl<'a> NamedFunctions<'a> {
+    #[implements("FR-051-AC-89")]
+    fn new(extraction: &'a SymbolExtraction) -> Self {
+        let mut by_name: BTreeMap<_, SameName<'a>> = BTreeMap::new();
+        for symbol in &extraction.symbols {
+            steps::count(1);
+            if symbol.kind == SymbolKind::Function {
+                by_name
+                    .entry((symbol.language, simple_name(&symbol.qualified_name)))
+                    .or_default()
+                    .functions
+                    .push(symbol);
+            }
+        }
+        Self {
+            extraction,
+            by_name,
+        }
+    }
+
+    /// The one function that `test` can mean by `name`, with its expression.
+    ///
+    /// A textual call name is not enough to disambiguate overloads or two
+    /// modules exporting the same function. Prefer the same file, but stand
+    /// down unless that produces exactly one subject.
+    fn resolve(&self, test: &Symbol, name: &str) -> Option<(&'a Symbol, &str)> {
+        let same_name = self.by_name.get(&(test.language, name))?;
+        let by_file = same_name.expressions.get_or_init(|| {
+            let mut by_file: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            for symbol in &same_name.functions {
+                steps::count(1);
+                if let Some(expression) = implementation_expression_for(self.extraction, symbol) {
+                    by_file
+                        .entry(symbol.path.as_str())
+                        .or_default()
+                        .push((*symbol, expression));
+                }
+            }
+            by_file
+        });
+        let candidates = match by_file.get(test.path.as_str()) {
+            Some(same_file) => same_file,
+            None if by_file.len() == 1 => by_file.values().next()?,
+            None => return None,
+        };
+        let [(symbol, expression)] = candidates.as_slice() else {
+            return None;
+        };
+        Some((*symbol, expression.as_str()))
     }
 }
 

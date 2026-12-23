@@ -21,8 +21,9 @@
 //! every id unchanged (FR-051-AC-2). The current line is carried as a
 //! non-identity attribute, alongside the span the trace-tag binder reads.
 
-mod file_kinds;
+pub(crate) mod file_kinds;
 pub mod lean_bindings;
+mod line_count;
 #[cfg(all(
     test,
     any(
@@ -695,6 +696,7 @@ fn read_pending(
             },
         }
     }
+    out.sort();
     out
 }
 
@@ -704,6 +706,7 @@ fn read_pending(
 pub fn extract_file(path: &str, language: SourceLanguage, source: &str) -> SymbolExtraction {
     let mut out = SymbolExtraction::default();
     out.extend_with_file(path, language, source.to_string());
+    out.sort();
     out
 }
 
@@ -909,9 +912,6 @@ impl SymbolExtraction {
         self.diagnostics
             .extend(id_collision_diagnostics(path, &file_symbols));
         self.symbols.extend(file_symbols);
-        self.symbols.sort_by(|a, b| {
-            (&a.path, a.line, &a.qualified_name).cmp(&(&b.path, b.line, &b.qualified_name))
-        });
         self.files.push(SourceFile {
             path: path.to_string(),
             language,
@@ -919,6 +919,14 @@ impl SymbolExtraction {
             comments: file_comments,
             unattached_calls,
             unbalanced_braces,
+        });
+    }
+
+    /// Put symbols and files into path order, which [`Self::source_of`] and every
+    /// report rely on. Called once, after the last file.
+    fn sort(&mut self) {
+        self.symbols.sort_by(|a, b| {
+            (&a.path, a.line, &a.qualified_name).cmp(&(&b.path, b.line, &b.qualified_name))
         });
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
     }

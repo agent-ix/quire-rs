@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::lean_bindings::LeanDeclaration;
+use super::line_count::LinesBefore;
 use super::owners::Owners;
 use super::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
 use crate::filament::{CoreGraphEdgeRef, CoreGraphNodeRef};
@@ -1677,6 +1678,7 @@ fn bind_implements(
             }
         };
         for (candidate, line) in candidates {
+            let mut lines = LinesBefore::new(candidate);
             let mut partial = false;
             for caps in re.captures_iter(candidate) {
                 if marker.syntax.is_some()
@@ -1690,7 +1692,7 @@ fn bind_implements(
                 let Some(args) = caps.get(1) else { continue };
                 let mut bound_ids = Vec::new();
                 for trace_id in marker_ids(args.as_str()) {
-                    if let Some(mut range) = marker_range(symbol, candidate, &caps, &trace_id) {
+                    if let Some(mut range) = marker_range(symbol, &mut lines, &caps, &trace_id) {
                         range.line = line + range.line.saturating_sub(symbol.leading_line);
                         ranges.push(range);
                         continue;
@@ -1712,9 +1714,7 @@ fn bind_implements(
                 {
                     // The authored line of the ids, not of the match: a pattern
                     // opening with `^\s*` starts on a preceding blank line.
-                    let offset = caps
-                        .get(1)
-                        .map_or(0, |ids| candidate[..ids.start()].matches('\n').count());
+                    let offset = caps.get(1).map_or(0, |ids| lines.at(ids.start()));
                     graph.legacy_implements.push(LegacyImplementsUse {
                         path: symbol.path.clone(),
                         symbol: symbol.qualified_name.clone(),
@@ -2357,6 +2357,7 @@ fn verifies_form_ids(
             vec![(span.as_str(), symbol.leading_line)]
         };
         for (candidate, line) in candidates {
+            let mut lines = LinesBefore::new(candidate);
             for caps in re.captures_iter(candidate) {
                 if marker.syntax.is_some()
                     && !caps.get(0).is_some_and(|matched| {
@@ -2367,7 +2368,7 @@ fn verifies_form_ids(
                 }
                 let Some(args) = caps.get(1) else { continue };
                 for trace_id in marker_ids(args.as_str()) {
-                    if let Some(mut range) = marker_range(symbol, candidate, &caps, &trace_id) {
+                    if let Some(mut range) = marker_range(symbol, &mut lines, &caps, &trace_id) {
                         range.line = line + range.line.saturating_sub(symbol.leading_line);
                         ranges.push(range);
                         continue;
@@ -2401,7 +2402,7 @@ pub(crate) fn range_pattern() -> &'static Regex {
 /// the endpoints from.
 fn marker_range(
     symbol: &Symbol,
-    span: &str,
+    lines: &mut LinesBefore,
     caps: &regex::Captures<'_>,
     trace_id: &str,
 ) -> Option<RangeInTraceTag> {
@@ -2416,7 +2417,7 @@ fn marker_range(
     Some(RangeInTraceTag {
         path: symbol.path.clone(),
         symbol: symbol.qualified_name.clone(),
-        line: symbol.leading_line + span[..start].matches('\n').count(),
+        line: symbol.leading_line + lines.at(start),
         range_text: trace_id.to_string(),
     })
 }
