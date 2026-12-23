@@ -122,14 +122,15 @@ fn changes_test(path: &str, changes: &[&FileChange], base: &Tree, head: &Tree) -
 }
 
 /// The lines of `changed` that led to nothing. `settled` are the symbols whose change
-/// has an outcome.
+/// has an outcome. A line that such a symbol shares with other code is open too: a
+/// line range does not tell which of them changed.
 #[implements("FR-099-AC-2", "FR-099-AC-22")]
 pub(super) fn open_lines(
     changed: LineRange,
     settled: &[&Symbol],
     layout: &Layout,
 ) -> Vec<LineRange> {
-    uncovered_ranges(changed, settled)
+    let mut open: Vec<LineRange> = uncovered_ranges(changed, settled)
         .into_iter()
         .filter_map(|mut lines| {
             while lines.start <= lines.end && layout.is_blank(lines.start) {
@@ -140,7 +141,22 @@ pub(super) fn open_lines(
             }
             (lines.start <= lines.end).then_some(lines)
         })
-        .collect()
+        .collect();
+    let holds = |lines: &LineRange, line| (lines.start..=lines.end).contains(&line);
+    for shared in layout.shared_lines() {
+        let line = shared.line;
+        if holds(&changed, line)
+            && !shared.is_settled_by(settled)
+            && !open.iter().any(|lines| holds(lines, line))
+        {
+            open.push(LineRange {
+                start: line,
+                end: line,
+            });
+        }
+    }
+    open.sort_by_key(|lines| lines.start);
+    open
 }
 
 /// The tests that run changed shared test code: a suite, or a hook of a Unity

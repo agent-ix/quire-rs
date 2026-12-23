@@ -2145,6 +2145,17 @@ mod tests {
         .unwrap();
         assert_eq!(report.changed_symbols.len(), 2);
         let report = run(
+            "use std::fmt;\n",
+            "use std::fmt;\n",
+            FileChange {
+                path: "src/lib.rs".into(),
+                base: Some(LineRange { start: 1, end: 1 }),
+                head: Some(LineRange { start: 1, end: 1 }),
+            },
+        )
+        .unwrap();
+        assert_eq!(report.unmapped_changes.len(), 2);
+        let blank = run(
             "\n",
             "\n",
             FileChange {
@@ -2154,7 +2165,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(report.unmapped_changes.len(), 2);
+        assert_eq!(blank.unmapped_changes, []);
         let report = run(
             "use std::fmt;\nfn changed() {}\n",
             "use std::fmt;\nfn changed() {}\n",

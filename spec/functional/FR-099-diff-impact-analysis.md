@@ -258,6 +258,9 @@ engine.
   report it as an unmapped change, also when a symbol holds it. A line of a C++
   namespace outside its members is such a line, and so is a line of a TypeScript test
   outside any `describe` block whose title is computed.
+- When a changed line holds a symbol with an outcome and also other code of the same
+  body, the engine SHALL report the line as an unmapped change, unless each part of it
+  has an outcome. A line range does not tell which part changed.
 - When a test tag in the head revision names an id that the selection looks up and
   does not bind, the engine SHALL report the tag with its path, line and symbol,
   also when the change does not touch the file. Such a tag stands above a Unity
@@ -272,11 +275,11 @@ engine.
   unsupported source. Files that hold no tests by their kind are exempt: Markdown,
   AsciiDoc, reStructuredText, plain text, JSON, TOML, lock files, CSV, SVG, CSS and
   QSL. Every other file is reported, one without an ending included.
-- The engine does not read a test of the Unity fixture extension, `TEST(group, name)`
-  in a C file, as a test, because source extraction does not read it as one. It never
-  selects such a test.
-- When a tag above a test of the Unity fixture extension names an id that the
-  selection looks up, the engine SHALL report the tag as an unread test tag.
+- The engine never selects a test of the Unity fixture extension, `TEST(group, name)`
+  in a C file, because the C grammar does not follow that macro and extraction reads
+  nothing of the file.
+- When the head revision holds a file that extraction could not read, the engine SHALL
+  report the file for every change, so that the selection is incomplete.
 - The engine SHALL follow extracted caller edges to linked symbols no farther
   than the supplied finite depth when caller following is requested for an
   unlinked changed symbol.
@@ -360,8 +363,8 @@ engine.
 | FR-099-AC-19 | Given a C or C++ test or production symbol with a comment tag that names no requirement in the supplied specification, the report has an unresolved-id finding; the same symbol with an existing id has no tag finding. This holds for GoogleTest `TEST` and `TEST_F` and for a registered Unity test. A wrong id beside a valid one is a finding, and an id that a comment only refers to is not. | Test |
 | FR-099-AC-20 | In a build without the C or the C++ extractor, a changed file of that language has the status that its language is not in this build, the report names the language as unavailable, and the report is incomplete. | Test |
 | FR-099-AC-21 | A selected GoogleTest `TEST` or `TEST_F` has the filter `<suite>.<name>`; a parameterized or typed one has a pattern that matches each of its instances; a disabled one has a filter of a separate kind. A CppUTest test has the arguments that select it by group and name. A Unity test says that it has no filter. The caller-search result of a C or C++ symbol says that its language is not searched. | Test |
-| FR-099-AC-22 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
-| FR-099-AC-23 | A test tag for a looked-up id that is not read makes the report incomplete and is named, in an unchanged file too: on a C++ test with a syntax error, on a TypeScript test with a computed title, on a Python class or module, on a Unity function without a supplied runner, in a language without a declared `verifies` form, on a test of the Unity fixture extension, and in any uncovered file whose kind is not exempt. A tag that binds, an id used as data, and an id in a document are not named. | Test |
+| FR-099-AC-22 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A test that shares its line with an unread test leaves the line open. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
+| FR-099-AC-23 | A test tag for a looked-up id that is not read makes the report incomplete and is named, in an unchanged file too: on a C++ test with a syntax error, on a TypeScript test with a computed title, on a Python class or module, on a Unity function without a supplied runner, in a language without a declared `verifies` form, and in any uncovered file whose kind is not exempt. A tag that binds, an id used as data, and an id in a document are not named. A C file with a test of the Unity fixture extension is reported as unavailable. | Test |
 | FR-099-AC-24 | A Unity function that a supplied file registers, in another file or in a helper of `main`, is a test: it is selected by its id and its wrong id is a finding. A repository with separate runner files gives a complete selection for an unrelated change. A changed Unity hook selects the tests of its program. A file that defines or undefines a registration macro registers nothing and is reported. | Test |
 
 ## Dependencies

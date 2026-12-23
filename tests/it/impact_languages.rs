@@ -1302,3 +1302,33 @@ fn a_blank_line_or_white_space_that_means_something_is_a_change() {
         assert_eq!(open_after(path, line, source), [lines], "{path}");
     }
 }
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_line_that_a_test_shares_with_code_that_was_not_read_is_open() {
+    let line_1 = [LineRange { start: 1, end: 1 }];
+    let line_2 = [LineRange { start: 2, end: 2 }];
+    let ts = "t/a.test.ts";
+    let shared = "it(\"adds\", () => {}); it(title, () => {});\n";
+    assert_eq!(open_after(ts, 1, shared), line_1);
+    let around = format!("if (isFast) {{\n{shared}}}\n");
+    assert_eq!(open_after(ts, 2, &around), line_2);
+    // The end of one test and the start of the next one.
+    let end = "it(\"adds\", () => {\n}); it(title, () => {\n});\n";
+    assert_eq!(open_after(ts, 2, end), line_2);
+    let rust = "#[test] fn adds() {} const LIMIT: u8 = 1;\n";
+    assert_eq!(open_after("t/a.rs", 1, rust), line_1);
+
+    for (path, source) in [
+        (ts, "it(\"adds\", () => {}); it(\"drops\", () => {});\n"),
+        (
+            ts,
+            "it(\"adds\", () => { reset(); check(); }); // A comment.\n",
+        ),
+        ("t/a.rs", "#[test] fn adds() {}\n"),
+    ] {
+        let changes = head_lines(path, 1, 1);
+        let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
+        assert!(report.selection_complete, "{source}: {report:?}");
+    }
+}

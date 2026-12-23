@@ -4,7 +4,43 @@
 
 use std::collections::BTreeSet;
 
-use crate::symbols::{SourceFile, Symbol};
+use crate::symbols::Symbol;
+
+/// One-based line and column.
+type Position = (usize, usize);
+
+/// A line on which two members of one body meet, such as two statements.
+#[cfg_attr(
+    not(any(
+        feature = "rust-symbols",
+        feature = "python-symbols",
+        feature = "typescript-symbols",
+        feature = "c-symbols",
+        feature = "cpp-symbols"
+    )),
+    allow(dead_code)
+)]
+pub(super) struct SharedLine {
+    pub(super) line: usize,
+    /// Where the body starts, before every symbol for the file itself.
+    body: Position,
+    members: BTreeSet<Position>,
+}
+
+impl SharedLine {
+    /// Whether the change of `settled` accounts for the whole line: one of them holds
+    /// the body, or each member is one of them.
+    pub(super) fn is_settled_by(&self, settled: &[&Symbol]) -> bool {
+        let start = |symbol: &Symbol| (symbol.line, symbol.column);
+        settled
+            .iter()
+            .any(|symbol| start(symbol) < self.body && symbol.end_line >= self.line)
+            || self
+                .members
+                .iter()
+                .all(|member| settled.iter().any(|symbol| start(symbol) == *member))
+    }
+}
 
 /// The lines and `describe` blocks of one changed file.
 #[derive(Default)]
@@ -12,10 +48,12 @@ pub(super) struct Layout {
     /// The blank lines that are no part of a string or a comment.
     blank: BTreeSet<usize>,
     /// The position of each `describe` block that shows all its tests.
-    closed: BTreeSet<(usize, usize)>,
+    closed: BTreeSet<Position>,
     /// The lines on which a member of a `describe` block shares the line with
     /// another member or with a brace of the block.
     crowded: BTreeSet<usize>,
+    /// The lines that a symbol can share with code outside it.
+    shared: Vec<SharedLine>,
 }
 
 impl Layout {
@@ -29,6 +67,11 @@ impl Layout {
     /// under a name that no lookup finds.
     pub(super) fn is_closed(&self, symbol: &Symbol) -> bool {
         self.closed.contains(&(symbol.line, symbol.column))
+    }
+
+    /// The lines that a symbol can share with code outside it.
+    pub(super) fn shared_lines(&self) -> &[SharedLine] {
+        &self.shared
     }
 
     /// Whether `line` holds more than one member of a `describe` block.
@@ -45,7 +88,7 @@ impl Layout {
     feature = "cpp-symbols"
 )))]
 impl Layout {
-    pub(super) fn new(_: &SourceFile, _: &[&Symbol]) -> Self {
+    pub(super) fn new(_: &crate::symbols::SourceFile, _: &[&Symbol]) -> Self {
         Self::default()
     }
 }
@@ -63,14 +106,11 @@ mod syntax {
     use ix_trace_rs::implements;
     use quire_code_extraction::tree_sitter::Node;
 
-    use super::Layout;
+    use super::{Layout, Position, SharedLine};
     use crate::impact::files::{visit, with_tree};
     use crate::symbols::trace::is_file_symbol;
     use crate::symbols::{SourceFile, Symbol, SymbolKind};
     use crate::traceability::SourceLanguage;
-
-    /// One-based line and column.
-    type Position = (usize, usize);
 
     impl Layout {
         #[implements("FR-099-AC-2", "FR-099-AC-22")]
@@ -78,12 +118,10 @@ mod syntax {
             let blank = blank_lines(file);
             let registrations = registrations(symbols);
             let has_blocks = registrations.values().any(|is_suite| *is_suite);
-            if blank.is_empty() && !has_blocks {
-                return Self::default();
-            }
             with_tree(file, |root| {
                 let mut layout = Self {
                     blank: outside_text(root, blank),
+                    shared: shared_lines(root),
                     ..Self::default()
                 };
                 if has_blocks {
@@ -132,6 +170,67 @@ mod syntax {
         blank.into_values().collect()
     }
 
+    /// The lines on which two members of one body meet. Comments, attributes and
+    /// empty statements are no members: they belong to what they stand beside.
+    fn shared_lines(root: Node<'_>) -> Vec<SharedLine> {
+        let mut found = Vec::new();
+        visit(root, |node| {
+            if !matches!(
+                node.kind(),
+                "program"
+                    | "source_file"
+                    | "translation_unit"
+                    | "statement_block"
+                    | "declaration_list"
+                    | "class_body"
+                    | "field_declaration_list"
+                    | "preproc_if"
+                    | "preproc_ifdef"
+                    | "preproc_elif"
+                    | "preproc_elifdef"
+                    | "preproc_else"
+            ) {
+                return true;
+            }
+            let mut lines: BTreeMap<usize, BTreeSet<Position>> = BTreeMap::new();
+            let mut last: Option<Node<'_>> = None;
+            let mut cursor = node.walk();
+            for member in node.named_children(&mut cursor) {
+                if member.kind().contains("comment")
+                    || matches!(member.kind(), "attribute_item" | "empty_statement")
+                {
+                    continue;
+                }
+                let line = member.start_position().row + 1;
+                if let Some(last) = last.filter(|last| end_line(*last) == line) {
+                    let members = lines.entry(line).or_default();
+                    members.extend([position(last), position(member)]);
+                }
+                last = Some(member);
+            }
+            // The file itself is in no symbol.
+            let body = node.parent().map_or((0, 0), |_| position(node));
+            found.extend(lines.into_iter().map(|(line, members)| SharedLine {
+                line,
+                body,
+                members,
+            }));
+            true
+        });
+        found
+    }
+
+    /// The last line of `node`. The node of a preprocessor line ends with its line
+    /// break, at the start of the next line.
+    fn end_line(node: Node<'_>) -> usize {
+        let end = node.end_position();
+        if end.column == 0 && end.row > node.start_position().row {
+            end.row
+        } else {
+            end.row + 1
+        }
+    }
+
     /// The position of each TypeScript test and `describe` block, and whether it is a
     /// block.
     fn registrations(symbols: &[&Symbol]) -> BTreeMap<Position, bool> {
@@ -178,6 +277,9 @@ mod syntax {
             let mut last_row = body.start_position().row;
             let mut cursor = body.walk();
             for member in body.named_children(&mut cursor) {
+                if member.kind() == "comment" {
+                    continue;
+                }
                 if member.start_position().row == last_row {
                     layout.crowded.insert(last_row + 1);
                 }
@@ -261,8 +363,7 @@ mod syntax {
     ) -> bool {
         if !matches!(
             member.kind(),
-            "comment"
-                | "empty_statement"
+            "empty_statement"
                 | "expression_statement"
                 | "lexical_declaration"
                 | "variable_declaration"

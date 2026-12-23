@@ -289,8 +289,16 @@ mod with_extractors {
         assert_eq!(unread_test_tags(&report), [("Cart.Broken", 2)]);
         let report = run_beside(verifies_forms(), "t/a.c", fixture);
         assert_eq!(selected(&report), []);
-        let lines: Vec<usize> = unread_test_tags(&report).iter().map(|tag| tag.1).collect();
-        assert_eq!(lines, [2]);
+        // The C grammar does not follow this macro, so nothing of the file is read.
+        assert!(
+            report.findings.iter().any(|finding| matches!(
+                finding,
+                ImpactFinding::ExtractionUnavailable { path, side: RevisionSide::Head, .. }
+                    if path == "t/a.c"
+            )),
+            "{:?}",
+            report.findings
+        );
         assert!(!report.selection_complete);
 
         let mut forms = verifies_forms();
@@ -431,6 +439,21 @@ mod with_extractors {
             assert_eq!(selected(&report), [(path, test)]);
             assert!(report.selection_complete, "{path}: {report:?}");
         }
+    }
+
+    #[trace("FR-099-AC-22")]
+    #[test]
+    fn a_line_that_a_test_shares_with_other_code_is_open() {
+        let mixed = format!("{GTEST}TEST(Cart, Adds) {{}} int limit = 1;\n");
+        let tests = format!("{GTEST}TEST(Cart, Adds) {{}} TEST(Cart, Drops) {{}}\n");
+        assert_eq!(
+            open_after("t/a.cpp", 2, &mixed),
+            [LineRange { start: 2, end: 2 }]
+        );
+        assert_eq!(open_after("t/a.cpp", 2, &tests), []);
+        // The node of an include ends on the line of the test.
+        let single = format!("{GTEST}TEST(Cart, Adds) {{}}\n");
+        assert_eq!(open_after("t/a.cpp", 2, &single), []);
     }
 
     #[trace("FR-099-AC-22")]
