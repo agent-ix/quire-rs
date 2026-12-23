@@ -297,13 +297,18 @@ pub struct UnitContext {
 /// emits an `IterateRootMissing` diagnostic; validation surfaces the
 /// absence via the required-locator check on the units it produces).
 pub fn iteration_units(doc: &QuireDocument, iter: &IterateOver) -> Vec<UnitContext> {
-    let Some(root) = find_section_by_path(&doc.sections, &iter.section_path) else {
-        return Vec::new();
-    };
+    let first = || find_section_by_path(&doc.sections, &iter.section_path);
     match iter.kind {
-        IterateKind::Heading => iterate_heading_units(doc, root, iter.depth),
-        IterateKind::ListItem => iterate_list_units(doc, root),
-        IterateKind::TableRow => iterate_table_row_units(doc, root),
+        IterateKind::Heading => first()
+            .map(|root| iterate_heading_units(doc, root, iter.depth))
+            .unwrap_or_default(),
+        IterateKind::ListItem => first()
+            .map(|root| iterate_list_units(doc, root))
+            .unwrap_or_default(),
+        IterateKind::TableRow => sections_by_path(&doc.sections, &iter.section_path)
+            .into_iter()
+            .flat_map(|root| iterate_table_row_units(doc, root))
+            .collect(),
     }
 }
 
@@ -316,6 +321,7 @@ fn scope_to_section(parent_doc: &QuireDocument, section: &QuireSection) -> Quire
         sections: vec![section.clone()],
         raw: parent_doc.raw.clone(),
         frontmatter: parent_doc.frontmatter.clone(),
+        repeated_keys: Vec::new(),
     }
 }
 
@@ -404,44 +410,60 @@ fn iterate_list_units(parent_doc: &QuireDocument, root: &QuireSection) -> Vec<Un
                 }],
                 raw: parent_doc.raw.clone(),
                 frontmatter: parent_doc.frontmatter.clone(),
+                repeated_keys: Vec::new(),
             };
             UnitContext { fields: m, scope }
         })
         .collect()
 }
 
+/// One unit for each row of every table of `root` (FR-010-AC-12).
 fn iterate_table_row_units(parent_doc: &QuireDocument, root: &QuireSection) -> Vec<UnitContext> {
-    match crate::query::parse_table(&root.content) {
-        Some(t) => t
-            .rows
-            .into_iter()
-            .map(|row| {
-                let heading = row.join("\t");
-                let mut m = Map::new();
-                for (i, cell) in row.into_iter().enumerate() {
-                    let key = t.headers.get(i).cloned().unwrap_or_else(|| i.to_string());
-                    m.insert(key, Value::String(cell));
-                }
-                let scope = QuireDocument {
-                    preamble: None,
-                    sections: vec![QuireSection {
-                        id: format!("{}-row", root.id),
-                        block_id: None,
-                        heading,
-                        level: root.level.saturating_add(1),
-                        content: String::new(),
-                        children: Vec::new(),
-                        start_line: root.start_line,
-                        end_line: root.end_line,
-                    }],
-                    raw: parent_doc.raw.clone(),
-                    frontmatter: parent_doc.frontmatter.clone(),
-                };
-                UnitContext { fields: m, scope }
-            })
-            .collect(),
-        None => Vec::new(),
+    let mut units = Vec::new();
+    for found in crate::query::tables_within(root) {
+        let headers = &found.table.headers;
+        for (row, _) in found.rows() {
+            let fields = headers
+                .iter()
+                .cloned()
+                .zip(row.iter().cloned().map(Value::String))
+                .collect();
+            let scope = QuireDocument {
+                preamble: None,
+                sections: vec![QuireSection {
+                    id: format!("{}-row", root.id),
+                    block_id: None,
+                    heading: row.join("\t"),
+                    level: root.level.saturating_add(1),
+                    content: String::new(),
+                    children: Vec::new(),
+                    start_line: root.start_line,
+                    end_line: root.end_line,
+                }],
+                raw: parent_doc.raw.clone(),
+                frontmatter: parent_doc.frontmatter.clone(),
+                repeated_keys: Vec::new(),
+            };
+            units.push(UnitContext { fields, scope });
+        }
     }
+    units
+}
+
+/// Every section that `path` leads to, in document order.
+fn sections_by_path<'a>(sections: &'a [QuireSection], path: &[String]) -> Vec<&'a QuireSection> {
+    let Some((name, rest)) = path.split_first() else {
+        return Vec::new();
+    };
+    let named = sections
+        .iter()
+        .filter(|section| section.heading.eq_ignore_ascii_case(name));
+    if rest.is_empty() {
+        return named.collect();
+    }
+    named
+        .flat_map(|section| sections_by_path(&section.children, rest))
+        .collect()
 }
 
 fn find_section_by_path<'a>(

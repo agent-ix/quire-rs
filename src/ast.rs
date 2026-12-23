@@ -12,6 +12,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::parser::RepeatedKey;
+
 /// One heading-bounded section of a parsed markdown document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuireSection {
@@ -56,6 +58,10 @@ pub struct QuireDocument {
     /// Parsed frontmatter map, or `None` if absent or malformed
     /// (FR-006 fallback semantics).
     pub frontmatter: Option<Map<String, Value>>,
+    /// The keys the frontmatter gives more than once in one mapping. The map
+    /// has the last value of each (FR-006-AC-8).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repeated_keys: Vec<RepeatedKey>,
 }
 
 impl QuireDocument {
@@ -66,6 +72,7 @@ impl QuireDocument {
             sections: Vec::new(),
             raw: String::new(),
             frontmatter: None,
+            repeated_keys: Vec::new(),
         }
     }
 }

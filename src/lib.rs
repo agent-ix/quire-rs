@@ -50,6 +50,7 @@ pub mod symbols;
 pub mod traceability;
 pub mod validate;
 pub mod validate_document;
+mod validation_stack;
 pub mod vocab;
 pub mod writeback;
 
@@ -66,7 +67,7 @@ pub use clauses::{
 };
 pub use parser::{
     extract_frontmatter, parse_body, parse_document, parse_header, FrontmatterResult,
-    FrontmatterStatus, Header, Heading,
+    FrontmatterStatus, Header, Heading, RepeatedKey,
 };
 // Query API (FR-010).
 pub use query::{
@@ -160,3 +161,4 @@ pub use corpus::{
 };
 // Unlinked-reference detection + autofix suggestions (FR-039, ADR 0007).
 pub use corpus::{unlinked_references, UnlinkedFix, UnlinkedReason, UnlinkedReference};
+pub use corpus::{InputsUnread, UnreadInput, UnreadReason};

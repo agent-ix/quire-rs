@@ -338,17 +338,25 @@ fn registry_policy_requires_one_disposition_per_family_and_one_declaration_per_v
     let duplicate_disposition = |first: &str, second: &str| {
         format!("{start}  path_policies:\n{policy_start}{first}{second}")
     };
-    for manifest in [
-        omit,
-        duplicate,
-        duplicate_disposition(&present, refusal),
-        duplicate_disposition(refusal, &present),
-    ] {
+    for manifest in [omit, duplicate] {
         let modules = PathQueryModules::from_registry(&registry(&manifest));
         let error = query_paths(None, &modules, &request(&request_body()))
             .expect_err("invalid loaded policy");
         assert_eq!(error.code, PathQueryErrorCode::InvalidPolicy);
         assert_eq!(error.subject, "acme/telemetry@1");
+    }
+    for manifest in [
+        duplicate_disposition(&present, refusal),
+        duplicate_disposition(refusal, &present),
+    ] {
+        let error = Registry::from_inline_parts(manifest.as_bytes(), &BTreeMap::new())
+            .expect_err("a family given twice is a repeated key");
+        assert!(
+            error
+                .to_string()
+                .contains("acme/paths:telemetry' is given twice"),
+            "{error}"
+        );
     }
 }
 
@@ -384,6 +392,35 @@ fn revision_checks_precede_seeds_and_unreadable_declarations_degrade_coverage() 
         report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>(),
         [GapCode::MissingMember, GapCode::PartialSource]
     );
+}
+
+#[test]
+#[trace("FR-103-AC-12")]
+fn a_repeated_frontmatter_key_makes_its_member_partial() {
+    let registry = registry(MANIFEST);
+    let modules = PathQueryModules::from_registry(&registry);
+    let gaps = |fields: &str| {
+        let source = format!("---\nid: NODE\nobject: node\ntype: node\n{fields}---\n");
+        let spec = Spec::from_members(vec![CorpusMember {
+            identity: Some("acme/turbine".to_owned()),
+            load: load_documents(vec![(PathBuf::from("spec/source.md"), source)]),
+        }])
+        .unwrap();
+        let snapshots = [SnapshotMember {
+            repo: "acme/turbine".to_owned(),
+            revision: "production-2".to_owned(),
+            coverage: Coverage::Complete,
+        }];
+        let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+        let mut input = request_body();
+        input["members"][0]["revision"] = json!("production-2");
+        input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+        input["steps"] = json!([]);
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>()
+    };
+    assert!(gaps("status: a\nstatus: b\n").contains(&GapCode::PartialSource));
+    assert!(!gaps("status: a\n").contains(&GapCode::PartialSource));
 }
 
 #[test]
@@ -545,4 +582,119 @@ fn contradictory_native_records_are_reported_when_the_corpus_is_absent() {
             record_revision: "run-1".to_owned(),
         })
     );
+}
+
+/// PLAT-2581: a member with a document that was not read never gives a
+/// complete report, and the report names the document.
+#[test]
+#[trace("FR-103-AC-4", "FR-103-AC-11")]
+fn a_member_with_an_unread_document_is_partial_and_names_it() {
+    let registry = registry(MANIFEST);
+    let modules = PathQueryModules::from_registry(&registry);
+    let target = "---\nid: HISTORIAN\nobject: node\ntype: node\n---\n# Historian\n";
+    let source = "---\nid: SENSOR\nobject: node\ntype: node\nrelationships:\n  - type: telemetry\n    target: ix://acme/archive/HISTORIAN\n---\n# Sensor\n";
+    let gaps_of = |load| {
+        let spec = Spec::from_members(vec![CorpusMember {
+            identity: Some("acme/archive".to_owned()),
+            load,
+        }])
+        .unwrap();
+        let corpus = PathQueryCorpus::from_spec(
+            &spec,
+            &registry,
+            &[SnapshotMember {
+                repo: "acme/archive".to_owned(),
+                revision: "archive-4".to_owned(),
+                coverage: Coverage::Complete,
+            }],
+        )
+        .unwrap();
+        let mut input = request_body();
+        input["seeds"] = json!(["ix://acme/archive/HISTORIAN"]);
+        input["members"] =
+            json!([{"repo":"acme/archive", "revision":"archive-4", "coverage":"complete"}]);
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        assert_eq!(
+            report.status == ReportStatus::Complete,
+            report.gaps.is_empty()
+        );
+        report
+            .gaps
+            .into_iter()
+            .map(|gap| (gap.code, gap.repo, gap.reference))
+            .collect::<Vec<_>>()
+    };
+    let gap = |path: &str| {
+        (
+            GapCode::PartialSource,
+            Some("acme/archive".to_owned()),
+            Some(path.to_owned()),
+        )
+    };
+    let load = |text: &str| {
+        load_documents(vec![
+            (PathBuf::from("spec/historian.md"), target.to_owned()),
+            (PathBuf::from("spec/sensor.md"), text.to_owned()),
+        ])
+    };
+
+    // Frontmatter without its closing fence.
+    let unclosed = source.replace("---\n# Sensor\n", "\nThe sensor.\n");
+    assert_eq!(gaps_of(load(&unclosed)), [gap("spec/sensor.md")]);
+    // The same below a comment and below a blank line, and a block that lost its
+    // opening fence.
+    for damaged in [
+        unclosed.replacen("---\n", "---\n# grant record\n", 1),
+        unclosed.replacen("---\n", "---\n\n", 1),
+        source.replacen("---\n", "", 1),
+    ] {
+        assert_eq!(
+            gaps_of(load(&damaged)),
+            [gap("spec/sensor.md")],
+            "{damaged}"
+        );
+    }
+    // No frontmatter at all, under a heading that states an id.
+    assert_eq!(
+        gaps_of(load("# SENSOR-1\n\nThe sensor.\n")),
+        [gap("spec/sensor.md")]
+    );
+    // A document of a type in the wrong letter case, and one with a relationship
+    // that cannot be read.
+    for (from, to) in [
+        ("\ntype: node", "\ntype: Node"),
+        ("- type: telemetry", "- type: false"),
+    ] {
+        let text = source.replace(from, to);
+        assert_ne!(text, source);
+        assert_eq!(gaps_of(load(&text)), [gap("spec/sensor.md")], "{to}");
+    }
+    // A document that the caller of the engine could not read.
+    let mut skipped = load(source);
+    skipped.diagnostics.push(Diagnostic::DocumentUnreadable {
+        path: PathBuf::from("spec/other.md"),
+        reason: "symbolic link not followed".to_owned(),
+    });
+    assert_eq!(gaps_of(skipped), [gap("spec/other.md")]);
+    // Everything was read, and a README is no document.
+    assert_eq!(gaps_of(load(source)), []);
+    assert_eq!(gaps_of(load("# Sensors\n\nWhat is in here.\n")), []);
+
+    // The same from a directory: a linked document and a linked folder.
+    let temp = tempfile::tempdir().expect("walk fixture directory");
+    let write = |path: &str, text: &str| {
+        let path = temp.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("spec/historian.md", target);
+    write("shared/sensor.md", source);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let spec = temp.path().join("spec");
+        symlink("../shared/sensor.md", spec.join("sensor.md")).unwrap();
+        symlink("../shared", spec.join("shared")).unwrap();
+        assert_eq!(gaps_of(load_repo(&spec)), [gap("sensor.md"), gap("shared")]);
+    }
 }

@@ -1086,6 +1086,7 @@ fn c_functions_are_listed_under_their_own_names() {
             ("lamp_visit", 10),
             ("lamp_old", 11),
             ("lamp_older", 12),
+            ("lamp_state", 15),
             ("lamp_count", 16),
         ])
     );
@@ -1506,6 +1507,64 @@ fn expected_claims(rows: &[(&str, &str)]) -> Vec<(String, String)> {
     rows.iter()
         .map(|(id, symbol)| ((*id).to_owned(), (*symbol).to_owned()))
         .collect()
+}
+
+/// An unnamed `typedef` of a struct, union and enum, each marked, and forms that
+/// give the type no name of its own.
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+const UNNAMED_TYPEDEFS: &str = concat!(
+    "// implements: FR-001-AC-1\n",
+    "typedef struct { int a; } lamp_t;\n",
+    "// implements: FR-001-AC-2\n",
+    "typedef union {\n",
+    "  int a;\n",
+    "  float b;\n",
+    "} cell_t;\n",
+    "// implements: FR-001-AC-3\n",
+    "typedef enum { OFF, ON } mode_t, *mode_ref;\n",
+    "// implements: FR-001-AC-4\n",
+    "typedef struct { int a; } *only_pointer_t;\n",
+    "// implements: FR-001-AC-5\n",
+    "typedef struct { int a; } pair_t[2];\n",
+);
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn assert_unnamed_typedefs_are_marked(path: &str) {
+    assert_eq!(
+        names_and_lines(path, UNNAMED_TYPEDEFS),
+        expected(&[("lamp_t", 2), ("cell_t", 4), ("mode_t", 9)])
+    );
+    assert_eq!(
+        claims(path, UNNAMED_TYPEDEFS),
+        expected_claims(&[
+            ("FR-001-AC-1", "lamp_t"),
+            ("FR-001-AC-2", "cell_t"),
+            ("FR-001-AC-3", "mode_t"),
+        ])
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-60", "FR-051-AC-61")]
+#[test]
+fn a_marked_unnamed_c_typedef_is_a_symbol_under_its_typedef_name() {
+    assert_unnamed_typedefs_are_marked("src/lamp.c");
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-60", "FR-051-AC-61")]
+#[test]
+fn a_marked_unnamed_cpp_typedef_is_a_symbol_under_its_typedef_name() {
+    assert_unnamed_typedefs_are_marked("src/lamp.cpp");
+    let source = concat!(
+        "typedef struct {\n",
+        "  int get() { return 1; }\n",
+        "} lamp_t;\n",
+    );
+    assert_eq!(
+        names_and_lines("src/lamp.cpp", source),
+        expected(&[("lamp_t", 1), ("lamp_t.get", 2)])
+    );
 }
 
 #[cfg(feature = "c-symbols")]

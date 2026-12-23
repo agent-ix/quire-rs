@@ -8,9 +8,12 @@
 
 use std::path::Path;
 
+use ix_trace_rs::implements;
+
 use crate::ast::QuireDocument;
-use crate::corpus::walk::{discover_files, is_document, WalkOptions};
+use crate::corpus::walk::{discover_files_observed, not_a_document, read_text, WalkOptions};
 use crate::corpus::Spec;
+use crate::diagnostic::Diagnostic;
 use crate::query::{self, ListPattern};
 
 /// Harvest the repo's project glossary terms from an **already-loaded** `Spec`:
@@ -61,32 +64,39 @@ pub fn glossary_terms_from_path(root: &Path) -> Vec<String> {
 /// away from the cause. The diagnostic is the same
 /// [`Diagnostic::DocumentWithoutFrontmatter`](crate::diagnostic::Diagnostic)
 /// the walk emits, because it is the same rule.
-pub fn glossary_terms_from_path_with_diagnostics(
-    root: &Path,
-) -> (Vec<String>, Vec<crate::diagnostic::Diagnostic>) {
+pub fn glossary_terms_from_path_with_diagnostics(root: &Path) -> (Vec<String>, Vec<Diagnostic>) {
     let opts = WalkOptions::default();
     let mut terms: Vec<String> = Vec::new();
-    let mut diagnostics: Vec<crate::diagnostic::Diagnostic> = Vec::new();
-    for path in discover_files(root, &opts) {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
+    let mut diagnostics: Vec<Diagnostic> = Vec::new();
+    let discovery = discover_files_observed(root, &opts);
+    diagnostics.extend(discovery.diagnostics(root));
+    for path in discovery.files {
+        let text = match read_text(&path) {
+            Ok(text) => text,
+            Err(diagnostic) => {
+                diagnostics.push(diagnostic);
+                continue;
+            }
         };
-        // Same membership rule as the corpus walk (CR-044). `discover_files`
+        // Same membership rule as the corpus walk (CR-044). The walk
         // used to apply a `{README.md, tests.md}` skip that this function
         // inherited without asking for it; when the skip went, the scope here
         // would have silently widened to every stray `.md`. A repository's
         // ubiquitous language is defined by its documents, so a file that is
         // not a document does not get to name terms.
-        if !is_document(&text) {
+        //
+        // The borrowing extraction: the owning variant copied the whole body to
+        // answer a yes/no question (CR-046 leftover, removed CR-055).
+        let extracted = crate::parser::frontmatter::extract_frontmatter_ref(&text);
+        if extracted.frontmatter.is_none() {
+            let diagnostic = not_a_document(&path, &text, extracted.status);
             // Reported only when the file looked like it meant to contribute:
             // every README under the root is frontmatter-less and legitimately
-            // so, and warning about each would bury the one that matters.
-            if has_glossary_heading(&text) {
-                diagnostics.push(crate::diagnostic::Diagnostic::DocumentWithoutFrontmatter {
-                    path: path.clone(),
-                    malformed: crate::parser::frontmatter::extract_frontmatter_ref(&text).status
-                        == crate::parser::FrontmatterStatus::Malformed,
-                });
+            // so, and warning about each would bury the one that matters. A
+            // file that is no text has no heading to tell by.
+            let unreadable = matches!(diagnostic, Diagnostic::DocumentUnreadable { .. });
+            if unreadable || has_glossary_heading(&text) {
+                diagnostics.push(diagnostic);
             }
             continue;
         }
@@ -136,7 +146,7 @@ fn collect_doc_terms(doc: &QuireDocument, terms: &mut Vec<String>) {
     // `## Terms` table — a `Glossary` artifact.
     push_table_terms(doc, "Terms", terms);
     // `## Ubiquitous Language` — bullet form (`- **Term** — …`) …
-    if let Some(section) = query::section(doc, "Ubiquitous Language") {
+    for section in query::sections_named(doc, "Ubiquitous Language") {
         for item in query::parse_bullet_list(&section.content, Some(ListPattern::BoldDescription)) {
             push_term(&item.title, terms);
         }
@@ -145,20 +155,19 @@ fn collect_doc_terms(doc: &QuireDocument, terms: &mut Vec<String>) {
     push_table_terms(doc, "Ubiquitous Language", terms);
 }
 
-/// Push the `Term`/`Name` column of a named section's table into `out`.
+/// Push the `Term`/`Name` column of every table of a named section into `out`.
+#[implements("FR-044-AC-9")]
 fn push_table_terms(doc: &QuireDocument, heading: &str, out: &mut Vec<String>) {
-    let Some(table) = query::table_from_section(doc, heading) else {
-        return;
-    };
-    let Some(idx) = table.headers.iter().position(|h| {
-        let h = h.trim().to_ascii_lowercase();
-        h == "term" || h == "name"
-    }) else {
-        return;
-    };
-    for row in &table.rows {
-        if let Some(cell) = row.get(idx) {
-            push_term(cell, out);
+    for table in query::tables_under(doc, heading) {
+        let column = table.table.headers.iter().position(|h| {
+            let h = h.trim().to_ascii_lowercase();
+            h == "term" || h == "name"
+        });
+        let Some(column) = column else {
+            continue;
+        };
+        for (row, _) in table.rows() {
+            push_term(&row[column], out);
         }
     }
 }
@@ -263,7 +272,7 @@ mod tests {
     // this scanner reads raw text rather than (CR-044)
     // building a `Spec`, so it needs the membership rule applied explicitly.
     // It used to inherit the walk's `{README.md, tests.md}` skip through
-    // `discover_files`; when that skip went, the scope here would have widened
+    // the walk; when that skip went, the scope here would have widened
     // in silence to every stray `.md`. A repository's ubiquitous language is
     // defined by its documents.
     #[trace("FR-024-AC-11")]

@@ -20,6 +20,7 @@
 use crate::ast::{QuireDocument, QuireSection};
 use crate::error::QuireError;
 use crate::query::section as q_section;
+use ix_trace_rs::implements;
 
 /// Replace the content of the section whose heading matches
 /// `heading` (case-insensitive, section-number-prefix normalized
@@ -75,33 +76,15 @@ fn find_block_by_id<'d>(sections: &'d [QuireSection], block_id: &str) -> Option<
     None
 }
 
-/// Compute the byte offset where the post-frontmatter body begins
-/// inside `doc.raw`. Mirrors the boundary that `extract_frontmatter`
-/// uses, so line indices stay aligned.
+/// The byte offset in `raw` where the body begins, taken from the extraction
+/// that the parser counts its lines from. A block that is not a YAML mapping is
+/// body text there, so it is body text here too.
+#[implements("FR-022-AC-8")]
 fn body_start_offset(raw: &str) -> usize {
-    let stripped_offset = if raw.starts_with('\u{FEFF}') { 3 } else { 0 };
-    let rest = &raw[stripped_offset..];
-    let opening: usize = if let Some(_r) = rest.strip_prefix("---\n") {
-        4
-    } else if let Some(_r) = rest.strip_prefix("---\r\n") {
-        5
-    } else {
-        return stripped_offset;
-    };
-    let after_open = &rest[opening..];
-    let close_rel = match after_open.find("\n---") {
-        Some(p) => p,
-        None => return stripped_offset,
-    };
-    let body_tail = &after_open[close_rel + 4..];
-    let consumed_after = if body_tail.starts_with("\r\n") {
-        2
-    } else if body_tail.starts_with('\n') {
-        1
-    } else {
-        0
-    };
-    stripped_offset + opening + close_rel + 4 + consumed_after
+    raw.len()
+        - crate::parser::frontmatter::extract_frontmatter_ref(raw)
+            .body
+            .len()
 }
 
 /// Splice `new_content` into the section's content range, returning
@@ -194,6 +177,9 @@ fn splice_block(
     out.push_str(&doc.raw[abs_end..]);
     Ok(out)
 }
+
+#[cfg(test)]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {

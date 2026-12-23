@@ -87,6 +87,7 @@ All new module-level functions SHALL release the GIL for the duration of the Rus
 | FR-028-AC-9 | `ExtractionContext.from_object_types([...]).extract(name, text)` returns the same records and emitted edges as the Rust extractor for equivalent compiled ObjectTypes, without reading a module root or `.ix` registry. | Test |
 | FR-028-AC-10 | `ExtractionContext` accepts both a bare list of ObjectType dicts and the core API envelope `{items: [...]}`. | Test |
 | FR-028-AC-11 | `quire.check_grammar` and `quire.classify_properties` raise `QuireSchemaError` naming the path when `module_root` is absent from disk, is a file, is a directory with no module, is a module whose manifest does not load, or is an unexpanded `~` module directory; both accept a module directory and a search root that holds one. | Test |
+| FR-028-AC-12 | `Spec.unread_documents(registry=None, root=None)` returns the unread documents of [FR-024](./FR-024-parallel-repo-walk.md) as dicts with the keys `path`, `reason` and `message`, and an empty list when every document was read. | Test |
 
 ## Dependencies
 

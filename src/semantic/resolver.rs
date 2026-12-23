@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
+use super::ref_depth::{check_ref_depth, MAX_SCHEMA_FILES};
 use crate::loader::compile::{
     check_number_range, schema_draft, schema_options, RetrievedDocuments,
 };
@@ -371,6 +372,7 @@ fn walk_documents(
         &mut documents,
         &mut stack,
         &mut import_refs,
+        &mut BTreeMap::new(),
     )?;
     Ok((documents, import_refs))
 }
@@ -439,6 +441,8 @@ pub(crate) fn compile_with_settings(
         )
     };
     check_number_range(schema).map_err(|e| not_schema(&e))?;
+    check_ref_depth(schema, documents, jsonschema::Draft::Draft7)
+        .map_err(|e| SemanticFailure::error("semantic.schema-ref-depth", "", e))?;
     // Each resolved document is registered under its own id; one that
     // declares no `$schema` is read as draft-07, as `schema_options` does for
     // the root.
@@ -475,7 +479,9 @@ struct Walk<'a> {
     imports: &'a [String],
 }
 
-#[implements("FR-076-AC-27")]
+/// Adds `doc` and every document it reaches to `documents`. Returns how many files
+/// the longest chain from `doc` on has.
+#[implements("FR-076-AC-27", "FR-069-AC-58")]
 fn walk(
     ctx: &Walk,
     doc: &Value,
@@ -483,7 +489,8 @@ fn walk(
     documents: &mut BTreeMap<String, Value>,
     stack: &mut Vec<String>,
     import_refs: &mut Vec<ImportRef>,
-) -> Result<(), SemanticFailure> {
+    chains: &mut BTreeMap<String, usize>,
+) -> Result<usize, SemanticFailure> {
     let Walk {
         siblings,
         bundle,
@@ -501,9 +508,18 @@ fn walk(
             format!("$ref cycle: {}", cycle.join(" -> ")),
         ));
     }
-    if documents.contains_key(id) {
-        return Ok(());
+    let known = chains.get(id).copied();
+    if stack.len() + known.unwrap_or(1) > MAX_SCHEMA_FILES {
+        return Err(SemanticFailure::error(
+            "semantic.schema-ref-depth",
+            "",
+            format!("a $ref chain of more than {MAX_SCHEMA_FILES} schema files runs through {id}"),
+        ));
     }
+    if let Some(chain) = known {
+        return Ok(chain);
+    }
+    let mut longest = 0;
     stack.push(id.to_string());
     let mut refs = Vec::new();
     collect_refs(doc, &mut refs);
@@ -525,7 +541,8 @@ fn walk(
                 url: url.to_string(),
             });
         } else if let Some(child) = embedded::located_relation_schema(url) {
-            walk(ctx, &child, url, documents, stack, import_refs)?;
+            let chain = walk(ctx, &child, url, documents, stack, import_refs, chains)?;
+            longest = longest.max(chain);
         } else if let Some(rest) = url.strip_prefix(embedded::SEMANTIC_CORE_BASE) {
             // A semantic-core `$ref` resolves to the one embedded bundle by
             // file name; the version segment of the URL is not consulted.
@@ -539,7 +556,16 @@ fn walk(
             };
             let canonical = format!("{core_base}{name}");
             let child: Value = serde_json::from_str(text).expect("embedded schema is JSON");
-            walk(ctx, &child, &canonical, documents, stack, import_refs)?;
+            let chain = walk(
+                ctx,
+                &child,
+                &canonical,
+                documents,
+                stack,
+                import_refs,
+                chains,
+            )?;
+            longest = longest.max(chain);
             if url != canonical {
                 if let Some(doc) = documents.get(&canonical).cloned() {
                     documents.insert(url.to_string(), doc);
@@ -547,7 +573,10 @@ fn walk(
             }
         } else if let Some(name) = url.strip_prefix(module_base) {
             match siblings(name) {
-                Some(Ok(child)) => walk(ctx, &child, url, documents, stack, import_refs)?,
+                Some(Ok(child)) => {
+                    let chain = walk(ctx, &child, url, documents, stack, import_refs, chains)?;
+                    longest = longest.max(chain);
+                }
                 Some(Err(e)) => {
                     return Err(SemanticFailure::error(
                         "semantic.data-schema-not-json",
@@ -573,5 +602,6 @@ fn walk(
     }
     stack.pop();
     documents.insert(id.to_string(), doc.clone());
-    Ok(())
+    chains.insert(id.to_string(), longest + 1);
+    Ok(longest + 1)
 }

@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::loader::LoadedModule;
@@ -328,6 +329,7 @@ impl ClauseSet {
         Ok(())
     }
 
+    #[implements("FR-073-AC-3", "FR-073-AC-13")]
     pub fn evaluate(&self, context: &BTreeMap<String, String>) -> ClauseBindingReport {
         let clauses = self
             .clauses
@@ -336,6 +338,10 @@ impl ClauseSet {
                 let (outcome, reasons) = match &clause.applicability {
                     None => (BindingOutcome::Binding, Vec::new()),
                     Some(expr) => evaluate_expr(expr, context, &self.classification_dimensions),
+                };
+                let reasons = match outcome {
+                    BindingOutcome::Binding => Vec::new(),
+                    BindingOutcome::NotBinding | BindingOutcome::Unresolved => reasons,
                 };
                 ClauseBinding {
                     clause_id: clause.id.clone(),
@@ -606,6 +612,12 @@ pub(crate) fn load_clause_set(root: &Path, relative: &Path) -> Result<ClauseSet,
             reason: error.to_string(),
         })?
     } else {
+        crate::parser::repeated_keys::refuse_repeated_keys(&bytes, 1).map_err(|reason| {
+            ClauseSetError::Read {
+                path: canonical.display().to_string(),
+                reason,
+            }
+        })?;
         serde_yaml::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
             path: canonical.display().to_string(),
             reason: error.to_string(),
@@ -674,6 +686,9 @@ fn validate_dimension_value(
     Ok(())
 }
 
+/// The outcome of `expr` and the reasons for it. A satisfied term gives its reasons
+/// too, because a `not` around it needs them.
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn evaluate_expr(
     expr: &ApplicabilityExpr,
     context: &BTreeMap<String, String>,
@@ -701,15 +716,19 @@ fn evaluate_expr(
         }
         ApplicabilityExpr::Eq { dimension, value } => {
             match context_value(context, dimensions, dimension) {
-                Ok(actual) if actual == value => (BindingOutcome::Binding, Vec::new()),
-                Ok(_) => (BindingOutcome::NotBinding, Vec::new()),
+                Ok(actual) => (
+                    binding_if(actual == value),
+                    vec![value_reason(dimension, actual)],
+                ),
                 Err(reason) => (BindingOutcome::Unresolved, vec![reason]),
             }
         }
         ApplicabilityExpr::In { dimension, values } => {
             match context_value(context, dimensions, dimension) {
-                Ok(actual) if values.contains(actual) => (BindingOutcome::Binding, Vec::new()),
-                Ok(_) => (BindingOutcome::NotBinding, Vec::new()),
+                Ok(actual) => (
+                    binding_if(values.contains(actual)),
+                    vec![value_reason(dimension, actual)],
+                ),
                 Err(reason) => (BindingOutcome::Unresolved, vec![reason]),
             }
         }
@@ -722,10 +741,10 @@ fn evaluate_expr(
             let actual_rank = order.iter().position(|level| level.contains(actual));
             let threshold_rank = order.iter().position(|level| level.contains(value));
             match (actual_rank, threshold_rank) {
-                (Some(actual), Some(threshold)) if actual >= threshold => {
-                    (BindingOutcome::Binding, Vec::new())
-                }
-                (Some(_), Some(_)) => (BindingOutcome::NotBinding, Vec::new()),
+                (Some(rank), Some(threshold)) => (
+                    binding_if(rank >= threshold),
+                    vec![value_reason(dimension, actual)],
+                ),
                 _ => (
                     BindingOutcome::Unresolved,
                     vec![BindingReason {
@@ -763,37 +782,74 @@ fn context_value<'a>(
     Ok(actual)
 }
 
-fn combine_all(
-    evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
-) -> (BindingOutcome, Vec<BindingReason>) {
-    let mut unresolved = Vec::new();
-    for (outcome, reasons) in evaluations {
-        match outcome {
-            BindingOutcome::NotBinding => return (BindingOutcome::NotBinding, Vec::new()),
-            BindingOutcome::Unresolved => unresolved.extend(reasons),
-            BindingOutcome::Binding => {}
-        }
-    }
-    if unresolved.is_empty() {
-        (BindingOutcome::Binding, unresolved)
+/// The outcome of a term whose context value is known.
+const fn binding_if(satisfied: bool) -> BindingOutcome {
+    if satisfied {
+        BindingOutcome::Binding
     } else {
-        (BindingOutcome::Unresolved, unresolved)
+        BindingOutcome::NotBinding
     }
 }
 
+/// The context value that decided a term.
+#[implements("FR-073-AC-13")]
+fn value_reason(dimension: &str, actual: &str) -> BindingReason {
+    BindingReason {
+        code: "context_value".into(),
+        dimension: Some(dimension.into()),
+        message: format!("{dimension} is {actual:?}"),
+    }
+}
+
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
+fn combine_all(
+    evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
+) -> (BindingOutcome, Vec<BindingReason>) {
+    combine(
+        evaluations,
+        BindingOutcome::NotBinding,
+        BindingOutcome::Binding,
+    )
+}
+
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn combine_any(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
 ) -> (BindingOutcome, Vec<BindingReason>) {
+    combine(
+        evaluations,
+        BindingOutcome::Binding,
+        BindingOutcome::NotBinding,
+    )
+}
+
+/// Combine terms of which one with the outcome `decisive` decides alone. Without
+/// one, an unresolved term leaves the result open, with the reasons of every
+/// unresolved term; else it is `otherwise`, naming each reason of the terms once.
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
+fn combine(
+    evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
+    decisive: BindingOutcome,
+    otherwise: BindingOutcome,
+) -> (BindingOutcome, Vec<BindingReason>) {
     let mut unresolved = Vec::new();
+    let mut resolved = Vec::new();
     for (outcome, reasons) in evaluations {
-        match outcome {
-            BindingOutcome::Binding => return (BindingOutcome::Binding, Vec::new()),
-            BindingOutcome::Unresolved => unresolved.extend(reasons),
-            BindingOutcome::NotBinding => {}
+        if outcome == decisive {
+            return (outcome, reasons);
+        }
+        if outcome == BindingOutcome::Unresolved {
+            unresolved.extend(reasons);
+            continue;
+        }
+        for reason in reasons {
+            if !resolved.contains(&reason) {
+                resolved.push(reason);
+            }
         }
     }
     if unresolved.is_empty() {
-        (BindingOutcome::NotBinding, unresolved)
+        (otherwise, resolved)
     } else {
         (BindingOutcome::Unresolved, unresolved)
     }
@@ -829,6 +885,9 @@ pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet> {
         .sort_by(|a, b| (&a.authority, &a.id, &a.version).cmp(&(&b.authority, &b.id, &b.version)));
     restricted
 }
+
+#[cfg(test)]
+mod combination_tests;
 
 #[cfg(test)]
 mod tests {
@@ -905,6 +964,153 @@ mod tests {
         assert_eq!(high.clauses[0].outcome, BindingOutcome::Binding);
         let incomparable = set.evaluate(&BTreeMap::from([("impact".into(), "special".into())]));
         assert_eq!(incomparable.clauses[0].outcome, BindingOutcome::Unresolved);
+    }
+
+    #[test]
+    #[trace("FR-073-AC-3")]
+    fn every_unresolved_term_gives_its_reason_even_when_two_are_identical() {
+        let terms = || {
+            ["high", "low"]
+                .map(|value| ApplicabilityExpr::Eq {
+                    dimension: "impact".into(),
+                    value: value.into(),
+                })
+                .to_vec()
+        };
+        for expr in [
+            ApplicabilityExpr::All { terms: terms() },
+            ApplicabilityExpr::Any { terms: terms() },
+        ] {
+            let label = format!("{expr:?}");
+            let mut fixture = set("1.0.0");
+            fixture.clauses[0].applicability = Some(expr);
+            let clause = fixture.evaluate(&BTreeMap::new()).clauses.remove(0);
+            assert_eq!(clause.outcome, BindingOutcome::Unresolved, "{label}");
+            let codes: Vec<&str> = clause.reasons.iter().map(|r| r.code.as_str()).collect();
+            assert_eq!(codes, ["missing_dimension"; 2], "{label}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-073-AC-13")]
+    fn a_clause_that_does_not_apply_names_the_context_values_that_decided_it() {
+        let eq = |dimension: &str, value: &str| ApplicabilityExpr::Eq {
+            dimension: dimension.into(),
+            value: value.into(),
+        };
+        let not = |term| ApplicabilityExpr::Not {
+            term: Box::new(term),
+        };
+        let site_is_field = || eq("site", "field");
+        let impact_is_high = || eq("impact", "high");
+        let evaluate = |expr: ApplicabilityExpr, context: &[(&str, &str)]| {
+            let mut fixture = set("1.0.0");
+            fixture.classification_dimensions.insert(
+                "site".into(),
+                ClassificationDimension {
+                    values: vec!["field".into(), "office".into()],
+                    order: Vec::new(),
+                },
+            );
+            fixture.clauses[0].applicability = Some(expr);
+            fixture.validate().unwrap();
+            let context = context
+                .iter()
+                .map(|(dimension, value)| ((*dimension).into(), (*value).into()))
+                .collect();
+            let clause = fixture.evaluate(&context).clauses.remove(0);
+            let reasons: Vec<(String, Option<String>, String)> = clause
+                .reasons
+                .into_iter()
+                .map(|reason| (reason.code, reason.dimension, reason.message))
+                .collect();
+            (clause.outcome, reasons)
+        };
+        let low_office = [("impact", "low"), ("site", "office")];
+        let reason = |code: &str, dimension: &str, message: &str| {
+            (
+                code.to_owned(),
+                Some(dimension.to_owned()),
+                message.to_owned(),
+            )
+        };
+        let impact = || reason("context_value", "impact", "impact is \"low\"");
+        let site = || reason("context_value", "site", "site is \"office\"");
+        let at_least = ApplicabilityExpr::AtLeast {
+            dimension: "impact".into(),
+            value: "medium".into(),
+        };
+        let one_of = ApplicabilityExpr::In {
+            dimension: "impact".into(),
+            values: vec!["medium".into(), "high".into()],
+        };
+        let all = |terms| ApplicabilityExpr::All { terms };
+        let any = |terms| ApplicabilityExpr::Any { terms };
+        for (expr, expected) in [
+            (impact_is_high(), vec![impact()]),
+            (at_least, vec![impact()]),
+            (one_of, vec![impact()]),
+            (not(eq("impact", "low")), vec![impact()]),
+            (
+                all(vec![eq("impact", "low"), site_is_field()]),
+                vec![site()],
+            ),
+            (all(vec![impact_is_high(), site_is_field()]), vec![impact()]),
+            (
+                any(vec![impact_is_high(), site_is_field()]),
+                vec![impact(), site()],
+            ),
+            (
+                any(vec![impact_is_high(), eq("impact", "medium")]),
+                vec![impact()],
+            ),
+            (
+                not(all(vec![eq("impact", "low"), eq("site", "office")])),
+                vec![impact(), site()],
+            ),
+            (
+                not(any(vec![site_is_field(), eq("impact", "low")])),
+                vec![impact()],
+            ),
+            (
+                not(any(vec![eq("impact", "low"), eq("site", "office")])),
+                vec![impact()],
+            ),
+        ] {
+            let label = format!("{expr:?}");
+            assert_eq!(
+                evaluate(expr, &low_office),
+                (BindingOutcome::NotBinding, expected),
+                "{label}"
+            );
+        }
+        for expr in [
+            eq("impact", "low"),
+            not(impact_is_high()),
+            any(vec![impact_is_high(), eq("site", "office")]),
+            all(vec![eq("impact", "low"), eq("site", "office")]),
+        ] {
+            let label = format!("{expr:?}");
+            assert_eq!(
+                evaluate(expr, &low_office),
+                (BindingOutcome::Binding, Vec::new()),
+                "{label}"
+            );
+        }
+        assert_eq!(
+            evaluate(
+                any(vec![impact_is_high(), site_is_field()]),
+                &[("impact", "low")]
+            ),
+            (
+                BindingOutcome::Unresolved,
+                vec![reason(
+                    "missing_dimension",
+                    "site",
+                    "context does not declare site"
+                )]
+            )
+        );
     }
 
     #[test]
@@ -1000,6 +1206,18 @@ mod tests {
             .with_draft(jsonschema::Draft::Draft202012)
             .build(&binding_schema)
             .unwrap();
+        assert!(binding_validator
+            .validate(&serde_json::to_value(report).unwrap())
+            .is_ok());
+
+        let mut not_binding = set("1.0.0");
+        not_binding.clauses[0].applicability = Some(ApplicabilityExpr::Eq {
+            dimension: "impact".into(),
+            value: "high".into(),
+        });
+        let report = not_binding.evaluate(&BTreeMap::from([("impact".into(), "low".into())]));
+        assert_eq!(report.clauses[0].outcome, BindingOutcome::NotBinding);
+        assert!(!report.clauses[0].reasons.is_empty());
         assert!(binding_validator
             .validate(&serde_json::to_value(report).unwrap())
             .is_ok());

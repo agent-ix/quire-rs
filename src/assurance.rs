@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+use ix_trace_rs::implements;
 use jsonschema::Draft;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -14,7 +15,8 @@ use serde_json::Value;
 
 use crate::corpus::declared_tables::ExcludeSet;
 use crate::corpus::required_relations::to_where_selects;
-use crate::corpus::{Resolution, Spec};
+use crate::corpus::unread::require_all_read;
+use crate::corpus::{InputsUnread, Resolution, Spec, UnreadInput};
 use crate::diagnostic::Diagnostic;
 use crate::registry::Registry;
 use crate::symbols::trace::SymbolGraph;
@@ -259,6 +261,10 @@ pub enum AssuranceError {
     /// export would carry a schema-valid record that omits that evidence.
     #[error(transparent)]
     ExtractionUnavailable(#[from] crate::symbols::ExtractionUnavailable),
+    /// A document or source file was not read and the export has no record that
+    /// could name it (FR-068-AC-10).
+    #[error(transparent)]
+    InputsUnread(#[from] InputsUnread),
     #[error("assurance serialization failed: {reason}")]
     Serialization { reason: String },
     /// The export keys artifacts, obligations and relations by artifact id,
@@ -291,8 +297,9 @@ pub fn build_assurance_export(
     )?;
     relations.sort_by(|left, right| relation_key(left).cmp(&relation_key(right)));
     let relation_kinds = project_relation_kinds(input.registry, &relations);
+    let unread = named_unread(&input)?;
     let relation_observations =
-        project_relation_observations(input.spec, input.registry, input.corpus_root)?;
+        project_relation_observations(input.spec, input.registry, input.corpus_root, &unread)?;
 
     let export = AssuranceExport {
         format: "quire-assurance".to_string(),
@@ -720,10 +727,30 @@ fn project_relation_kinds(
         .collect()
 }
 
+/// The unread documents that a relation observation can name. The export is
+/// refused for every other input that was not read: nothing in it would say so.
+#[implements("FR-068-AC-10")]
+fn named_unread(input: &AssuranceInput<'_>) -> Result<Vec<UnreadInput>, AssuranceError> {
+    let root = input.corpus_root;
+    let unread = input.spec.unread_documents(Some(input.registry), &[root]);
+    if let Some(outside) = unread.iter().find(|u| Path::new(&u.path).is_absolute()) {
+        return Err(AssuranceError::PathOutsideRoot {
+            path: outside.path.clone().into(),
+            root: root.to_path_buf(),
+        });
+    }
+    let model = input.registry.traceability();
+    let observed = model.is_some_and(|model| !model.required_relations.is_empty());
+    let unnamed: &[UnreadInput] = if observed { &[] } else { &unread };
+    require_all_read(unnamed, &input.symbols.unread_sources())?;
+    Ok(unread)
+}
+
 fn project_relation_observations(
     spec: &Spec,
     registry: &Registry,
     root: &Path,
+    unread: &[UnreadInput],
 ) -> Result<Vec<AssuranceRelationObservation>, AssuranceError> {
     let Some(model) = registry.traceability() else {
         return Ok(Vec::new());
@@ -759,16 +786,14 @@ fn project_relation_observations(
                 });
             }
         }
-        for diagnostic in spec.diagnostics() {
-            if let Diagnostic::DocumentUnreadable { path, reason } = diagnostic {
-                observations.push(AssuranceRelationObservation {
-                    declaration: relation.name.clone(),
-                    subject: Some(relative_path(root, path)?),
-                    availability: RelationAvailability::Unknown,
-                    freshness: AssuranceFreshness::Unknown,
-                    reason: Some(reason.clone()),
-                });
-            }
+        for unread in unread {
+            observations.push(AssuranceRelationObservation {
+                declaration: relation.name.clone(),
+                subject: Some(unread.path.clone()),
+                availability: RelationAvailability::Unknown,
+                freshness: AssuranceFreshness::Unknown,
+                reason: Some(unread.message.clone()),
+            });
         }
     }
     observations.sort_by(|left, right| {

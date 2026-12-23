@@ -86,6 +86,7 @@ fn single<'a>(dir: &'a TempDir) -> [RelationReportMember<'a>; 1] {
     [RelationReportMember {
         root: dir.path(),
         matrix: &[],
+        unread_sources: &[],
     }]
 }
 
@@ -451,6 +452,7 @@ fn members<'a>(dirs: &[&'a TempDir]) -> Vec<RelationReportMember<'a>> {
         .map(|dir| RelationReportMember {
             root: dir.path(),
             matrix: &[],
+            unread_sources: &[],
         })
         .collect()
 }

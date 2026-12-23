@@ -98,8 +98,9 @@ and as **WebAssembly**.
 
 **Hardening**
 - `#![forbid(unsafe_code)]` by default (no first-party `unsafe`), determinism gates
-  (`BTreeMap`/`IndexMap` over `HashMap`, proptest, loom), criterion perf-regression gates,
-  cargo-fuzz targets, and `cargo-deny` license/source allowlists.
+  (`BTreeMap`/`IndexMap` over `HashMap`, property tests), `cargo-deny` license/source
+  allowlists, and, run on demand, cargo-fuzz targets, Kani proofs of small position and
+  decision logic, and criterion benchmarks with limits.
 
 ## Install & use
 

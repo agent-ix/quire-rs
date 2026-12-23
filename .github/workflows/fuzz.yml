@@ -1,7 +1,6 @@
 name: Fuzz
 
-# NFR-011: weekly fuzzing of each fuzz target (5 minutes per target) +
-# workflow_dispatch for on-demand runs.
+# NFR-011: 5 minutes of fuzzing per target, run on demand only.
 
 on:
   workflow_dispatch:
@@ -23,6 +22,16 @@ jobs:
           - fuzz_assurance_export
           - fuzz_evidence_record
           - fuzz_trace_trailers
+          - fuzz_load_repo
+          - fuzz_resolution
+          - fuzz_validate_extract_query
+          - fuzz_extract_symbols
+          - fuzz_coverage
+          - fuzz_semantic
+          - fuzz_path_query
+          - fuzz_lean_manifest
+          - fuzz_writeback
+          - fuzz_traceability_model
     steps:
       - uses: actions/checkout@v4
 
@@ -35,19 +44,6 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      # PLAT-901: `build.rs` fetches its schema packages via `npm pack`;
-      # building a fuzz target compiles the crate, so it needs npm on PATH.
-      - name: Set up Node (npm for build.rs's fetch)
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-      # @agent-ix/* scoped packages live on GitHub Packages (npm.ix's
-      # target), not public npm. Without this, npm/npm-pack falls back to
-      # registry.npmjs.org and 404s on every @agent-ix package.
-      - uses: agent-ix/nodejs-actions/setup-npmrc@main
-        with:
-          npm_registry_token: ${{ secrets.REGISTRY_TOKEN }}
-
       - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
         with:
@@ -55,7 +51,7 @@ jobs:
 
       - name: Run fuzz target (5 minutes)
         # -max_total_time=300 caps wall-clock at 5 minutes per NFR-011.
-        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=300 -timeout=5 -malloc_limit_mb=100
 
       - name: Upload crash reproducer
         if: failure()

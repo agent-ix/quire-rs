@@ -71,6 +71,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
+use crate::corpus::{UnreadInput, UnreadReason};
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax};
 
 /// What a symbol is. `kind` is part of the identity: a `Container` named `Foo`
@@ -305,6 +306,9 @@ pub struct SymbolDiagnostic {
     /// `Warning` for findings that never change an exit code or refuse a
     /// result (FR-051-AC-31); `Error` for a file extraction could not read.
     pub severity: DiagnosticSeverity,
+    /// Set when nothing at `path` is in the extraction because it could not be
+    /// read (FR-051-AC-81).
+    pub unread: Option<UnreadReason>,
 }
 
 /// Severity of a [`SymbolDiagnostic`].
@@ -362,6 +366,26 @@ pub struct SymbolExtraction {
 }
 
 impl SymbolExtraction {
+    /// The files and directories whose source is missing from this extraction,
+    /// ordered by path.
+    #[implements("FR-051-AC-81")]
+    pub fn unread_sources(&self) -> Vec<UnreadInput> {
+        let mut out: Vec<UnreadInput> = self
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| {
+                Some(UnreadInput {
+                    path: diagnostic.path.clone(),
+                    repo: None,
+                    reason: diagnostic.unread?,
+                    message: diagnostic.reason.clone(),
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     /// The retained source of `path`, if the file was read.
     pub fn source_of(&self, path: &str) -> Option<&str> {
         self.files
@@ -451,7 +475,7 @@ fn walk_entries(
     document_roots: std::sync::Arc<DocumentRoots>,
     honour_ignores: bool,
     template_files: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-) -> Vec<WalkedEntry> {
+) -> (Vec<WalkedEntry>, Vec<ignore::Error>) {
     let mut walk = ignore::WalkBuilder::new(root);
     walk.standard_filters(false)
         .hidden(true)
@@ -490,23 +514,73 @@ fn walk_entries(
         let candidate: &Path = canonical.as_deref().unwrap_or(path);
         !document_roots.canonical.iter().any(|ex| ex == candidate)
     });
-    walk.build()
-        .flatten()
-        .filter_map(|entry| {
-            let file_type = entry.file_type()?;
-            if file_type.is_dir() {
-                return None;
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for result in walk.build() {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(error);
+                continue;
             }
-            let path = entry.path();
-            let rel = path.strip_prefix(root).unwrap_or(path);
-            Some(WalkedEntry {
-                relative: normalize_path(rel),
-                path: path.to_path_buf(),
-                symlink: file_type.is_symlink(),
-                regular_file: file_type.is_file(),
+        };
+        let Some(file_type) = entry.file_type().filter(|t| !t.is_dir()) else {
+            continue;
+        };
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        entries.push(WalkedEntry {
+            relative: normalize_path(rel),
+            path: path.to_path_buf(),
+            symlink: file_type.is_symlink(),
+            regular_file: file_type.is_file(),
+        });
+    }
+    (entries, errors)
+}
+
+/// One diagnostic for each directory that the source walk could not list
+/// (FR-051-AC-80): what it holds is not in the extraction.
+#[implements("FR-051-AC-80")]
+fn unlisted_directories(
+    root: &Path,
+    errors: &[ignore::Error],
+    globs: &crate::corpus::declared_tables::ExcludeSet,
+) -> Vec<SymbolDiagnostic> {
+    let mut out: Vec<SymbolDiagnostic> = errors
+        .iter()
+        // What is not there holds nothing: a missing root or a directory that
+        // went away during the walk is not one that cannot be listed.
+        .filter(|error| {
+            use std::io::ErrorKind::{NotADirectory, NotFound};
+            !error
+                .io_error()
+                .is_some_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+        })
+        .filter_map(|error| {
+            let path = crate::corpus::walk::walk_error_path(error).unwrap_or(root);
+            let relative = normalize_path(path.strip_prefix(root).unwrap_or(path));
+            (!globs.matches_directory(&relative, "~")).then(|| SymbolDiagnostic {
+                reason: format!(
+                    "unreadable-directory: {} cannot be listed, so the source below it is not \
+                     read: {}",
+                    if relative.is_empty() {
+                        "the root"
+                    } else {
+                        &relative
+                    },
+                    error
+                        .io_error()
+                        .map_or_else(|| error.to_string(), ToString::to_string),
+                ),
+                path: relative,
+                severity: DiagnosticSeverity::Error,
+                unread: Some(UnreadReason::UnreadableDirectory),
             })
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| (&a.path, &a.reason).cmp(&(&b.path, &b.reason)));
+    out
 }
 
 /// Extract every symbol under `root`, applying the FR-051 Source walk rules:
@@ -563,6 +637,7 @@ pub fn extract_tree_scoped(
                 path: pattern.to_string(),
                 reason: format!("source_exclude not applied — {reason}"),
                 severity: DiagnosticSeverity::Error,
+                unread: None,
             });
             crate::corpus::declared_tables::ExcludeSet::default()
         }
@@ -584,13 +659,15 @@ pub fn extract_tree_scoped(
     // sees what rule 3 removes, so the removal is counted rather than silent
     // (FR-051-AC-55). Template-tree files are tallied once, on that walk.
     let pruned_template_files = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let unignored = walk_entries(
+    let (unignored, _) = walk_entries(
         root,
         std::sync::Arc::clone(&excluded),
         false,
         Some(std::sync::Arc::clone(&pruned_template_files)),
     );
-    let surviving = walk_entries(root, excluded, true, None);
+    // An ignored directory is not entered, so only this walk's errors count.
+    let (surviving, errors) = walk_entries(root, excluded, true, None);
+    glob_diagnostics.extend(unlisted_directories(root, &errors, &globs));
     let kept: std::collections::BTreeSet<&str> =
         surviving.iter().map(|e| e.relative.as_str()).collect();
     let ignored_source_files = unignored
@@ -652,6 +729,7 @@ fn read_pending(
                 ),
                 path: rel,
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
             }),
             Pending::Source(SourceLanguage::Lean, _) => {
                 out.lean_source_paths.insert(rel);
@@ -662,6 +740,7 @@ fn read_pending(
                     path: rel,
                     reason: format!("unreadable: {e}"),
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unreadable),
                 }),
             },
         }
@@ -753,6 +832,7 @@ impl SymbolExtraction {
                              file yields no symbol and binds no formalizes marker"
                         ),
                         severity: DiagnosticSeverity::Warning,
+                        unread: None,
                     });
                 }
                 Some(Ok(scanned.symbols))
@@ -830,6 +910,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason,
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unparseable),
                 });
                 return;
             }
@@ -842,6 +923,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason: format!("{reason}: {path}:{line} {text}"),
                     severity: DiagnosticSeverity::Warning,
+                    unread: None,
                 }),
         );
         let mut file_symbols: Vec<Symbol> = Vec::with_capacity(raw.len());
@@ -918,6 +1000,7 @@ fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnos
             SymbolDiagnostic {
                 path: path.to_string(),
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
                 reason: format!(
                     "symbol-id-collision: {} declarations of {} `{}` share one symbol id: {decls}",
                     g.len(),

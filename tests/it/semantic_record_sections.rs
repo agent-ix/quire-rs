@@ -470,6 +470,12 @@ fn layout_fence_lowers_to_records_and_endianness() {
     run_cases("FR-081-AC-11");
 }
 
+#[trace("FR-081-AC-25")]
+#[test]
+fn a_layout_fence_with_a_repeated_key_is_not_read() {
+    run_cases("FR-081-AC-25");
+}
+
 #[trace("FR-081-AC-12")]
 #[test]
 fn threshold_rows_build_on_exceeded() {

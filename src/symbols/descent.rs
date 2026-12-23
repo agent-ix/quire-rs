@@ -11,12 +11,14 @@ use quire_code_extraction::tree_sitter::Node;
 /// How many declarations that give their name to what they enclose may enclose
 /// one another. The names and spans of nested declarations repeat each other, so
 /// their size grows with the square of this depth.
+#[allow(dead_code)] // Python alone needs no limit: its grammar refuses deep blocks.
 pub(crate) const MAX_SCOPES: usize = 4096;
 
 /// The per-file reason for a declaration below more than [`MAX_SCOPES`] others.
+#[allow(dead_code)] // As above.
 pub(crate) fn too_many_scopes(node: Node<'_>) -> String {
     format!(
-        "line {}: this declaration is nested in more than {MAX_SCOPES} others",
+        "line {}: this declaration is nested in {MAX_SCOPES} or more others",
         node.start_position().row + 1
     )
 }

@@ -39,7 +39,7 @@ mod reconcile;
 mod row_binding;
 
 use declarations::criteria_counts;
-use diagnostics::{catch_all_documents, hollow_denominators};
+use diagnostics::{catch_all_documents, hollow_denominators, repeated_key_diagnostics};
 use reconcile::reconcile;
 
 /// Why a coverage run produced no report.
@@ -587,6 +587,15 @@ pub struct CoverageReport {
     /// already clean.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suspicions: Vec<crate::skeptic::Suspicion>,
+    /// Documents this result does not contain because they were not read
+    /// (FR-024-AC-13). Omitted when every document was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_documents: Vec<crate::corpus::UnreadInput>,
+    /// Source files that this result does not contain because they were not
+    /// read (FR-051-AC-81): their tests back nothing. Omitted when every one
+    /// was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_sources: Vec<crate::corpus::UnreadInput>,
     pub totals: CoverageTotals,
 }
 
@@ -645,6 +654,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "function-not-evidence",
     "hollow-denominator",
     "id-column-matches-nothing",
+    "id-outside-id-column",
     "implements-syntax-unattached",
     "legacy-implements-form",
     "low-symbol-binding",
@@ -658,6 +668,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-children-all-match",
     "parent-target-has-no-children",
     "range-in-trace-tag",
+    "repeated-frontmatter-key",
     "section-holds-no-table",
     "section-matches-nothing",
     "status-column-matches-nothing",
@@ -933,6 +944,12 @@ impl CoverageReport {
         self.unbacked_rows.len() - self.strict_exempt_unbacked()
     }
 
+    /// Refuse a result that a document or a source file is missing from. A strict consumer
+    /// calls this first: no number of an incomplete result can pass.
+    pub fn require_all_read(&self) -> Result<(), crate::corpus::InputsUnread> {
+        crate::corpus::unread::require_all_read(&self.unread_documents, &self.unread_sources)
+    }
+
     /// The report as JSON — the `quire coverage` stdout payload.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("coverage report serializes")
@@ -1024,7 +1041,7 @@ pub fn compute_with_evidence(
     )
 }
 
-#[implements("FR-092-AC-20")]
+#[implements("FR-092-AC-20", "FR-050-AC-80")]
 fn compute_inner(
     spec: &Spec,
     registry: &Registry,
@@ -1078,6 +1095,8 @@ fn compute_inner(
     report.diagnostics.extend(dead_declarations);
     // FR-090: the vocabulary of each carried field lives in the same schemas.
     report.carried_vocabulary = crate::corpus::field_rules::carried_vocabulary(registry).values;
+    // FR-050-AC-80: a document that was not read is in none of the counts.
+    report.unread_documents = spec.unread_documents(Some(registry), &[root]);
     // FR-063: last, because a metric describes a number the steps above
     // finished computing — `criteria` in particular is set here rather than in
     // `reconcile`.
@@ -1091,6 +1110,9 @@ fn compute_inner(
     report
         .diagnostics
         .extend(catch_all_documents(&report.criteria));
+    report
+        .diagnostics
+        .extend(repeated_key_diagnostics(spec, model, root));
     for diagnostic in &mut report.diagnostics {
         diagnostic.guidance = Some(diagnostics::guidance_for(diagnostic));
     }

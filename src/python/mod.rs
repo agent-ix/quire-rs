@@ -10,7 +10,7 @@
 //! generated unsafe is upstream (NFR-003-AC-4).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ix_trace_rs::implements;
@@ -441,10 +441,13 @@ fn validate_manifest<'py>(
             })?;
             let validator = crate::loader::compile::compile_schema(&schema)
                 .map_err(|m| QuireSchemaError::new_err(format!("schema compile failed: {m}")))?;
-            Ok(validator
-                .iter_errors(&value)
-                .map(|e| crate::validate::schema_validation_detail(&e))
-                .collect())
+            crate::validation_stack::validating(&value, || {
+                validator
+                    .iter_errors(&value)
+                    .map(|e| crate::validate::schema_validation_detail(&e))
+                    .collect()
+            })
+            .map_err(QuireSchemaError::new_err)
         },
     )?;
 
@@ -575,7 +578,8 @@ fn extract_semantic<'py>(
 }
 
 /// Extract frontmatter and body from `text` using the Rust FR-006 parser.
-/// Returns `{frontmatter: dict | None, body: str}`.
+/// Returns `{frontmatter: dict | None, body: str}`, and `repeated_keys` when
+/// the frontmatter gives a key more than once in one mapping.
 #[implements("FR-028-AC-8")]
 #[pyfunction]
 fn extract_frontmatter<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
@@ -593,7 +597,25 @@ fn extract_frontmatter<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, 
         }
     }
     out.set_item("body", result.body)?;
+    set_repeated_keys(&out, &result.repeated_keys)?;
     Ok(out)
+}
+
+/// Set `repeated_keys` on `out` when there is one, as the JSON form does:
+/// `[{path, line, first_line}, ...]`.
+fn set_repeated_keys(out: &Bound<'_, PyDict>, keys: &[crate::RepeatedKey]) -> PyResult<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let list = PyList::empty(out.py());
+    for key in keys {
+        let item = PyDict::new(out.py());
+        item.set_item("path", &key.path)?;
+        item.set_item("line", key.line)?;
+        item.set_item("first_line", key.first_line)?;
+        list.append(item)?;
+    }
+    out.set_item("repeated_keys", list)
 }
 
 /// Harvest `ix://` + frontmatter `relationships` edges off `doc` —
@@ -644,6 +666,7 @@ fn harvest_edges<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<Boun
                 sections: Vec::new(),
                 raw: String::new(),
                 frontmatter,
+                repeated_keys: Vec::new(),
             },
         };
         let loaded =
@@ -777,6 +800,33 @@ impl Spec {
             .diagnostics()
             .iter()
             .map(|d| d.to_string())
+            .collect()
+    }
+
+    /// The documents that this spec does not contain because they were not
+    /// read, as dicts with `path`, `reason` and `message` (FR-024-AC-13).
+    ///
+    /// `registry` adds the documents whose `type` names no loaded archetype
+    /// and leaves out what the model excludes; `root` is the repository root
+    /// that the paths are relative to.
+    #[pyo3(signature = (registry=None, root=None))]
+    fn unread_documents<'py>(
+        &self,
+        py: Python<'py>,
+        registry: Option<&Registry>,
+        root: Option<PathBuf>,
+    ) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        let roots: Vec<&Path> = root.as_deref().into_iter().collect();
+        self.inner
+            .unread_documents(registry.map(|registry| &registry.inner), &roots)
+            .into_iter()
+            .map(|unread| {
+                let out = PyDict::new(py);
+                out.set_item("path", unread.path)?;
+                out.set_item("reason", unread.reason.as_str())?;
+                out.set_item("message", unread.message)?;
+                Ok(out)
+            })
             .collect()
     }
 }
@@ -1111,7 +1161,7 @@ fn py_to_json(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
 /// hold itself.
 const MAX_VALUE_DEPTH: usize = 128;
 
-#[implements("FR-051-AC-75")]
+#[implements("FR-023-AC-8")]
 fn py_to_json_within(obj: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
     let inner = |obj: &Bound<'_, PyAny>| match depth.checked_sub(1) {
         Some(depth) => py_to_json_within(obj, depth),
@@ -1166,6 +1216,7 @@ fn document_to_py<'py>(py: Python<'py>, doc: &QuireDocument) -> PyResult<Bound<'
         }
         None => out.set_item("frontmatter", py.None())?,
     }
+    set_repeated_keys(&out, &doc.repeated_keys)?;
     let sections = PyList::empty(py);
     for s in &doc.sections {
         sections.append(section_to_py(py, s)?)?;
@@ -1266,12 +1317,11 @@ fn decimal_integer_to_py<'py>(py: Python<'py>, number_text: &str) -> PyResult<Bo
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
-    use pyo3::types::PyList;
-    use pyo3::{prelude::*, Python};
+    use pyo3::Python;
     use serde_json::{json, Value};
 
     use super::{check_grammar, classify_properties, py_to_json, QuireSchemaError};
-    use crate::grammar::property::{AcClassification, Span};
+    use crate::grammar::property::AcClassification;
     use crate::grammar::GrammarFinding;
 
     /// `Python::attach` for a test binary, which has to start the interpreter.
@@ -1280,38 +1330,8 @@ mod tests {
         Python::attach(body)
     }
 
-    fn span_json(span: Option<&Span>) -> Value {
-        span.map_or(Value::Null, |span| {
-            json!({
-                "start": span.start,
-                "end": span.end,
-                "text": span.text,
-            })
-        })
-    }
-
     fn rust_records_json(records: &[AcClassification]) -> Value {
-        Value::Array(
-            records
-                .iter()
-                .map(|record| {
-                    json!({
-                        "row_id": record.row_id,
-                        "statement": record.statement,
-                        "line": record.line,
-                        "shape": record.shape.as_str(),
-                        "property": record.property.as_str(),
-                        "extractable": record.extractable,
-                        "extraction": record.extraction.as_str(),
-                        "domain": span_json(record.domain.as_ref()),
-                        "precondition": span_json(record.precondition.as_ref()),
-                        "oracle": span_json(record.oracle.as_ref()),
-                        "signals": record.signals,
-                        "obligation": record.obligation,
-                    })
-                })
-                .collect(),
-        )
+        records.iter().map(AcClassification::to_record).collect()
     }
 
     fn rust_findings_json(findings: &[GrammarFinding]) -> Value {
@@ -1331,27 +1351,6 @@ mod tests {
                 })
                 .collect(),
         )
-    }
-
-    #[trace("FR-051-AC-75")]
-    #[test]
-    fn a_value_nested_deeper_than_the_stack_is_refused() {
-        attach(|py| {
-            let nested = |levels: usize| {
-                let mut value = PyList::empty(py);
-                for _ in 1..levels {
-                    value = PyList::new(py, [value]).expect("a list");
-                }
-                value
-            };
-            assert!(py_to_json(nested(128).as_any()).is_ok());
-            let cyclic = PyList::empty(py);
-            cyclic.append(&cyclic).expect("a list that holds itself");
-            for value in [nested(200), nested(100_000), cyclic] {
-                let error = py_to_json(value.as_any()).expect_err("refused");
-                assert!(error.to_string().contains("deeper than 128 levels"));
-            }
-        });
     }
 
     #[trace("FR-047-AC-9")]
