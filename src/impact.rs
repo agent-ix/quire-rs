@@ -1127,8 +1127,10 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                                     .findings
                                     .push(shared_code_finding(symbol, side, range));
                             }
+                            // Only a suite whose own code changed accounts for a line that
+                            // members of its body share.
+                            settled.push(symbol);
                         }
-                        settled.push(symbol);
                     } else if !ids.is_empty() {
                         settled.push(symbol);
                     } else if is_unlinked {
