@@ -12,7 +12,7 @@ use std::ops::Range;
 use ix_trace_rs::implements;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Word,
     /// One byte of punctuation.
     Mark(u8),
@@ -25,10 +25,16 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Token<'a> {
-    kind: Kind,
-    text: &'a str,
-    start: usize,
+pub(super) struct Token<'a> {
+    pub kind: Kind,
+    pub text: &'a str,
+    pub start: usize,
+}
+
+impl Token<'_> {
+    pub(super) fn end(self) -> usize {
+        self.start + self.text.len()
+    }
 }
 
 /// The macro names of `source`, each with its arguments, in order.
@@ -55,7 +61,7 @@ pub(crate) fn find(source: &str) -> Vec<Range<usize>> {
     scan.found
 }
 
-fn tokens(source: &str) -> Vec<Token<'_>> {
+pub(super) fn tokens(source: &str) -> Vec<Token<'_>> {
     let bytes = source.as_bytes();
     let is_word = |byte: u8| byte == b'_' || byte.is_ascii_alphanumeric() || !byte.is_ascii();
     let mut out: Vec<Token<'_>> = Vec::new();
@@ -173,7 +179,7 @@ fn raw_string_length(text: &str) -> usize {
 
 /// For each opening bracket the index of its closing one. Each branch of a
 /// conditional starts with the brackets that were open before the conditional.
-fn group_ends(tokens: &[Token<'_>]) -> Vec<Option<usize>> {
+pub(super) fn group_ends(tokens: &[Token<'_>]) -> Vec<Option<usize>> {
     let mut ends = vec![None; tokens.len()];
     // For each opening bracket the one around it, so that a conditional can note
     // all open brackets by the innermost one.

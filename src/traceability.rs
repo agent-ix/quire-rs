@@ -1803,6 +1803,9 @@ pub enum TraceMarkerSyntax {
     /// The callee call of a wrapper chain initializing a TypeScript `const`,
     /// `let` or `var` declarator (FR-062).
     TypescriptWrapper,
+    /// A macro invocation with plain strings and a semicolon above a C or C++
+    /// definition (FR-051-AC-91).
+    CMacro,
     /// A standalone comment in a supported source file.
     Comment,
 }
@@ -1815,6 +1818,7 @@ impl TraceMarkerSyntax {
             Self::PythonDecorator => "python_decorator",
             Self::TypescriptDecorator => "typescript_decorator",
             Self::TypescriptWrapper => "typescript_wrapper",
+            Self::CMacro => "c_macro",
             Self::Comment => "comment",
         }
     }
@@ -1873,6 +1877,12 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                     && wire.language == SourceLanguage::Typescript =>
             {
                 Some(TraceMarkerSyntax::TypescriptWrapper)
+            }
+            Some(value)
+                if value.as_str() == Some("c_macro")
+                    && matches!(wire.language, SourceLanguage::C | SourceLanguage::Cpp) =>
+            {
+                Some(TraceMarkerSyntax::CMacro)
             }
             Some(value) => {
                 return Err(serde::de::Error::custom(format!(

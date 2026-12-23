@@ -59,6 +59,11 @@ bumps; once 1.0 ships, semver is strict.
 
 ### C and C++
 
+- A `trace_tags.markers` or `trace_tags.implements` form for `c` or `cpp` can declare
+  `syntax: c_macro`, which reads a macro invocation above a definition,
+  `IX_IMPLEMENTS("FR-007-AC-1");`, also in a C++ class body (FR-051-AC-91 to
+  FR-051-AC-93, PLAT-2994). The pattern matches the invocation through its semicolon.
+
 These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536,
 PLAT-2537).
 

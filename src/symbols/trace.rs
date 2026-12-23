@@ -1606,6 +1606,7 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
         return symbol
             .tag_comments
             .iter()
+            .chain(&symbol.attributes)
             .filter(|comment| comment.line >= symbol.leading_line && comment.line <= symbol.line)
             .flat_map(|comment| {
                 pattern
@@ -1698,7 +1699,8 @@ fn bind_implements(
             Some(
                 structural @ (crate::traceability::TraceMarkerSyntax::PythonDecorator
                 | crate::traceability::TraceMarkerSyntax::TypescriptDecorator
-                | crate::traceability::TraceMarkerSyntax::TypescriptWrapper),
+                | crate::traceability::TraceMarkerSyntax::TypescriptWrapper
+                | crate::traceability::TraceMarkerSyntax::CMacro),
             ) => {
                 if symbol.position == Some(structural) {
                     symbol
@@ -2548,7 +2550,7 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
 /// Python and TypeScript the adapter names the marker nodes and the comments of
 /// the annotation block, and the source text is read nowhere else. `span` is the
 /// attached source, which the other languages read.
-#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82")]
+#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82", "FR-051-AC-91")]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
     marker: &TraceMarkerForm,
@@ -2592,6 +2594,11 @@ fn marker_candidates<'a>(
             if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::Comment) =>
         {
             symbol.tag_comments.iter().map(of(Place::Text)).collect()
+        }
+        SourceLanguage::C | SourceLanguage::Cpp
+            if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro) =>
+        {
+            symbol.attributes.iter().map(of(Place::Marker)).collect()
         }
         _ => vec![Candidate {
             text: Cow::Borrowed(span),
