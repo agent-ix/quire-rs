@@ -717,6 +717,47 @@ fn a_form_whose_template_writes_the_opener_binds_from_that_comment() {
     assert_claims(templated_forms, "tests/test_a.py", cases);
 }
 
+/// A test removed by a block comment leaves no tag behind for the next one.
+#[trace("FR-051-AC-78", "FR-051-AC-79")]
+#[test]
+fn a_tag_commented_out_by_a_block_comment_binds_nothing() {
+    let cases: &[Case] = &[
+        (
+            "doc comment in a block",
+            "/*\n/// Trace: FR-001-AC-1\n#[test]\nfn removed() {}\n*/\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+        (
+            "line comment in a block",
+            "/*\n    // Trace: FR-001-AC-1\n*/\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+        (
+            "block comment in a block",
+            "/*\n/* Trace: FR-001-AC-1 */\n*/\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+        (
+            "on the opening line",
+            "/* // Trace: FR-001-AC-1\n*/\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+    ];
+    let slashes: fn() -> Vec<Value> = || vec![form("rust-line", "rust", r"//\s*Trace:\s*(.+)")];
+    assert_claims(templated_forms, "tests/a.rs", cases);
+    assert_claims(slashes, "tests/a.rs", cases);
+    // The advisory names the tag that no longer binds.
+    for (label, source, _) in &cases[..2] {
+        let graph = graph(templated_forms(), "tests/a.rs", source);
+        let advised: Vec<&str> = graph
+            .outside_marker
+            .iter()
+            .map(|found| found.trace_id.as_str())
+            .collect();
+        assert_eq!(advised, ["FR-001-AC-1"], "{label}");
+    }
+}
+
 /// The example of AC-78, as written there.
 #[trace("FR-051-AC-78")]
 #[test]

@@ -2495,6 +2495,11 @@ fn opens_comment_line(
     let line_start = comment[..found.start()].rfind('\n').map_or(0, |at| at + 1);
     let lead = comment[line_start..found.start()].trim_start();
     let block = comment.starts_with("/*");
+    // A line of a block comment that opens a comment of its own is commented out.
+    let line = comment[line_start..].trim_start();
+    if block && line_start > 0 && (line.starts_with("//") || line.starts_with("/*")) {
+        return false;
+    }
     let found = found.as_str().trim_start();
     let python = language == SourceLanguage::Python;
     let named = if python {

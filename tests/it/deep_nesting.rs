@@ -194,6 +194,12 @@ fn reads_like_a_shallow_file(forms: &[Form]) {
                 symbol.attributes.clear();
             }
         }
+        if form.open == "f()(" {
+            // Each `f()` in the body of a test is a call that could be a marker.
+            for symbol in expected.iter_mut().chain(&mut found) {
+                symbol.body_calls.clear();
+            }
+        }
         if form.open == "/*" {
             // The comment above the declaration is as long as it is deep.
             for symbol in expected.iter_mut().chain(&mut found) {
@@ -431,6 +437,42 @@ fn typescript_source_nested_deeper_than_the_stack_is_read() {
                     BODY_TAIL,
                 ),
             ]);
+        },
+    );
+}
+
+/// Curried arguments, each call the one argument of the call around it, are
+/// read in time proportional to their number. A walk of the whole chain for
+/// every call takes minutes at this depth, so the limit is far from both.
+#[cfg(feature = "typescript-symbols")]
+#[trace("FR-051-AC-75", "FR-051-CON-2")]
+#[test]
+fn typescript_curried_arguments_are_read_in_linear_time() {
+    in_child(
+        "typescript_curried_arguments_are_read_in_linear_time",
+        || {
+            let forms = [
+                form(
+                    "deep.ts",
+                    "const x = ",
+                    "f()(",
+                    "1",
+                    ")",
+                    ";\nfunction after() {}\n",
+                ),
+                form(
+                    "deep.ts",
+                    "it('t', () => { ",
+                    "f()(",
+                    "1",
+                    ")",
+                    "; });\nfunction after() {}\n",
+                ),
+            ];
+            let started = std::time::Instant::now();
+            reads_like_a_shallow_file(&forms);
+            let taken = started.elapsed();
+            assert!(taken.as_secs() < 60, "{taken:?}");
         },
     );
 }

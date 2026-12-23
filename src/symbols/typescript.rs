@@ -446,10 +446,21 @@ fn sole_call_argument(call: Node) -> Option<Node> {
     (values.next().is_none() && value.kind() == "call_expression").then_some(value)
 }
 
+/// Whether each curried call seen so far wraps a registration, by node id.
+type Wrappers = HashMap<usize, bool>;
+
 /// Whether `place` is the callee of a call that wraps a registration, however
 /// many wrappers lie between: a marker that belongs to that registration and
 /// not to the test around it. A wrapper around any other call is no such thing.
-fn wraps_a_registration(place: Place<'_, '_>, source: &str, callees: &mut Callees) -> bool {
+/// One answer holds for every wrapper of a chain, so each chain is walked once
+/// (FR-051-AC-75).
+#[implements("FR-051-AC-75", "FR-051-AC-77")]
+fn wraps_a_registration(
+    place: Place<'_, '_>,
+    source: &str,
+    callees: &mut Callees,
+    wrappers: &mut Wrappers,
+) -> bool {
     let Some(outer) = place
         .parent()
         .map(Place::node)
@@ -457,14 +468,26 @@ fn wraps_a_registration(place: Place<'_, '_>, source: &str, callees: &mut Callee
     else {
         return false;
     };
-    let mut wrapped = sole_call_argument(outer);
-    while let Some(call) = wrapped {
-        if registration(call, source, callees).is_some() {
-            return true;
+    let mut chain = Vec::new();
+    let mut current = outer;
+    let wraps = loop {
+        if let Some(known) = wrappers.get(&current.id()) {
+            break *known;
         }
-        wrapped = callee_call(call).and_then(|_| sole_call_argument(call));
-    }
-    false
+        chain.push(current.id());
+        let Some(wrapped) = sole_call_argument(current) else {
+            break false;
+        };
+        if registration(wrapped, source, callees).is_some() {
+            break true;
+        }
+        if callee_call(wrapped).is_none() {
+            break false;
+        }
+        current = wrapped;
+    };
+    wrappers.extend(chain.into_iter().map(|id| (id, wraps)));
+    wraps
 }
 
 /// The marker candidates of the calls that wrap the registration at `place`
@@ -840,6 +863,7 @@ const SUITE_NAMES: &[&str] = &["describe", "suite", "xdescribe"];
 #[implements("FR-051-AC-75")]
 fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Result<(), String> {
     let mut callees = Callees::default();
+    let mut wrappers = Wrappers::default();
     let mut outcome = Ok(());
     let namespaces = module_namespaces(root, source);
     let top = Scope {
@@ -891,7 +915,9 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
             "generator_function_declaration" => inside.test = None,
             "call_expression" => {
                 let found = registration(node, source, &mut callees);
-                if found.is_none() && !wraps_a_registration(place, source, &mut callees) {
+                if found.is_none()
+                    && !wraps_a_registration(place, source, &mut callees, &mut wrappers)
+                {
                     let test = scope.test.and_then(|at| out.get_mut(at));
                     if let Some(test) = test {
                         test.body_calls
