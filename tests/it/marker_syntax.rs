@@ -573,6 +573,58 @@ fn the_advisory_and_the_binding_agree_on_every_comment() {
     );
 }
 
+/// PLAT-2733: the trace attribute written with its path.
+#[trace("FR-051-AC-82")]
+#[test]
+fn a_path_qualified_trace_attribute_binds() {
+    let cases: &[Case] = &[
+        (
+            "crate path",
+            "#[ix_trace_rs::trace(\"FR-001-AC-1\")]\n#[test]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "leading colons, wrapped",
+            "#[test]\n#[::ix_trace_rs::trace(\n    \"FR-001-AC-1\",\n    \"FR-001-AC-2\",\n)]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1"), ("t", "FR-001-AC-2")],
+        ),
+        (
+            "another last segment",
+            "#[ix_trace_rs::traced(\"FR-001-AC-1\")]\n#[test]\nfn t() {}\n",
+            &[],
+        ),
+    ];
+    assert_claims(quoted_forms, "tests/a.rs", cases);
+    let spelled: fn() -> Vec<Value> =
+        || vec![form("path", "rust", r"#\[ix_trace_rs::trace\(([^)]*)\)\]")];
+    assert_claims(spelled, "tests/a.rs", &cases[..1]);
+}
+
+/// FR-051-AC-27: a function under `#[rstest]` or `#[wasm_bindgen_test]` is a
+/// test, so its marker binds.
+#[trace("FR-051-AC-27", "FR-051-AC-77")]
+#[test]
+fn a_marker_binds_on_an_rstest_and_on_a_wasm_bindgen_test() {
+    let cases: &[Case] = &[
+        (
+            "rstest",
+            "#[trace(\"FR-001-AC-1\")]\n#[rstest]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "rstest with its path",
+            "#[rstest::rstest]\n#[trace(\"FR-001-AC-1\")]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "wasm_bindgen_test",
+            "#[wasm_bindgen_test]\n#[trace(\"FR-001-AC-1\")]\nfn t() {}\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+    ];
+    assert_claims(quoted_forms, "tests/a.rs", cases);
+}
+
 /// The reported defect end to end: the coverage report over a tree.
 #[trace("FR-051-AC-76", "FR-051-AC-77", "FR-051-AC-79")]
 #[test]

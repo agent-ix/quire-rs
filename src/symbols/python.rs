@@ -123,7 +123,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, Below, Place};
-use super::{leading_span, RawSymbol, SymbolKind};
+use super::{annotation_comments, comment_node, leading_span, marker_node, RawSymbol, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 /// Parse `source` into raw symbols, or return a per-file reason to skip it.
@@ -467,6 +467,20 @@ impl<'a> Walk<'a> {
                 // evidence AC-27 marks.
                 let ignored =
                     kind == SymbolKind::TestFunction && (own_ignored || enclosing_ignored);
+                let leading_line = leading_span(span, is_annotation_node);
+                // The comments above the definition, then those between its
+                // decorators (FR-051-AC-78).
+                let mut tag_comments =
+                    annotation_comments(self.source, span.before(), leading_line);
+                if let Some(decorated) = decorated {
+                    let mut cursor = decorated.walk();
+                    tag_comments.extend(
+                        decorated
+                            .named_children(&mut cursor)
+                            .filter(|n| n.kind() == "comment")
+                            .map(|n| comment_node(self.source, n)),
+                    );
+                }
                 self.out.push(RawSymbol {
                     attributes: decorator_candidates(decorated, self.source),
                     position: Some(TraceMarkerSyntax::PythonDecorator),
@@ -474,10 +488,10 @@ impl<'a> Walk<'a> {
                     kind,
                     line: def_node.start_position().row + 1,
                     column: def_node.start_position().column + 1,
-                    leading_line: leading_span(span, is_annotation_node),
+                    leading_line,
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
-                    tag_comments: Vec::new(),
+                    tag_comments,
                     ignored,
                 });
                 // A `def` is never a container for its own nested `def`s (see
@@ -502,15 +516,7 @@ fn decorator_candidates(decorated: Option<Node>, source: &str) -> Vec<super::Sou
         .map(decorators_of)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|decorator| {
-            decorator
-                .utf8_text(source.as_bytes())
-                .ok()
-                .map(|text| super::SourceAttribute {
-                    text: text.to_string(),
-                    line: decorator.start_position().row + 1,
-                })
-        })
+        .map(|decorator| marker_node(source, decorator))
         .collect()
 }
 

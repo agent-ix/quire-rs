@@ -511,7 +511,7 @@ fn marker_syntax_that_does_not_bind_is_a_finding() {
         ("src/b.ts", "load", "export const load = implementing('ID')(() => 1);\n"),
         ("tests/a.test.ts", "loads", "it(\"loads\", () => {\n  trace('ID');\n});\n"),
         ("tests/test_a.py", "test_a", "@pytest.mark.trace('ID')\ndef test_a():\n    pass\n"),
-        ("tests/a.rs", "loads", "#[test]\n#[ix_trace_rs::trace(\"ID\")]\nfn loads() {}\n"),
+        ("tests/a.rs", "loads", "#[test]\n#[cfg_attr(miri, trace(\"ID\"))]\nfn loads() {}\n"),
         // A marker on a suite binds to no test.
         ("tests/test_b.py", "TestB", "@pytest.mark.trace(\"ID\")\nclass TestB:\n    def test_b(self):\n        pass\n"),
     ];
@@ -1020,7 +1020,7 @@ fn an_unread_tag_of_a_looked_up_id_in_an_unchanged_file_is_a_finding() {
         ("t/b.test.ts", 2, "it(\"a\", () => {\n  trace('FR-001-AC-1');\n});\n"),
         ("t/test_a.py", 1, "@pytest.mark.trace(\"FR-001-AC-1\")\nclass TestA:\n    def test_a(self):\n        pass\n"),
         ("t/test_b.py", 1, "pytestmark = pytest.mark.trace(\"FR-001-AC-1\")\n\ndef test_b():\n    pass\n"),
-        ("t/a.rs", 2, "#[test]\n#[ix_trace_rs::trace(\"FR-001-AC-1\")]\nfn loads() {}\n"),
+        ("t/a.rs", 2, "#[test]\n#[cfg_attr(miri, trace(\"FR-001-AC-1\"))]\nfn loads() {}\n"),
     ];
     for (path, line, source) in cases {
         let report = run_beside(verifies_forms(), path, source);

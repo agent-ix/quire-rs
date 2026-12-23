@@ -3,14 +3,16 @@
 //! Binds extracted symbols to spec trace ids using **only** the module-declared
 //! trace-tag grammar ([`crate::traceability::TraceTagGrammar`]) — the engine
 //! carries no tag forms of its own. Only framework-native markers bind, and they
-//! are parsed statically from the source text (CR-215, FR-051-CON-3). An id
-//! written anywhere else — a comment, a docstring, a test's own name — binds
-//! nothing; the one advisory over comments and docstrings
+//! are parsed statically (CR-215, FR-051-CON-3): in Rust, Python and TypeScript
+//! from the syntax node that makes them a marker of the test (FR-051-AC-76). An
+//! id written anywhere else — a comment no form declares, a docstring, a test's
+//! own name — binds nothing; the one advisory over comments and docstrings
 //! ([`outside_marker_ids`]) reports it so a reader is told what to write instead.
 //!
 //! Nothing here executes, imports, or builds the extracted code
-//! (FR-051-CON-1): binding reads the same text the adapters already read.
+//! (FR-051-CON-1): binding reads what the adapters already read.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -845,6 +847,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
     // rather than of the walk (NFR-006).
     let mut census: BTreeMap<&'static str, CensusAccumulator> = BTreeMap::new();
     let shell = super::shell_trace::ShellBinder::new(model, &mut graph);
+    let mut comment_bound = CommentBound::new();
     // Ranges read on a production symbol, with what decides which symbol an
     // occurrence is reported against: a container's span covers every symbol
     // in its file, so the same occurrence is read more than once.
@@ -901,7 +904,8 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
             // A `verifies` marker on a production symbol binds nothing, and a
             // range inside it binds nothing either; it is reported like any
             // other (FR-051-AC-28).
-            let (_, ranges) = verifies_form_ids(symbol, source, model, &patterns);
+            let (_, ranges) =
+                verifies_form_ids(symbol, source, model, &patterns, &mut BTreeSet::new());
             production_ranges.extend(
                 ranges
                     .into_iter()
@@ -931,7 +935,14 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         });
         let before = graph.verifies.len();
         let ranges_before = graph.range_diagnostics.len();
-        bind_symbol(symbol, source, model, &patterns, &mut graph);
+        bind_symbol(
+            symbol,
+            source,
+            model,
+            &patterns,
+            &mut graph,
+            &mut comment_bound,
+        );
         let bound_on_symbol: BTreeSet<String> = graph.verifies[before..]
             .iter()
             .map(|relation| relation.trace_id.clone())
@@ -1072,7 +1083,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
     // Computed last and additively, both reading the graph built above: the
     // advisory over comment and docstring ids (FR-051-AC-49) and the citation
     // index (FR-077-AC-2).
-    graph.outside_marker = outside_marker_ids(extraction, &graph);
+    graph.outside_marker = outside_marker_ids(extraction, &graph, &comment_bound);
     graph.mentions = find_mentions(extraction, &graph);
 
     graph
@@ -1275,7 +1286,11 @@ fn range_endpoints(graph: &SymbolGraph) -> BTreeSet<(&str, usize, String)> {
 /// additive to `unmatched_tags` and `mentions`. An id an `implements` form read
 /// belongs to FR-050-AC-62 and a range endpoint to the range finding, so
 /// neither is reported here.
-fn outside_marker_ids(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<OutsideMarkerId> {
+fn outside_marker_ids(
+    extraction: &SymbolExtraction,
+    graph: &SymbolGraph,
+    comment_bound: &CommentBound,
+) -> Vec<OutsideMarkerId> {
     let implements_read: BTreeSet<(&str, String)> = graph
         .implements
         .iter()
@@ -1368,7 +1383,9 @@ fn outside_marker_ids(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec
 
         for ((line, trace_id), (_, owner)) in owned {
             let normalized = normalized_trace_id(trace_id);
-            if range_endpoints.contains(&(file.path.as_str(), line, normalized.clone())) {
+            if range_endpoints.contains(&(file.path.as_str(), line, normalized.clone()))
+                || comment_bound.contains(&(file.path.clone(), line, normalized.clone()))
+            {
                 continue;
             }
             let position = owner.and_then(|symbol| symbol.position);
@@ -2312,9 +2329,15 @@ fn mask_script_string_contents(
 fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> {
     match language {
         SourceLanguage::Rust => Some(mask_rust_string_contents(source, false)),
-        SourceLanguage::Typescript | SourceLanguage::Python => {
+        // Off the syntax tree where this build has it: the string masker does
+        // not know a regular expression from a string (FR-051-AC-79).
+        #[cfg(feature = "typescript-symbols")]
+        SourceLanguage::Typescript => super::typescript::comment_channel(source),
+        #[cfg(not(feature = "typescript-symbols"))]
+        SourceLanguage::Typescript => {
             Some(mask_script_string_contents(source, language, true, false))
         }
+        SourceLanguage::Python => Some(mask_script_string_contents(source, language, true, false)),
         SourceLanguage::Shell
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
@@ -2361,6 +2384,7 @@ fn verifies_form_ids(
     source: &str,
     model: &TraceabilityModel,
     patterns: &CompiledTracePatterns,
+    comment_bound: &mut CommentBound,
 ) -> (Vec<(String, String)>, Vec<RangeInTraceTag>) {
     let span = symbol.attached_source(source);
     let mut out = Vec::new();
@@ -2372,33 +2396,31 @@ fn verifies_form_ids(
         let Some(re) = patterns.marker(&marker.pattern) else {
             continue;
         };
-        let candidates: Vec<(&str, usize)> = if marker.syntax
-            == Some(crate::traceability::TraceMarkerSyntax::Comment)
-            && matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp)
-        {
-            symbol
-                .tag_comments
-                .iter()
-                .map(|comment| (comment.text.as_str(), comment.line))
-                .collect()
-        } else {
-            vec![(span.as_str(), symbol.leading_line)]
-        };
-        for (candidate, line) in candidates {
-            for caps in re.captures_iter(candidate) {
+        for candidate in marker_candidates(symbol, marker, re, &span) {
+            let text = candidate.text.as_ref();
+            for caps in candidate.matches(re, symbol.language) {
                 if marker.syntax.is_some()
-                    && !caps.get(0).is_some_and(|matched| {
-                        matched.start() == 0 && matched.end() == candidate.len()
-                    })
+                    && !caps
+                        .get(0)
+                        .is_some_and(|matched| matched.start() == 0 && matched.end() == text.len())
                 {
                     continue;
                 }
                 let Some(args) = caps.get(1) else { continue };
                 for trace_id in marker_ids(args.as_str()) {
-                    if let Some(mut range) = marker_range(symbol, candidate, &caps, &trace_id) {
-                        range.line = line + range.line.saturating_sub(symbol.leading_line);
+                    if let Some(mut range) = marker_range(symbol, text, &caps, &trace_id) {
+                        range.line =
+                            candidate.line + range.line.saturating_sub(symbol.leading_line);
                         ranges.push(range);
                         continue;
+                    }
+                    if candidate.place == Place::Comment {
+                        let at = args.start() + args.as_str().find(&trace_id).unwrap_or(0);
+                        comment_bound.insert((
+                            symbol.path.clone(),
+                            candidate.line + text[..at].matches('\n').count(),
+                            normalized_trace_id(&trace_id),
+                        ));
                     }
                     out.push((trace_id, marker.name.clone()));
                 }
@@ -2406,6 +2428,165 @@ fn verifies_form_ids(
         }
     }
     (out, ranges)
+}
+
+/// `(path, line, normalized id)` of each id that a comment form read, which the
+/// advisory then leaves alone (FR-051-AC-79).
+type CommentBound = BTreeSet<(String, usize, String)>;
+
+/// What a candidate is, which decides where in it a form may match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// A node that the language makes a marker of the test: a form matches it
+    /// from its start.
+    Marker,
+    /// A comment of the annotation block: a form matches it from the comment's
+    /// own opener.
+    Comment,
+    /// Text that the module or the language reads whole.
+    Text,
+}
+
+/// One text that a `verifies` form is applied to.
+struct Candidate<'a> {
+    text: Cow<'a, str>,
+    line: usize,
+    place: Place,
+}
+
+impl Candidate<'_> {
+    /// The matches of `re` that stand where this candidate admits one.
+    #[implements("FR-051-AC-76", "FR-051-AC-78")]
+    fn matches<'t>(&'t self, re: &Regex, language: SourceLanguage) -> Vec<regex::Captures<'t>> {
+        let text = self.text.as_ref();
+        re.captures_iter(text)
+            .filter(|caps| {
+                let Some(whole) = caps.get(0) else {
+                    return false;
+                };
+                match self.place {
+                    Place::Text => true,
+                    Place::Marker => whole.start() == 0,
+                    Place::Comment => opens_comment_line(text, whole, language),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Whether `found` begins with the comment's own opener, with only blank space
+/// before it on its line: `#` in Python, `//` or `/*` elsewhere, or the leading
+/// `*` of a later line of a block comment (FR-051-AC-78).
+fn opens_comment_line(comment: &str, found: regex::Match<'_>, language: SourceLanguage) -> bool {
+    let line_start = comment[..found.start()].rfind('\n').map_or(0, |at| at + 1);
+    if !comment[line_start..found.start()].trim().is_empty() {
+        return false;
+    }
+    let found = found.as_str().trim_start();
+    if language == SourceLanguage::Python {
+        return found.starts_with('#');
+    }
+    found.starts_with("//")
+        || found.starts_with("/*")
+        || (found.starts_with('*') && comment.starts_with("/*"))
+}
+
+/// Where a `verifies` form is applied on `symbol` (FR-051-AC-76). In Rust,
+/// Python and TypeScript the adapter names the marker nodes and the comments of
+/// the annotation block, and the source text is read nowhere else. `span` is the
+/// attached source, which the other languages read.
+#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82")]
+fn marker_candidates<'a>(
+    symbol: &'a Symbol,
+    marker: &TraceMarkerForm,
+    re: &Regex,
+    span: &'a str,
+) -> Vec<Candidate<'a>> {
+    let of = |place| {
+        move |node: &'a super::SourceAttribute| Candidate {
+            text: Cow::Borrowed(node.text.as_str()),
+            line: node.line,
+            place,
+        }
+    };
+    match symbol.language {
+        SourceLanguage::Rust | SourceLanguage::Python | SourceLanguage::Typescript => {
+            let written = symbol.attributes.iter().map(|node| Candidate {
+                text: without_trailing_commas(&node.text),
+                line: node.line,
+                place: Place::Marker,
+            });
+            let comments = symbol.tag_comments.iter().map(of(Place::Comment));
+            // A path-qualified Rust attribute is read by its short form too
+            // (AC-82), where the form does not spell the path.
+            let spelled = |text: &str| re.find(text).is_some_and(|found| found.start() == 0);
+            let short = symbol
+                .attributes
+                .iter()
+                .filter(|_| symbol.language == SourceLanguage::Rust)
+                .filter_map(|node| {
+                    let text = short_attribute(&without_trailing_commas(&node.text))?;
+                    (!spelled(&node.text)).then_some(Candidate {
+                        text: Cow::Owned(text),
+                        line: node.line,
+                        place: Place::Marker,
+                    })
+                });
+            written.chain(short).chain(comments).collect()
+        }
+        SourceLanguage::C | SourceLanguage::Cpp
+            if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::Comment) =>
+        {
+            symbol.tag_comments.iter().map(of(Place::Text)).collect()
+        }
+        _ => vec![Candidate {
+            text: Cow::Borrowed(span),
+            line: symbol.leading_line,
+            place: Place::Text,
+        }],
+    }
+}
+
+/// `text` with each comma that closes a list blanked, lines and byte offsets
+/// kept: a list wrapped over lines ends in one, and it is no argument
+/// (FR-051-AC-77). A comma inside quotes stays.
+#[implements("FR-051-AC-77")]
+fn without_trailing_commas(text: &str) -> Cow<'_, str> {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut commas = Vec::new();
+    for (at, c) in text.char_indices() {
+        match quote {
+            Some(open) => {
+                if !escaped && c == open {
+                    quote = None;
+                }
+                escaped = !escaped && c == '\\';
+            }
+            None if matches!(c, '"' | '\'' | '`') => quote = Some(c),
+            None if c == ',' && text[at + 1..].trim_start().starts_with([')', ']']) => {
+                commas.push(at);
+            }
+            None => {}
+        }
+    }
+    if commas.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut blanked = text.to_owned();
+    for at in commas {
+        blanked.replace_range(at..=at, " ");
+    }
+    Cow::Owned(blanked)
+}
+
+/// `#[a::b::name(...)]` as `#[name(...)]`, or `None` when the attribute is
+/// written without a path.
+fn short_attribute(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("#[")?;
+    let end = rest.find(['(', '[', '{', '=', ']'])?;
+    let (_, name) = rest[..end].rsplit_once("::")?;
+    Some(format!("#[{}{}", name.trim_start(), &rest[end..]))
 }
 
 /// Whole-token range pattern (CR-187, FR-050-AC-50, FR-051-AC-28): two
@@ -2463,11 +2644,12 @@ fn bind_symbol(
     model: &TraceabilityModel,
     patterns: &CompiledTracePatterns,
     graph: &mut SymbolGraph,
+    comment_bound: &mut CommentBound,
 ) {
     // Every attachment of a trace id to this symbol, in discovery order. The id
     // is bound once no matter how many forms attached it (FR-051-AC-6).
     let mut attachments: BTreeMap<String, Vec<VerifiesRelation>> = BTreeMap::new();
-    let (forms, ranges) = verifies_form_ids(symbol, source, model, patterns);
+    let (forms, ranges) = verifies_form_ids(symbol, source, model, patterns, comment_bound);
     graph.range_diagnostics.extend(ranges);
     for (trace_id, form) in forms {
         attachments

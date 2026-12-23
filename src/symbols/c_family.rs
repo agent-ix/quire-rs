@@ -86,7 +86,7 @@ pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parse
         has_fault: false,
     };
     let unity = if matches!(family, Family::C) && includes.unity {
-        registered_tests(root, source, &mut out)
+        registered_tests(root, source, &includes, &mut out)
     } else {
         BTreeSet::new()
     };
@@ -376,7 +376,9 @@ struct Includes {
     unity: bool,
     gtest: bool,
     cpputest: bool,
-    redefined: BTreeSet<String>,
+    /// Each macro that the file defines or undefines, with the line of the
+    /// first such directive.
+    redefined: BTreeMap<String, usize>,
 }
 
 impl Includes {
@@ -385,7 +387,7 @@ impl Includes {
             unity: false,
             gtest: false,
             cpputest: false,
-            redefined: BTreeSet::new(),
+            redefined: BTreeMap::new(),
         };
         descend(root, (), |place, ()| {
             let node = place.node();
@@ -405,17 +407,19 @@ impl Includes {
                     if let Some(name) = node.child_by_field_name("name") {
                         includes
                             .redefined
-                            .insert(node_text(name, source).to_owned());
+                            .entry(node_text(name, source).to_owned())
+                            .or_insert(node.start_position().row + 1);
                     }
                 }
                 "preproc_call" => {
                     let text = node_text(node, source).trim_start();
-                    if let Some(rest) = text
-                        .strip_prefix("#undef")
-                        .or_else(|| text.strip_prefix("undef"))
-                    {
+                    let directive = text.strip_prefix('#').unwrap_or(text).trim_start();
+                    if let Some(rest) = directive.strip_prefix("undef") {
                         if let Some(name) = rest.split_whitespace().next() {
-                            includes.redefined.insert(name.to_owned());
+                            includes
+                                .redefined
+                                .entry(name.to_owned())
+                                .or_insert(node.start_position().row + 1);
                         }
                     }
                 }
@@ -538,7 +542,7 @@ impl Reading<'_> {
                     let cause = if enabled {
                         "it needs its own arguments, no type or macro before it and a place \
                          at file or namespace level, outside any conditional"
-                    } else if includes.redefined.contains(macro_name) {
+                    } else if includes.redefined.contains_key(macro_name) {
                         "this file defines or undefines the macro itself"
                     } else {
                         "this file must itself include gtest/gtest.h or CppUTest/TestHarness.h, \
@@ -629,12 +633,12 @@ fn function_macro_token(name: Node<'_>, source: &str) -> Option<&'static str> {
 fn framework_enabled(name: &str, includes: &Includes) -> bool {
     match name {
         "TEST_F" | "TEST_P" | "TYPED_TEST" | "TYPED_TEST_P" => {
-            includes.gtest && !includes.redefined.contains(name)
+            includes.gtest && !includes.redefined.contains_key(name)
         }
         "IGNORE_TEST" | "TEST_GROUP" | "TEST_GROUP_BASE" => {
-            includes.cpputest && !includes.redefined.contains(name)
+            includes.cpputest && !includes.redefined.contains_key(name)
         }
-        "TEST" => includes.gtest ^ includes.cpputest && !includes.redefined.contains("TEST"),
+        "TEST" => includes.gtest ^ includes.cpputest && !includes.redefined.contains_key("TEST"),
         _ => false,
     }
 }
@@ -1122,21 +1126,37 @@ fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {
         && source[comment.end_byte()..line_end].trim().is_empty()
 }
 
+/// The macros that run a Unity test: a file that defines or undefines one of
+/// them runs what it pleases (FR-051-AC-83).
+const UNITY_MACROS: [&str; 3] = ["RUN_TEST", "UNITY_BEGIN", "UNITY_END"];
+
 /// The functions that a Unity registration makes a test. A registration whose
-/// function `source` does not define exactly once is reported instead.
-#[implements("FR-051-AC-62", "FR-051-AC-72")]
-fn registered_tests(root: Node<'_>, source: &str, out: &mut Parsed) -> BTreeSet<String> {
+/// function `source` does not define exactly once is reported instead, and so
+/// is every registration of a file that defines or undefines a Unity macro.
+#[implements("FR-051-AC-62", "FR-051-AC-72", "FR-051-AC-83")]
+fn registered_tests(
+    root: Node<'_>,
+    source: &str,
+    includes: &Includes,
+    out: &mut Parsed,
+) -> BTreeSet<String> {
     let (definitions, main) = c_definitions(root, source);
     let registrations = main.map(|main| unity_registrations(main, source));
+    let replaced = UNITY_MACROS
+        .iter()
+        .find_map(|name| Some((*name, *includes.redefined.get(*name)?)));
     let mut tests = BTreeSet::new();
     for (registration, name) in registrations.unwrap_or_default() {
-        let cause = match definitions.get(name) {
-            Some(1) => {
+        let cause = match (replaced, definitions.get(name)) {
+            (Some((replaced, line)), _) => {
+                &format!("defines or undefines {replaced} on line {line}")
+            }
+            (None, Some(1)) => {
                 tests.insert(name.to_owned());
                 continue;
             }
-            Some(_) => "defines this function more than once",
-            None => "does not define this function",
+            (None, Some(_)) => "defines this function more than once",
+            (None, None) => "does not define this function",
         };
         let text = format!("RUN_TEST({name}) makes nothing a test here: this file {cause}");
         out.report(registration, "unbound-registration", text);

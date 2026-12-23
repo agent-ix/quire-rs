@@ -133,7 +133,14 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{leading_span, RawSymbol, SymbolKind};
+use super::{
+    annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol,
+    SymbolKind,
+};
+
+/// The last path segments of the attributes that make a function a test
+/// (FR-051-AC-3, AC-27).
+const TEST_ATTRIBUTES: [&str; 3] = ["test", "rstest", "wasm_bindgen_test"];
 
 /// Parse `source` into raw symbols, or return a per-file reason to skip it.
 ///
@@ -441,7 +448,10 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     // Rust's built-in `#[test]`. Keeping them in the same symbol kind lets the
     // existing trace binder attach `#[trace(...)]`
     // tags without treating production functions as evidence.
-    let is_test = has_attribute(place, source, "test") || has_kani_proof_attribute(place, source);
+    let is_test = TEST_ATTRIBUTES
+        .iter()
+        .any(|name| has_attribute(place, source, name))
+        || has_kani_proof_attribute(place, source);
     let kind = if is_test {
         SymbolKind::TestFunction
     } else if has_attribute(place, source, "bench") {
@@ -456,6 +466,7 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     // `cfg_attr`, not `ignore`, so the conditional form is excluded for free:
     // this reads only the attribute's own top-level path, never its args.
     let ignored = is_test && has_attribute(place, source, "ignore");
+    let leading_line = leading_span(place, is_annotation_node);
     Some(RawSymbol {
         attributes: declaration_attributes(place, source),
         position: None,
@@ -463,10 +474,10 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
         kind,
         line: node.start_position().row + 1,
         column: node.start_position().column + 1,
-        leading_line: leading_span(place, is_annotation_node),
+        leading_line,
         end_line: node.end_position().row + 1,
         container: scope.name(),
-        tag_comments: Vec::new(),
+        tag_comments: annotation_comments(source, place.before(), leading_line),
         ignored,
     })
 }
@@ -479,12 +490,7 @@ fn declaration_attributes(place: Place<'_, '_>, source: &str) -> Vec<super::Sour
             break;
         }
         if previous.kind() == "attribute_item" && !previous.has_error() {
-            if let Ok(text) = previous.utf8_text(source.as_bytes()) {
-                attributes.push(super::SourceAttribute {
-                    text: text.to_string(),
-                    line: previous.start_position().row + 1,
-                });
-            }
+            attributes.push(marker_node(source, previous));
         }
     }
     attributes.reverse();
@@ -785,8 +791,15 @@ fn scan_token_tree_for_fns(
         let (leading_line, is_test, is_ignored) =
             flat_leading_span_and_test(siblings, fn_at, source);
         let keyword = siblings[fn_at].start_position();
+        // Only a test reads them: an attribute in a macro body implements
+        // nothing (FR-062).
+        let (attributes, tag_comments) = if is_test {
+            proptest_markers(siblings, fn_at, leading_line, source)
+        } else {
+            Default::default()
+        };
         out.push(RawSymbol {
-            attributes: Vec::new(),
+            attributes,
             position: None,
             qualified_name: qualified_name.clone(),
             kind: if is_test {
@@ -803,7 +816,7 @@ fn scan_token_tree_for_fns(
             // function AC-3 classifies as a test, including a
             // `proptest!`-declared one — gated on `is_test`, matching
             // the real-`function_item` path's own rule.
-            tag_comments: Vec::new(),
+            tag_comments,
             ignored: is_test && is_ignored,
         });
         // The identical PLAT-845 rule as in `walk`: a matched `fn` is a
@@ -870,7 +883,10 @@ fn flat_leading_span_and_test(
                 if boundary_row.saturating_sub(prev.end_position().row) > 1 {
                     break;
                 }
-                if attribute_path_is(prev, source, "test") {
+                if TEST_ATTRIBUTES
+                    .iter()
+                    .any(|name| attribute_path_is(prev, source, name))
+                {
                     is_test = true;
                 }
                 if attribute_path_is(prev, source, "ignore") {
@@ -884,7 +900,10 @@ fn flat_leading_span_and_test(
                 if boundary_row.saturating_sub(prev.end_position().row) > 1 {
                     break;
                 }
-                if attribute_path_is(prev, source, "test") {
+                if TEST_ATTRIBUTES
+                    .iter()
+                    .any(|name| attribute_path_is(prev, source, name))
+                {
                     is_test = true;
                 }
                 if attribute_path_is(prev, source, "ignore") {
@@ -897,6 +916,47 @@ fn flat_leading_span_and_test(
         }
     }
     (boundary_row + 1, is_test, is_ignored)
+}
+
+/// The outer attributes and the annotation-block comments of the `proptest!`
+/// test whose `fn` token is `children[fn_idx]` (FR-051-AC-76). An attribute
+/// belongs to the next declaration across blank lines too (AC-77).
+#[implements("FR-051-AC-76", "FR-051-AC-77", "FR-051-AC-78")]
+fn proptest_markers(
+    children: &[Node],
+    fn_idx: usize,
+    leading_line: usize,
+    source: &str,
+) -> (Vec<super::SourceAttribute>, Vec<super::SourceAttribute>) {
+    let (mut attributes, mut comments) = (Vec::new(), Vec::new());
+    let mut j = fn_idx;
+    while j > 0 {
+        let prev = children[j - 1];
+        match prev.kind() {
+            "line_comment" | "block_comment" => {
+                if prev.start_position().row + 1 >= leading_line {
+                    comments.push(comment_node(source, prev));
+                }
+                j -= 1;
+            }
+            // An inner attribute (`#![...]`) belongs to the whole block.
+            "token_tree"
+                if j >= 3 && children[j - 2].kind() == "!" && children[j - 3].kind() == "#" =>
+            {
+                j -= 3;
+            }
+            "token_tree" if j >= 2 && children[j - 2].kind() == "#" => {
+                let hash = children[j - 2];
+                let line = hash.start_position().row + 1;
+                attributes.push(marker_text(source, hash.start_byte(), line, prev));
+                j -= 2;
+            }
+            _ => break,
+        }
+    }
+    attributes.reverse();
+    comments.reverse();
+    (attributes, comments)
 }
 
 /// Whether an attribute's `[...]` `token_tree` (either outer or inner form)
@@ -956,8 +1016,9 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
     } else {
         statement
     };
+    let (attributes, tag_comments) = file_level_markers(root, statement, source);
     Some(RawSymbol {
-        attributes: Vec::new(),
+        attributes,
         position: None,
         qualified_name: "fuzz_target".to_string(),
         kind: SymbolKind::FuzzTarget,
@@ -965,10 +1026,67 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
         column: invocation.start_position().column + 1,
         leading_line: 1,
         end_line: span_node.end_position().row + 1,
-        tag_comments: Vec::new(),
+        tag_comments,
         ignored: false,
         container: None,
     })
+}
+
+/// The outer attributes and comments that stand at file level before `target`
+/// and belong to no other symbol (FR-051-AC-77, AC-78): those of a function,
+/// module, type or trait are its own, as is a comment that trails it.
+#[implements("FR-051-AC-77", "FR-051-AC-78")]
+fn file_level_markers(
+    root: Node,
+    target: Node,
+    source: &str,
+) -> (Vec<super::SourceAttribute>, Vec<super::SourceAttribute>) {
+    let (mut attributes, mut comments) = (Vec::new(), Vec::new());
+    let (mut pending_attributes, mut pending_comments) = (Vec::new(), Vec::new());
+    // The row on which the last item that is a symbol ends.
+    let mut owned_row = None;
+    let mut cursor = root.walk();
+    for child in root.named_children(&mut cursor) {
+        if child == target {
+            break;
+        }
+        match child.kind() {
+            "attribute_item" => pending_attributes.push(marker_node(source, child)),
+            "line_comment" | "block_comment" => {
+                if owned_row != Some(child.start_position().row) {
+                    let comment = comment_node(source, child);
+                    // An inner doc comment documents the file, not what follows.
+                    if comment.text.starts_with("//!") || comment.text.starts_with("/*!") {
+                        comments.push(comment);
+                    } else {
+                        pending_comments.push(comment);
+                    }
+                }
+            }
+            // What stands above an inner attribute is not the next item's.
+            "inner_attribute_item" => {
+                attributes.append(&mut pending_attributes);
+                comments.append(&mut pending_comments);
+            }
+            "function_item"
+            | "function_signature_item"
+            | "mod_item"
+            | "struct_item"
+            | "enum_item"
+            | "trait_item" => {
+                pending_attributes.clear();
+                pending_comments.clear();
+                owned_row = Some(child.end_position().row);
+            }
+            _ => {
+                attributes.append(&mut pending_attributes);
+                comments.append(&mut pending_comments);
+            }
+        }
+    }
+    attributes.append(&mut pending_attributes);
+    comments.append(&mut pending_comments);
+    (attributes, comments)
 }
 
 #[cfg(test)]

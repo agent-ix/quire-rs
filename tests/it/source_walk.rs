@@ -589,8 +589,8 @@ fn a_source_file_that_cannot_be_read_is_named_and_the_rest_extracts() {
 fn a_marker_form_of_another_language_binds_nothing() {
     let mut model = TraceabilityModel::default();
     model.trace_tags.markers = [
-        (SourceLanguage::Rust, r"rust-form\(([^)]*)\)"),
-        (SourceLanguage::Python, r"python-form\(([^)]*)\)"),
+        (SourceLanguage::Rust, r"//\s*rust-form\(([^)]*)\)"),
+        (SourceLanguage::Python, r"#\s*python-form\(([^)]*)\)"),
     ]
     .map(|(language, pattern)| TraceMarkerForm {
         syntax: None,

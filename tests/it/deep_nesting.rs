@@ -193,6 +193,12 @@ fn reads_like_a_shallow_file(forms: &[Form]) {
                 symbol.attributes.clear();
             }
         }
+        if form.open == "/*" {
+            // The comment above the declaration is as long as it is deep.
+            for symbol in expected.iter_mut().chain(&mut found) {
+                symbol.tag_comments.clear();
+            }
+        }
         assert_eq!(found, expected, "{label}");
     }
 }
