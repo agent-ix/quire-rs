@@ -278,8 +278,19 @@ fn unity_test_functions_are_local_to_the_c_file() {
         SourceLanguage::C,
         "#include \"unity.h\"\nvoid check_twice(void) {}\nvoid check_twice(void) {}\nint main(void) { UNITY_BEGIN(); RUN_TEST(check_twice); UNITY_END(); }\n",
     );
-    assert_eq!(duplicate.diagnostics.len(), 1);
-    assert!(duplicate.symbols.is_empty());
+    assert!(duplicate
+        .symbols
+        .iter()
+        .all(|symbol| symbol.kind == SymbolKind::Function));
+    assert_eq!(duplicate.symbols.len(), 3);
+    assert_eq!(
+        duplicate
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.reason.split(' ').next().expect("a reason token"))
+            .collect::<Vec<_>>(),
+        ["unbound-registration:", "symbol-id-collision:"]
+    );
 }
 
 #[cfg(feature = "cpp-symbols")]
@@ -1576,7 +1587,7 @@ fn a_macro_block_in_a_c_body_backs_no_criterion() {
     assert_eq!(tree.diagnostics.len(), 1, "{:#?}", tree.diagnostics);
     assert!(tree.diagnostics[0]
         .reason
-        .contains("'check_led' does not resolve to exactly one same-file definition"));
+        .starts_with("unbound-registration: absent.c:9 RUN_TEST(check_led) "));
     let bound = graph
         .verifies
         .iter()
@@ -1752,25 +1763,302 @@ fn a_misread_cpp_class_head_is_reported_and_no_function() {
 #[cfg(feature = "c-symbols")]
 #[trace("FR-051-AC-67")]
 #[test]
-fn a_cpp_class_in_a_c_header_is_reported_and_no_function() {
+fn a_cpp_class_read_as_c_is_reported_and_no_function() {
+    let mut paths = vec!["src/lamp.c"];
+    if cfg!(not(feature = "cpp-symbols")) {
+        paths.push("src/lamp.h");
+    }
+    for path in paths {
+        assert_read(
+            path,
+            CPP_CLASSES,
+            &[("plain", 8), ("after", 9)],
+            &[
+                "unnamed-declaration:1",
+                "unnamed-declaration:2",
+                "unnamed-declaration:3",
+                "unnamed-declaration:7",
+            ],
+        );
+    }
+}
+
+/// C++ text that the C grammar reads with four faults and the C++ grammar with
+/// one, the class head behind a macro.
+#[cfg(feature = "c-symbols")]
+const CPP_CLASSES: &str = concat!(
+    "class Name { int level; };\n",
+    "namespace ns { int f(int b) { return b; } }\n",
+    "class Fan {\npublic:\n  int f(int b) { return b; }\n};\n",
+    "struct LIB_API Shelf { int rows; };\n",
+    "struct plain { int rows; };\n",
+    "int after(int b) { return b; }\n",
+);
+
+/// The languages an extraction gives its files and symbols.
+#[cfg(feature = "c-symbols")]
+fn languages(extraction: &quire_rs::symbols::SymbolExtraction) -> Vec<SourceLanguage> {
+    let mut languages = extraction
+        .symbols
+        .iter()
+        .map(|symbol| symbol.language)
+        .chain(extraction.files.iter().map(|file| file.language))
+        .collect::<Vec<_>>();
+    languages.sort();
+    languages.dedup();
+    languages
+}
+
+#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-71")]
+#[test]
+fn a_cpp_header_named_h_gives_the_symbols_of_its_cpp_text() {
+    for (source, names) in [
+        (
+            "class Lamp : public Device {\npublic:\n  int level() const { return 1; }\n};\n",
+            &[("Lamp", 1), ("Lamp.level", 3)][..],
+        ),
+        (
+            "template <typename T>\nT pick(T first, T second) { return first; }\n",
+            &[("pick", 2)],
+        ),
+        ("enum class Colour { red, green };\n", &[("Colour", 1)]),
+        (
+            "namespace room {\nint level(int id) { return id; }\n}\n",
+            &[("room", 1), ("room.level", 2)],
+        ),
+        // No error node: C reads the class as a definition without a name.
+        ("class Lamp { int level; };\n", &[("Lamp", 1)]),
+        (
+            concat!(
+                "#ifdef __cplusplus\nextern \"C\" {\n#endif\n",
+                "class Lamp { public: bool on; };\n",
+                "inline Lamp *lamp(Lamp &one) { return &one; }\n",
+                "#ifdef __cplusplus\n}\n#endif\n",
+            ),
+            &[("Lamp", 4), ("lamp", 5)],
+        ),
+        (
+            "#include <gtest/gtest.h>\nTEST(Lamp, TurnsOn) { Lamp::on(); }\n",
+            &[("Lamp.TurnsOn", 2)],
+        ),
+    ] {
+        assert_eq!(names_and_lines("include/lamp.h", source), expected(names));
+        let mut header = extract_file("include/lamp.h", SourceLanguage::C, source);
+        assert_eq!(languages(&header), [SourceLanguage::Cpp], "{source}");
+        // Apart from the path, the result is that of the same text in a `.hpp`.
+        let mut cpp = extract_file("include/lamp.hpp", SourceLanguage::Cpp, source);
+        assert_eq!(header.files[0].source, cpp.files[0].source);
+        for symbol in header.symbols.iter_mut().chain(&mut cpp.symbols) {
+            symbol.id = symbol.id.replace("lamp.hpp", "lamp.h");
+            symbol.path.clear();
+        }
+        assert_eq!(header.symbols, cpp.symbols);
+    }
+}
+
+#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-71")]
+#[test]
+fn a_header_is_read_as_cpp_only_where_that_reading_has_fewer_faults() {
+    let read_as = |source: &str| languages(&extract_file("src/lamp.h", SourceLanguage::C, source));
     assert_read(
         "src/lamp.h",
-        concat!(
-            "class Name { int level; };\n",
-            "namespace ns { int f(int b) { return b; } }\n",
-            "class Fan {\npublic:\n  int f(int b) { return b; }\n};\n",
-            "struct LIB_API Shelf { int rows; };\n",
-            "struct plain { int rows; };\n",
-            "int after(int b) { return b; }\n",
-        ),
-        &[("plain", 8), ("after", 9)],
+        CPP_CLASSES,
         &[
-            "unnamed-declaration:1",
-            "unnamed-declaration:2",
-            "unnamed-declaration:3",
-            "unnamed-declaration:7",
+            ("Name", 1),
+            ("ns", 2),
+            ("ns.f", 2),
+            ("Fan", 3),
+            ("Fan.f", 5),
+            ("plain", 8),
+            ("after", 9),
         ],
+        &["unnamed-declaration:7"],
     );
+    assert_eq!(read_as(CPP_CLASSES), [SourceLanguage::Cpp]);
+    for source in [
+        // One fault in either grammar.
+        "struct LIB_API Shelf { int rows; };\nint after(int b) { return b; }\n",
+        "enum LIB_API colour { red, green };\nint after(int b) { return b; }\n",
+        "int after(int b) { int value = ; return b; }\n",
+        // Not a fault: C allows this definition.
+        "row_t get(row_t, col_t) { return 0; }\nint after(int b) { return b; }\n",
+        // Not a fault: the code is disabled.
+        "#if 0\nclass Lamp { };\n#endif\nint after(int b) { return b; }\n",
+    ] {
+        assert_eq!(read_as(source), [SourceLanguage::C], "{source}");
+        let mut header = extract_file("src/lamp.h", SourceLanguage::C, source);
+        let mut c = extract_file("src/lamp.c", SourceLanguage::C, source);
+        for symbol in header.symbols.iter_mut().chain(&mut c.symbols) {
+            symbol.id = symbol.id.replace("lamp.h", "lamp.c");
+            symbol.path.clear();
+        }
+        assert_eq!(header.symbols, c.symbols);
+        assert_eq!(header.diagnostics.len(), c.diagnostics.len());
+    }
+}
+
+/// C that C++ refuses.
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-71")]
+#[test]
+fn a_header_that_is_valid_c_is_read_as_c() {
+    let source = concat!(
+        "struct lamp { int class; int new; };\n",
+        "static inline int template(int class) { int private = class; return private; }\n",
+        "static inline int *room(void) { int *this = malloc(4); return this; }\n",
+        "int add(first, second)\nint first;\nint second;\n{ return first + second; }\n",
+        "static int rows[2] = { [1] = 3 };\n",
+        "static inline int sum(int n, int row[restrict static 1]) { return row[0]; }\n",
+    );
+    assert_eq!(
+        names_and_lines("include/lamp.h", source),
+        expected(&[
+            ("lamp", 1),
+            ("template", 2),
+            ("room", 3),
+            ("add", 4),
+            ("sum", 9)
+        ])
+    );
+    let header = extract_file("include/lamp.h", SourceLanguage::C, source);
+    assert_eq!(languages(&header), [SourceLanguage::C]);
+    // The control: C++ does not read this text.
+    #[cfg(feature = "cpp-symbols")]
+    assert!(
+        extract_file("include/lamp.hpp", SourceLanguage::Cpp, source)
+            .files
+            .is_empty()
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-9", "FR-051-AC-71")]
+#[test]
+fn a_header_that_no_enabled_grammar_reads_is_reported() {
+    let mut sources = vec!["int before;\nclass Lamp : public Device {\nint broken( {\n"];
+    if cfg!(not(feature = "cpp-symbols")) {
+        sources.push("int before;\nclass Lamp : public Device { };\n");
+    }
+    for source in sources {
+        let extracted = extract_file("include/lamp.h", SourceLanguage::C, source);
+        assert!(extracted.symbols.is_empty() && extracted.files.is_empty());
+        assert_eq!(extracted.diagnostics.len(), 1);
+        let diagnostic = &extracted.diagnostics[0];
+        assert_eq!(diagnostic.path, "include/lamp.h");
+        assert_eq!(
+            diagnostic.severity,
+            quire_rs::symbols::DiagnosticSeverity::Error
+        );
+        assert!(
+            diagnostic.reason.starts_with("line 2: unresolvable"),
+            "{}",
+            diagnostic.reason
+        );
+    }
+}
+
+#[cfg(all(feature = "cpp-symbols", not(feature = "c-symbols")))]
+#[trace("FR-051-AC-29", "FR-051-AC-71")]
+#[test]
+fn a_header_named_h_needs_the_c_adapter() {
+    let extracted = extract_file("lamp.h", SourceLanguage::C, "class Lamp : Device { };\n");
+    assert_eq!(extracted.unavailable_languages, [SourceLanguage::C]);
+    assert!(extracted.symbols.is_empty() && extracted.diagnostics.is_empty());
+}
+
+#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-71")]
+#[test]
+fn a_header_read_as_cpp_takes_the_cpp_trace_forms() {
+    let source = "// implements: FR-001-AC-1\nclass Lamp : public Device { };\n";
+    let extracted = extract_file("include/lamp.h", SourceLanguage::C, source);
+    let mut model = comment_model(&coverage_registry());
+    let claimed = |model: &quire_rs::traceability::TraceabilityModel| {
+        quire_rs::symbols::trace::bind(&extracted, model)
+            .implements
+            .len()
+    };
+    assert_eq!(claimed(&model), 1);
+    model
+        .trace_tags
+        .implements
+        .retain(|form| form.language != SourceLanguage::Cpp);
+    assert_eq!(claimed(&model), 0);
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-62", "FR-051-AC-72")]
+#[test]
+fn a_unity_registration_without_one_definition_is_reported_and_the_rest_counts() {
+    let source = concat!(
+        "#include \"unity.h\"\n",
+        "void check_far(void);\n",
+        "// trace: FR-001-AC-1\n",
+        "void check_led(void) { }\n",
+        "#ifdef FAST\n",
+        "// trace: FR-001-AC-2\n",
+        "void check_fan(void) { }\n",
+        "#else\n",
+        "// trace: FR-001-AC-2\n",
+        "void check_fan(int unused) { }\n",
+        "#endif\n",
+        "int main(void) {\n",
+        "  UNITY_BEGIN();\n",
+        "  RUN_TEST(check_far);\n",
+        "  RUN_TEST(check_led);\n",
+        "  RUN_TEST(check_fan);\n",
+        "  RUN_TEST(check_far, 17);\n",
+        "  return UNITY_END();\n",
+        "}\n",
+    );
+    let extracted = extract_file("tests/led.c", SourceLanguage::C, source);
+    let tests = extracted
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.qualified_name.as_str(), symbol.line, symbol.kind))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        tests,
+        [
+            ("check_led", 4, SymbolKind::TestFunction),
+            ("check_fan", 7, SymbolKind::Function),
+            ("check_fan", 10, SymbolKind::Function),
+            ("main", 12, SymbolKind::Function),
+        ]
+    );
+    let reports = extracted
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| !diagnostic.reason.starts_with("symbol-id-collision"))
+        .map(|diagnostic| {
+            assert_eq!(
+                diagnostic.severity,
+                quire_rs::symbols::DiagnosticSeverity::Warning
+            );
+            diagnostic.reason.as_str()
+        })
+        .collect::<Vec<_>>();
+    let far =
+        "RUN_TEST(check_far) makes nothing a test here: this file does not define this function";
+    assert_eq!(
+        reports,
+        [
+            format!("unbound-registration: tests/led.c:14 {far}"),
+            "unbound-registration: tests/led.c:16 RUN_TEST(check_fan) makes nothing a test here: \
+             this file defines this function more than once"
+                .to_owned(),
+            format!("unbound-registration: tests/led.c:17 {far}"),
+        ]
+    );
+    let graph = quire_rs::symbols::trace::bind(&extracted, &comment_model(&coverage_registry()));
+    let bound = graph
+        .verifies
+        .iter()
+        .map(|relation| (relation.trace_id.as_str(), relation.symbol.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(bound, [("FR-001-AC-1", "check_led")]);
 }
 
 #[cfg(feature = "c-symbols")]
@@ -2206,11 +2494,12 @@ fn a_unity_registration_reads_no_disabled_branch() {
     let absent = read(format!(
         "#include \"unity.h\"\nvoid check(void);\n#if 0\nvoid check(void) {{ }}\n#endif\n{MAIN}"
     ));
-    assert!(absent.symbols.is_empty(), "{:#?}", absent.symbols);
+    assert_eq!(absent.symbols.len(), 1, "{:#?}", absent.symbols);
+    assert_eq!(absent.symbols[0].qualified_name, "main");
     assert_eq!(absent.diagnostics.len(), 1);
     assert!(absent.diagnostics[0]
         .reason
-        .contains("'check' does not resolve to exactly one same-file definition"));
+        .starts_with("unbound-registration: tests/check.c:6 RUN_TEST(check) "));
     for (source, kind, line) in [
         (
             format!("#include \"unity.h\"\n#if 0\nvoid check(void) {{ }}\n#else\nvoid check(void) {{ }}\n#endif\n{MAIN}"),
