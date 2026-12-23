@@ -1,0 +1,10 @@
+class TestA:
+    @pytest.mark.trace("FR-001-AC-1")
+    @pytest.mark.skip
+    def test_adds(self):
+        assert 1 + 1 == 2
+
+
+@implements("FR-002")
+def production():
+    return 1

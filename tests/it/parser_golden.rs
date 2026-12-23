@@ -133,3 +133,16 @@ fn tc821_tier_composition_is_byte_identical_on_the_golden_corpus() {
         "parse_body under parse_header must serialize byte-for-byte to parse_document"
     );
 }
+
+/// Step 2: only a line that is `---` closes the block.
+#[trace("FR-006-AC-4")]
+#[test]
+#[ignore = "PLAT-2756: any line that starts with `---` closes the block"]
+fn a_line_that_only_starts_with_three_dashes_closes_no_frontmatter() {
+    for line in ["---x", "----", "--- # note"] {
+        let raw = format!("---\nid: X-1\n{line}\nbody\n");
+        let read = quire_rs::extract_frontmatter(&raw);
+        assert_eq!(read.frontmatter, None, "{line}");
+        assert_eq!(read.body, raw, "{line}");
+    }
+}

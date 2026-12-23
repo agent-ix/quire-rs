@@ -15,6 +15,8 @@ serde_yaml = { package = "yaml_serde", version = "=0.10.7" }
 
 [dependencies.quire-rs]
 path = ".."
+# The C and C++ adapters read customer source too.
+features = ["c-symbols", "cpp-symbols"]
 
 # Prevent this from being picked up by the workspace and accidentally built
 # on stable. cargo-fuzz invokes the targets with nightly explicitly.
@@ -90,5 +92,47 @@ doc = false
 [[bin]]
 name = "fuzz_trace_trailers"
 path = "fuzz_targets/fuzz_trace_trailers.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_extract_symbols"
+path = "fuzz_targets/fuzz_extract_symbols.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_coverage"
+path = "fuzz_targets/fuzz_coverage.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_semantic"
+path = "fuzz_targets/fuzz_semantic.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_path_query"
+path = "fuzz_targets/fuzz_path_query.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_lean_manifest"
+path = "fuzz_targets/fuzz_lean_manifest.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_writeback"
+path = "fuzz_targets/fuzz_writeback.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_traceability_model"
+path = "fuzz_targets/fuzz_traceability_model.rs"
 test = false
 doc = false

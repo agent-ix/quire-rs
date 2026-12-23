@@ -421,6 +421,9 @@ fn parse_heading(line: &str) -> Option<(usize, String)> {
     Some((hashes, text.to_string()))
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

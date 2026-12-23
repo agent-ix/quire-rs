@@ -1,0 +1,4 @@
+#include "unity.h"
+/* trace: FR-001-AC-1 */
+void test_adds(void) { TEST_ASSERT_EQUAL(2, 1 + 1); }
+int main(void) { UNITY_BEGIN(); RUN_TEST(test_adds); return UNITY_END(); }

@@ -1,14 +1,19 @@
 //! Parse-path benches (Task 014, NFR-002).
 //!
-//! Measures the cost of `parse_document` on three input sizes:
-//! a small fixture, a medium fixture, and a synthetic ~1 MB doc
-//! (extrapolating to the NFR-002 5 MB target).
+//! Measures `parse_document` on a small, a medium and a 5 MB document and
+//! `validate_document` on a typical artifact. Asserts the NFR-002 medians last,
+//! so a miss still leaves every measurement recorded.
 
 use std::path::Path;
+use std::time::Duration;
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use ix_trace_rs::trace;
 use quire_rs::{parse_document, validate_document, Registry};
+
+#[path = "support/median.rs"]
+mod support;
+use support::median;
 
 const SMALL: &str = "## A\nfoo\n## B\nbar\n";
 
@@ -50,17 +55,23 @@ fn build_medium() -> String {
     s
 }
 
-fn build_one_megabyte() -> String {
-    let mut s = String::with_capacity(1 << 20);
-    while s.len() < (1 << 20) {
-        s.push_str("## H\nsome content here\n");
+/// 5 MB with about 5000 headings, the NFR-002-AC-1 document.
+fn build_five_megabytes() -> String {
+    const SIZE: usize = 5 << 20;
+    let mut s = String::with_capacity(SIZE + 2048);
+    while s.len() < SIZE {
+        s.push_str("## Section\n");
+        for _ in 0..21 {
+            s.push_str("some content line that has a little weight to it.\n");
+        }
     }
     s
 }
 
+#[trace("NFR-002-AC-1", "NFR-002-M-1", "NFR-002-M-2", "NFR-009-AC-9")]
 fn bench_parse(c: &mut Criterion) {
     let medium = build_medium();
-    let big = build_one_megabyte();
+    let big = build_five_megabytes();
     let mut group = c.benchmark_group("parse");
     group.bench_function("small", |b| {
         b.iter(|| {
@@ -74,20 +85,23 @@ fn bench_parse(c: &mut Criterion) {
             black_box(d);
         });
     });
-    group.bench_function("one_megabyte", |b| {
+    group.sample_size(20);
+    group.bench_function("five_megabytes", |b| {
         b.iter(|| {
             let d = parse_document(black_box(&big));
             black_box(d);
         });
     });
     group.finish();
+
+    let median = median(11, || parse_document(black_box(&big)));
+    eprintln!("parse_document 5 MB median: {median:?} (< 500 ms)");
+    assert!(median < Duration::from_millis(500), "median {median:?}");
 }
 
 /// `validate_document` on a typical FR-sized artifact against a **warm**
-/// Registry (load cost excluded). Target: median below 1 ms on the canonical
-/// baseline runner, which is the `quire-perf-gate` baseline this bench is
-/// compared against.
-#[trace("NFR-002-AC-4", "NFR-007-AC-1")]
+/// Registry (load cost excluded).
+#[trace("NFR-002-AC-4", "NFR-002-M-3")]
 fn bench_validate_document(c: &mut Criterion) {
     let module = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules/req-fixture");
     let registry = Registry::load_module(&module).expect("load req-fixture module");
@@ -101,6 +115,10 @@ fn bench_validate_document(c: &mut Criterion) {
         });
     });
     group.finish();
+
+    let median = median(101, || validate_document(arch, black_box(FR_ARTIFACT)));
+    eprintln!("validate_document median: {median:?} (< 1 ms)");
+    assert!(median < Duration::from_millis(1), "median {median:?}");
 }
 
 criterion_group!(benches, bench_parse, bench_validate_document);

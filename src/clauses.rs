@@ -837,6 +837,9 @@ pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet> {
 }
 
 #[cfg(test)]
+mod combination_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;

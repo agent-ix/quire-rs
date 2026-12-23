@@ -175,6 +175,8 @@ value outside them is a defect a consumer should hear about.
 | FR-055-AC-6 | Removing an optional key from a valid payload leaves it valid, and removing a required one makes it invalid, so the optional/required split matches the engine's skip-when-empty behaviour. | Test |
 | FR-055-AC-7 | Neither coverage-v1 nor properties-v1 contains a `version`, `$schema` or `schema_version` key, and `schemars` is absent from the dependency graph (CON-1, CON-2). | Test |
 | FR-055-AC-8 | Both schemas define an optional `engine` object requiring `cli`, `engine` and `capabilities` (CR-104). A payload carrying one conforms; a payload omitting it conforms; a payload whose `engine` is missing a required member, or carries an undeclared member, is rejected. | Test |
+| FR-055-AC-9 | A coverage payload and a properties payload written by a released engine from 0.50.4 on validate against the published v1 schemas, and the coverage payload is read by the current `CoverageReport` and written again without loss. | Test |
+| FR-055-AC-10 | A coverage payload carrying every optional key the engine writes is read by `CoverageReport` and written again unchanged, so the schema and the engine's type name the same keys. | Test |
 
 ## Dependencies
 

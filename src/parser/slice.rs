@@ -69,6 +69,9 @@ pub fn slice_section_content<'a>(
 }
 
 #[cfg(test)]
+mod exhaustive;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::parser::walk::walk_headings;

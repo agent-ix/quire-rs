@@ -43,5 +43,5 @@ The "optimal speed" mandate ([StR-005](../stakeholder/StR-005-native-python-bind
 
 ## Verification
 
-- Boundary micro-bench in `benches/py_overhead.rs` (or a maturin-built pytest-benchmark harness) on every PR with the `python` feature.
-- abi3 cross-version import test runs in the wheel-build CI lane.
+- `tests/python/test_fr023_gil.py` for the GIL release, on demand with `make ci-python`. No bench measures the per-crossing overhead yet (PLAT-2753).
+- The `abi3-smoke` job of `wheels.yml`, which the tag workflow calls.

@@ -559,3 +559,61 @@ fn a_git_directory_does_not_change_the_ignore_result() {
         run("gitignore-removes-source-with-git")
     );
 }
+
+/// Bytes that are no UTF-8 cannot be read as source on any platform.
+#[trace("FR-051-AC-9")]
+#[test]
+fn a_source_file_that_cannot_be_read_is_named_and_the_rest_extracts() {
+    let tree = tempfile::tempdir().expect("tree");
+    fs::write(tree.path().join("bad.rs"), [0xff, 0xfe, b'f', b'n']).expect("write");
+    fs::write(tree.path().join("good.rs"), "fn good() {}\n").expect("write");
+
+    let extraction = extract_tree(tree.path());
+
+    let named: Vec<_> = extraction
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.path.as_str())
+        .collect();
+    assert_eq!(named, ["bad.rs"], "{:?}", extraction.diagnostics);
+    assert!(extraction.diagnostics[0].reason.starts_with("unreadable"));
+    assert!(extraction
+        .symbols
+        .iter()
+        .any(|s| s.qualified_name == "good"));
+}
+
+/// A marker is read only in a file of the language it is declared for.
+#[trace("FR-051-AC-11")]
+#[test]
+fn a_marker_form_of_another_language_binds_nothing() {
+    let mut model = TraceabilityModel::default();
+    model.trace_tags.markers = [
+        (SourceLanguage::Rust, r"rust-form\(([^)]*)\)"),
+        (SourceLanguage::Python, r"python-form\(([^)]*)\)"),
+    ]
+    .map(|(language, pattern)| TraceMarkerForm {
+        syntax: None,
+        name: format!("{}-form", language.as_str()),
+        language,
+        pattern: pattern.to_string(),
+        template: None,
+        entry_paths: None,
+    })
+    .to_vec();
+    let backed = |path: &str, language, source: &str| {
+        bind_trace::bind(&extract_file(path, language, source), &model)
+            .backed_trace_ids()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+
+    let rust = "// python-form(\"TC-001\")\n// rust-form(\"TC-002\")\n#[test]\nfn a() {}\n";
+    assert_eq!(backed("a.rs", SourceLanguage::Rust, rust), ["TC-002"]);
+    let python = "# rust-form(\"TC-003\")\n# python-form(\"TC-004\")\ndef test_a():\n    pass\n";
+    assert_eq!(
+        backed("test_a.py", SourceLanguage::Python, python),
+        ["TC-004"]
+    );
+}
