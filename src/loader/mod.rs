@@ -735,17 +735,17 @@ fn walk_search_root(
     visited: &mut Vec<PathBuf>,
     manifest_errors: &mut Vec<ManifestFailure>,
 ) {
-    let unlisted = |error: std::io::Error| ManifestFailure {
-        path: root.to_path_buf(),
+    let unlisted = |path: &Path, error: std::io::Error| ManifestFailure {
+        path: path.to_path_buf(),
         message: format!(
-            "cannot list the module directory {}: {error}",
-            root.display()
+            "cannot read the module directory {}: {error}",
+            path.display()
         ),
     };
     let canonical = match std::fs::canonicalize(root) {
         Ok(p) => p,
         Err(error) => {
-            manifest_errors.push(unlisted(error));
+            manifest_errors.push(unlisted(root, error));
             return;
         }
     };
@@ -760,7 +760,7 @@ fn walk_search_root(
     let entries = match listed {
         Ok(entries) => entries,
         Err(error) => {
-            manifest_errors.push(unlisted(error));
+            manifest_errors.push(unlisted(root, error));
             return;
         }
     };
@@ -774,8 +774,14 @@ fn walk_search_root(
         entries.into_iter().map(|entry| entry.path()).collect();
     candidates.sort();
     for candidate in candidates {
-        if !candidate.is_dir() {
-            continue;
+        match std::fs::metadata(&candidate) {
+            Ok(metadata) if metadata.is_dir() => {}
+            // A root that can be listed and not entered hides what each entry is.
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                manifest_errors.push(unlisted(&candidate, error));
+                continue;
+            }
+            _ => continue,
         }
         let canon = match std::fs::canonicalize(&candidate) {
             Ok(c) => c,

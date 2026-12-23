@@ -342,6 +342,9 @@ pub(crate) struct StatedId {
     pub(crate) artifact: String,
     /// The whole id: longer for an element of the artifact, `FR-002-AC-1`.
     pub(crate) whole: String,
+    /// The id stands in the first cell of a table row, not in the name or the
+    /// first heading of the file.
+    pub(crate) in_row: bool,
 }
 
 impl StatedId {
@@ -373,6 +376,7 @@ fn leading_id(text: &str) -> Option<StatedId> {
     Some(StatedId {
         artifact: parts[..=number].join("-"),
         whole: parts[..=number + 2 * elements].join("-"),
+        in_row: false,
     })
 }
 
@@ -417,7 +421,8 @@ fn cells(line: &str) -> impl Iterator<Item = &str> {
 }
 
 fn row_id(line: &str) -> Option<StatedId> {
-    leading_id(cells(line).next()?)
+    let id = leading_id(cells(line).next()?)?;
+    Some(StatedId { in_row: true, ..id })
 }
 
 fn names_element(cell: &str) -> bool {

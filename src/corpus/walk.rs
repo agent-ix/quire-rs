@@ -299,20 +299,27 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
 }
 
 /// Give each file without frontmatter the id that it states and no loaded
-/// document has, neither as its own id nor in a table row.
+/// document holds. A table row holds only an id that the file states in a row:
+/// an overview that lists `FR-002` is not the document FR-002.
 #[implements("FR-024-AC-14")]
 fn settle_stated_ids(outcomes: &mut [Outcome]) {
     let states_any = |outcome: &Outcome| matches!(outcome, Outcome::NotADocument { stated, .. } if !stated.is_empty());
     if !outcomes.iter().any(states_any) {
         return;
     }
-    let mut held: BTreeSet<String> = BTreeSet::new();
+    let mut documents: BTreeSet<String> = BTreeSet::new();
+    let mut rows: BTreeSet<String> = BTreeSet::new();
     for outcome in outcomes.iter() {
         if let Outcome::Loaded { doc, .. } = outcome {
-            held.insert(doc.id.clone());
-            held.extend(row_ids(doc.raw()).map(|id| id.whole));
+            documents.insert(doc.id.clone());
+            rows.extend(row_ids(doc.raw()).map(|id| id.whole));
         }
     }
+    let held = |id: &StatedId| {
+        documents.contains(&id.artifact)
+            || documents.contains(&id.whole)
+            || (id.in_row && (rows.contains(&id.artifact) || rows.contains(&id.whole)))
+    };
     for outcome in outcomes {
         if let Outcome::NotADocument {
             stated,
@@ -322,7 +329,7 @@ fn settle_stated_ids(outcomes: &mut [Outcome]) {
         {
             *stated_id = stated
                 .iter()
-                .find(|id| !held.contains(&id.artifact) && !held.contains(&id.whole))
+                .find(|id| !held(id))
                 .map(|id| id.artifact.clone());
         }
     }
@@ -505,66 +512,140 @@ fn walk_error_diagnostics(
     }
 }
 
-/// Add what git tracks and the walk passed over. An ignore rule does not apply
-/// to a tracked file, so the file is read; a submodule that is not checked out
-/// is a directory whose documents are unknown.
-#[implements("FR-024-AC-18", "FR-024-AC-19")]
-fn add_tracked(
-    root: &Path,
-    opts: &WalkOptions,
-    tracked: Vec<Tracked>,
-    files: &mut Vec<PathBuf>,
-    unopened: &mut Vec<Unopened>,
-    unlisted: &mut Vec<Diagnostic>,
-) {
-    let walked: BTreeSet<PathBuf> = files
-        .iter()
-        .cloned()
-        .chain(unopened.iter().map(|entry| entry.path.clone()))
-        .collect();
-    for Tracked { path, kind } in tracked {
-        let is_document = || has_allowed_extension(&path, &opts.extensions);
-        if kind == Kind::Absent || (kind == Kind::File && !is_document()) {
-            continue;
+/// What one walk collects, across the submodules below its root.
+#[derive(Default)]
+struct Found {
+    files: BTreeSet<PathBuf>,
+    directories: BTreeSet<PathBuf>,
+    unopened: Vec<Unopened>,
+    errors: Vec<ignore::Error>,
+    /// Directories whose documents are unknown for a reason that the walk does
+    /// not see.
+    unlisted: Vec<Diagnostic>,
+}
+
+impl Found {
+    /// Collect the entries below `root` that no ignore rule matches. `parents`
+    /// says whether the ignore files above it apply.
+    fn walk(&mut self, root: &Path, opts: &WalkOptions, parents: bool) {
+        let mut builder = WalkBuilder::new(root);
+        builder
+            .hidden(!opts.include_hidden)
+            .git_ignore(opts.respect_ignore_files)
+            .git_exclude(opts.respect_ignore_files)
+            .ignore(opts.respect_ignore_files)
+            .parents(parents && opts.respect_ignore_files)
+            // Honor .gitignore even when `root` is not itself a git repo
+            // (the default `require_git(true)` would otherwise ignore it).
+            .require_git(false)
+            // Linked directories are not traversed; loops are diagnosed separately.
+            .follow_links(false);
+        // Cookiecutter template trees below the root are not this repo's documents.
+        builder.filter_entry(|e| {
+            !(e.depth() > 0
+                && e.file_type().is_some_and(|t| t.is_dir())
+                && is_template_dir(e.file_name()))
+        });
+
+        for result in builder.build() {
+            let entry = match result {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.errors.push(error);
+                    continue;
+                }
+            };
+            if let Some(error) = entry.error() {
+                self.errors.push(error.clone());
+            }
+            let path = entry.path();
+            let file_type = entry.file_type();
+            if file_type.is_some_and(|t| t.is_dir()) {
+                self.directories.insert(path.to_path_buf());
+            } else if !file_type.is_some_and(|t| t.is_file()) {
+                self.unopened.push(Unopened {
+                    path: path.to_path_buf(),
+                    symlink: file_type.is_some_and(|t| t.is_symlink()),
+                });
+            } else if has_allowed_extension(path, &opts.extensions) {
+                self.files.insert(path.to_path_buf());
+            }
         }
-        let left_out = |name: &std::ffi::OsStr| {
-            let hidden = name.as_encoded_bytes().starts_with(b".");
-            (hidden && !opts.include_hidden) || is_template_dir(name)
+    }
+
+    /// Add what git tracks in the work tree of `tree` and the walk passed over.
+    /// An ignore rule does not apply to a tracked file, so the file is read, and
+    /// not to a submodule, which has rules and an index of its own.
+    #[implements("FR-024-AC-18", "FR-024-AC-19")]
+    fn add_tracked(&mut self, tree: &Path, opts: &WalkOptions) {
+        let tracked = match tracked_below(tree) {
+            Ok(tracked) => tracked,
+            Err(error) => {
+                self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                    path: tree.to_path_buf(),
+                    reason: format!(
+                        "tracked documents that an ignore rule matches are unknown, {error}"
+                    ),
+                });
+                return;
+            }
         };
-        if path.iter().any(left_out) {
-            continue;
-        }
-        let full = root.join(&path);
-        if walked.contains(&full) {
-            continue;
-        }
-        // What stands behind a link is not what git tracks under this name.
-        let parents = path.ancestors().skip(1);
-        if parents
-            .filter(|dir| *dir != Path::new(""))
-            .any(|dir| root.join(dir).is_symlink())
-        {
-            continue;
-        }
-        let path = full;
-        if kind == Kind::Submodule {
-            if path.is_dir() && !path.join(".git").exists() {
-                unlisted.push(Diagnostic::SearchPathUnreadable {
-                    path,
-                    reason: "this submodule is not checked out".to_string(),
+        for Tracked { path, kind } in tracked {
+            let is_document = || has_allowed_extension(&path, &opts.extensions);
+            if kind == Kind::Absent || (kind == Kind::File && !is_document()) {
+                continue;
+            }
+            let left_out = |name: &std::ffi::OsStr| {
+                let hidden = name.as_encoded_bytes().starts_with(b".");
+                (hidden && !opts.include_hidden) || is_template_dir(name)
+            };
+            let full = tree.join(&path);
+            if self.files.contains(&full) || path.iter().any(left_out) {
+                continue;
+            }
+            // What stands behind a link is not what git tracks under this name.
+            let parents = path.ancestors().skip(1);
+            if parents
+                .filter(|dir| *dir != Path::new(""))
+                .any(|dir| tree.join(dir).is_symlink())
+            {
+                continue;
+            }
+            // An entry that the author removed is no document.
+            let Ok(metadata) = full.symlink_metadata() else {
+                continue;
+            };
+            if metadata.is_dir() {
+                if kind == Kind::Submodule {
+                    self.add_submodule(full, opts);
+                }
+            } else if metadata.is_file() {
+                if is_document() {
+                    self.files.insert(full);
+                }
+            } else if !self.unopened.iter().any(|entry| entry.path == full) {
+                self.unopened.push(Unopened {
+                    symlink: metadata.is_symlink(),
+                    path: full,
                 });
             }
-        } else {
-            match path.symlink_metadata() {
-                Ok(metadata) if metadata.is_file() => files.push(path),
-                Ok(metadata) if !metadata.is_dir() => unopened.push(Unopened {
-                    symlink: metadata.is_symlink(),
-                    path,
-                }),
-                // A file that the author removed is no document.
-                _ => {}
-            }
         }
+    }
+
+    #[implements("FR-024-AC-18", "FR-024-AC-19")]
+    fn add_submodule(&mut self, tree: PathBuf, opts: &WalkOptions) {
+        if !tree.join(".git").exists() {
+            self.unlisted.push(Diagnostic::SearchPathUnreadable {
+                path: tree,
+                reason: "this submodule is not checked out".to_string(),
+            });
+            return;
+        }
+        if !self.directories.contains(&tree) {
+            // An ignore rule outside the submodule matched it.
+            self.walk(&tree, opts, false);
+        }
+        self.add_tracked(&tree, opts);
     }
 }
 
@@ -581,14 +662,13 @@ struct Unopened {
 fn skipped_entries(
     root: &Path,
     opts: &WalkOptions,
-    files: &[PathBuf],
+    files: &BTreeSet<PathBuf>,
     directories: &BTreeSet<PathBuf>,
     unopened: Vec<Unopened>,
 ) -> Vec<Diagnostic> {
     if unopened.is_empty() {
         return Vec::new();
     }
-    let files: BTreeSet<&Path> = files.iter().map(PathBuf::as_path).collect();
     let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut out = Vec::new();
     for Unopened { path, symlink } in unopened {
@@ -631,7 +711,7 @@ fn skipped_entries(
                 });
             }
         } else if (named || has_allowed_extension(&target, &opts.extensions))
-            && !walked.is_some_and(|walked| files.contains(walked.as_path()))
+            && !walked.is_some_and(|walked| files.contains(&walked))
         {
             out.push(Diagnostic::DocumentUnreadable {
                 path,
@@ -644,81 +724,17 @@ fn skipped_entries(
     out
 }
 
+/// Every document below `root` that belongs to the corpus, and what keeps the
+/// list from being complete.
 pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discovery {
-    let mut builder = WalkBuilder::new(root);
-    builder
-        .hidden(!opts.include_hidden)
-        .git_ignore(opts.respect_ignore_files)
-        .git_exclude(opts.respect_ignore_files)
-        .ignore(opts.respect_ignore_files)
-        .parents(opts.respect_ignore_files)
-        // Honor .gitignore even when `root` is not itself a git repo
-        // (the default `require_git(true)` would otherwise ignore it).
-        .require_git(false)
-        // Linked directories are not traversed; loops are diagnosed separately.
-        .follow_links(false);
-    // Cookiecutter template trees below the root are not this repo's documents.
-    builder.filter_entry(|e| {
-        !(e.depth() > 0
-            && e.file_type().is_some_and(|t| t.is_dir())
-            && is_template_dir(e.file_name()))
-    });
-
-    let mut files = Vec::new();
-    let mut errors = Vec::new();
-    let mut directories = BTreeSet::new();
-    let mut unopened = Vec::new();
-    for result in builder.build() {
-        let entry = match result {
-            Ok(entry) => entry,
-            Err(error) => {
-                errors.push(error);
-                continue;
-            }
-        };
-        if let Some(error) = entry.error() {
-            errors.push(error.clone());
-        }
-        let path = entry.path();
-        let file_type = entry.file_type();
-        if file_type.is_some_and(|t| t.is_dir()) {
-            directories.insert(path.to_path_buf());
-            continue;
-        }
-        if !file_type.is_some_and(|t| t.is_file()) {
-            unopened.push(Unopened {
-                path: path.to_path_buf(),
-                symlink: file_type.is_some_and(|t| t.is_symlink()),
-            });
-            continue;
-        }
-        if !has_allowed_extension(path, &opts.extensions) {
-            continue;
-        }
-        files.push(path.to_path_buf());
-    }
-    let mut unlisted = Vec::new();
-    match tracked_below(root) {
-        Ok(tracked) => {
-            add_tracked(
-                root,
-                opts,
-                tracked,
-                &mut files,
-                &mut unopened,
-                &mut unlisted,
-            );
-        }
-        Err(error) => unlisted.push(Diagnostic::SearchPathUnreadable {
-            path: root.to_path_buf(),
-            reason: format!("tracked documents that an ignore rule matches are unknown, {error}"),
-        }),
-    }
-    let mut skipped = skipped_entries(root, opts, &files, &directories, unopened);
-    skipped.extend(unlisted);
+    let mut found = Found::default();
+    found.walk(root, opts, true);
+    found.add_tracked(root, opts);
+    let mut skipped = skipped_entries(root, opts, &found.files, &found.directories, found.unopened);
+    skipped.extend(found.unlisted);
     Discovery {
-        files,
-        errors,
+        files: found.files.into_iter().collect(),
+        errors: found.errors,
         skipped,
     }
 }
