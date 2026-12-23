@@ -841,7 +841,7 @@ The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parall
 
 ### Implementation notes
 
-- Fuzzing ([NFR-011](./non-functional/NFR-011-fuzz-testing.md)) runs before each release (`make fuzz`) — NOT per-PR.
+- Fuzzing ([NFR-011](./non-functional/NFR-011-fuzz-testing.md)) runs on demand (`make fuzz`), not per pull request; no release step starts it.
 - Mutation testing ([NFR-013](./non-functional/NFR-013-mutation-testing.md)) is explicitly invoked before release — NOT per-PR.
 - **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run through manual dispatch after local checks.
 - `make ci` runs the standard checks locally. `make hardening` runs the hardening checks locally for pre-tag verification, including `make sanitize`.

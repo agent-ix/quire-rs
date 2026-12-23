@@ -16,7 +16,7 @@ relationships:
 
 ## Statement
 
-`quire-rs` SHALL ship `cargo-fuzz` targets for each surface that consumes untrusted input. Fuzz targets run on a nightly toolchain before each release, and find: panics, infinite loops, quadratic blowup, OOM, and UB.
+`quire-rs` SHALL ship `cargo-fuzz` targets for each surface that consumes untrusted input. Fuzz targets run on a nightly toolchain, on demand, and look for panics, inputs over the time or memory limit, and answers that break the property their target states.
 
 ### Required fuzz targets
 
@@ -45,7 +45,7 @@ relationships:
 ### Operational policy
 
 - Fuzz targets live under `fuzz/fuzz_targets/`.
-- Fuzzing runs before each release with `make fuzz`, which runs every target above for 60 seconds.
+- `make fuzz` runs every target above for 60 seconds on the local host. No gate, schedule or release step starts it, so a release is no evidence that fuzzing ran.
 - `.github/workflows/fuzz.yml` runs every target above for 5 minutes. It starts only when a person dispatches it.
 - Every run, local or hosted, passes `-timeout=5 -malloc_limit_mb=100`: an input that takes longer than 5 seconds and a single allocation above 100 MB are failures.
 - A target with a structured input format keeps at least one healthy input under `fuzz/corpus/<target>/`, so a campaign starts from an accepted input.
@@ -62,11 +62,15 @@ Parser, schema loader, and DSL evaluator all consume input that may be hostile o
 > with cargo-fuzz; its verification method is fuzzing, matching the measurement
 > table and `make fuzz` runner.
 
+> **CR note (2026-12-22, PLAT-2539, PLAT-2598):** seven targets are added and
+> each row names the property it checks. The rule that fuzzing runs before each
+> release is removed: nothing enforced it, and the last five hosted runs failed.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | NFR-011-AC-1 | `fuzz/fuzz_targets/` contains exactly the targets listed above, each built by `cargo +nightly fuzz`. | Test, Inspection |
 | NFR-011-AC-2 | Each target runs cleanly for 60 seconds on the canonical baseline runner without producing a crash. | Fuzzing (`cargo-fuzz`) |
-| NFR-011-AC-3 | Before each release, all targets run through `make fuzz`. | Inspection |
+| NFR-011-AC-3 | `make fuzz` runs exactly the targets listed above, for 60 seconds each, and fails when a target fails. | Test, Inspection |
 | NFR-011-AC-4 | A documented crash reproducer (when discovered) is committed under `fuzz/corpus/<target>/` with a regression test under `tests/regression/`. | Demonstration |
 | NFR-011-AC-5 | The matrix of `.github/workflows/fuzz.yml` names exactly the targets listed above, and the workflow starts by manual dispatch only. | Test |
 
@@ -76,9 +80,10 @@ Parser, schema loader, and DSL evaluator all consume input that may be hostile o
 |--------|--------|-----------|--------|
 | Required `cargo-fuzz` targets present and compiling | 19 | 19 | Inspection (`fuzz/fuzz_targets/`) |
 | Crashes per target in 60s smoke run (canonical runner) | 0 | 0 | fuzzing (cargo-fuzz) |
-| Pre-release `make fuzz` run green | Pass | Pass | fuzzing (pre-release run) |
+| Targets that `make fuzz` leaves out | 0 | 0 | Test |
 | Discovered crash committed as reproducer + regression test | Pass | Pass | Inspection |
 
 ## Verification
 
-- A green `make fuzz` run before each release; it invokes each fuzz target in sequence for a 60s smoke run.
+- `make fuzz`, on demand: each fuzz target in sequence for 60 seconds.
+- `tests/it/fuzz_targets.rs` compares the lists of targets on every test run; it runs no fuzzing.

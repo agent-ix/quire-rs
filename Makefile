@@ -304,7 +304,7 @@ audit-static:
 # =============================================================================
 
 # miri target retired — ADR 0006 (first-party UB is compile-impossible via
-# forbid(unsafe_code); dependency advisories via cargo-audit; concurrency via loom).
+# forbid(unsafe_code); dependency advisories via cargo-audit; the concurrent body cache via TSAN).
 
 .PHONY: mutants
 mutants:
