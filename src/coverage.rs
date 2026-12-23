@@ -590,7 +590,12 @@ pub struct CoverageReport {
     /// Documents this result does not contain because they were not read
     /// (FR-024-AC-13). Omitted when every document was read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unread_documents: Vec<crate::corpus::UnreadDocument>,
+    pub unread_documents: Vec<crate::corpus::UnreadInput>,
+    /// Source files that this result does not contain because they were not
+    /// read (FR-051-AC-81): their tests back nothing. Omitted when every one
+    /// was read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_sources: Vec<crate::corpus::UnreadInput>,
     pub totals: CoverageTotals,
 }
 
@@ -937,10 +942,10 @@ impl CoverageReport {
         self.unbacked_rows.len() - self.strict_exempt_unbacked()
     }
 
-    /// Refuse a result that a document is missing from. A strict consumer
+    /// Refuse a result that a document or a source file is missing from. A strict consumer
     /// calls this first: no number of an incomplete result can pass.
-    pub fn require_all_read(&self) -> Result<(), crate::corpus::DocumentsUnread> {
-        crate::corpus::unread::require_all_read(&self.unread_documents)
+    pub fn require_all_read(&self) -> Result<(), crate::corpus::InputsUnread> {
+        crate::corpus::unread::require_all_read(&self.unread_documents, &self.unread_sources)
     }
 
     /// The report as JSON — the `quire coverage` stdout payload.

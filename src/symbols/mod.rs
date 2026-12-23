@@ -60,6 +60,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
+use crate::corpus::{UnreadInput, UnreadReason};
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax};
 
 /// What a symbol is. `kind` is part of the identity: a `Container` named `Foo`
@@ -294,6 +295,9 @@ pub struct SymbolDiagnostic {
     /// `Warning` for findings that never change an exit code or refuse a
     /// result (FR-051-AC-31); `Error` for a file extraction could not read.
     pub severity: DiagnosticSeverity,
+    /// Set when nothing at `path` is in the extraction because it could not be
+    /// read (FR-051-AC-81).
+    pub unread: Option<UnreadReason>,
 }
 
 /// Severity of a [`SymbolDiagnostic`].
@@ -351,6 +355,26 @@ pub struct SymbolExtraction {
 }
 
 impl SymbolExtraction {
+    /// The files and directories whose source is missing from this extraction,
+    /// ordered by path.
+    #[implements("FR-051-AC-81")]
+    pub fn unread_sources(&self) -> Vec<UnreadInput> {
+        let mut out: Vec<UnreadInput> = self
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| {
+                Some(UnreadInput {
+                    path: diagnostic.path.clone(),
+                    repo: None,
+                    reason: diagnostic.unread?,
+                    message: diagnostic.reason.clone(),
+                })
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     /// The retained source of `path`, if the file was read.
     pub fn source_of(&self, path: &str) -> Option<&str> {
         self.files
@@ -532,6 +556,7 @@ fn unlisted_directories(
                 ),
                 path: relative,
                 severity: DiagnosticSeverity::Error,
+                unread: Some(UnreadReason::UnreadableDirectory),
             })
         })
         .collect();
@@ -593,6 +618,7 @@ pub fn extract_tree_scoped(
                 path: pattern.to_string(),
                 reason: format!("source_exclude not applied — {reason}"),
                 severity: DiagnosticSeverity::Error,
+                unread: None,
             });
             crate::corpus::declared_tables::ExcludeSet::default()
         }
@@ -684,6 +710,7 @@ fn read_pending(
                 ),
                 path: rel,
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
             }),
             Pending::Source(SourceLanguage::Lean, _) => {
                 out.lean_source_paths.insert(rel);
@@ -694,6 +721,7 @@ fn read_pending(
                     path: rel,
                     reason: format!("unreadable: {e}"),
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unreadable),
                 }),
             },
         }
@@ -785,6 +813,7 @@ impl SymbolExtraction {
                              file yields no symbol and binds no formalizes marker"
                         ),
                         severity: DiagnosticSeverity::Warning,
+                        unread: None,
                     });
                 }
                 Some(Ok(scanned.symbols))
@@ -862,6 +891,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason,
                     severity: DiagnosticSeverity::Error,
+                    unread: Some(UnreadReason::Unparseable),
                 });
                 return;
             }
@@ -874,6 +904,7 @@ impl SymbolExtraction {
                     path: path.to_string(),
                     reason: format!("{reason}: {path}:{line} {text}"),
                     severity: DiagnosticSeverity::Warning,
+                    unread: None,
                 }),
         );
         let mut file_symbols: Vec<Symbol> = Vec::with_capacity(raw.len());
@@ -950,6 +981,7 @@ fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnos
             SymbolDiagnostic {
                 path: path.to_string(),
                 severity: DiagnosticSeverity::Warning,
+                unread: None,
                 reason: format!(
                     "symbol-id-collision: {} declarations of {} `{}` share one symbol id: {decls}",
                     g.len(),

@@ -785,6 +785,9 @@ pub enum StrictCause {
     /// At least one document was not read, so the counts are not of the whole
     /// corpus.
     UnreadDocuments,
+    /// At least one source file was not read, so its tests are not in the
+    /// result.
+    UnreadSources,
 }
 
 /// Complete ordered reasons to print before mapping rejection to exit 1.
@@ -820,7 +823,7 @@ pub enum WaiverPolicy {
 #[implements("FR-078-AC-8")]
 #[implements("FR-078-AC-16")]
 #[implements("FR-050-AC-66")]
-#[implements("FR-050-AC-81")]
+#[implements("FR-050-AC-81", "FR-050-AC-82")]
 pub fn strict_decision(
     report: &CoverageReport,
     declared_inputs: &[DeclaredInputError],
@@ -843,8 +846,11 @@ pub fn strict_decision(
     if !report.status_lies.is_empty() {
         inherited.push(StrictCause::ContradictedStatus);
     }
-    if report.require_all_read().is_err() {
+    if !report.unread_documents.is_empty() {
         inherited.push(StrictCause::UnreadDocuments);
+    }
+    if !report.unread_sources.is_empty() {
+        inherited.push(StrictCause::UnreadSources);
     }
     let evidence: Vec<EvidenceResult> = report
         .evidence_results

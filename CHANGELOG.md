@@ -60,9 +60,18 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   0.73.1. It changes the named one (FR-022-AC-8).
 - A source directory that cannot be listed gives an `unreadable-directory` error
   (FR-051-AC-80). It was left out without a word.
+- A source file that could not be read or parsed stood only in the extraction
+  diagnostics. The coverage, relation and design matrix reports name it in
+  `unread_sources` (FR-050-AC-82, FR-084-AC-34, FR-092-AC-21), and
+  `strict_decision` fails on it. A tree with a source file that is broken on
+  purpose, such as a test fixture, needs a `source_exclude` for it.
+- A document that git tracks was left out without a word when an ignore rule matched
+  it or its extension was `.MD`. It is read (FR-024-AC-18, AC-20). A submodule below
+  the document root that is not checked out is an unread directory (FR-024-AC-19).
 
 ### Added
 
+- `SymbolExtraction::unread_sources` and `SymbolGraph::unread_sources`.
 - `Spec::unread_documents`, in Python `Spec.unread_documents`, and
   `require_all_read` on the coverage, relation and design matrix reports.
 
@@ -70,7 +79,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 - `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_id`, and
   `malformed` is true too for a block that is not closed or does not begin on the
-  first line. `StrictCause` has a new variant, `UnreadDocuments`.
+  first line. `StrictCause` has two new variants, `UnreadDocuments` and
+  `UnreadSources`. `RelationReportMember` has a third field, `unread_sources`, and
+  `SymbolDiagnostic` a fourth, `unread`.
 - `make ci` runs the test suite with `c-symbols` and `cpp-symbols` too
   (`make test-c-family`).
 

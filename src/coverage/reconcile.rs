@@ -1066,6 +1066,7 @@ pub(super) fn reconcile(
         suspicions: graph.suspicions.clone(),
         // Filled by `compute`, which holds the `Registry`.
         unread_documents: Vec::new(),
+        unread_sources: graph.unread_sources.clone(),
         totals,
     };
     (report, minting_census)

@@ -513,6 +513,10 @@ pub struct SymbolGraph {
     /// copied from [`SymbolExtraction::unavailable_languages`] so the coverage
     /// rollup — which sees only this graph — can refuse (FR-051-AC-29).
     pub unavailable_languages: Vec<crate::traceability::SourceLanguage>,
+    /// Source that the extraction could not read, copied from
+    /// [`SymbolExtraction::unread_sources`]: no symbol of it is in this graph
+    /// (FR-050-AC-82).
+    pub unread_sources: Vec<crate::corpus::UnreadInput>,
     /// Declarations of the model this graph was bound against that were dropped
     /// at load, copied from [`TraceabilityModel::dropped`] so a consumer that
     /// sees only this graph can refuse.
@@ -837,6 +841,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         excluded_source_files: extraction.excluded_source_files,
         ignored_source_files: extraction.ignored_source_files,
         unavailable_languages: extraction.unavailable_languages.clone(),
+        unread_sources: extraction.unread_sources(),
         dropped_declarations: model.dropped.clone(),
         ..SymbolGraph::default()
     };

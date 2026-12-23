@@ -20,6 +20,7 @@ pub mod declared_tables;
 pub mod design_matrix;
 pub mod field_rules;
 mod flow_rules;
+mod git_index;
 pub mod glossary;
 pub mod query;
 mod relation_edges;
@@ -53,7 +54,7 @@ pub use relation_report::{
 pub use resolve::{harvest_edges, Edge, Resolution};
 pub use spec::{CorpusError, CorpusMember, Spec};
 pub use unlinked::{unlinked_references, UnlinkedFix, UnlinkedReason, UnlinkedReference};
-pub use unread::{DocumentsUnread, UnreadDocument, UnreadReason};
+pub use unread::{InputsUnread, UnreadInput, UnreadReason};
 pub use validate::{
     validate_bundle, validate_bundle_at, validate_corpus, BundleFinding, BundlePosture,
     BundleReport,

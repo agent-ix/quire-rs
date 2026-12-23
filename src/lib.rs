@@ -160,4 +160,4 @@ pub use corpus::{
 };
 // Unlinked-reference detection + autofix suggestions (FR-039, ADR 0007).
 pub use corpus::{unlinked_references, UnlinkedFix, UnlinkedReason, UnlinkedReference};
-pub use corpus::{DocumentsUnread, UnreadDocument, UnreadReason};
+pub use corpus::{InputsUnread, UnreadInput, UnreadReason};

@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::ast::QuireDocument;
 use crate::corpus::body_cache::LazyBody;
+use crate::corpus::git_index::{tracked_below, Tracked};
 use crate::corpus::unread::{opens_frontmatter, row_ids, stated_ids, StatedId};
 use crate::diagnostic::Diagnostic;
 use crate::parser::Header;
@@ -504,6 +505,68 @@ fn walk_error_diagnostics(
     }
 }
 
+/// Add what git tracks and the walk passed over. An ignore rule does not apply
+/// to a tracked file, so the file is read; a submodule that is not checked out
+/// is a directory whose documents are unknown.
+#[implements("FR-024-AC-18", "FR-024-AC-19")]
+fn add_tracked(
+    root: &Path,
+    opts: &WalkOptions,
+    tracked: Vec<Tracked>,
+    files: &mut Vec<PathBuf>,
+    unopened: &mut Vec<Unopened>,
+    unlisted: &mut Vec<Diagnostic>,
+) {
+    let walked: BTreeSet<PathBuf> = files
+        .iter()
+        .cloned()
+        .chain(unopened.iter().map(|entry| entry.path.clone()))
+        .collect();
+    for Tracked { path, submodule } in tracked {
+        if !(submodule || has_allowed_extension(&path, &opts.extensions)) {
+            continue;
+        }
+        let left_out = |name: &std::ffi::OsStr| {
+            let hidden = name.as_encoded_bytes().starts_with(b".");
+            (hidden && !opts.include_hidden) || is_template_dir(name)
+        };
+        if path.iter().any(left_out) {
+            continue;
+        }
+        let full = root.join(&path);
+        if walked.contains(&full) {
+            continue;
+        }
+        // What stands behind a link is not what git tracks under this name.
+        let parents = path.ancestors().skip(1);
+        if parents
+            .filter(|dir| *dir != Path::new(""))
+            .any(|dir| root.join(dir).is_symlink())
+        {
+            continue;
+        }
+        let path = full;
+        if submodule {
+            if path.is_dir() && !path.join(".git").exists() {
+                unlisted.push(Diagnostic::SearchPathUnreadable {
+                    path,
+                    reason: "this submodule is not checked out".to_string(),
+                });
+            }
+        } else {
+            match path.symlink_metadata() {
+                Ok(metadata) if metadata.is_file() => files.push(path),
+                Ok(metadata) if !metadata.is_dir() => unopened.push(Unopened {
+                    symlink: metadata.is_symlink(),
+                    path,
+                }),
+                // A file that the author removed is no document.
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A link or special file that the walk met and did not open.
 struct Unopened {
     path: PathBuf,
@@ -633,7 +696,25 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
         }
         files.push(path.to_path_buf());
     }
-    let skipped = skipped_entries(root, opts, &files, &directories, unopened);
+    let mut unlisted = Vec::new();
+    match tracked_below(root) {
+        Ok(tracked) => {
+            add_tracked(
+                root,
+                opts,
+                tracked,
+                &mut files,
+                &mut unopened,
+                &mut unlisted,
+            );
+        }
+        Err(error) => unlisted.push(Diagnostic::SearchPathUnreadable {
+            path: root.to_path_buf(),
+            reason: format!("tracked documents that an ignore rule matches are unknown, {error}"),
+        }),
+    }
+    let mut skipped = skipped_entries(root, opts, &files, &directories, unopened);
+    skipped.extend(unlisted);
     Discovery {
         files,
         errors,
@@ -659,7 +740,9 @@ pub(crate) fn is_document(text: &str) -> bool {
 
 fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => extensions.iter().any(|allowed| allowed == ext),
+        Some(ext) => extensions
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(ext)),
         None => false,
     }
 }

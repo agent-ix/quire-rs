@@ -1,10 +1,11 @@
 //! What the engine did not read: the one record that every result computed
-//! over a corpus carries (FR-024-AC-13 to FR-024-AC-15).
+//! over a corpus carries (FR-024-AC-13 to FR-024-AC-15), for documents and for
+//! source files.
 //!
 //! The walk is tolerant: a file it cannot read becomes a [`Diagnostic`] and the
 //! rest of the corpus still loads. A result computed over that corpus is then
 //! smaller than the corpus on disk, and nothing in its numbers says so. This
-//! module turns the walk's diagnostics into [`UnreadDocument`] records and
+//! module turns the walk's diagnostics into [`UnreadInput`] records and
 //! decides which files are missing documents and which were never meant as
 //! documents.
 
@@ -19,7 +20,8 @@ use super::Spec;
 use crate::diagnostic::Diagnostic;
 use crate::Registry;
 
-/// Why a document is missing from a corpus.
+/// Why a document is missing from a corpus, or a source file from an
+/// extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
@@ -29,6 +31,8 @@ pub enum UnreadReason {
     Unreadable,
     /// The directory could not be listed, so its documents are unknown.
     UnreadableDirectory,
+    /// The source file could not be parsed.
+    Unparseable,
     /// The file has a frontmatter block that cannot be read as one.
     MalformedFrontmatter,
     /// The file has no frontmatter block and states an artifact id that no
@@ -45,6 +49,7 @@ impl UnreadReason {
         match self {
             Self::Unreadable => "unreadable",
             Self::UnreadableDirectory => "unreadable-directory",
+            Self::Unparseable => "unparseable",
             Self::MalformedFrontmatter => "malformed-frontmatter",
             Self::NoFrontmatter => "no-frontmatter",
             Self::UnknownType => "unknown-type",
@@ -52,10 +57,11 @@ impl UnreadReason {
     }
 }
 
-/// One document, or directory of documents, that a result does not contain.
+/// One document or source file, or a directory of them, that a result does not
+/// contain.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UnreadDocument {
+pub struct UnreadInput {
     /// The file or directory, `/`-separated and relative to the root of its
     /// repository.
     pub path: String,
@@ -68,37 +74,39 @@ pub struct UnreadDocument {
     pub message: String,
 }
 
-/// A result was computed over a corpus with documents that were not read.
+/// A result was computed without documents or source files that were not read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{} document(s) were not read: {}", documents.len(), listed(documents))]
-pub struct DocumentsUnread {
-    /// The documents, in report order.
-    pub documents: Vec<UnreadDocument>,
+#[error("{} input(s) were not read: {}", inputs.len(), listed(inputs))]
+pub struct InputsUnread {
+    /// The documents and then the source files, in report order.
+    pub inputs: Vec<UnreadInput>,
 }
 
-fn listed(documents: &[UnreadDocument]) -> String {
-    let entries: Vec<String> = documents
+fn listed(inputs: &[UnreadInput]) -> String {
+    let entries: Vec<String> = inputs
         .iter()
         .map(|unread| format!("{} ({})", unread.path, unread.message))
         .collect();
     entries.join("; ")
 }
 
-/// Refuse a result with unread documents. The reports offer this as
+/// Refuse a result with unread inputs. The reports offer this as
 /// `require_all_read`.
 #[implements("FR-024-AC-17")]
-pub(crate) fn require_all_read(documents: &[UnreadDocument]) -> Result<(), DocumentsUnread> {
-    if documents.is_empty() {
+pub(crate) fn require_all_read(
+    documents: &[UnreadInput],
+    sources: &[UnreadInput],
+) -> Result<(), InputsUnread> {
+    let inputs = [documents, sources].concat();
+    if inputs.is_empty() {
         Ok(())
     } else {
-        Err(DocumentsUnread {
-            documents: documents.to_vec(),
-        })
+        Err(InputsUnread { inputs })
     }
 }
 
 /// One load diagnostic, read as an input that is missing from the corpus.
-pub(crate) struct UnreadInput<'a> {
+pub(crate) struct InputFault<'a> {
     pub(crate) path: &'a Path,
     pub(crate) reason: UnreadReason,
     pub(crate) message: String,
@@ -109,7 +117,7 @@ pub(crate) struct UnreadInput<'a> {
 /// `None` for a diagnostic about a document that was read, and for a file that
 /// states no id and so was never meant as a document.
 #[implements("FR-024-AC-13", "FR-024-AC-14")]
-pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<UnreadInput<'_>> {
+pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
     let (path, reason, message, stated_id) = match diagnostic {
         Diagnostic::DocumentUnreadable { path, reason } => {
             (path, UnreadReason::Unreadable, reason.clone(), None)
@@ -159,7 +167,7 @@ pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<UnreadInput<'_>> {
         ),
         _ => return None,
     };
-    Some(UnreadInput {
+    Some(InputFault {
         path,
         reason,
         message,
@@ -180,7 +188,7 @@ impl Spec {
         &self,
         registry: Option<&Registry>,
         roots: &[&Path],
-    ) -> Vec<UnreadDocument> {
+    ) -> Vec<UnreadInput> {
         let exclude = registry
             .and_then(Registry::traceability)
             .map_or_else(ExcludeSet::default, |model| {
@@ -198,7 +206,7 @@ impl Spec {
             unread.retain(|entry| !exclude.matches(&entry.path));
             unread.sort();
             let repo = self.member_identity(member);
-            out.extend(unread.into_iter().map(|entry| UnreadDocument {
+            out.extend(unread.into_iter().map(|entry| UnreadInput {
                 repo: repo.map(str::to_string),
                 ..entry
             }));
@@ -213,7 +221,7 @@ pub(crate) fn unread_inputs(
     view: &Spec,
     registry: Option<&Registry>,
     root: &Path,
-) -> Vec<UnreadDocument> {
+) -> Vec<UnreadInput> {
     let kinds = IdKinds::of(view, registry);
     view.load_diagnostics()
         .iter()
@@ -221,7 +229,7 @@ pub(crate) fn unread_inputs(
         .filter(|input| input.stated_id.is_none_or(|id| kinds.has(id)))
         .map(|input| {
             let path = relative_path(root, input.path);
-            UnreadDocument {
+            UnreadInput {
                 path: if path.is_empty() {
                     ".".to_string()
                 } else {
@@ -241,7 +249,7 @@ pub(crate) fn unread_inputs(
 /// Validation finds the archetype whatever the case is; trace targets and
 /// relations select by the exact name and pass such a document over.
 #[implements("FR-024-AC-15")]
-fn unknown_types(view: &Spec, registry: &Registry, root: &Path) -> Vec<UnreadDocument> {
+fn unknown_types(view: &Spec, registry: &Registry, root: &Path) -> Vec<UnreadInput> {
     let mut out = Vec::new();
     for document in view.documents() {
         let stated = document.concept_type().unwrap_or_default();
@@ -259,7 +267,7 @@ fn unknown_types(view: &Spec, registry: &Registry, root: &Path) -> Vec<UnreadDoc
         let Some(expected) = of_type.or_else(of_id) else {
             continue;
         };
-        out.push(UnreadDocument {
+        out.push(UnreadInput {
             path: relative_path(root, &document.path),
             repo: None,
             reason: UnreadReason::UnknownType,
