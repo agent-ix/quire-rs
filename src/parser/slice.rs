@@ -68,8 +68,8 @@ pub fn slice_section_content<'a>(
     &body[start..end]
 }
 
-#[cfg(kani)]
-mod proofs;
+#[cfg(test)]
+mod exhaustive;
 
 #[cfg(test)]
 mod tests {

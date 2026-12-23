@@ -830,8 +830,8 @@ pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet> {
     restricted
 }
 
-#[cfg(kani)]
-mod proofs;
+#[cfg(test)]
+mod combination_tests;
 
 #[cfg(test)]
 mod tests {

@@ -13,10 +13,11 @@ pub fn repository(path: &str) -> PathBuf {
 
 /// Run `judge` on a stack large enough for any input libFuzzer generates.
 ///
-/// The language adapters walk syntax trees recursively and sanitizer frames are
-/// several times larger than release frames, so a few hundred nested calls
-/// would end every campaign on the default stack. How deep a file may nest is
-/// asserted by the integration tests on a stack of the usual size.
+/// Sanitizer frames are several times larger than release frames, and the parser
+/// crate still recurses when it reports an error at the bottom of a deep file, so
+/// a few hundred nested calls could end a campaign on the default stack. How deep
+/// a file may nest is asserted by the integration tests on a stack of the usual
+/// size.
 pub fn on_large_stack(judge: impl FnOnce() + Send) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()

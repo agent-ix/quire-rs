@@ -448,5 +448,5 @@ pub struct PathQueryReport {
     pub status: ReportStatus,
 }
 
-#[cfg(kani)]
-mod proofs;
+#[cfg(test)]
+mod calendar_tests;
