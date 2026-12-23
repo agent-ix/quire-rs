@@ -46,7 +46,7 @@ path = "src/lib.rs"
 # contradicting FR-013-CON-3's own stated principle: a consumer that wants one
 # grammar must not link any of the other grammars.
 [dependencies]
-quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", rev = "959c4e6864c64d20a631bf85cf59c42eaf845453", default-features = false }
+quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", rev = "ae01037b9dd421aaf0c84f5e2da2784694809bb2", default-features = false }
 
 [dev-dependencies]
 serde_json = "^1"

@@ -1031,7 +1031,7 @@ dependencies = [
 [[package]]
 name = "quire-code-parse"
 version = "0.4.0"
-source = "git+https://github.com/agent-ix/quire-code-rs?rev=959c4e6864c64d20a631bf85cf59c42eaf845453#959c4e6864c64d20a631bf85cf59c42eaf845453"
+source = "git+https://github.com/agent-ix/quire-code-rs?rev=ae01037b9dd421aaf0c84f5e2da2784694809bb2#ae01037b9dd421aaf0c84f5e2da2784694809bb2"
 dependencies = [
  "ix-trace-rs",
  "thiserror",

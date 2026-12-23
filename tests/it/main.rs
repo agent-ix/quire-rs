@@ -7,6 +7,8 @@
 
 #[cfg(feature = "ada-symbols")]
 mod ada_symbols;
+#[cfg(not(feature = "ada-symbols"))]
+mod ada_unavailable;
 mod assurance_boundary;
 mod assurance_export;
 mod audit_table;

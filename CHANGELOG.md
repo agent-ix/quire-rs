@@ -10,7 +10,7 @@ bumps; once 1.0 ships, semver is strict.
 ### Ada and SPARK source symbols (PLAT-2672)
 
 - The opt-in `ada-symbols` feature reads `.ads` and `.adb` files: packages, subprograms
-  and tests, with tags in the comment block above a declaration (FR-051-AC-84,
+  and tests (`Run_Test` included), with tags in the comment block above a declaration (FR-051-AC-84,
   FR-051-AC-85). A file that is not read whole yields nothing and is listed as unread
   (FR-051-AC-86). A build without the feature reports Ada as unavailable. Impact analysis
   does not cover Ada and reports a changed Ada file as `uncovered_language`.

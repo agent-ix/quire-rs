@@ -16,8 +16,9 @@
 //! trailing comment and a comment after the declaration are not part of it.
 //!
 //! Ada has no test syntax. A procedure body is a test where its name is `Test`
-//! or starts with `Test_` in any case, or where the same file registers it with
-//! AUnit (`Register_Routine` or a test caller's `Create`).
+//! or `Run_Test` (the body AUnit's `Simple_Test_Cases` runs) or starts with
+//! `Test_`, in any case, or where the same file registers it with AUnit
+//! (`Register_Routine` or a test caller's `Create`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -197,6 +198,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
             block.reverse();
             let test = item.procedure_body
                 && (item.simple_name == "test"
+                    || item.simple_name == "run_test"
                     || item.simple_name.starts_with("test_")
                     || registered.contains(&item.simple_name));
             RawSymbol {

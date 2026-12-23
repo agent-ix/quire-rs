@@ -165,6 +165,83 @@ fn test_procedures_by_name_and_by_registration_verify() {
     assert_eq!(helper.kind, SymbolKind::Function);
 }
 
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn the_run_test_body_of_a_simple_test_case_verifies() {
+    let extraction = extract(
+        "tests/math-test.adb",
+        "package body Math.Test is\n\n   --  Verifies: FR-001-AC-1\n   overriding procedure Run_Test (T : in out Test) is\n   begin\n      null;\n   end Run_Test;\n\nend Math.Test;\n",
+    );
+    assert_eq!(extraction.diagnostics, Vec::new());
+    assert_eq!(
+        verified(&extraction),
+        [pair("Math.Test.Run_Test", "FR-001-AC-1")]
+    );
+}
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn a_routine_a_test_caller_creates_is_a_test() {
+    let extraction = extract(
+        "tests/suite.adb",
+        "package body Suite is\n\n   package Caller is new AUnit.Test_Caller (Fixture);\n\n   --  Verifies: FR-001-AC-1\n   procedure Check_On (T : in out Fixture) is\n   begin\n      null;\n   end Check_On;\n\n   --  Verifies: FR-001-AC-2\n   procedure Check_Off (T : in out Fixture) is\n   begin\n      null;\n   end Check_Off;\n\n   function Suite return Access_Test_Suite is\n   begin\n      Result.Add_Test (Caller.Create (\"on\", Check_On'Access));\n      Other.Create (\"off\", Check_Off'Access);\n      return Result;\n   end Suite;\n\nend Suite;\n",
+    );
+    assert_eq!(extraction.diagnostics, Vec::new());
+    // `Other.Create` is no test caller, so `Check_Off` stays a subprogram.
+    assert_eq!(
+        verified(&extraction),
+        [pair("Suite.Check_On", "FR-001-AC-1")]
+    );
+}
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn tasks_stubs_renamings_and_instantiations_are_read_and_implement() {
+    let extraction = extract(
+        "src/p.adb",
+        "package body P is\n\n   --  Implements: FR-001-AC-1\n   task type Worker;\n\n   --  Implements: FR-001-AC-2\n   task Single;\n\n   --  Implements: FR-001-AC-3\n   task body Worker is\n   begin\n      null;\n   end Worker;\n\n   --  Implements: FR-001-AC-4\n   procedure Later is separate;\n\n   --  Implements: FR-001-AC-5\n   package body Inner is separate;\n\n   --  Implements: FR-001-AC-6\n   procedure Again renames Later;\n\n   --  Implements: FR-001-AC-7\n   package IO renames Ada.Text_IO;\n\n   --  Implements: FR-001-AC-8\n   procedure Free is new Ada.Unchecked_Deallocation (T, A);\n\n   --  Implements: FR-001-AC-9\n   package Lists is new Ada.Containers.Vectors (Positive, T);\n\nend P;\n",
+    );
+    // The file is read whole; a task and its body share one name, which is
+    // reported (FR-051-AC-31).
+    let reasons: Vec<&str> = extraction
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.reason.as_str())
+        .collect();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].starts_with("symbol-id-collision"),
+        "{reasons:?}"
+    );
+    use SymbolKind::{Container, Function};
+    assert_eq!(
+        listed(&extraction),
+        [
+            ("P", Container),
+            ("P.Worker", Container),
+            ("P.Single", Container),
+            ("P.Worker", Container),
+            ("P.Later", Function),
+            ("P.Inner", Container),
+            ("P.Again", Function),
+            ("P.IO", Container),
+            ("P.Free", Function),
+            ("P.Lists", Container),
+        ]
+    );
+    let mut bound = implemented(&extraction);
+    bound.sort_by(|a, b| a.1.cmp(&b.1));
+    let names = [
+        "Worker", "Single", "Worker", "Later", "Inner", "Again", "IO", "Free", "Lists",
+    ];
+    let wanted: Vec<_> = names
+        .iter()
+        .zip(1..)
+        .map(|(name, n)| pair(&format!("P.{name}"), &format!("FR-001-AC-{n}")))
+        .collect();
+    assert_eq!(bound, wanted);
+}
+
 #[trace("FR-051-AC-85")]
 #[test]
 fn a_tag_outside_the_tag_position_binds_nothing() {
