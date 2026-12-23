@@ -829,7 +829,7 @@ impl<'a> Scan<'a> {
     /// the bracket, and for one in parentheses the closing bracket too.
     fn members(&self, body: usize) -> impl Iterator<Item = usize> + '_ {
         let end = self.ends.get(body).copied().flatten();
-        std::iter::successors(Some(body + 1), |&at| match self.kind(at)? {
+        std::iter::successors(Some(body + 1), move |&at| match self.kind(at)? {
             Kind::Mark(b'{') => self.after_group(at),
             Kind::Mark(b'(') => self.after_group(at).map(|after| after - 1),
             _ => Some(at + 1),
