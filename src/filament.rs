@@ -1300,7 +1300,7 @@ fn attach_semantic(
             };
         if let Some(message) = first {
             diagnostics.push(diagnostic(
-                "semantic.record-invalid",
+                crate::semantic::RECORD_INVALID,
                 message,
                 "error",
                 Some(object_name.to_string()),
@@ -1318,7 +1318,7 @@ fn attach_semantic(
     });
     for (message, line) in findings.unwrap_or_default() {
         diagnostics.push(CoreExtractionDiagnostic {
-            code: "semantic.record-invalid".to_string(),
+            code: crate::semantic::RECORD_INVALID.to_string(),
             message: format!("{object_name}: {message}"),
             severity: "error".to_string(),
             object_type: Some(object_name.to_string()),

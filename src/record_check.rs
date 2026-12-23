@@ -14,7 +14,8 @@ use serde_json::Value;
 use crate::ast::QuireDocument;
 use crate::extract::match_value_lines;
 use crate::loader::compile::CompiledArchetype;
-use crate::validate_document::{ValidationError, ValidationReason};
+use crate::semantic::RECORD_INVALID;
+use crate::validate_document::ValidationError;
 
 /// Where a finding with no value of its own falls when the absence locator
 /// located nothing: the first line of the document.
@@ -61,7 +62,11 @@ pub(crate) fn record_findings(
         .iter_errors(&record)
         .filter_map(|err| {
             let at = Concerns::of(&err);
-            if at.property.as_ref().is_some_and(|p| locator_keys.contains(p)) {
+            if at
+                .property
+                .as_ref()
+                .is_some_and(|p| locator_keys.contains(p))
+            {
                 return None;
             }
             let line = match &at.property {
@@ -78,17 +83,17 @@ pub(crate) fn record_findings(
                 _ => absence,
             };
             let detail = crate::validate::schema_validation_detail(&err);
-            Some(ValidationError {
-                message: format!(
-                    "semantic.record-invalid: [{}] yield record fails the record schema at {} ({}): {}",
+            Some(ValidationError::semantic(
+                RECORD_INVALID,
+                &format!(
+                    "[{}] yield record fails the record schema at {} ({}): {}",
                     archetype.name,
                     detail.path,
                     err.schema_path(),
                     detail.message
                 ),
-                line: Some(line),
-                reason: ValidationReason::Semantic,
-            })
+                Some(line),
+            ))
         })
         .collect()
 }

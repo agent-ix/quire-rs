@@ -20,6 +20,7 @@
 #![deny(clippy::disallowed_types)]
 
 use ix_trace_rs::implements;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -33,6 +34,7 @@ use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
+use crate::semantic::RECORD_INVALID;
 
 /// Why a [`ValidationError`] was raised. Mirrors the FR-032 reason
 /// vocabulary plus an `UnresolvedField` for FR-034-AC-2.
@@ -72,8 +74,7 @@ pub enum ValidationReason {
     /// advisory `warning` by default, promotable to `error`. Carried for both
     /// the warning and error routing of grammar findings.
     Grammar,
-    /// A semantic extraction diagnostic (FR-072): the message carries the
-    /// `semantic.*` code.
+    /// A semantic extraction diagnostic (FR-072), named by the finding's `code`.
     Semantic,
 }
 
@@ -108,6 +109,28 @@ pub struct ValidationError {
     pub line: Option<usize>,
     /// Machine-readable reason.
     pub reason: ValidationReason,
+    /// The stable name of the condition, more specific than `reason` where the
+    /// engine has one: the `semantic.*` code of a semantic finding, the
+    /// `<grammar>:<check>` severity key of a grammar finding, and `reason`
+    /// itself for every other finding (FR-032-AC-14).
+    pub code: Cow<'static, str>,
+}
+
+impl ValidationError {
+    /// A semantic finding (FR-072). Its message opens with its code.
+    pub(crate) fn semantic(
+        code: impl Into<Cow<'static, str>>,
+        detail: &str,
+        line: Option<usize>,
+    ) -> Self {
+        let code = code.into();
+        Self {
+            message: format!("{code}: {detail}"),
+            line,
+            code,
+            reason: ValidationReason::Semantic,
+        }
+    }
 }
 
 /// One advisory markdown-validation diagnostic. Distinct from
@@ -123,6 +146,11 @@ pub struct ValidationWarning {
     pub line: Option<usize>,
     /// Machine-readable reason (e.g. [`ValidationReason::UnknownObjectType`]).
     pub reason: ValidationReason,
+    /// The stable name of the condition, more specific than `reason` where the
+    /// engine has one: the `semantic.*` code of a semantic finding, the
+    /// `<grammar>:<check>` severity key of a grammar finding, and `reason`
+    /// itself for every other finding (FR-032-AC-14).
+    pub code: Cow<'static, str>,
 }
 
 /// Outcome of [`validate_document`] / [`validate_document_in_registry`].
@@ -298,15 +326,18 @@ fn route_grammar_finding(
     warnings: &mut Vec<ValidationWarning>,
 ) {
     let message = format!("[{}:{}] {}", f.grammar, f.check, f.message);
+    let code = crate::grammar::severity_key(&f.grammar, &f.check).into();
     match f.severity {
         crate::grammar::GrammarSeverity::Warning => warnings.push(ValidationWarning {
             message,
             line: f.line,
+            code,
             reason: ValidationReason::Grammar,
         }),
         crate::grammar::GrammarSeverity::Error => errors.push(ValidationError {
             message,
             line: f.line,
+            code,
             reason: ValidationReason::Grammar,
         }),
     }
@@ -443,16 +474,18 @@ fn semantic_findings(
     };
     let record = crate::semantic::extract_semantic(doc_text, ctx, required);
     for d in &record.diagnostics {
-        let message = format!("{}: {}", d.code, d.message);
         match d.severity {
-            SemanticSeverity::Error => errors.push(ValidationError {
-                message,
-                line: d.line,
-                reason: ValidationReason::Semantic,
-            }),
+            SemanticSeverity::Error => {
+                errors.push(ValidationError::semantic(
+                    d.code.clone(),
+                    &d.message,
+                    d.line,
+                ));
+            }
             _ => warnings.push(ValidationWarning {
-                message,
+                message: format!("{}: {}", d.code, d.message),
                 line: d.line,
+                code: d.code.clone().into(),
                 reason: ValidationReason::Semantic,
             }),
         }
@@ -471,11 +504,11 @@ fn semantic_findings(
             .validation_record(doc.frontmatter.as_ref().unwrap_or(&Map::new()), &omitted)
         {
             Err(err @ crate::semantic::DeclarationError::MultipleSystemsRecords) => vec![(
-                format!("semantic.record-invalid: {err}; FR-075 admits at most one per artifact"),
+                format!("{err}; FR-075 admits at most one per artifact"),
                 FRONTMATTER_LINE,
             )],
             Err(err @ crate::semantic::DeclarationError::Serialize(_)) => {
-                vec![(format!("semantic.record-invalid: {err}"), FRONTMATTER_LINE)]
+                vec![(err.to_string(), FRONTMATTER_LINE)]
             }
             Ok(declaration) => {
                 let mut additional_properties = Vec::new();
@@ -490,7 +523,7 @@ fn semantic_findings(
                             let path = path_segments.join(".");
                             additional_properties.push((
                                 format!(
-                                    "semantic.record-invalid: declaration record fails the resolved data schema at {path}: {}",
+                                    "declaration record fails the resolved data schema at {path}: {}",
                                     detail.message
                                 ),
                                     finding_line(ctx, &record, doc_text, &path),
@@ -499,10 +532,10 @@ fn semantic_findings(
                     } else if first_other.is_none() {
                         first_other = Some((
                             format!(
-                                "semantic.record-invalid: declaration record fails the resolved data schema at {}: {}",
+                                "declaration record fails the resolved data schema at {}: {}",
                                 detail.path, detail.message
                             ),
-                                finding_line(ctx, &record, doc_text, &detail.path),
+                            finding_line(ctx, &record, doc_text, &detail.path),
                         ));
                     }
                 }
@@ -516,26 +549,24 @@ fn semantic_findings(
                 first_other
                     .into_iter()
                     .chain(additional_properties)
-                    .chain(field_reference_findings.into_iter().map(|(message, line)| {
-                        (format!("semantic.record-invalid: {message}"), line)
-                    }))
+                    .chain(field_reference_findings)
                     .collect()
             }
         };
         for (message, line) in findings {
-            errors.push(ValidationError {
-                message,
-                line: Some(line),
-                reason: ValidationReason::Semantic,
-            });
+            errors.push(ValidationError::semantic(
+                RECORD_INVALID,
+                &message,
+                Some(line),
+            ));
         }
     }
 }
 
 /// Validate schema-marked string members against the declared Properties rows
 /// in one composed record. The extension is opt-in so unrelated string data is
-/// never interpreted as a field reference. Each finding is a
-/// `semantic.record-invalid` message and its line.
+/// never interpreted as a field reference. Each finding is the
+/// message of a [`RECORD_INVALID`] finding, without its code, and its line.
 #[implements("FR-069-AC-52", "FR-069-AC-53")]
 pub(crate) fn property_field_reference_findings(
     paths: &[crate::loader::compile::CompiledPropertyFieldReference],
@@ -1010,6 +1041,7 @@ fn validate_in_registry_core(
                     "unknown object type '{object_name}' declared in frontmatter `object`"
                 ),
                 line: None,
+                code: ValidationReason::UnknownObjectType.as_str().into(),
                 reason: ValidationReason::UnknownObjectType,
             }),
         }
@@ -1074,6 +1106,7 @@ fn validate_in_registry_core(
                      resolved allowed_links vocabulary"
                 ),
                 line: None,
+                code: ValidationReason::DisallowedEdgeType.as_str().into(),
                 reason: ValidationReason::DisallowedEdgeType,
             });
         }
@@ -1226,6 +1259,7 @@ fn validate_frontmatter(
         errors.push(ValidationError {
             message,
             line: None,
+            code: ValidationReason::Frontmatter.as_str().into(),
             reason: ValidationReason::Frontmatter,
         });
     }
@@ -1334,6 +1368,7 @@ fn validate_required_locator(
                     primitive.describe()
                 ),
                 line: locator_line(doc, primitive, line_offset),
+                code: ValidationReason::Regex.as_str().into(),
                 reason: ValidationReason::Regex,
             });
             return;
@@ -1350,6 +1385,7 @@ fn validate_required_locator(
                         primitive.describe()
                     ),
                     line: locator_line(doc, primitive, line_offset),
+                    code: ValidationReason::Missing.as_str().into(),
                     reason: ValidationReason::Missing,
                 });
                 // No content to assert against; stop here for this key.
@@ -1363,6 +1399,7 @@ fn validate_required_locator(
                         primitive.describe()
                     ),
                     line: locator_line(doc, primitive, line_offset),
+                    code: ValidationReason::Empty.as_str().into(),
                     reason: ValidationReason::Empty,
                 });
             }
@@ -1374,6 +1411,7 @@ fn validate_required_locator(
                         primitive.describe()
                     ),
                     line: locator_line(doc, primitive, line_offset),
+                    code: ValidationReason::Placeholder.as_str().into(),
                     reason: ValidationReason::Placeholder,
                 });
             }
@@ -1406,6 +1444,7 @@ fn validate_required_locator(
                     .doc_line
                     .or_else(|| failure.line.map(|l| to_doc_line(line_offset, l)))
                     .or_else(|| locator_line(doc, primitive, line_offset)),
+                code: reason.as_str().into(),
                 reason,
             });
         }
@@ -1598,6 +1637,7 @@ fn check_heading_uniqueness(
                         s.heading, s.level
                     ),
                     line: Some(to_doc_line(line_offset, s.start_line)),
+                    code: ValidationReason::DuplicateHeading.as_str().into(),
                     reason: ValidationReason::DuplicateHeading,
                 });
             }

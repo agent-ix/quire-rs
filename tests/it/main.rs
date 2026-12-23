@@ -26,6 +26,7 @@ mod declaration_drop;
 mod design_join;
 mod design_matrix;
 mod determinism;
+mod diagnostic_codes;
 mod edge_target_kinds;
 mod error_snapshots;
 mod field_rules;

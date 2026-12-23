@@ -94,6 +94,10 @@ pub struct BundleFinding {
     /// `&'static str` would grow the heap on every `validate_bundle` call — a
     /// corpus sweep calls it once per repository.
     pub reason: Cow<'static, str>,
+    /// The stable name of the condition (FR-057-AC-12): the `<pack>:<check>`
+    /// severity key of a pack finding, the code of the document finding a bridged
+    /// result carries, and `reason` for a bridged result of the bundle itself.
+    pub code: Cow<'static, str>,
     /// Check pack this finding belongs to, or `None` for a document-level
     /// result bridged in from schema validation (FR-057-CON-1). With `reason`
     /// it forms the `<pack>:<check>` severity-registry key.
@@ -119,10 +123,12 @@ impl BundleFinding {
         path: PathBuf,
         message: String,
     ) -> Self {
+        let reason = reason.into();
         Self {
             path,
             message,
-            reason: reason.into(),
+            code: crate::grammar::severity_key(pack, &reason).into(),
+            reason,
             pack: Some(pack),
             severity: GrammarSeverity::Warning,
             line: None,
@@ -143,15 +149,23 @@ impl BundleFinding {
         path: PathBuf,
         message: String,
     ) -> Self {
+        let reason = reason.into();
         Self {
             path,
             message,
-            reason: reason.into(),
+            code: reason.clone(),
+            reason,
             pack: None,
             severity: GrammarSeverity::Error,
             line: None,
             repo: None,
         }
+    }
+
+    /// This bridged finding under the code of the document finding it carries.
+    fn with_code(mut self, code: Cow<'static, str>) -> Self {
+        self.code = code;
+        self
     }
 
     /// The `<pack>:<check>` severity-registry key, when this finding is
@@ -877,7 +891,8 @@ fn validate_concept(
             report.bridged(
                 GrammarSeverity::Error,
                 BundleFinding::bridged(err.reason.as_str(), doc.path.clone(), err.message)
-                    .at_line(err.line),
+                    .at_line(err.line)
+                    .with_code(err.code),
             );
         }
     }
@@ -915,7 +930,8 @@ fn validate_concept(
                                 doc.path.clone(),
                                 err.message,
                             )
-                            .at_line(err.line),
+                            .at_line(err.line)
+                            .with_code(err.code),
                         );
                     }
                     for warn in result.warnings {
@@ -926,7 +942,8 @@ fn validate_concept(
                                 doc.path.clone(),
                                 warn.message,
                             )
-                            .at_line(warn.line),
+                            .at_line(warn.line)
+                            .with_code(warn.code),
                         );
                     }
                 }

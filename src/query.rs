@@ -11,6 +11,7 @@
 
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -285,6 +286,16 @@ pub(crate) fn parse_table_with_lines(content: &str) -> Option<(TableResult, Vec<
     parse_tables_with_lines(content).into_iter().next()
 }
 
+/// Whether `line` is a row of the table whose header row is `header`. Where the
+/// header row starts with a pipe, so does every row: a list item or a paragraph
+/// that holds a pipe, such as `- [[note|alias]]`, ends that table. A table
+/// without outer pipes has no such mark, and takes every line with a pipe.
+#[implements("FR-010-AC-12")]
+fn continues_table(header: &str, line: &str) -> bool {
+    let line = line.trim_start();
+    line.starts_with('|') || (line.contains('|') && !header.trim_start().starts_with('|'))
+}
+
 /// Every pipe-delimited table in `content`, each with the same line data
 /// [`parse_table_with_lines`] returns for the first one.
 pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<usize>, usize)> {
@@ -301,11 +312,7 @@ pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<us
         let mut rows: Vec<Vec<String>> = Vec::new();
         let mut row_lines: Vec<usize> = Vec::new();
         let mut j = i + 2;
-        while j < lines.len() {
-            let t = lines[j].trim();
-            if t.is_empty() || !t.contains('|') {
-                break;
-            }
+        while j < lines.len() && continues_table(lines[i], lines[j]) {
             rows.push(parse_cells(lines[j], Some(header_count)));
             row_lines.push(j);
             j += 1;
@@ -318,30 +325,10 @@ pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<us
 
 /// Parse every pipe-delimited table in `content`.
 pub fn parse_tables(content: &str) -> Vec<TableResult> {
-    let lines: Vec<&str> = content.split('\n').collect();
-    let mut out: Vec<TableResult> = Vec::new();
-    let mut i: usize = 0;
-    while i + 1 < lines.len() {
-        if lines[i].contains('|') && is_separator_row(lines[i + 1]) {
-            let headers = parse_cells(lines[i], None);
-            let header_count = headers.len();
-            let mut rows: Vec<Vec<String>> = Vec::new();
-            let mut j = i + 2;
-            while j < lines.len() {
-                let t = lines[j].trim();
-                if t.is_empty() || !t.contains('|') {
-                    break;
-                }
-                rows.push(parse_cells(lines[j], Some(header_count)));
-                j += 1;
-            }
-            out.push(TableResult { headers, rows });
-            i = j;
-        } else {
-            i += 1;
-        }
-    }
-    out
+    parse_tables_with_lines(content)
+        .into_iter()
+        .map(|(table, _, _)| table)
+        .collect()
 }
 
 /// Convenience: parse the first table inside a named section.
@@ -1119,5 +1106,50 @@ mod tests {
             ratio < 12.0,
             "sections walk looks super-linear: n=500 took {small:?}, n=2000 took {big:?} (ratio {ratio:.2})"
         );
+    }
+
+    // ─── CR-009: where a table ends ─────────────────────────────────────
+
+    /// The table of `content`, which every reader of tables must agree on.
+    fn only_table(content: &str) -> TableResult {
+        let tables = parse_tables(content);
+        assert_eq!(tables.len(), 1, "{tables:?}");
+        let located = parse_tables_with_lines(content);
+        assert_eq!(located[0].0, tables[0]);
+        assert_eq!(located[0].1.len(), tables[0].rows.len());
+        assert_eq!(parse_table(content).as_ref(), Some(&tables[0]));
+        tables.into_iter().next().unwrap()
+    }
+
+    #[trace("FR-010-AC-12")]
+    #[test]
+    fn cr009_prose_with_a_pipe_ends_a_table_with_leading_pipes() {
+        let table = "| Target | Type |\n|---|---|\n| A | uses |\n  | B | uses |\n";
+        for prose in [
+            "- [[note|alias]]\n- [[other|alias]]\n",
+            "See [[note|alias]].\n| C | uses |\n",
+            "- plain\n",
+        ] {
+            let content = format!("{table}{prose}");
+            let t = only_table(&content);
+            assert_eq!(t.rows, vec![vec!["A", "uses"], vec!["B", "uses"]]);
+
+            // The semantic scanner reads the same rows.
+            let lines: Vec<&str> = content.split('\n').collect();
+            let scanned = crate::semantic::scan::blocks_in(&lines, 1, lines.len() + 1)
+                .into_iter()
+                .find_map(|block| match block {
+                    crate::semantic::scan::Block::Table(table) => Some(table.rows.len()),
+                    _ => None,
+                });
+            assert_eq!(scanned, Some(t.rows.len()));
+        }
+    }
+
+    #[trace("FR-010-AC-4", "FR-010-AC-12")]
+    #[test]
+    fn cr009_a_table_without_outer_pipes_keeps_its_rows() {
+        let t = only_table("a | b\n--- | ---\n1 | 2\n| 3 | 4 |\n5 | 6\n\nprose | here\n");
+        assert_eq!(t.rows, vec![vec!["1", "2"], vec!["3", "4"], vec!["5", "6"]]);
     }
 }

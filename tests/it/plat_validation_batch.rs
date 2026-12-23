@@ -345,3 +345,12 @@ fn record_invalid_names_a_line() {
         .unwrap_or_else(|| panic!("{:?}", result.errors));
     assert_eq!(finding.line, Some(1));
 }
+
+#[ix_trace_rs::trace("FR-010-AC-12")]
+#[test]
+fn a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
+    let r = registry(TABLE_MANIFEST);
+    let doc = "## Binding\n| Native Type | Constraint |\n|---|---|\n| Int | [0,9] |\n- [[note|alias]]\n- [[other|alias]]\n";
+    let result = validate(&r, "doc", doc);
+    assert!(result.is_valid, "{:?}", result.errors);
+}

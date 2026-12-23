@@ -700,7 +700,7 @@ impl Finding {
     fn code(&self) -> &'static str {
         match self {
             Self::NotExtractable => "semantic.feature-not-extractable",
-            Self::UnownedTable => "semantic.record-invalid",
+            Self::UnownedTable => super::RECORD_INVALID,
             Self::SecondTable | Self::SecondSection => "semantic.duplicate-section",
             Self::DuplicateName | Self::DeclaredInFrontmatter | Self::DeclaredInMembers => {
                 "semantic.duplicate-model-entry"

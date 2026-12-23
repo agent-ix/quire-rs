@@ -284,6 +284,7 @@ fn validate_with_profile(
         profile_errors(pin, frontmatter).map(|(_, message)| ValidationError {
             message,
             line: None,
+            code: ValidationReason::Frontmatter.as_str().into(),
             reason: ValidationReason::Frontmatter,
         }),
     );
@@ -301,6 +302,7 @@ fn run(validator: &'static Validator, frontmatter: &Map<String, Value>) -> Vec<V
                 dotted_path(&v.instance_path().to_string())
             ),
             line: None,
+            code: ValidationReason::Frontmatter.as_str().into(),
             reason: ValidationReason::Frontmatter,
         })
         .collect()

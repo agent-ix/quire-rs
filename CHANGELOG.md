@@ -74,6 +74,19 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   leave both branches in place, and a disabled branch that holds text the grammar
   cannot read still makes the whole file unreadable, which is reported.
 
+### Diagnostic codes and tables
+
+- Every `ValidationError`, `ValidationWarning` and `BundleFinding` has a `code`, the
+  stable name of the condition: the `semantic.*` code, the `<grammar>:<check>` or
+  `<pack>:<check>` severity key, or the reason (FR-032-AC-14, FR-057-AC-12). Code that
+  builds one of these structs must set it (PLAT-2193).
+- `Diagnostic::to_json` has a `code` for every variant, and `Diagnostic::kind`, `code`
+  and `severity` give the parts (FR-013-AC-22, FR-013-AC-23).
+- A table whose header row starts with a pipe ends at the first line that does not. A
+  list item such as `- [[note|alias]]` directly under it was read as a row before. A row
+  written without its leading pipe in such a table now ends the table too
+  (FR-010-AC-12, PLAT-2192).
+
 ## [0.73.1] — 2026-12-22
 
 ### Fixed

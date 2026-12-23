@@ -126,6 +126,9 @@ impl KindAvailability {
     }
 }
 
+/// The code of a record that its schema or its declared rows refuse (FR-069).
+pub(crate) const RECORD_INVALID: &str = "semantic.record-invalid";
+
 /// One extraction diagnostic with its locus (FR-070/FR-071 Outputs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SemanticDiagnostic {

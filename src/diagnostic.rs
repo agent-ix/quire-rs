@@ -6,6 +6,10 @@
 
 use std::path::PathBuf;
 
+use ix_trace_rs::implements;
+
+use crate::grammar::GrammarSeverity;
+
 /// One advisory note from a loader or extract call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -380,70 +384,149 @@ impl std::fmt::Display for Diagnostic {
 }
 
 impl Diagnostic {
+    /// The variant's name: the class of diagnostic, and the `kind` of
+    /// [`Self::to_json`].
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::PathQueryError { .. } => "PathQueryError",
+            Self::Semantic { .. } => "Semantic",
+            Self::DuplicateModuleName { .. } => "DuplicateModuleName",
+            Self::DuplicateArchetype { .. } => "DuplicateArchetype",
+            Self::DuplicateClauseSet { .. } => "DuplicateClauseSet",
+            Self::ManifestMissingName { .. } => "ManifestMissingName",
+            Self::SearchPathNotADirectory { .. } => "SearchPathNotADirectory",
+            Self::SearchPathMissing { .. } => "SearchPathMissing",
+            Self::SearchPathUnreadable { .. } => "SearchPathUnreadable",
+            Self::SymlinkLoop { .. } => "SymlinkLoop",
+            Self::IterateRootMissing { .. } => "IterateRootMissing",
+            Self::FallbackLocatorUsed { .. } => "FallbackLocatorUsed",
+            Self::MissingUuid { .. } => "MissingUuid",
+            Self::DocumentUnreadable { .. } => "DocumentUnreadable",
+            Self::DuplicateArtifactId { .. } => "DuplicateArtifactId",
+            Self::DanglingReference { .. } => "DanglingReference",
+            Self::UntypedArtifact { .. } => "UntypedArtifact",
+            Self::DuplicateEdgeType { .. } => "DuplicateEdgeType",
+            Self::DuplicateRole { .. } => "DuplicateRole",
+            Self::DuplicateLexiconTerm { .. } => "DuplicateLexiconTerm",
+            Self::DuplicateGrammarSeverity { .. } => "DuplicateGrammarSeverity",
+            Self::DuplicateVerificationMethod { .. } => "DuplicateVerificationMethod",
+            Self::DuplicateInverseEdge { .. } => "DuplicateInverseEdge",
+            Self::UnknownEdgeType { .. } => "UnknownEdgeType",
+            Self::UnknownRole { .. } => "UnknownRole",
+            Self::DocumentWithoutFrontmatter { .. } => "DocumentWithoutFrontmatter",
+            Self::PathTraversal { .. } => "PathTraversal",
+        }
+    }
+
+    /// The stable name of the condition: the code a variant carries, else its
+    /// [`Self::kind`], which names one condition.
+    #[implements("FR-013-AC-22")]
+    pub fn code(&self) -> &str {
+        match self {
+            Self::PathQueryError { code, .. } => code.as_str(),
+            Self::Semantic { code, .. } => code,
+            _ => self.kind(),
+        }
+    }
+
+    /// Whether the condition stopped what was asked for (`Error`) or left a
+    /// result that the diagnostic qualifies (`Warning`).
+    #[implements("FR-013-AC-23")]
+    pub fn severity(&self) -> GrammarSeverity {
+        match self {
+            Self::PathQueryError { .. } | Self::PathTraversal { .. } => GrammarSeverity::Error,
+            Self::Semantic { .. }
+            | Self::DuplicateModuleName { .. }
+            | Self::DuplicateArchetype { .. }
+            | Self::DuplicateClauseSet { .. }
+            | Self::ManifestMissingName { .. }
+            | Self::SearchPathNotADirectory { .. }
+            | Self::SearchPathMissing { .. }
+            | Self::SearchPathUnreadable { .. }
+            | Self::SymlinkLoop { .. }
+            | Self::IterateRootMissing { .. }
+            | Self::FallbackLocatorUsed { .. }
+            | Self::MissingUuid { .. }
+            | Self::DocumentUnreadable { .. }
+            | Self::DuplicateArtifactId { .. }
+            | Self::DanglingReference { .. }
+            | Self::UntypedArtifact { .. }
+            | Self::DuplicateEdgeType { .. }
+            | Self::DuplicateRole { .. }
+            | Self::DuplicateLexiconTerm { .. }
+            | Self::DuplicateGrammarSeverity { .. }
+            | Self::DuplicateVerificationMethod { .. }
+            | Self::DuplicateInverseEdge { .. }
+            | Self::UnknownEdgeType { .. }
+            | Self::UnknownRole { .. }
+            | Self::DocumentWithoutFrontmatter { .. } => GrammarSeverity::Warning,
+        }
+    }
+
     /// Render this diagnostic as a JSON object suitable for structured
-    /// logging or wire transport. Each object carries a `kind`
-    /// discriminator plus the variant's payload.
+    /// logging or wire transport. Each object carries the `kind`
+    /// discriminator, the `code`, and the variant's payload.
+    #[implements("FR-013-AC-22")]
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::json;
-        match self {
+        let mut value = match self {
             Self::PathQueryError {
-                code,
                 subject,
                 candidates,
+                ..
             } => json!({
-                "kind": "PathQueryError", "code": code, "subject": subject, "candidates": candidates,
+                "kind": self.kind(), "subject": subject, "candidates": candidates,
             }),
             Self::Semantic {
                 module,
                 path,
-                code,
                 message,
+                ..
             } => json!({
-                "kind": "Semantic",
+                "kind": self.kind(),
                 "module": module,
                 "path": path,
-                "code": code,
                 "message": message,
             }),
             Self::DuplicateModuleName { name, paths } => json!({
-                "kind": "DuplicateModuleName",
+                "kind": self.kind(),
                 "name": name,
                 "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             }),
             Self::DuplicateArchetype { name, modules } => json!({
-                "kind": "DuplicateArchetype",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateClauseSet { key, modules } => json!({
-                "kind": "DuplicateClauseSet",
+                "kind": self.kind(),
                 "key": key,
                 "modules": modules,
             }),
             Self::ManifestMissingName { path, derived_name } => json!({
-                "kind": "ManifestMissingName",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
                 "derived_name": derived_name,
             }),
             Self::SearchPathNotADirectory { path } => json!({
-                "kind": "SearchPathNotADirectory",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
             }),
             Self::SearchPathMissing { path } => json!({
-                "kind": "SearchPathMissing",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
             }),
             Self::SearchPathUnreadable { path, reason } => json!({
-                "kind": "SearchPathUnreadable",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
                 "reason": reason,
             }),
             Self::SymlinkLoop { path } => json!({
-                "kind": "SymlinkLoop",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
             }),
             Self::IterateRootMissing { path } => json!({
-                "kind": "IterateRootMissing",
+                "kind": self.kind(),
                 "path": path,
             }),
             Self::FallbackLocatorUsed {
@@ -451,22 +534,22 @@ impl Diagnostic {
                 position,
                 locator,
             } => json!({
-                "kind": "FallbackLocatorUsed",
+                "kind": self.kind(),
                 "key": key,
                 "position": position,
                 "locator": locator,
             }),
             Self::MissingUuid { path } => json!({
-                "kind": "MissingUuid",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
             }),
             Self::DocumentUnreadable { path, reason } => json!({
-                "kind": "DocumentUnreadable",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
                 "reason": reason,
             }),
             Self::DuplicateArtifactId { id, paths } => json!({
-                "kind": "DuplicateArtifactId",
+                "kind": self.kind(),
                 "id": id,
                 "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             }),
@@ -475,43 +558,43 @@ impl Diagnostic {
                 target,
                 edge_type,
             } => json!({
-                "kind": "DanglingReference",
+                "kind": self.kind(),
                 "source": source,
                 "target": target,
                 "edge_type": edge_type,
             }),
             Self::UntypedArtifact { id, path } => json!({
-                "kind": "UntypedArtifact",
+                "kind": self.kind(),
                 "id": id,
                 "path": path.display().to_string(),
             }),
             Self::DuplicateEdgeType { name, modules } => json!({
-                "kind": "DuplicateEdgeType",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateRole { name, modules } => json!({
-                "kind": "DuplicateRole",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateLexiconTerm { name, modules } => json!({
-                "kind": "DuplicateLexiconTerm",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateGrammarSeverity { name, modules } => json!({
-                "kind": "DuplicateGrammarSeverity",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateVerificationMethod { name, modules } => json!({
-                "kind": "DuplicateVerificationMethod",
+                "kind": self.kind(),
                 "name": name,
                 "modules": modules,
             }),
             Self::DuplicateInverseEdge { name, forwards } => json!({
-                "kind": "DuplicateInverseEdge",
+                "kind": self.kind(),
                 "name": name,
                 "forwards": forwards,
             }),
@@ -520,7 +603,7 @@ impl Diagnostic {
                 archetype,
                 edge_type,
             } => json!({
-                "kind": "UnknownEdgeType",
+                "kind": self.kind(),
                 "module": module,
                 "archetype": archetype,
                 "edge_type": edge_type,
@@ -530,13 +613,13 @@ impl Diagnostic {
                 archetype,
                 role,
             } => json!({
-                "kind": "UnknownRole",
+                "kind": self.kind(),
                 "module": module,
                 "archetype": archetype,
                 "role": role,
             }),
             Self::DocumentWithoutFrontmatter { path, malformed } => json!({
-                "kind": "DocumentWithoutFrontmatter",
+                "kind": self.kind(),
                 "path": path.display().to_string(),
                 "malformed": malformed,
             }),
@@ -545,12 +628,14 @@ impl Diagnostic {
                 path,
                 reason,
             } => json!({
-                "kind": "PathTraversal",
+                "kind": self.kind(),
                 "argument": argument,
                 "path": path.display().to_string(),
                 "reason": reason.as_str(),
             }),
-        }
+        };
+        value["code"] = json!(self.code());
+        value
     }
 }
 
@@ -718,6 +803,147 @@ mod tests {
             assert_eq!(json["argument"], "--module");
             assert_eq!(json["path"], path.display().to_string());
             assert_eq!(json["reason"], discriminator);
+        }
+    }
+
+    /// One value of every variant.
+    fn every_variant() -> Vec<Diagnostic> {
+        let path = || PathBuf::from("/m/manifest.yaml");
+        let paths = || vec![PathBuf::from("/a"), PathBuf::from("/b")];
+        let s = || "x".to_string();
+        let two = || vec!["a".to_string(), "b".to_string()];
+        vec![
+            Diagnostic::PathQueryError {
+                code: crate::path_query::PathQueryErrorCode::AmbiguousSeed,
+                subject: s(),
+                candidates: two(),
+            },
+            Diagnostic::Semantic {
+                module: s(),
+                path: s(),
+                code: "semantic.unused-import".to_string(),
+                message: s(),
+            },
+            Diagnostic::DuplicateModuleName {
+                name: s(),
+                paths: paths(),
+            },
+            Diagnostic::DuplicateArchetype {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateClauseSet {
+                key: s(),
+                modules: two(),
+            },
+            Diagnostic::ManifestMissingName {
+                path: path(),
+                derived_name: s(),
+            },
+            Diagnostic::SearchPathNotADirectory { path: path() },
+            Diagnostic::SearchPathMissing { path: path() },
+            Diagnostic::SearchPathUnreadable {
+                path: path(),
+                reason: s(),
+            },
+            Diagnostic::SymlinkLoop { path: path() },
+            Diagnostic::IterateRootMissing { path: two() },
+            Diagnostic::FallbackLocatorUsed {
+                key: s(),
+                position: 1,
+                locator: s(),
+            },
+            Diagnostic::MissingUuid { path: path() },
+            Diagnostic::DocumentUnreadable {
+                path: path(),
+                reason: s(),
+            },
+            Diagnostic::DuplicateArtifactId {
+                id: s(),
+                paths: paths(),
+            },
+            Diagnostic::DanglingReference {
+                source: s(),
+                target: s(),
+                edge_type: s(),
+            },
+            Diagnostic::UntypedArtifact {
+                id: s(),
+                path: path(),
+            },
+            Diagnostic::DuplicateEdgeType {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateRole {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateLexiconTerm {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateGrammarSeverity {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateVerificationMethod {
+                name: s(),
+                modules: two(),
+            },
+            Diagnostic::DuplicateInverseEdge {
+                name: s(),
+                forwards: two(),
+            },
+            Diagnostic::UnknownEdgeType {
+                module: s(),
+                archetype: s(),
+                edge_type: s(),
+            },
+            Diagnostic::UnknownRole {
+                module: s(),
+                archetype: s(),
+                role: s(),
+            },
+            Diagnostic::DocumentWithoutFrontmatter {
+                path: path(),
+                malformed: false,
+            },
+            Diagnostic::PathTraversal {
+                argument: s(),
+                path: path(),
+                reason: PathTraversalReason::DotDotSegment,
+            },
+        ]
+    }
+
+    #[trace("FR-013-AC-22", "FR-013-AC-23")]
+    #[test]
+    fn every_variant_states_its_code_and_its_severity() {
+        for diagnostic in every_variant() {
+            let json = diagnostic.to_json();
+            let expected = match &diagnostic {
+                Diagnostic::PathQueryError { .. } => "ambiguous_seed",
+                Diagnostic::Semantic { .. } => "semantic.unused-import",
+                other => {
+                    // The derived name of the variant, not the code under test.
+                    let debug = format!("{other:?}");
+                    let variant = debug.split(' ').next().unwrap_or_default().to_string();
+                    assert_eq!(diagnostic.code(), variant);
+                    diagnostic.kind()
+                }
+            };
+            assert_eq!(json["code"], expected, "{diagnostic:?}");
+            assert_eq!(json["kind"], diagnostic.kind(), "{diagnostic:?}");
+            let refuses = matches!(
+                diagnostic,
+                Diagnostic::PathQueryError { .. } | Diagnostic::PathTraversal { .. }
+            );
+            assert_eq!(
+                diagnostic.severity() == GrammarSeverity::Error,
+                refuses,
+                "{diagnostic:?}"
+            );
         }
     }
 }
