@@ -676,6 +676,10 @@ fn a_caller_deeper_than_the_stack_is_found() {
             )),
             one("changed", "local-binding-shadows-symbol")
         );
+        assert_eq!(
+            search(&nest("match a { c if ", "changed()", " => (), }\n")),
+            (1, BTreeSet::new())
+        );
         // Each condition holds all conditions inside it, and what they bind.
         assert_eq!(
             search(&nest(

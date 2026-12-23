@@ -1434,7 +1434,7 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
         /// parent, as its index in `calls`.
         callee: Option<(Node<'t>, usize)>,
         inside: Option<usize>,
-        condition: InCondition<'t>,
+        binder: InBinder<'t>,
     }
     let mut calls: Vec<ParsedCall> = Vec::new();
     // For each call the one whose callee holds it.
@@ -1442,9 +1442,8 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
     let mut bindings = Bindings::default();
     descend(root, Here::default(), |place, here| {
         let node = place.node();
-        bindings.note(place, source);
         let mut below = Here {
-            condition: bindings.note_condition(node, &here.condition, source),
+            binder: bindings.note(place, &here.binder, source),
             owner: here.owner.clone(),
             callee: None,
             inside: match here.callee {
@@ -1525,20 +1524,32 @@ fn collect_calls(root: Node, source: &str, symbols: &[&Symbol]) -> Vec<ParsedCal
 #[derive(Default)]
 struct Bindings<'s> {
     scopes: BTreeMap<&'s str, Vec<Range<usize>>>,
-    /// What the condition of each `if` and `while` binds names for, and the
-    /// condition around it, as its index here.
-    conditions: Vec<(Range<usize>, Option<usize>)>,
-    /// The names and conditions already in `scopes`.
-    bound: BTreeSet<(&'s str, usize)>,
+    binders: Vec<Binder>,
+    /// The names and binders that need no second look, with whether the name
+    /// stood in the pattern of a `let` condition.
+    seen: BTreeSet<(&'s str, usize, bool)>,
 }
 
-/// Where a node stands in the conditions of `if` and `while`.
+/// A node whose identifiers are names that hold elsewhere: the pattern of a
+/// `let`, `for` or match arm, the parameters of a function or closure, or the
+/// condition of an `if` or `while`.
+#[cfg(feature = "rust-symbols")]
+struct Binder {
+    /// Where the names hold.
+    scope: Range<usize>,
+    /// Whether it is a condition, which binds only what a `let` pattern in it names.
+    is_condition: bool,
+    /// The binder around it, as its index in [`Bindings`].
+    outer: Option<usize>,
+}
+
+/// Where a node stands among the binders.
 #[cfg(feature = "rust-symbols")]
 #[derive(Clone, Copy, Default)]
-struct InCondition<'t> {
-    /// The innermost condition around the node, as its index in [`Bindings`].
+struct InBinder<'t> {
+    /// The innermost binder around the node, as its index in [`Bindings`].
     innermost: Option<usize>,
-    /// The child of the parent that is a condition, with its index.
+    /// The child of the parent that is a binder, with its index.
     next: Option<(Node<'t>, usize)>,
     /// The child of the parent that is the pattern of a `let` condition.
     pattern: Option<Node<'t>>,
@@ -1549,88 +1560,48 @@ struct InCondition<'t> {
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
 impl<'s> Bindings<'s> {
-    /// Record what the node at `place` binds, and where.
-    fn note(&mut self, place: Place<'_, '_>, source: &'s str) {
-        let node = place.node();
-        let field = |name| node.child_by_field_name(name);
-        let (pattern, scope) = match node.kind() {
-            "let_declaration" => {
-                let block = place.parent().map(Place::node);
-                let block = block.filter(|block| block.kind() == "block");
-                (
-                    field("pattern"),
-                    block.map(|block| node.end_byte()..block.end_byte()),
-                )
-            }
-            "function_item" => (field("parameters"), field("body").map(|b| b.byte_range())),
-            "closure_expression" => {
-                let mut cursor = node.walk();
-                let parameters = field("parameters").or_else(|| {
-                    node.named_children(&mut cursor)
-                        .find(|child| child.kind() == "closure_parameters")
-                });
-                (parameters, field("body").map(|b| b.byte_range()))
-            }
-            "for_expression" => (field("pattern"), field("body").map(|b| b.byte_range())),
-            "match_arm" => {
-                let pattern = field("pattern");
-                (pattern, pattern.map(|p| p.end_byte()..node.end_byte()))
-            }
-            _ => return,
-        };
-        let (Some(pattern), Some(scope)) = (pattern, scope) else {
-            return;
-        };
-        descend(pattern, (), |place, ()| {
-            let node = place.node();
-            if node.kind() == "identifier" {
-                if let Some(name) = source.get(node.byte_range()) {
-                    self.scopes.entry(name).or_default().push(scope.clone());
-                }
-            }
-            Below::Named(())
-        });
-    }
-
-    /// Record what `node`, which stands at `here`, binds as part of a condition:
-    /// what a `let` pattern anywhere in it names holds where the condition does.
-    /// Returns where the children of the node stand.
-    fn note_condition<'t>(
+    /// Record what the node at `place` binds, which stands at `here` among the
+    /// binders. Returns where its children stand.
+    fn note<'t>(
         &mut self,
-        node: Node<'t>,
-        here: &InCondition<'t>,
+        place: Place<'_, 't>,
+        here: &InBinder<'t>,
         source: &'s str,
-    ) -> InCondition<'t> {
+    ) -> InBinder<'t> {
+        let node = place.node();
         let innermost = match here.next {
-            Some((condition, index)) if condition == node => Some(index),
+            Some((binder, index)) if binder == node => Some(index),
             _ => here.innermost,
         };
         let in_pattern = here.in_pattern || here.pattern == Some(node);
-        if in_pattern && node.kind() == "identifier" {
+        if node.kind() == "identifier" {
             let name = source.get(node.byte_range()).unwrap_or_default();
             let mut around = innermost;
-            // A name bound for one condition is bound for all around it too.
-            while let Some(index) = around.filter(|index| self.bound.insert((name, *index))) {
-                let (scope, outer) = &self.conditions[index];
-                self.scopes.entry(name).or_default().push(scope.clone());
-                around = *outer;
+            // What was seen in one binder was seen in all around it.
+            while let Some(index) = around.filter(|i| self.seen.insert((name, *i, in_pattern))) {
+                let binder = &self.binders[index];
+                if in_pattern || !binder.is_condition {
+                    let scopes = self.scopes.entry(name).or_default();
+                    scopes.push(binder.scope.clone());
+                }
+                around = binder.outer;
             }
         }
-        let field = |name| node.child_by_field_name(name);
-        let holds = match node.kind() {
-            "if_expression" => field("consequence"),
-            "while_expression" => field("body"),
-            _ => None,
-        };
-        let next = field("condition").zip(holds).map(|(condition, holds)| {
-            self.conditions.push((holds.byte_range(), innermost));
-            (condition, self.conditions.len() - 1)
+        let next = binder(place).map(|(child, scope)| {
+            self.binders.push(Binder {
+                scope,
+                is_condition: matches!(node.kind(), "if_expression" | "while_expression"),
+                outer: innermost,
+            });
+            (child, self.binders.len() - 1)
         });
-        let is_let = node.kind() == "let_condition";
-        InCondition {
+        let pattern = Some(node)
+            .filter(|node| node.kind() == "let_condition")
+            .and_then(|node| node.child_by_field_name("pattern"));
+        InBinder {
             innermost,
             next,
-            pattern: is_let.then(|| field("pattern")).flatten(),
+            pattern,
             in_pattern,
         }
     }
@@ -1656,6 +1627,39 @@ impl<'s> Bindings<'s> {
             after > 0 && span.end <= scopes[after - 1].end
         })
     }
+}
+
+/// The child of the node at `place` that binds names, and where they hold.
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9")]
+fn binder<'t>(place: Place<'_, 't>) -> Option<(Node<'t>, Range<usize>)> {
+    let node = place.node();
+    let field = |name| node.child_by_field_name(name);
+    let (child, holds) = match node.kind() {
+        "let_declaration" => {
+            let block = place.parent()?.node();
+            let scope = node.end_byte()..block.end_byte();
+            return (block.kind() == "block").then_some((field("pattern")?, scope));
+        }
+        "match_arm" => {
+            let pattern = field("pattern")?;
+            return Some((pattern, pattern.end_byte()..node.end_byte()));
+        }
+        "function_item" => (field("parameters"), field("body")),
+        "closure_expression" => {
+            let mut cursor = node.walk();
+            let parameters = field("parameters").or_else(|| {
+                node.named_children(&mut cursor)
+                    .find(|child| child.kind() == "closure_parameters")
+            });
+            (parameters, field("body"))
+        }
+        "for_expression" => (field("pattern"), field("body")),
+        "if_expression" => (field("condition"), field("consequence")),
+        "while_expression" => (field("condition"), field("body")),
+        _ => return None,
+    };
+    Some((child?, holds?.byte_range()))
 }
 
 #[cfg(feature = "rust-symbols")]
