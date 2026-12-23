@@ -464,7 +464,7 @@ fn holds_marker_name(value: &Value) -> bool {
 const DYNAMIC_KEYWORDS: [&str; 3] = ["$dynamicRef", "$recursiveRef", "$dynamicAnchor"];
 
 /// The keyword that sets the base URI of a schema in `document`.
-pub(crate) fn id_keyword(document: &Value) -> &'static str {
+fn id_keyword(document: &Value) -> &'static str {
     match schema_draft(document) {
         jsonschema::Draft::Draft4 => "id",
         _ => "$id",
@@ -614,7 +614,7 @@ pub(crate) fn compile_schema_recording(
     retrieved: &RetrievedDocuments,
 ) -> Result<Validator, String> {
     check_number_range(schema)
-        .and_then(|()| check_ref_depth(schema, &Default::default()))
+        .and_then(|()| check_ref_depth(schema, &Default::default(), schema_draft(schema)))
         .map_err(|e| format!("schema compile error: {e}"))?;
     schema_options(schema, retrieved)
         .build(schema)
@@ -722,7 +722,7 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
             return Err(format!("{reason}, the limit is {MAX_SCHEMA_FILES}").into());
         }
         read.insert(uri.to_string(), document.clone());
-        check_ref_depth(&self.schema, &read)?;
+        check_ref_depth(&self.schema, &read, schema_draft(&self.schema))?;
         let mut retrieved = self.retrieved.lock().map_err(|e| e.to_string())?;
         retrieved.push((uri.to_string(), document.clone()));
         Ok(document)

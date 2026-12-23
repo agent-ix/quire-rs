@@ -441,7 +441,7 @@ pub(crate) fn compile_with_settings(
         )
     };
     check_number_range(schema).map_err(|e| not_schema(&e))?;
-    check_ref_depth(schema, documents)
+    check_ref_depth(schema, documents, jsonschema::Draft::Draft7)
         .map_err(|e| SemanticFailure::error("semantic.schema-ref-depth", "", e))?;
     // Each resolved document is registered under its own id; one that
     // declares no `$schema` is read as draft-07, as `schema_options` does for

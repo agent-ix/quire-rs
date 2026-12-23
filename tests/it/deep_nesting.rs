@@ -802,10 +802,28 @@ fn a_chain_of_urls_is_read_up_to_the_limit_and_reported_beyond_it() {
                     "$defs": Value::Object(inner),
                 }))
             };
+            // In draft 7 a `$ref` hides the id beside it, so `#` still means the whole file.
+            let hidden_ids = |count: usize| {
+                let mut inner = Map::new();
+                for id in 1..count {
+                    let mut schema = match id + 1 {
+                        next if next == count => json!({ "type": "string" }),
+                        next => json!({ "$ref": format!("#/definitions/{next}") }),
+                    };
+                    schema["$id"] = json!(format!("https://x.y/{id}.json"));
+                    inner.insert(id.to_string(), schema);
+                }
+                compile_schema(&json!({
+                    "$schema": "http://json-schema.org/draft-07/schema#",
+                    "$ref": "#/definitions/1",
+                    "definitions": Value::Object(inner),
+                }))
+            };
             type Compile<'a> = &'a dyn Fn(usize) -> Result<jsonschema::Validator, String>;
-            let kinds: [(Compile, usize, &str); 2] = [
+            let kinds: [(Compile, usize, &str); 3] = [
                 (&files, 128, "is file 129 of one schema"),
                 (&ids, 512, "nests deeper than 512 levels"),
+                (&hidden_ids, 512, "nests deeper than 512 levels"),
             ];
             for (compile, limit, reason) in kinds {
                 let schema = compile(limit).expect("it compiles");
@@ -817,6 +835,35 @@ fn a_chain_of_urls_is_read_up_to_the_limit_and_reported_beyond_it() {
             }
         },
     );
+}
+
+/// Many schemas that name one another nest no deeper than one way through them.
+#[trace("FR-069-AC-58")]
+#[test]
+fn a_wide_schema_that_names_itself_is_read() {
+    in_child("a_wide_schema_that_names_itself_is_read", || {
+        use quire_rs::loader::compile::compile_schema;
+        use serde_json::{json, Map};
+        const OPERATORS: usize = 1_000;
+        let mut defs = Map::new();
+        for operator in 0..OPERATORS {
+            let any = json!({ "type": "array", "items": { "$ref": "#/$defs/any" } });
+            let name = operator.to_string();
+            let schema = json!({ "properties": { name.as_str(): any }, "required": [name] });
+            defs.insert(operator.to_string(), schema);
+        }
+        let operators = (0..OPERATORS).map(|name| json!({ "$ref": format!("#/$defs/{name}") }));
+        let operators: Vec<_> = operators.collect();
+        defs.insert("any".to_string(), json!({ "anyOf": operators }));
+        let schema = compile_schema(&json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$ref": "#/$defs/any",
+            "$defs": defs,
+        }));
+        let schema = schema.expect("it compiles");
+        assert!(schema.is_valid(&json!({ "7": [{ "999": [] }] })));
+        assert!(!schema.is_valid(&json!({ "7": [{ "1000": [] }] })));
+    });
 }
 
 /// The same for the schemas inside one file, each named by the one before it.
