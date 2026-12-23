@@ -21,8 +21,23 @@
 //! every id unchanged (FR-051-AC-2). The current line is carried as a
 //! non-identity attribute, alongside the span the trace-tag binder reads.
 
+mod file_kinds;
 pub mod lean_bindings;
+#[cfg(all(
+    test,
+    any(
+        feature = "rust-symbols",
+        feature = "python-symbols",
+        feature = "typescript-symbols",
+        feature = "shell-symbols",
+        feature = "c-symbols",
+        feature = "cpp-symbols"
+    )
+))]
+mod many_siblings;
+mod owners;
 pub(crate) mod qsl;
+pub(crate) mod steps;
 // Gated by `python-symbols` (on by default; off under `wasm` — see that
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
 // tree-sitter grammar with a C build script that cannot cross-compile for
@@ -49,6 +64,7 @@ pub mod shell;
 pub mod shell_trace;
 pub mod trace;
 pub mod trace_search;
+pub mod uncounted;
 // Gated by `typescript-symbols` (on by default; off under `wasm` — see that
 // feature's own Cargo.toml comment), the same shape as `rust-symbols` above:
 // `tree-sitter-typescript`'s C build script cannot cross-compile for
@@ -61,6 +77,7 @@ use std::path::Path;
 use ix_trace_rs::implements;
 
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax};
+use file_kinds::FileKind;
 
 /// What a symbol is. `kind` is part of the identity: a `Container` named `Foo`
 /// and a function named `Foo` in the same file are different symbols.
@@ -183,6 +200,9 @@ pub struct Symbol {
     /// 1-based first line of the attached annotation block (attributes,
     /// decorators, or leading comments). Equals `line` when nothing precedes.
     pub leading_line: usize,
+    /// Byte offset at which [`Self::leading_line`] starts in the source file, so
+    /// reading this symbol's text does not go through the lines above it.
+    pub(crate) leading_offset: usize,
     /// 1-based last line of the symbol's body.
     pub end_line: usize,
     /// Qualified name of the containing symbol, when nested.
@@ -218,14 +238,24 @@ impl Symbol {
 
     /// The source text attached to this symbol: its annotation block, its
     /// declaration, and its body. This is the span the trace-tag binder
-    /// (FR-051 markers) matches against.
+    /// (FR-051 markers) matches against. `source` is the text of the file that
+    /// the symbol was extracted from.
     pub fn attached_source<'s>(&self, source: &'s str) -> String {
-        source
-            .lines()
-            .skip(self.leading_line.saturating_sub(1))
+        self.lines_from_lead(source)
             .take(self.end_line.saturating_sub(self.leading_line) + 1)
             .collect::<Vec<&'s str>>()
             .join("\n")
+    }
+
+    /// The lines of `source`, the file this symbol was extracted from, from the
+    /// first line of its annotation block on.
+    #[implements("FR-051-AC-89")]
+    pub(crate) fn lines_from_lead<'s>(&self, source: &'s str) -> impl Iterator<Item = &'s str> {
+        source
+            .get(self.leading_offset..)
+            .unwrap_or_default()
+            .lines()
+            .inspect(|_| steps::count(1))
     }
 
     /// The bare, unqualified name: `qualified_name`'s segment after its last
@@ -376,24 +406,15 @@ pub(crate) struct RawSymbol {
     pub ignored: bool,
 }
 
-/// The language an extension binds to, or `None` for a file the extractor
-/// ignores. A `.h` is C here; [`extract_file`] can read it as C++ instead
-/// (FR-051-AC-71). QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
-/// plain JavaScript is out of scope (FR-051 names Rust, Python, and TypeScript).
-#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60")]
+/// The language an extension binds to, or `None` for a file the extractor does
+/// not read. A `.h` is C here; [`extract_file`] can read it as C++ instead
+/// (FR-051-AC-71). JavaScript is read by the TypeScript adapter and has its
+/// language. The table is in `file_kinds`.
+#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60", "FR-051-AC-86")]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("rs") => Some(SourceLanguage::Rust),
-        Some("py") => Some(SourceLanguage::Python),
-        Some("ts") | Some("tsx") => Some(SourceLanguage::Typescript),
-        Some("c") | Some("h") => Some(SourceLanguage::C),
-        Some("cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx") => Some(SourceLanguage::Cpp),
-        // Only `.sh` (FR-051-AC-34): not `.bash`, and not an extension-less
-        // file with a `#!` line.
-        Some("sh") => Some(SourceLanguage::Shell),
-        Some("native" | "qsl") => Some(SourceLanguage::Qsl),
-        Some("lean") => Some(SourceLanguage::Lean),
-        _ => None,
+    match file_kinds::file_kind(path)? {
+        FileKind::Read(language) => Some(language),
+        FileKind::NotRead(_) => None,
     }
 }
 
@@ -589,17 +610,24 @@ pub fn extract_tree_scoped(
 
     let mut pending: Vec<(String, Pending)> = Vec::new();
     for entry in surviving {
-        let language = language_of(&entry.path);
         if !globs.is_empty() && globs.matches(&entry.relative) {
-            if language.is_some() {
+            if language_of(&entry.path).is_some() {
                 excluded_source_files += 1;
             }
             continue;
         }
         if entry.symlink {
             pending.push((entry.relative, Pending::Symlink));
-        } else if let (Some(language), true) = (language, entry.regular_file) {
-            pending.push((entry.relative, Pending::Source(language, entry.path)));
+        } else if entry.regular_file {
+            match file_kinds::file_kind(&entry.path) {
+                Some(FileKind::Read(language)) => {
+                    pending.push((entry.relative, Pending::Source(language, entry.path)));
+                }
+                Some(FileKind::NotRead(cause)) => {
+                    pending.push((entry.relative, Pending::NotRead(cause)));
+                }
+                None => {}
+            }
         }
     }
     excluded_source_files += pruned_template_files.load(std::sync::atomic::Ordering::Relaxed);
@@ -619,14 +647,25 @@ pub fn extract_tree_scoped(
 enum Pending {
     /// A regular source file to read.
     Source(SourceLanguage, std::path::PathBuf),
+    /// Source of a kind that no adapter reads, and why (FR-051-AC-85).
+    NotRead(&'static str),
     /// A symlink: reported, never followed or read (FR-051-AC-54).
     Symlink,
+}
+
+/// The report of a source file that is not read, `cause` saying why.
+fn not_read(path: &str, cause: &str) -> SymbolDiagnostic {
+    SymbolDiagnostic {
+        path: path.to_string(),
+        reason: format!("source-kind-not-read: {path} {cause}; it yields no symbol"),
+        severity: DiagnosticSeverity::Warning,
+    }
 }
 
 /// Read the surviving paths into `out` in path order, so the symbols,
 /// files and per-file diagnostics never depend on the order the walk, or the
 /// filesystem, listed them in (FR-051-AC-57).
-#[implements("FR-051-AC-58")]
+#[implements("FR-051-AC-58", "FR-051-AC-85")]
 fn read_pending(
     mut pending: Vec<(String, Pending)>,
     mut out: SymbolExtraction,
@@ -642,6 +681,7 @@ fn read_pending(
                 path: rel,
                 severity: DiagnosticSeverity::Warning,
             }),
+            Pending::NotRead(cause) => out.diagnostics.push(not_read(&rel, cause)),
             Pending::Source(SourceLanguage::Lean, _) => {
                 out.lean_source_paths.insert(rel);
             }
@@ -702,9 +742,15 @@ impl SymbolExtraction {
         "FR-051-AC-59",
         "FR-051-AC-60",
         "FR-051-AC-61",
-        "FR-051-AC-71"
+        "FR-051-AC-71",
+        "FR-051-AC-86",
+        "FR-051-AC-89"
     )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
+        if let Some(cause) = file_kinds::unread_cause(Path::new(path), &source) {
+            self.diagnostics.push(not_read(path, cause));
+            return;
+        }
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so
         // it is recorded once per language — never as a per-file diagnostic
@@ -834,7 +880,14 @@ impl SymbolExtraction {
                 }),
         );
         let mut file_symbols: Vec<Symbol> = Vec::with_capacity(raw.len());
+        let line_starts: Vec<usize> = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
         for r in raw {
+            let leading_offset = line_starts
+                .get(r.leading_line.saturating_sub(1))
+                .copied()
+                .unwrap_or(source.len());
             file_symbols.push(Symbol {
                 attributes: r.attributes,
                 position: r.position,
@@ -846,6 +899,7 @@ impl SymbolExtraction {
                 line: r.line,
                 column: r.column,
                 leading_line: r.leading_line,
+                leading_offset,
                 end_line: r.end_line,
                 container: r.container,
                 tag_comments: r.tag_comments,
@@ -1004,6 +1058,7 @@ pub(crate) fn leading_span(
     let mut boundary_row = node.start_position().row;
     let mut current = node;
     while let Some(prev) = current.prev_sibling() {
+        steps::count(1);
         if !is_annotation(prev) {
             break;
         }

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::lean_bindings::LeanDeclaration;
+use super::owners::Owners;
 use super::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
 use crate::filament::{CoreGraphEdgeRef, CoreGraphNodeRef};
 use crate::traceability::{SourceLanguage, TraceMarkerForm, TraceabilityModel};
@@ -531,6 +532,9 @@ pub struct SymbolGraph {
     /// Shell markers that matched a comment and bound nothing, and an
     /// `entry_paths` list that did not compile (FR-051-AC-39, AC-44).
     pub shell_findings: Vec<super::shell_trace::ShellFinding>,
+    /// Tags on C and C++ functions that are no tests (FR-051-AC-87), ordered by
+    /// path, line and id.
+    pub uncounted_tags: Vec<super::uncounted::UncountedTag>,
 }
 
 /// What a comment or docstring id sits on, which decides what the advisory can
@@ -901,7 +905,8 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
             // A `verifies` marker on a production symbol binds nothing, and a
             // range inside it binds nothing either; it is reported like any
             // other (FR-051-AC-28).
-            let (_, ranges) = verifies_form_ids(symbol, source, model, &patterns);
+            let (forms, ranges) = verifies_form_ids(symbol, source, model, &patterns);
+            super::uncounted::record(symbol, forms, &mut graph);
             production_ranges.extend(
                 ranges
                     .into_iter()
@@ -1010,6 +1015,9 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         (&a.path, &a.symbol, &a.trace_id, &a.form).cmp(&(&b.path, &b.symbol, &b.trace_id, &b.form))
     });
     graph.implements.dedup();
+    graph.uncounted_tags.sort_by(|a, b| {
+        (&a.path, a.line, &a.trace_id, &a.symbol).cmp(&(&b.path, b.line, &b.trace_id, &b.symbol))
+    });
     // An authored line is one use, owned by the innermost symbol that reads
     // it: sort the innermost owner first within each (path, line) and keep it.
     graph.legacy_implements.sort_by(|a, b| {
@@ -1097,6 +1105,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
 /// happens to sit inside a string literal is the failure mode this pass exists
 /// to avoid. (The advisory masks them, FR-051-AC-24: it tells an author what to
 /// write, which data is not.)
+#[implements("FR-051-AC-89")]
 fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Mention> {
     // Claimed (symbol identity, normalized trace id) pairs — a match here is
     // not a citation, it is the claim itself, and reporting it twice would
@@ -1168,12 +1177,20 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
     let pattern = generic_id_pattern();
     let mut mentions = Vec::new();
 
+    let mut symbols_by_path: BTreeMap<&str, Vec<&Symbol>> = BTreeMap::new();
+    for symbol in &extraction.symbols {
+        symbols_by_path
+            .entry(symbol.path.as_str())
+            .or_default()
+            .push(symbol);
+    }
+
     for file in &extraction.files {
-        let symbols_in_file: Vec<&Symbol> = extraction
-            .symbols
-            .iter()
-            .filter(|s| s.path == file.path)
-            .collect();
+        let mut owners = Owners::new(
+            symbols_by_path
+                .remove(file.path.as_str())
+                .unwrap_or_default(),
+        );
 
         for (idx, text) in file.source.lines().enumerate() {
             let line = idx + 1;
@@ -1191,7 +1208,7 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
                     continue;
                 }
 
-                let owner = innermost_symbol_at(&symbols_in_file, line);
+                let owner = owners.at(line);
 
                 if let Some(symbol) = owner {
                     if claimed.contains(&(symbol.id.as_str(), normalized_trace_id(&trace_id))) {
@@ -1490,24 +1507,6 @@ fn python_docstring_lines(
     Some(first..=last)
 }
 
-/// The innermost symbol in `symbols` (already filtered to one file) whose
-/// span contains `line`, or `None` when no symbol's span does.
-///
-/// Greatest `leading_line` wins (the more deeply nested declaration
-/// starts later), and at equal `leading_line` a [`SymbolKind::Container`]
-/// loses — a container's span starts at the top of the file, so ties there
-/// are ties against something that is never the more specific answer.
-fn innermost_symbol_at<'a>(symbols: &[&'a Symbol], line: usize) -> Option<&'a Symbol> {
-    symbols
-        .iter()
-        .filter(|s| s.leading_line <= line && line <= s.end_line)
-        .max_by_key(|s| {
-            let non_container = usize::from(!matches!(s.kind, super::SymbolKind::Container));
-            (s.leading_line, non_container)
-        })
-        .copied()
-}
-
 /// The segment-preserving form of the engine's trace-id fold: the maximal runs
 /// of ASCII alphanumerics in `value`, uppercased, in order (PLAT-898).
 ///
@@ -1550,7 +1549,7 @@ fn generic_id_pattern() -> &'static Regex {
 /// evidence that the test itself was tagged, and it blanks the declaration's own
 /// name there: a name is not an annotation, so an id a title or identifier
 /// carries adds to no census count (CR-215, FR-050-AC-44).
-#[implements("FR-051-AC-19", "FR-051-AC-61")]
+#[implements("FR-051-AC-19", "FR-051-AC-61", "FR-051-AC-89")]
 fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let pattern = generic_id_pattern();
     if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) {
@@ -1575,8 +1574,8 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let count = symbol.line.saturating_sub(start).max(1);
     let name = symbol.bare_name();
     let mut tags = Vec::new();
-    for (index, text) in source.lines().enumerate().skip(start).take(count) {
-        let line = index + 1;
+    for (index, text) in symbol.lines_from_lead(source).take(count).enumerate() {
+        let line = start + index + 1;
         let mut scanned = text.to_string();
         if line == symbol.line {
             for name in [symbol.qualified_name.as_str(), name] {

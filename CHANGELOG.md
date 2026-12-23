@@ -7,6 +7,33 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Source files read, and files named as not read
+
+These hold for PLAT-2762, PLAT-1667, PLAT-2760, PLAT-2761 and PLAT-2763. The C and
+C++ items need a build with `c-symbols` or `cpp-symbols`.
+
+- JavaScript is read: `.js`, `.mjs`, `.cjs`, `.jsx`, and TypeScript in `.mts` and
+  `.cts` (FR-051-AC-86). The files have the language `typescript`, so the TypeScript
+  tag forms and filters apply to them. A repository can show more tests, claims and
+  mentions than before. A JavaScript tree that is no source of yours, such as a
+  `node_modules` that no ignore file under the code root covers, belongs in
+  `source_exclude`. Minified and bundled files are named and not read.
+- C++ is read from `.C`, `.CPP`, `.c++`, `.cp`, `.H`, `.h++`, `.hp`, `.inl`, `.ipp`,
+  `.tcc`, `.tpp` and `.txx` too, and letter case no longer matters in any other
+  extension (FR-051-AC-60).
+- A source file of a supported language that is not read gives a
+  `source-kind-not-read` warning with its path (FR-051-AC-85): C++ module units,
+  `.ino`, `.bash`, `.pyw` and generated JavaScript.
+- A trace tag on a C or C++ function that is no test gives an `uncounted-test`
+  warning with file and line in the coverage report and the symbols report
+  (FR-051-AC-87). Such a tag was lost without a word, for example where a generated
+  runner in another file calls the Unity test.
+- A Unity test that begins with `TEST_IGNORE()` or `TEST_IGNORE_MESSAGE(...)`, and a
+  GoogleTest test that begins with `GTEST_SKIP()`, is ignored and backs no criterion
+  (FR-051-AC-88). A skip further down, or behind a condition, is not seen.
+- The time to read a file and bind its tags no longer grows with the square of its
+  number of declarations (FR-051-AC-89).
+
 These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed

@@ -58,6 +58,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             locus,
             "move the marker to the header comment block of the script, whose entry point is the evidence; a shell function is production and binds no verifies",
         ),
+        "uncounted-test" => FindingGuidance::remedy(
+            format!("trace id `{value}`"),
+            locus,
+            "name the function in one RUN_TEST between UNITY_BEGIN() and UNITY_END() in `main` of its own C file, outside any conditional, or put the tag on a test that counts",
+        ),
         "not-in-tag-channel" => FindingGuidance::remedy(
             format!("trace id `{value}`"),
             locus,

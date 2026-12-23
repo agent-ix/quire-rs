@@ -9,6 +9,7 @@ use crate::symbols::trace::{
     quoted_id_list, BindingCensus, FormalizesFindingKind, LegacyImplementsUse, OutsideMarkerId,
     OutsideMarkerOwner, SymbolGraph,
 };
+use crate::symbols::uncounted::{UncountedTag, UNCOUNTED_TEST};
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax, TraceabilityModel};
 
 use super::{CoverageDiagnostic, UnbackedRow, UntrackedSymbol};
@@ -386,6 +387,22 @@ pub(super) fn shell_finding_diagnostics(findings: &[ShellFinding]) -> Vec<Covera
                 value: Some(finding.value.clone()),
                 guidance: None,
             }
+        })
+        .collect()
+}
+
+/// One diagnostic per tag on a C or C++ function that is no test.
+#[implements("FR-051-AC-87")]
+pub(super) fn uncounted_tag_diagnostics(tags: &[UncountedTag]) -> Vec<CoverageDiagnostic> {
+    tags.iter()
+        .map(|tag| CoverageDiagnostic {
+            declaration: "traceability.trace_tags".to_string(),
+            reason: UNCOUNTED_TEST.to_string(),
+            message: format!("{}:{} {}", tag.path, tag.line, tag.message()),
+            path: Some(tag.path.clone()),
+            line: Some(tag.line),
+            value: Some(tag.trace_id.clone()),
+            guidance: None,
         })
         .collect()
 }

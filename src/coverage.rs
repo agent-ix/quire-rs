@@ -666,6 +666,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "untracked-id-near-miss",
     "untracked-id-has-minted-children",
     "uncatalogued-verification-method",
+    "uncounted-test",
     "undeclared-coverage-vocabulary",
     "unresolved-qualified-trace-id",
 ];

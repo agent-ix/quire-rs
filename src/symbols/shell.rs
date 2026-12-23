@@ -32,7 +32,7 @@ use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
 
 /// What one `.sh` file yields.
 pub(crate) struct Parsed {
@@ -265,14 +265,15 @@ fn in_command_substitution(node: Node<'_>) -> bool {
 }
 
 /// The contiguous own-line comment lines ending on the line just above `line`.
+/// `comments` stand in source order.
+#[implements("FR-051-AC-89")]
 fn block_above(comments: &[Comment], line: usize) -> Vec<SourceAttribute> {
     let mut block: Vec<SourceAttribute> = Vec::new();
     let mut expected = line.saturating_sub(1);
-    for comment in comments.iter().rev() {
-        if comment.attribute.line > expected || !comment.own_line {
-            continue;
-        }
-        if comment.attribute.line != expected || expected == 0 {
+    let above = comments.partition_point(|comment| comment.attribute.line <= expected);
+    for comment in comments[..above].iter().rev() {
+        steps::count(1);
+        if comment.attribute.line != expected || !comment.own_line {
             break;
         }
         block.push(comment.attribute.clone());

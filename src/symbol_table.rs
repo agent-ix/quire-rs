@@ -35,10 +35,12 @@
 
 use std::collections::BTreeMap;
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::symbols::trace::SymbolGraph;
-use crate::symbols::SymbolExtraction;
+use crate::symbols::uncounted::{UncountedTag, UNCOUNTED_TEST};
+use crate::symbols::{DiagnosticSeverity, SymbolExtraction};
 
 /// One symbol, with everything that decides its fate downstream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +128,22 @@ pub struct FileDiagnostic {
 
 fn is_error(s: &crate::symbols::DiagnosticSeverity) -> bool {
     *s == crate::symbols::DiagnosticSeverity::Error
+}
+
+/// A tag on a C or C++ function that is no test, as one row of the report. Only
+/// binding finds it, so it is no diagnostic of the extraction.
+#[implements("FR-051-AC-87")]
+fn uncounted_row(tag: &UncountedTag) -> FileDiagnostic {
+    FileDiagnostic {
+        path: tag.path.clone(),
+        reason: format!(
+            "{UNCOUNTED_TEST}: {}:{} {}",
+            tag.path,
+            tag.line,
+            tag.message()
+        ),
+        severity: DiagnosticSeverity::Warning,
+    }
 }
 
 /// Per-language totals, so a reader sees the shape of the table before the rows.
@@ -275,6 +293,12 @@ pub fn build(extraction: &SymbolExtraction, graph: Option<&SymbolGraph>) -> Symb
                 reason: d.reason.clone(),
                 severity: d.severity,
             })
+            .chain(
+                graph
+                    .into_iter()
+                    .flat_map(|graph| &graph.uncounted_tags)
+                    .map(uncounted_row),
+            )
             .collect(),
         excluded_source_files: extraction.excluded_source_files,
         unavailable_languages: extraction

@@ -1,5 +1,7 @@
 //! Shared structural extraction for C-family grammars (FR-051).
 
+mod skip;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -7,7 +9,7 @@ use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language, ParsedFile};
 
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
 
 #[derive(Clone, Copy)]
 enum Family {
@@ -471,14 +473,15 @@ fn walk(
             } else {
                 SymbolKind::Function
             };
+            let is_test = kind == SymbolKind::TestFunction;
             out.symbols.push(make_symbol(
                 node,
                 source,
                 container.map_or_else(|| identity.clone(), |c| format!("{c}.{identity}")),
                 kind,
                 container,
-                false,
-                kind == SymbolKind::TestFunction && has_error(node),
+                is_test && skip::opens_with(skip::UNITY, node, source, includes),
+                is_test && has_error(node),
             ));
         } else if !(in_body && is_block_call(node, source)) {
             let parameters = node
@@ -617,7 +620,8 @@ fn framework_definition(
         _ => (
             SymbolKind::TestFunction,
             format!("{}.{}", names[0], names[1]),
-            names.iter().any(|part| part.starts_with("DISABLED_")),
+            names.iter().any(|part| part.starts_with("DISABLED_"))
+                || skip::opens_with(skip::GOOGLE_TEST, definition, source, includes),
         ),
     };
     Some((kind, qualified, ignored))
@@ -970,6 +974,7 @@ fn comments_above(node: Node<'_>, source: &str) -> Vec<SourceAttribute> {
     let mut preceding = Vec::new();
     let mut cursor = parent.walk();
     for sibling in parent.children(&mut cursor) {
+        steps::count(1);
         if sibling.id() == node.id() {
             break;
         }

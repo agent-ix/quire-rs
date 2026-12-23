@@ -165,9 +165,12 @@
 //! `RESERVED` keyword-shape denylist they needed) is deleted outright as a
 //! consequence of parsing correctly, not as a deliberate optimisation.
 
+use std::path::Path;
+
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
+use super::file_kinds::holds_jsx;
 use super::{leading_span, RawSymbol, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
@@ -194,11 +197,9 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
 /// same contract the Rust adapter documents (`src/symbols/rust.rs`), backed
 /// by the same `quire-code-parse` diagnostic and the same body-node rule.
 pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, String> {
-    // `.tsx` needs the TSX grammar (JSX syntax is a genuine parse ambiguity
-    // against a bare type assertion in `.ts`); every other extension this
-    // adapter is ever called for is `.ts` (`language_of` in `mod.rs` binds
-    // only these two extensions to `SourceLanguage::Typescript`).
-    let language = if path.ends_with(".tsx") {
+    // JSX syntax is a genuine parse ambiguity against a bare type assertion, so
+    // each grammar reads one of the two.
+    let language = if holds_jsx(Path::new(path)) {
         Language::Tsx
     } else {
         Language::TypeScript
@@ -1097,12 +1098,12 @@ fn title_of(node: Node, source: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `path` without its extension.
 fn module_name(path: &str) -> String {
-    let stem = path
-        .strip_suffix(".tsx")
-        .or_else(|| path.strip_suffix(".ts"))
-        .unwrap_or(path);
-    stem.to_string()
+    path.rsplit_once('.')
+        .filter(|(_, extension)| !extension.contains('/'))
+        .map_or(path, |(stem, _)| stem)
+        .to_string()
 }
 
 #[cfg(test)]
