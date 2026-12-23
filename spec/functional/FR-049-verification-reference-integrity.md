@@ -155,6 +155,23 @@ section's first table, and only when no table of that section carries the
 column, so a legend or summary grid after the matrix raises none (FR-049-AC-26,
 AC-30).
 
+A table under a deeper heading belongs to the declared section above it
+(PLAT-2873): it is read as if the deeper heading were not there. When the deeper
+heading is itself declared, its tables belong to that section only, so no row is
+read twice.
+
+A legend grid may be passed over in silence only while nothing is lost. A trace
+target compares the cells of a table that lacks its id column with the ids that it
+mints. A cell that is an id with the stem of an id of the same document (the text
+before the last number, `FR-001-AC-` of `FR-001-AC-1`), and that the target mints
+nowhere, SHALL give one
+`id-outside-id-column` finding with the id, the headers of the table and the line of
+the row, a warning in both postures. In the same way a table that has the id column
+of an obligation source and lacks its statement column is no legend grid for an id
+that no other row of the section states: its row stays a skipped row
+(`obligation-row-states-nothing`, with the id and the line) and an `UnusableRow`
+cause of the inventory.
+
 ### Located findings (PLAT-1476)
 
 The reference scan already reads each referencing row together with its
@@ -206,6 +223,9 @@ without such repeats orders as before.
 | FR-049-AC-30 | `id-column-matches-nothing`, the status-column finding and the FR-053 inventory's `MissingColumn` cause are raised per matched section (two sections sharing a heading are two), on its first table: a section whose first table lacks the column while a later table carries it raises none, a section where no table carries it raises exactly one however many tables it holds, and a later table lacking the column raises none; an inventory over a section with a trailing legend grid is Complete. | Test |
 | FR-049-AC-31 | A combinatorial obligation source builds its configuration space from the rows of every table under its declared section, on both the single-document and corpus paths, so a dimension in a later table counts toward the dimensions and tuples. | Test |
 | FR-049-AC-32 | A table under an obligation source's section that lacks the source's statement or id column while another table of the same section carries it (a legend grid) contributes no rows on every obligation path (`derive` and the FR-053 inventory): it yields no skipped row and no `obligation-row-states-nothing` diagnostic, and it does not advance the per-document `{row}` ordinal, so an `id_format` id of a later table equals the id it has without the legend. Where no table of the section carries the column, the rows are kept and both paths report it (a skipped row and `obligation-row-states-nothing`; a `MissingColumn` cause). | Test |
+| FR-049-AC-33 | (PLAT-2873) A table under a deeper heading of a declared section is read by every reader of AC-23 to AC-32: its ids are minted, its obligations derived and its references checked, with the lines of its rows. A deeper heading that is itself declared is read once, and a declared section whose tables all stand under deeper headings raises no `section-holds-no-table`. | Test |
+| FR-049-AC-34 | (PLAT-2873) A later table without the id column, in a section where another table has it, yields one `id-outside-id-column` finding for each cell that holds an id with the stem of a minted id of the document and that the target does not mint, with the id and the line of the row, in the coverage report and in the bundle report. A table that names only minted ids, and one with no such cell, yields none. | Test |
+| FR-049-AC-35 | (PLAT-2873) A row with an id in a table that lacks the statement column yields one `obligation-row-states-nothing` diagnostic with the id as its value and the line of the row, and one `UnusableRow` cause of the inventory, unless another row of the section states the obligation of that id. | Test |
 | FR-049-AC-14 | A target cell that matches no pattern (`-`, empty) extracts no id and yields no reference and no finding, whatever the row's kind; a multi-id cell classifies each id independently and reports only the mismatched ones. | Test |
 | FR-049-AC-15 | Module load rejects, naming the declaration and the field at fault and applying no part of it, each malformed kind declaration: `kind_column` without `kind_targets` or the reverse, an empty `kind_column`, `kind_column` equal to `column`, an empty map, an empty or duplicate kind key, an empty target list, and a listed target not in `targets`. | Test |
 | FR-049-AC-16 | A declaration without `kind_column` and `kind_targets` behaves exactly as before: the engine contains no kind name, and a fixture module declaring different kind values and column names is resolved by its own declaration. | Test |

@@ -23,7 +23,7 @@ The facet supports these optional keys:
 - `columns` — ordered list of exact table column headers the located table MUST have (case-sensitive, in order).
 - `optional_columns` — a subset of `columns` the document MAY omit ([CR-023](#cr-023-note)). The declared order still holds: the headers MUST be an ordered subsequence of `columns` containing every non-optional column. **`table_row` only.**
 - `min_rows` — minimum number of data rows in the located table.
-- `columns` on a `table_row` locator selects, among the tables under its section, the first whose header conforms to `columns`/`optional_columns`, so several locators can each assert their own table under one heading; when none conforms the first table is asserted and the `columns` assert fails. (Applies to every other `table_row` assert key too, which read the selected table.)
+- `columns` on a `table_row` locator selects, among the tables of its section ([FR-010](./FR-010-query-api.md), AC-12), every table whose header conforms to `columns`/`optional_columns`, so several locators can each assert their own tables under one heading; when none conforms the first table is asserted and the `columns` assert fails. A table that does not conform is asserted too, and fails, when a cell of its `id_column` matches `id_pattern` with an id that no conforming table has: its rows belong to the contract and would otherwise be passed over. Every other `table_row` assert key reads each selected table; `min_rows`, `max_rows` and `key_product` read the rows of all of them together.
 - `max_rows` — maximum number of data rows in the located table; a table that must hold exactly one row pairs it with `min_rows`. A table with more rows fails with `table has N data row(s) but assert allows at most M`. **`table_row` only.**
 - `min_items` — minimum number of items in the located list.
 - `id_column` — the table column whose cells are treated as ids.
@@ -55,7 +55,7 @@ key_product:
     Group:  { section: Groups, column: Group }
 ```
 
-A source `{section, column}` is the first table under the heading `section` whose header has `column`. Its values are that column's trimmed, non-blank cells, each counted once. A **combination** is one value of every key column, taken from that column's source. Values compare exactly (case-sensitive, after trim). `{field}` interpolation does not apply.
+A source `{section, column}` is every table of the section `section` (FR-010-AC-12) whose header has `column`. Its values are that column's trimmed, non-blank cells, each counted once. A **combination** is one value of every key column, taken from that column's source. Values compare exactly (case-sensitive, after trim). `{field}` interpolation does not apply.
 
 > **CR-008 note:** The `matches` content-assert key (FR-033-AC-10) was added so a
 > content locator can assert the *shape* of its located body against a regex —
@@ -107,6 +107,8 @@ A source `{section, column}` is the first table under the heading `section` whos
 | FR-033-AC-20 | Under `key_product`, each row that repeats the combination of an earlier row fails with reason `assert`, naming the combination, at that row's own line and carrying its `id_column` cell as `row_id` when declared. | Test |
 | FR-033-AC-21 | Under `key_product`, a cell of a key column or a `references` column that its source does not list fails with reason `assert` at that row's own line (with `row_id` as in AC-20), naming the column, the value, the source and the row's key values. A row with an unlisted key value covers no combination. | Test |
 | FR-033-AC-22 | Under `key_product`, a source whose section or column cannot be found or lists no value, or a key or `references` column absent from the asserted table, fails with reason `assert` naming it; the rule never passes by having nothing to read. `key_product` is illegal on every non-`table_row` locator, illegal with an empty `keys`, and illegal when one column is named in both `keys` and `references`, at load time. | Test |
+| FR-033-AC-23 | (PLAT-2873) Each `table_row` assert reads every conforming table of the section: a wrong id, value or row width in a second table fails at its own line, `min_rows` and `max_rows` count the rows of all, a `key_product` combination in a second table is covered, and a source reads its column from every table that has it. | Test |
+| FR-033-AC-24 | (PLAT-2873) A second table with the `id_column` and an id that matches `id_pattern`, whose header does not conform to `columns`, fails the `columns` assert at its own header line. A second table without such an id, or with ids that a conforming table has, does not. | Test |
 
 > **PLAT-1476 note:** AC-18 is new. Line numbers were produced inside the assert evaluator only, so a finding from any other check could not name the line of a located value. The line is now a property of the located value; assert behavior (AC-16) is unchanged.
 

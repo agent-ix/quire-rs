@@ -22,6 +22,12 @@ relationships:
 4. If the content is valid YAML, return `FrontmatterResult { frontmatter: Some(parsed), body: text_after_closing_fence }`.
 5. **Frontmatter status (CR-011).** The result SHALL additionally carry a typed `status ∈ {Absent, Present, Malformed}` reporting *why* `frontmatter` is `None`, or that it parsed: branches 1–2 yield `Absent` (no block, or an unterminated fence); an invalid-YAML block (branch 3) or a valid-but-non-mapping value (array/scalar/bool/number) yields `Malformed`; an **empty / whitespace / comment-only** block (YAML null) yields `Absent` (it carries no metadata and is indistinguishable from having no frontmatter — e.g. a `---`…`---` pair of thematic breaks — so it is not a parse failure); and branch 4 yields `Present`. This is a parity-preserving extension: the `frontmatter` and `body` outputs are byte-identical across all branches (like the BOM/CRLF extensions), so the TS/Py reference comparison is unaffected. The status exists so a boundary consumer (e.g. the Filament extraction engine, [FR-045](./FR-045-filament-core-extraction-engine.md)) can distinguish an absent block from a malformed one without re-deriving it from the raw markdown.
 
+6. **Repeated keys (PLAT-2901).** YAML requires the keys of a mapping to be different. When one mapping of the block, at any depth, gives a key more than once, the reader SHALL keep the last value, as before, and SHALL list each repetition in `repeated_keys` with the path of the key, the line that gives it first and the line that gives it again. The status stays `Present`: a document must not disappear because of it. Every consumer that reports on the document names the repetition ([FR-032](./FR-032-validate-document.md), [FR-024](./FR-024-parallel-repo-walk.md), [FR-050](./FR-050-declarative-coverage-computation.md), [FR-084](./FR-084-two-way-relation-coverage-report.md)).
+   - Two keys are the same key when they give the same text as JSON keys: `1` and `"1"`, `true` and `"true"`, `~` and `null`, a key and an alias of it, a tagged and an untagged key.
+   - The merge key `<<` is an ordinary key: nothing is merged, and two are a repetition.
+   - The same key in two different mappings is no repetition.
+   - A line is the 1-based line of the file, where the opening `---` is line 1.
+
 The parsed frontmatter is a `serde_json::Map<String, Value>` (JSON-compatible value tree), not a typed struct — typed deserialization is the consumer's responsibility.
 
 ## Acceptance Criteria
@@ -35,6 +41,8 @@ The parsed frontmatter is a `serde_json::Map<String, Value>` (JSON-compatible va
 | FR-006-AC-5 | [FR-001](./FR-001-render-dispatch.md) (BOM-prefixed input) returns the same result as the BOM-free equivalent — frontmatter parsed, body equal to `"body"` (no BOM in body). | Test |
 | FR-006-AC-6 | `extract_frontmatter("\u{FEFF}# heading")` (BOM-prefixed, no frontmatter) returns `frontmatter: None, body: "# heading"` (BOM stripped from body). | Test |
 | FR-006-AC-7 | The result `status` (CR-011) classifies each branch: absent/unterminated → `Absent`; a valid mapping → `Present`; invalid YAML or a non-null non-mapping value (array/scalar) → `Malformed`; an empty/whitespace/comment-only block (YAML null) → `Absent` (not a parse failure). | Test |
+| FR-006-AC-8 | (PLAT-2901) A key given twice at the top level, in a nested mapping, in a mapping in a sequence, in a flow mapping and in an anchored value is listed in `repeated_keys` with its path and both lines, a key given three times twice; the status is `Present` and the value is the last one. A block without a repetition, also one with the same key in different mappings, lists none. | Test |
+| FR-006-AC-9 | (PLAT-2901) `1` beside `"1"`, `0x1` beside `1`, `true` beside `"true"`, `~` beside `null`, an alias beside the key it stands for, a tagged beside the untagged key, and a second `<<` are each listed; one `<<` is not. | Test |
 
 ## Dependencies
 
