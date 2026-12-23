@@ -21,7 +21,7 @@ help:
 	@echo "  make fmt-check        - Verify formatting (CI gate)"
 	@echo "  make evidence         - Run SUITE-001 at a release tag and package Quoin evidence"
 	@echo "  make lint             - Clippy with -D warnings"
-	@echo "  make test             - Binding suite (pytest), then cargo test"
+	@echo "  make test             - cargo test, then the binding suite (pytest)"
 	@echo "  make evidence         - trace-emitting Rust suite plus a Quoin run record"
 	@echo "  make test-fr051-e10   - Run pinned Rust/Python/TypeScript emitter E-10 fixtures"
 	@echo "  make build            - Release build"
@@ -211,8 +211,10 @@ test-python:
 	$(BINDINGS_VENV)/bin/python -m pytest tests/python -q
 
 .PHONY: test
-test: test-python
+# The binding suite runs second, so a failure there hides no Rust result.
+test:
 	$(CARGO) test --locked
+	$(MAKE) test-python
 
 # The C and C++ adapters are opt-in (FR-051-AC-63), so `make test` compiles
 # neither them nor their tests.
