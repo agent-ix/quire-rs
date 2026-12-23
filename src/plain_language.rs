@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::diagnostic::Diagnostic;
 use crate::lint::LintSeverity;
 use crate::parser::FrontmatterStatus;
+use crate::query::{continues_table, opens_with_pipe};
 
 pub const SENTENCE_LENGTH: &str = "sentence-length";
 pub const HEADING_SKIP: &str = "heading-skip";
@@ -166,7 +167,8 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
     let mut fence: Option<(u8, usize)> = None;
     let mut in_comment = false;
     let mut active_alert = false;
-    let mut in_table = false;
+    // Whether the header row of the open table opens with a pipe.
+    let mut table: Option<bool> = None;
     let mut lines = body.split('\n').enumerate().peekable();
 
     while let Some((index, raw_line)) = lines.next() {
@@ -175,7 +177,7 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
         let fence_view = quoted.trim_start();
         if let Some((marker, width)) = fence_marker(fence_view) {
             flush_pending(&mut pending, &mut blocks);
-            in_table = false;
+            table = None;
             match fence {
                 None => fence = Some((marker, width)),
                 Some((open, open_width)) if open == marker && width >= open_width => fence = None,
@@ -194,7 +196,7 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
         }
         if trimmed.is_empty() {
             flush_pending(&mut pending, &mut blocks);
-            in_table = false;
+            table = None;
             continue;
         }
         if is_indented_code(quoted) {
@@ -218,23 +220,27 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
             flush_pending(&mut pending, &mut blocks);
             continue;
         }
-        if !trimmed.contains('|') {
-            in_table = false;
+        if !trimmed.contains('|')
+            || table.is_some_and(|piped| {
+                !continues_table(piped, trimmed) && !is_table_delimiter(&table_cells(trimmed))
+            })
+        {
+            table = None;
         }
         if trimmed.contains('|') {
-            let starts_table = !in_table
+            let starts_table = table.is_none()
                 && lines.peek().is_some_and(|(_, next)| {
                     let (_, next) = strip_quote_prefix(next);
                     let next = next.trim();
                     next.contains('|') && is_table_delimiter(&table_cells(next))
                 });
-            if in_table || starts_table {
+            if table.is_some() || starts_table {
                 let cells = table_cells(trimmed);
                 if cells.is_empty() {
-                    in_table = false;
+                    table = None;
                 } else {
                     flush_pending(&mut pending, &mut blocks);
-                    in_table = true;
+                    table = table.or(Some(opens_with_pipe(trimmed)));
                     if !is_table_delimiter(&cells) {
                         for cell in cells {
                             let text = normalize_inline(&cell);
@@ -869,6 +875,26 @@ mod tests {
         );
         assert!(first.iter().any(|block| block.text == "Solo"));
         assert!(!first.iter().any(|b| b.text.contains("---")));
+    }
+
+    #[trace("FR-010-AC-12")]
+    #[test]
+    fn prose_with_a_pipe_under_a_table_is_not_a_cell() {
+        let kinds = |input: &str| -> Vec<(ReaderBlockKind, String)> {
+            reader_blocks(input)
+                .into_iter()
+                .map(|block| (block.kind, block.text))
+                .collect()
+        };
+        let cell = |text: &str| (ReaderBlockKind::TableCell, text.to_string());
+
+        let blocks = kinds("| A | B |\n|---|---|\n| c | d |\n- one|two");
+        assert_eq!(blocks[..4], [cell("A"), cell("B"), cell("c"), cell("d")]);
+        assert_eq!(blocks[4].0, ReaderBlockKind::ListItem);
+        assert_eq!(blocks.len(), 5, "{blocks:?}");
+
+        let open = kinds("A | B\n--- | ---\nc | d");
+        assert_eq!(open, [cell("A"), cell("B"), cell("c"), cell("d")]);
     }
 
     #[trace("FR-074-AC-4")]

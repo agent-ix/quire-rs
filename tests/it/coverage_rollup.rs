@@ -4763,3 +4763,62 @@ fn tc2323_second_table_ids_are_minted_and_derive_obligations() {
         .unwrap_or_else(|| panic!("{obligations:?}"));
     assert_eq!(third.statement, "The system shall do a third thing.");
 }
+
+#[trace("FR-050-AC-81")]
+#[test]
+fn a_criterion_row_without_its_leading_pipe_is_reported_and_not_lost() {
+    let bundle = iso_bundle("row-without-pipe", &[("TC-001", "FR-001-AC-1", "✅")], &[]);
+    let criteria = |second: &str| {
+        format!(
+            "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n\
+             ## Acceptance Criteria\n\n\
+             | ID | Criteria | Verification |\n|----|----------|--------------|\n\
+             | FR-001-AC-1 | It does it. | Test (TC-001) |\n{second}\n\
+             | FR-001-AC-3 | It does a third thing. | Test (TC-001) |\n"
+        )
+    };
+    let read = |second: &str| {
+        write(&bundle.scope, "FR-001.md", &criteria(second));
+        let report = report_for(&bundle, "iso").expect("model declared");
+        let ids: Vec<String> = report
+            .minted_targets
+            .iter()
+            .map(|target| target.id.clone())
+            .filter(|id| id.starts_with("FR-001"))
+            .collect();
+        let findings: Vec<_> = report
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.reason == "row-without-pipe")
+            .collect();
+        (ids, findings)
+    };
+
+    let (ids, findings) = read("FR-001-AC-2 | It does more. | Test (TC-001) |");
+    assert_eq!(ids, ["FR-001-AC-1"]);
+    let declarations: Vec<_> = findings.iter().map(|d| d.declaration.as_str()).collect();
+    assert_eq!(declarations, ["acceptance-criterion", "verification"]);
+    for finding in &findings {
+        assert_eq!(finding.path.as_deref(), Some("FR-001.md"));
+        assert_eq!(finding.line, Some(12));
+        assert!(
+            finding.message.contains("'Acceptance Criteria'"),
+            "{finding:?}"
+        );
+    }
+
+    // The document's own finding names the line; the bundle checks do not repeat it.
+    let registry = Registry::load_module(&fixture_module("iso")).expect("load module");
+    let validated = validate_bundle_at(&bundle.scope, &registry, BundlePosture::Strict);
+    assert!(validated
+        .errors
+        .iter()
+        .chain(&validated.warnings)
+        .all(|finding| finding.reason != "row-without-pipe"));
+
+    let (ids, findings) = read("| FR-001-AC-2 | It does more. | Test (TC-001) |");
+    assert_eq!(ids, ["FR-001-AC-1", "FR-001-AC-2", "FR-001-AC-3"]);
+    assert!(findings.is_empty(), "{findings:?}");
+    let (_, findings) = read("- [[note|alias]]");
+    assert!(findings.is_empty(), "{findings:?}");
+}

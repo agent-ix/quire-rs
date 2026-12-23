@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use super::spec::Spec;
 use crate::ast::QuireDocument;
-use crate::parser::walk::{FenceTracker, LineKind};
 use crate::traceability::{IdColumns, SectionNames, TraceTarget, TraceTargetSource};
 use ix_trace_rs::implements;
 
@@ -326,6 +325,13 @@ pub(crate) enum ScanDiagnostic {
         columns: Vec<String>,
         line: usize,
     },
+    /// A row without its leading pipe ends the table, so that row and every row
+    /// after it are missing (FR-050-AC-81).
+    RowWithoutPipe {
+        document: String,
+        section: String,
+        line: usize,
+    },
 }
 
 impl ScanDiagnostic {
@@ -341,7 +347,8 @@ impl ScanDiagnostic {
             | Self::SectionHoldsNoTable { document, .. }
             | Self::IdColumnMatchesNothing { document, .. }
             | Self::StatusColumnMatchesNothing { document, .. }
-            | Self::KindColumnMatchesNothing { document, .. } => Some(document),
+            | Self::KindColumnMatchesNothing { document, .. }
+            | Self::RowWithoutPipe { document, .. } => Some(document),
         }
     }
 
@@ -349,7 +356,8 @@ impl ScanDiagnostic {
     pub(crate) fn line(&self) -> Option<usize> {
         match self {
             Self::StatusColumnMatchesNothing { line, .. }
-            | Self::KindColumnMatchesNothing { line, .. } => Some(*line),
+            | Self::KindColumnMatchesNothing { line, .. }
+            | Self::RowWithoutPipe { line, .. } => Some(*line),
             _ => None,
         }
     }
@@ -557,11 +565,22 @@ pub(crate) fn scan(
                 headers,
                 rows,
                 line,
+                row_without_pipe,
             } = table
             else {
                 continue; // this section holds none; the check above covers
                           // the case where NONE of them does
             };
+            if let Some(line) = row_without_pipe {
+                ctx.note(
+                    scope.name,
+                    ScanDiagnostic::RowWithoutPipe {
+                        document: relative_path(root, &doc.path),
+                        section: heading.clone(),
+                        line,
+                    },
+                );
+            }
             // The id column is read off the CALLER's `TraceTarget`
             // (`coverage.rs` does `row.cell(&target.id_column)`), so the
             // check could equally have lived there. It lives here because
@@ -927,6 +946,9 @@ pub(crate) enum ScannedTable {
         rows: Vec<ScannedRow>,
         /// 1-based document line of the authored table header.
         line: usize,
+        /// 1-based document line of the row without its leading pipe that ends
+        /// the table, if one does ([`crate::query::row_without_pipe`]).
+        row_without_pipe: Option<usize>,
     },
 }
 
@@ -1028,7 +1050,7 @@ fn tables_in(
     sec: &crate::ast::QuireSection,
 ) -> Vec<ScannedTable> {
     let mut parsed = crate::query::parse_tables_with_lines(&sec.content);
-    let fenced = fenced_lines(&sec.content);
+    let fenced = crate::query::fenced_lines(&sec.content);
     parsed.retain(|(_, _, header_line)| !fenced[*header_line]);
     if parsed.is_empty() {
         return vec![ScannedTable::NoTable];
@@ -1036,17 +1058,6 @@ fn tables_in(
     parsed
         .into_iter()
         .map(|found| table_of_parsed(doc, path, sec, found))
-        .collect()
-}
-
-/// For each line of `content`, whether it sits inside a fenced code block
-/// (the fence lines included), by the shared CommonMark model of
-/// [`FenceTracker`]; an unclosed fence runs to the end of the section.
-fn fenced_lines(content: &str) -> Vec<bool> {
-    let mut tracker = FenceTracker::default();
-    content
-        .split('\n')
-        .map(|line| tracker.feed(line).kind != LineKind::Outside)
         .collect()
 }
 
@@ -1063,6 +1074,9 @@ fn table_of_parsed(
     // about, and `path:line:` output was impossible downstream.
     let line_offset = crate::validate_document::body_line_offset(&doc.raw);
     let headers: Vec<String> = table.headers.iter().map(|h| h.trim().to_string()).collect();
+    let lines: Vec<&str> = sec.content.split('\n').collect();
+    let row_without_pipe = crate::query::row_without_pipe(&lines, &row_lines, header_line)
+        .map(|rel| line_offset + sec.start_line + rel + 2);
     let rows = table
         .rows
         .iter()
@@ -1095,6 +1109,7 @@ fn table_of_parsed(
         headers,
         rows,
         line: line_offset + sec.start_line + header_line + 2,
+        row_without_pipe,
     }
 }
 
@@ -1226,6 +1241,7 @@ pub(crate) fn scan_reason(diagnostic: &ScanDiagnostic) -> &'static str {
         ScanDiagnostic::IdColumnMatchesNothing { .. } => "id-column-matches-nothing",
         ScanDiagnostic::StatusColumnMatchesNothing { .. } => "status-column-matches-nothing",
         ScanDiagnostic::KindColumnMatchesNothing { .. } => "kind-column-matches-nothing",
+        ScanDiagnostic::RowWithoutPipe { .. } => crate::ValidationReason::RowWithoutPipe.as_str(),
     }
 }
 
@@ -1384,6 +1400,18 @@ pub(crate) fn scan_finding(
                  columns it has are {}. Its references are checked against the union of \
                  targets only",
                 quoted_list(columns)
+            ),
+        ),
+        ScanDiagnostic::RowWithoutPipe {
+            document,
+            section,
+            line,
+        } => (
+            root.join(document),
+            format!(
+                "declaration '{declaration}' reads the table under '{section}' in {document}, \
+                 which ends at line {line}: {}",
+                crate::validate_document::ROW_WITHOUT_PIPE
             ),
         ),
     }

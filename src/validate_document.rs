@@ -62,6 +62,9 @@ pub enum ValidationReason {
     /// A `table_row` data row carries a different number of cells than the
     /// table's header (FR-033-AC-17).
     RowWidth,
+    /// A row without its leading pipe ends a table whose header row has one, so
+    /// it and every row after it are not read (FR-032-AC-16).
+    RowWithoutPipe,
     /// The frontmatter `object:` named an archetype the registry does not
     /// know (FR-032-AC-12). This is the only **warning**-severity reason;
     /// it is advisory and never fails validation.
@@ -92,6 +95,7 @@ impl ValidationReason {
             Self::DuplicateHeading => "duplicate-heading",
             Self::UnresolvedField => "unresolved-field",
             Self::RowWidth => "row-width",
+            Self::RowWithoutPipe => "row-without-pipe",
             Self::UnknownObjectType => "unknown-object-type",
             Self::DisallowedEdgeType => "disallowed-edge-type",
             Self::Grammar => "grammar",
@@ -99,6 +103,11 @@ impl ValidationReason {
         }
     }
 }
+
+/// What a [`ValidationReason::RowWithoutPipe`] finding says about its line.
+pub(crate) const ROW_WITHOUT_PIPE: &str =
+    "the line holds a `|` but does not start with one, so it and every row after it are \
+     not read; start it with `|`, or put an empty line above it if it is not a row";
 
 /// One markdown-validation diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +224,7 @@ pub fn validate_document(archetype: &CompiledArchetype, doc_text: &str) -> Valid
         validate_body(archetype, &doc, dsl, line_offset, &mut errors);
     }
     check_heading_uniqueness(&doc, line_offset, &mut errors);
+    check_table_ends(doc_text, line_offset, &mut errors);
 
     let mut warnings: Vec<ValidationWarning> = Vec::new();
     // Type-only path: no registry, so an empty lexicon (FR-043) — only the
@@ -1027,6 +1037,7 @@ fn validate_in_registry_core(
         None => BTreeSet::new(),
     };
     check_heading_uniqueness(&doc, line_offset, &mut errors);
+    check_table_ends(doc_text, line_offset, &mut errors);
 
     // ── `object:` archetype layer (composed; FR-032-AC-11..13) ──
     if let Some(object_name) = object_name {
@@ -1673,6 +1684,24 @@ fn check_heading_uniqueness(
             }
         }
     }
+}
+
+/// Refuse a table that a row without its leading pipe cuts short.
+#[implements("FR-032-AC-16")]
+fn check_table_ends(doc_text: &str, line_offset: usize, errors: &mut Vec<ValidationError>) {
+    let body = crate::extract_frontmatter(doc_text).body;
+    let reason = ValidationReason::RowWithoutPipe;
+    errors.extend(
+        crate::query::rows_without_pipe(&body)
+            .into_iter()
+            .map(|line| ValidationError {
+                message: format!("a table ends without an empty line: {ROW_WITHOUT_PIPE}"),
+                line: Some(to_doc_line(line_offset, line)),
+                code: reason.as_str().into(),
+                source: FindingSource::default(),
+                reason,
+            }),
+    );
 }
 
 fn collect<'a>(sections: &'a [QuireSection], out: &mut Vec<&'a QuireSection>) {

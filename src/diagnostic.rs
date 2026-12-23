@@ -420,7 +420,7 @@ impl Diagnostic {
 
     /// The stable name of the condition: the code a variant carries, else its
     /// [`Self::kind`], which names one condition.
-    #[implements("FR-013-AC-22")]
+    #[implements("FR-013-AC-27")]
     pub fn code(&self) -> &str {
         match self {
             Self::PathQueryError { code, .. } => code.as_str(),
@@ -431,7 +431,7 @@ impl Diagnostic {
 
     /// Whether the condition stopped what was asked for (`Error`) or left a
     /// result that the diagnostic qualifies (`Warning`).
-    #[implements("FR-013-AC-23")]
+    #[implements("FR-013-AC-28")]
     pub fn severity(&self) -> GrammarSeverity {
         match self {
             Self::PathQueryError { .. } | Self::PathTraversal { .. } => GrammarSeverity::Error,
@@ -466,7 +466,7 @@ impl Diagnostic {
     /// Render this diagnostic as a JSON object suitable for structured
     /// logging or wire transport. Each object carries the `kind`
     /// discriminator, the `code`, and the variant's payload.
-    #[implements("FR-013-AC-22")]
+    #[implements("FR-013-AC-27")]
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::json;
         let mut value = match self {
@@ -917,7 +917,7 @@ mod tests {
         ]
     }
 
-    #[trace("FR-013-AC-22", "FR-013-AC-23")]
+    #[trace("FR-013-AC-27", "FR-013-AC-28")]
     #[test]
     fn every_variant_states_its_code_and_its_severity() {
         for diagnostic in every_variant() {

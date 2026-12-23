@@ -84,11 +84,14 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   the finding is about, each only where the engine knows it (FR-032-AC-15, FR-057-AC-13).
   `GrammarFinding` has a `row_id` for it (PLAT-1368).
 - `Diagnostic::to_json` has a `code` for every variant, and `Diagnostic::kind`, `code`
-  and `severity` give the parts (FR-013-AC-22, FR-013-AC-23).
+  and `severity` give the parts (FR-013-AC-27, FR-013-AC-28).
 - A table whose header row starts with a pipe ends at the first line that does not. A
-  list item such as `- [[note|alias]]` directly under it was read as a row before. A row
-  written without its leading pipe in such a table now ends the table too
-  (FR-010-AC-12, PLAT-2192).
+  list item such as `- [[note|alias]]` directly under it was read as a row before
+  (FR-010-AC-12, PLAT-2192). The plain-language reader follows the same rule.
+- Any other line with a pipe directly under such a table is an error `row-without-pipe`
+  at its line, because the line and the rows after it are not read (FR-032-AC-16).
+  Coverage reports it under the same name (FR-050-AC-81). `ValidationReason` has the new
+  variant `RowWithoutPipe`, so an exhaustive match on it needs one more arm.
 
 ## [0.73.1] — 2026-12-22
 

@@ -286,14 +286,69 @@ pub(crate) fn parse_table_with_lines(content: &str) -> Option<(TableResult, Vec<
     parse_tables_with_lines(content).into_iter().next()
 }
 
-/// Whether `line` is a row of the table whose header row is `header`. Where the
-/// header row starts with a pipe, so does every row: a list item or a paragraph
-/// that holds a pipe, such as `- [[note|alias]]`, ends that table. A table
-/// without outer pipes has no such mark, and takes every line with a pipe.
+/// Whether a table row is written with its leading pipe.
+pub(crate) fn opens_with_pipe(line: &str) -> bool {
+    line.trim_start().starts_with('|')
+}
+
+/// Whether `line` is a row of a table, given whether the header row of that
+/// table [`opens_with_pipe`]. If it does, so does every row: a list item or a
+/// paragraph that holds a pipe, such as `- [[note|alias]]`, ends that table. A
+/// table without outer pipes has no such mark, and takes every line with a pipe.
 #[implements("FR-010-AC-12")]
-fn continues_table(header: &str, line: &str) -> bool {
-    let line = line.trim_start();
-    line.starts_with('|') || (line.contains('|') && !header.trim_start().starts_with('|'))
+pub(crate) fn continues_table(header_opens_with_pipe: bool, line: &str) -> bool {
+    opens_with_pipe(line) || (!header_opens_with_pipe && line.contains('|'))
+}
+
+/// The line that ends a table and reads like a row without its leading pipe, as
+/// a 0-based index into `lines`: it holds a pipe and starts no other block. That
+/// row and every row after it are missing from the table. `row_lines` and
+/// `header_line` are the ones [`parse_tables_with_lines`] gives.
+#[implements("FR-032-AC-16")]
+pub(crate) fn row_without_pipe(
+    lines: &[&str],
+    row_lines: &[usize],
+    header_line: usize,
+) -> Option<usize> {
+    let end = row_lines.last().map_or(header_line + 2, |last| last + 1);
+    let line = lines.get(end)?;
+    (line.contains('|') && !starts_block(line)).then_some(end)
+}
+
+/// Whether `line` starts a list item, a heading, a block quote, a code fence or
+/// an HTML comment.
+fn starts_block(line: &str) -> bool {
+    let line = line.trim();
+    re_list_item().is_match(line)
+        || ["#", ">", "```", "~~~", "<!--"]
+            .iter()
+            .any(|mark| line.starts_with(mark))
+}
+
+/// The 0-based lines of `body` that [`row_without_pipe`] finds, for every table
+/// outside a code fence.
+pub(crate) fn rows_without_pipe(body: &str) -> Vec<usize> {
+    let lines: Vec<&str> = body.split('\n').collect();
+    let mut found: Vec<(usize, usize)> = parse_tables_with_lines(body)
+        .iter()
+        .filter_map(|(_, rows, header)| Some((*header, row_without_pipe(&lines, rows, *header)?)))
+        .collect();
+    if !found.is_empty() {
+        let fenced = fenced_lines(body);
+        found.retain(|(header, _)| !fenced[*header]);
+    }
+    found.into_iter().map(|(_, line)| line).collect()
+}
+
+/// For each line of `content`, whether it sits inside a fenced code block
+/// (the fence lines included), by the shared CommonMark model of
+/// [`FenceTracker`]; an unclosed fence runs to the end of the content.
+pub(crate) fn fenced_lines(content: &str) -> Vec<bool> {
+    let mut tracker = FenceTracker::default();
+    content
+        .split('\n')
+        .map(|line| tracker.feed(line).kind != LineKind::Outside)
+        .collect()
 }
 
 /// Every pipe-delimited table in `content`, each with the same line data
@@ -312,7 +367,7 @@ pub(crate) fn parse_tables_with_lines(content: &str) -> Vec<(TableResult, Vec<us
         let mut rows: Vec<Vec<String>> = Vec::new();
         let mut row_lines: Vec<usize> = Vec::new();
         let mut j = i + 2;
-        while j < lines.len() && continues_table(lines[i], lines[j]) {
+        while j < lines.len() && continues_table(opens_with_pipe(lines[i]), lines[j]) {
             rows.push(parse_cells(lines[j], Some(header_count)));
             row_lines.push(j);
             j += 1;
@@ -1127,7 +1182,7 @@ mod tests {
         let table = "| Target | Type |\n|---|---|\n| A | uses |\n  | B | uses |\n";
         for prose in [
             "- [[note|alias]]\n- [[other|alias]]\n",
-            "See [[note|alias]].\n| C | uses |\n",
+            "B | uses |\n| C | uses |\n",
             "- plain\n",
         ] {
             let content = format!("{table}{prose}");

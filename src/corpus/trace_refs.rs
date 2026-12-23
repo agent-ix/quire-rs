@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
-use super::declared_tables;
+use super::declared_tables::{self, ScanDiagnostic};
 use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
 use crate::finding::FindingSource;
@@ -166,6 +166,10 @@ pub(crate) fn validate_trace_references(
     // different declaration's finding.
     let severity = registry.grammar_severity();
     for (declaration, diagnostic) in ctx.into_diagnostics() {
+        // The document's own finding names the same line (FR-032-AC-16).
+        if matches!(diagnostic, ScanDiagnostic::RowWithoutPipe { .. }) {
+            continue;
+        }
         let (path, message) = declared_tables::scan_finding(&declaration, &diagnostic, root);
         // Warn tier in both postures (CR-054), now tunable (FR-057).
         report.route(

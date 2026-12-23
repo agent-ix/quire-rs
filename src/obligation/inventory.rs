@@ -1191,6 +1191,7 @@ impl SelectedInventory {
                 headers,
                 rows,
                 line,
+                ..
             } = table
             else {
                 continue;

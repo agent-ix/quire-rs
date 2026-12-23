@@ -354,3 +354,53 @@ fn a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
     let result = validate(&r, "doc", doc);
     assert!(result.is_valid, "{:?}", result.errors);
 }
+
+#[ix_trace_rs::trace("FR-032-AC-16")]
+#[test]
+fn a_row_without_its_leading_pipe_is_an_error_at_its_line() {
+    let r = registry(TABLE_MANIFEST);
+    let table = "| Native Type | Constraint |\n|---|---|\n| Int | [0,9] |\n";
+    let findings = |doc: &str| -> Vec<(String, Option<usize>)> {
+        validate(&r, "doc", doc)
+            .errors
+            .into_iter()
+            .map(|e| {
+                assert_eq!(e.code, e.reason.as_str());
+                (e.code.into_owned(), e.line)
+            })
+            .collect()
+    };
+    let lost = |line| vec![("row-without-pipe".to_string(), Some(line))];
+
+    // The rows after it are lost with it, which `max_rows` would have refused.
+    let row = format!("## Binding\n{table}Str | any |\n| Bool | any |\n");
+    assert_eq!(findings(&row), lost(5));
+    let with_frontmatter = format!("---\nid: FR-900\n---\n{row}");
+    assert_eq!(findings(&with_frontmatter), lost(8));
+    let prose = format!("## Binding\n{table}See [[note|alias]].\n");
+    assert_eq!(findings(&prose), lost(5));
+
+    // A table that no declaration reads is checked too, also one without rows.
+    let other = format!("## Binding\n{table}\n## Other\n| A | B |\n|---|---|\nx | y |\n");
+    assert_eq!(findings(&other), lost(9));
+
+    for (name, after) in [
+        ("list item", "- [[note|alias]]\n"),
+        ("ordered list item", "1. [[note|alias]]\n"),
+        ("heading", "## Next | part\n"),
+        ("block quote", "> a | b\n"),
+        ("comment", "<!-- a | b -->\n"),
+        ("fence", "```text a|b\n| x\n```\n"),
+        ("prose without a pipe", "See the note.\n"),
+        ("empty line", "\na | b\n"),
+        ("table without outer pipes", "\nA | B\n--- | ---\n1 | 2\n"),
+        (
+            "table inside a fence",
+            "\n```text\n| A |\n|---|\nx | y\n```\n",
+        ),
+    ] {
+        let doc = format!("## Binding\n{table}{after}");
+        let found = findings(&doc);
+        assert!(found.is_empty(), "{name}: {found:?}");
+    }
+}

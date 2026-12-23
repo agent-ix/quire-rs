@@ -658,6 +658,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-children-all-match",
     "parent-target-has-no-children",
     "range-in-trace-tag",
+    "row-without-pipe",
     "section-holds-no-table",
     "section-matches-nothing",
     "status-column-matches-nothing",

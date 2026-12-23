@@ -93,6 +93,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             locus,
             "compare the example annotation with the declared trace-tag forms; correct the annotation or the declaration according to authored intent",
         ),
+        "row-without-pipe" => FindingGuidance::remedy(
+            "a table row without its leading `|`",
+            locus,
+            "start the row with `|`, or put an empty line above it if it is not a row",
+        ),
         "obligation-row-states-nothing" => FindingGuidance::remedy(
             declaration,
             locus,
