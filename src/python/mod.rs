@@ -810,7 +810,7 @@ impl Spec {
     fn unread_documents<'py>(
         &self,
         py: Python<'py>,
-        registry: Option<&PyRegistry>,
+        registry: Option<&Registry>,
         root: Option<PathBuf>,
     ) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let roots: Vec<&Path> = root.as_deref().into_iter().collect();
