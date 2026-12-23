@@ -1910,6 +1910,12 @@ fn a_header_that_c_reads_is_read_as_cpp_only_where_that_finds_a_symbol() {
             &[("room", 1), ("room.level", 4)],
             &["unnamed-declaration:2", "unnamed-declaration:3"],
         ),
+        // The only fault of the C reading is an error node in the body.
+        (
+            "inline int f(int n) {\n  each(int, i, n) { stop(); }\n  class Lamp { int on; };\n  return n;\n}\n",
+            &[("f", 1), ("Lamp", 3)],
+            &[],
+        ),
     ] {
         assert_read("src/lamp.h", source, names, reports);
         let extracted = extract_file("src/lamp.h", SourceLanguage::C, source);
@@ -2026,21 +2032,66 @@ fn unity_tests_in_a_header_with_a_fault_in_c_stay_tests() {
 #[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
 #[trace("FR-051-AC-57", "FR-051-AC-62", "FR-051-AC-71")]
 #[test]
-fn a_unity_runner_in_a_header_read_as_cpp_registers_nothing() {
-    let runner = concat!(
-        "#include \"unity.h\"\nvoid check_led(void) { }\n",
-        "int main(void) { UNITY_BEGIN(); RUN_TEST(check_led); return UNITY_END(); }\n",
-    );
-    for (source, kind) in [
-        (runner.to_owned(), SymbolKind::TestFunction),
+fn a_header_with_a_unity_test_is_read_as_cpp_only_where_c_cannot_read_it() {
+    let header = |class: &str| {
+        format!(
+            "#include \"unity.h\"\n// trace: FR-001-AC-1\nvoid check_led(void) {{ }}\n\
+             #ifdef __cplusplus\n{class}\n#endif\n\
+             int main(void) {{ UNITY_BEGIN(); RUN_TEST(check_led); return UNITY_END(); }}\n"
+        )
+    };
+    let read = |source: &str| {
+        let extracted = extract_file("tests/led.h", SourceLanguage::C, source);
+        let graph =
+            quire_rs::symbols::trace::bind(&extracted, &comment_model(&coverage_registry()));
         (
-            format!("{runner}class Guard {{ }};\n"),
+            languages(&extracted),
+            extracted.symbols[0].kind,
+            graph.verifies.len(),
+        )
+    };
+    // C drops the class with a warning, and the test counts.
+    let class = "class Lamp { public: bool on() const { return on_; } bool on_; };";
+    assert_read(
+        "tests/led.h",
+        &header(class),
+        &[("check_led", 3), ("main", 7)],
+        &["unnamed-declaration:5"],
+    );
+    assert_eq!(
+        read(&header(class)),
+        (vec![SourceLanguage::C], SymbolKind::TestFunction, 1)
+    );
+    // C cannot read this class, and C++ reads no Unity.
+    assert_eq!(
+        read(&header("class Lamp : public Device { };")),
+        (vec![SourceLanguage::Cpp], SymbolKind::Function, 0)
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-62")]
+#[test]
+fn a_unity_runner_without_one_begin_and_one_end_registers_nothing() {
+    for (runner, kind) in [
+        (
+            "UNITY_BEGIN(); RUN_TEST(check_led); UNITY_END();",
+            SymbolKind::TestFunction,
+        ),
+        (
+            "UNITY_BEGIN(); UNITY_BEGIN(); RUN_TEST(check_led); UNITY_END();",
+            SymbolKind::Function,
+        ),
+        (
+            "UNITY_BEGIN(); RUN_TEST(check_led); UNITY_END(); UNITY_END();",
             SymbolKind::Function,
         ),
     ] {
-        let extracted = extract_file("tests/led.h", SourceLanguage::C, &source);
-        assert_eq!(extracted.symbols[0].qualified_name, "check_led");
-        assert_eq!(extracted.symbols[0].kind, kind);
+        let source = format!(
+            "#include \"unity.h\"\nvoid check_led(void) {{ }}\nint main(void) {{ {runner} }}\n"
+        );
+        let extracted = extract_file("tests/led.c", SourceLanguage::C, &source);
+        assert_eq!(extracted.symbols[0].kind, kind, "{runner}");
     }
 }
 

@@ -49,8 +49,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 ### Known limits
 
 - An edit that makes a `.h` read as C++ instead of C, such as a class added to a C
-  header, changes the language in the ids of all its symbols (FR-051-AC-57). A Unity `main`
-  in it then registers no test.
+  header, changes the language in the ids of all its symbols (FR-051-AC-57). A header
+  in which C finds a Unity test stays C, and a class in it is reported and not listed.
+- A Unity `main` in a `.h` that only the C++ grammar can read registers no test.
 - A valid C header that the C grammar reads with a fault, and that holds `GUARD`
   before `foreach(x, xs) { }`, is read as C++ and lists `foreach` as a function.
 - A class inside a function body of a `.h` that the C grammar otherwise follows is not
