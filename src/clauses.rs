@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::loader::LoadedModule;
@@ -328,6 +329,7 @@ impl ClauseSet {
         Ok(())
     }
 
+    #[implements("FR-073-AC-3", "FR-073-AC-13")]
     pub fn evaluate(&self, context: &BTreeMap<String, String>) -> ClauseBindingReport {
         let clauses = self
             .clauses
@@ -336,6 +338,10 @@ impl ClauseSet {
                 let (outcome, reasons) = match &clause.applicability {
                     None => (BindingOutcome::Binding, Vec::new()),
                     Some(expr) => evaluate_expr(expr, context, &self.classification_dimensions),
+                };
+                let reasons = match outcome {
+                    BindingOutcome::Binding => Vec::new(),
+                    BindingOutcome::NotBinding | BindingOutcome::Unresolved => reasons,
                 };
                 ClauseBinding {
                     clause_id: clause.id.clone(),
@@ -674,6 +680,9 @@ fn validate_dimension_value(
     Ok(())
 }
 
+/// The outcome of `expr` and the reasons for it. A satisfied term gives its reasons
+/// too, because a `not` around it needs them.
+#[implements("FR-073-AC-3", "FR-073-AC-13")]
 fn evaluate_expr(
     expr: &ApplicabilityExpr,
     context: &BTreeMap<String, String>,
@@ -701,15 +710,19 @@ fn evaluate_expr(
         }
         ApplicabilityExpr::Eq { dimension, value } => {
             match context_value(context, dimensions, dimension) {
-                Ok(actual) if actual == value => (BindingOutcome::Binding, Vec::new()),
-                Ok(_) => (BindingOutcome::NotBinding, Vec::new()),
+                Ok(actual) => (
+                    binding_if(actual == value),
+                    vec![value_reason(dimension, actual)],
+                ),
                 Err(reason) => (BindingOutcome::Unresolved, vec![reason]),
             }
         }
         ApplicabilityExpr::In { dimension, values } => {
             match context_value(context, dimensions, dimension) {
-                Ok(actual) if values.contains(actual) => (BindingOutcome::Binding, Vec::new()),
-                Ok(_) => (BindingOutcome::NotBinding, Vec::new()),
+                Ok(actual) => (
+                    binding_if(values.contains(actual)),
+                    vec![value_reason(dimension, actual)],
+                ),
                 Err(reason) => (BindingOutcome::Unresolved, vec![reason]),
             }
         }
@@ -722,10 +735,10 @@ fn evaluate_expr(
             let actual_rank = order.iter().position(|level| level.contains(actual));
             let threshold_rank = order.iter().position(|level| level.contains(value));
             match (actual_rank, threshold_rank) {
-                (Some(actual), Some(threshold)) if actual >= threshold => {
-                    (BindingOutcome::Binding, Vec::new())
-                }
-                (Some(_), Some(_)) => (BindingOutcome::NotBinding, Vec::new()),
+                (Some(rank), Some(threshold)) => (
+                    binding_if(rank >= threshold),
+                    vec![value_reason(dimension, actual)],
+                ),
                 _ => (
                     BindingOutcome::Unresolved,
                     vec![BindingReason {
@@ -763,37 +776,71 @@ fn context_value<'a>(
     Ok(actual)
 }
 
+/// The outcome of a term whose context value is known.
+const fn binding_if(satisfied: bool) -> BindingOutcome {
+    if satisfied {
+        BindingOutcome::Binding
+    } else {
+        BindingOutcome::NotBinding
+    }
+}
+
+/// The context value that decided a term.
+fn value_reason(dimension: &str, actual: &str) -> BindingReason {
+    BindingReason {
+        code: "context_value".into(),
+        dimension: Some(dimension.into()),
+        message: format!("{dimension} is {actual:?}"),
+    }
+}
+
 fn combine_all(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
 ) -> (BindingOutcome, Vec<BindingReason>) {
-    let mut unresolved = Vec::new();
-    for (outcome, reasons) in evaluations {
-        match outcome {
-            BindingOutcome::NotBinding => return (BindingOutcome::NotBinding, Vec::new()),
-            BindingOutcome::Unresolved => unresolved.extend(reasons),
-            BindingOutcome::Binding => {}
-        }
-    }
-    if unresolved.is_empty() {
-        (BindingOutcome::Binding, unresolved)
-    } else {
-        (BindingOutcome::Unresolved, unresolved)
-    }
+    combine(
+        evaluations,
+        BindingOutcome::NotBinding,
+        BindingOutcome::Binding,
+    )
 }
 
 fn combine_any(
     evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
 ) -> (BindingOutcome, Vec<BindingReason>) {
+    combine(
+        evaluations,
+        BindingOutcome::Binding,
+        BindingOutcome::NotBinding,
+    )
+}
+
+/// Combine terms of which one with the outcome `decisive` decides alone. Without
+/// one, an unresolved term leaves the result open; else it is `otherwise`, for the
+/// reasons of every term.
+fn combine(
+    evaluations: impl Iterator<Item = (BindingOutcome, Vec<BindingReason>)>,
+    decisive: BindingOutcome,
+    otherwise: BindingOutcome,
+) -> (BindingOutcome, Vec<BindingReason>) {
     let mut unresolved = Vec::new();
+    let mut resolved = Vec::new();
     for (outcome, reasons) in evaluations {
-        match outcome {
-            BindingOutcome::Binding => return (BindingOutcome::Binding, Vec::new()),
-            BindingOutcome::Unresolved => unresolved.extend(reasons),
-            BindingOutcome::NotBinding => {}
+        if outcome == decisive {
+            return (outcome, reasons);
+        }
+        let known = if outcome == BindingOutcome::Unresolved {
+            &mut unresolved
+        } else {
+            &mut resolved
+        };
+        for reason in reasons {
+            if !known.contains(&reason) {
+                known.push(reason);
+            }
         }
     }
     if unresolved.is_empty() {
-        (BindingOutcome::NotBinding, unresolved)
+        (otherwise, resolved)
     } else {
         (BindingOutcome::Unresolved, unresolved)
     }
@@ -905,6 +952,112 @@ mod tests {
         assert_eq!(high.clauses[0].outcome, BindingOutcome::Binding);
         let incomparable = set.evaluate(&BTreeMap::from([("impact".into(), "special".into())]));
         assert_eq!(incomparable.clauses[0].outcome, BindingOutcome::Unresolved);
+    }
+
+    #[test]
+    #[trace("FR-073-AC-13")]
+    fn a_clause_that_does_not_apply_names_the_context_values_that_decided_it() {
+        let eq = |dimension: &str, value: &str| ApplicabilityExpr::Eq {
+            dimension: dimension.into(),
+            value: value.into(),
+        };
+        let not = |term| ApplicabilityExpr::Not {
+            term: Box::new(term),
+        };
+        let site_is_field = || eq("site", "field");
+        let impact_is_high = || eq("impact", "high");
+        let evaluate = |expr: ApplicabilityExpr, context: &[(&str, &str)]| {
+            let mut fixture = set("1.0.0");
+            fixture.classification_dimensions.insert(
+                "site".into(),
+                ClassificationDimension {
+                    values: vec!["field".into(), "office".into()],
+                    order: Vec::new(),
+                },
+            );
+            fixture.clauses[0].applicability = Some(expr);
+            fixture.validate().unwrap();
+            let context = context
+                .iter()
+                .map(|(dimension, value)| ((*dimension).into(), (*value).into()))
+                .collect();
+            let clause = fixture.evaluate(&context).clauses.remove(0);
+            let messages: Vec<String> = clause
+                .reasons
+                .into_iter()
+                .map(|reason| reason.message)
+                .collect();
+            (clause.outcome, messages)
+        };
+        let low_office = [("impact", "low"), ("site", "office")];
+        let impact = "impact is \"low\"";
+        let site = "site is \"office\"";
+        let at_least = ApplicabilityExpr::AtLeast {
+            dimension: "impact".into(),
+            value: "medium".into(),
+        };
+        let one_of = ApplicabilityExpr::In {
+            dimension: "impact".into(),
+            values: vec!["medium".into(), "high".into()],
+        };
+        let all = |terms| ApplicabilityExpr::All { terms };
+        let any = |terms| ApplicabilityExpr::Any { terms };
+        for (expr, expected) in [
+            (impact_is_high(), vec![impact]),
+            (at_least, vec![impact]),
+            (one_of, vec![impact]),
+            (not(eq("impact", "low")), vec![impact]),
+            (all(vec![eq("impact", "low"), site_is_field()]), vec![site]),
+            (
+                any(vec![impact_is_high(), site_is_field()]),
+                vec![impact, site],
+            ),
+            (
+                any(vec![impact_is_high(), eq("impact", "medium")]),
+                vec![impact],
+            ),
+            (
+                not(all(vec![eq("impact", "low"), eq("site", "office")])),
+                vec![impact, site],
+            ),
+            (
+                not(any(vec![site_is_field(), eq("impact", "low")])),
+                vec![impact],
+            ),
+        ] {
+            let label = format!("{expr:?}");
+            assert_eq!(
+                evaluate(expr, &low_office),
+                (
+                    BindingOutcome::NotBinding,
+                    expected.into_iter().map(str::to_owned).collect()
+                ),
+                "{label}"
+            );
+        }
+        for expr in [
+            eq("impact", "low"),
+            not(impact_is_high()),
+            any(vec![impact_is_high(), eq("site", "office")]),
+            all(vec![eq("impact", "low"), eq("site", "office")]),
+        ] {
+            let label = format!("{expr:?}");
+            assert_eq!(
+                evaluate(expr, &low_office),
+                (BindingOutcome::Binding, Vec::new()),
+                "{label}"
+            );
+        }
+        assert_eq!(
+            evaluate(
+                any(vec![impact_is_high(), site_is_field()]),
+                &[("impact", "low")]
+            ),
+            (
+                BindingOutcome::Unresolved,
+                vec!["context does not declare site".to_owned()]
+            )
+        );
     }
 
     #[test]

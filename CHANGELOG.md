@@ -11,6 +11,10 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- A clause that does not apply names the context values that decided it, such as
+  `wireless-access is "absent"`, in `reasons` of the `clause-binding-v1` report
+  (FR-073-AC-13). The list was empty before, so no report could say why a clause does
+  not apply.
 - A C++ header named `.h` is read as C++ in a build with both features when the C
   grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
   not (FR-051-AC-71). A class with a base, a template or an `enum class` made the
