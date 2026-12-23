@@ -18,8 +18,8 @@ default-members = ["."]
 resolver = "2"
 
 [workspace.lints.rust]
-# `loom` is set by the scheduled concurrency lane (`make loom`).
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+# `loom` is set by `make loom`, `kani` by `make kani`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(kani)'] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"

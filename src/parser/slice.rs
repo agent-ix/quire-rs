@@ -68,6 +68,9 @@ pub fn slice_section_content<'a>(
     &body[start..end]
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

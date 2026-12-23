@@ -195,6 +195,9 @@ fn splice_block(
     Ok(out)
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

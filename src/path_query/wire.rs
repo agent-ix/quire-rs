@@ -447,3 +447,6 @@ pub struct PathQueryReport {
     /// Completeness of the bounded search.
     pub status: ReportStatus,
 }
+
+#[cfg(kani)]
+mod proofs;
