@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
-use super::ref_depth::check_ref_depth;
+use super::ref_depth::{check_ref_depth, MAX_SCHEMA_FILES};
 use crate::loader::compile::{
     check_number_range, schema_draft, schema_options, RetrievedDocuments,
 };
@@ -479,10 +479,6 @@ struct Walk<'a> {
     imports: &'a [String],
 }
 
-/// How many schema files a chain of `$ref`s from file to file may have. The schema
-/// library calls itself for each `$ref` when it compiles and when it validates.
-const MAX_SCHEMA_CHAIN: usize = 128;
-
 /// Adds `doc` and every document it reaches to `documents`. Returns how many files
 /// the longest chain from `doc` on has.
 #[implements("FR-076-AC-27", "FR-069-AC-58")]
@@ -513,11 +509,11 @@ fn walk(
         ));
     }
     let known = chains.get(id).copied();
-    if stack.len() + known.unwrap_or(1) > MAX_SCHEMA_CHAIN {
+    if stack.len() + known.unwrap_or(1) > MAX_SCHEMA_FILES {
         return Err(SemanticFailure::error(
             "semantic.schema-ref-depth",
             "",
-            format!("a $ref chain of more than {MAX_SCHEMA_CHAIN} schema files runs through {id}"),
+            format!("a $ref chain of more than {MAX_SCHEMA_FILES} schema files runs through {id}"),
         ));
     }
     if let Some(chain) = known {

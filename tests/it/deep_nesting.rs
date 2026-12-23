@@ -762,6 +762,63 @@ fn a_chain_of_schema_files_is_read_up_to_the_limit_and_reported_beyond_it() {
     );
 }
 
+/// A schema without a `semantic` block can name files by URL, and schemas inside it
+/// by an id of their own.
+#[cfg(feature = "resolve-file")]
+#[trace("FR-069-AC-58")]
+#[test]
+fn a_chain_of_urls_is_read_up_to_the_limit_and_reported_beyond_it() {
+    in_child(
+        "a_chain_of_urls_is_read_up_to_the_limit_and_reported_beyond_it",
+        || {
+            use quire_rs::loader::compile::compile_schema;
+            use serde_json::{json, Map, Value};
+            let root = tempfile::tempdir().expect("a directory");
+            let url = |file: usize| format!("file://{}/{file}.json", root.path().display());
+            let files = |count: usize| {
+                for file in 1..count {
+                    let schema = match file + 1 {
+                        next if next == count => json!({ "type": "string" }),
+                        next => json!({ "$ref": url(next) }),
+                    };
+                    let path = root.path().join(format!("{file}.json"));
+                    std::fs::write(path, schema.to_string()).expect("a schema file");
+                }
+                compile_schema(&json!({ "$ref": url(1) }))
+            };
+            let ids = |count: usize| {
+                let mut inner = Map::new();
+                for id in 1..count {
+                    let mut schema = match id + 1 {
+                        next if next == count => json!({ "type": "string" }),
+                        next => json!({ "$ref": format!("u:{next}") }),
+                    };
+                    schema["$id"] = json!(format!("u:{id}"));
+                    inner.insert(id.to_string(), schema);
+                }
+                compile_schema(&json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "$ref": "u:1",
+                    "$defs": Value::Object(inner),
+                }))
+            };
+            type Compile<'a> = &'a dyn Fn(usize) -> Result<jsonschema::Validator, String>;
+            let kinds: [(Compile, usize, &str); 2] = [
+                (&files, 128, "is file 129 of one schema"),
+                (&ids, 512, "nests deeper than 512 levels"),
+            ];
+            for (compile, limit, reason) in kinds {
+                let schema = compile(limit).expect("it compiles");
+                assert!(schema.is_valid(&json!("text")) && !schema.is_valid(&json!(1)));
+                for count in [limit + 1, LEVELS] {
+                    let found = compile(count).expect_err("refused");
+                    assert!(found.contains(reason), "{count}: {found}");
+                }
+            }
+        },
+    );
+}
+
 /// The same for the schemas inside one file, each named by the one before it.
 #[trace("FR-069-AC-58")]
 #[test]

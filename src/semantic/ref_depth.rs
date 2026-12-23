@@ -6,8 +6,14 @@
 use std::collections::BTreeMap;
 
 use ix_trace_rs::implements;
+use jsonschema::{uri, Uri};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
+
+use crate::loader::compile::id_keyword;
+
+/// How many files a schema may reach in one chain of `$ref`s.
+pub(crate) const MAX_SCHEMA_FILES: usize = 128;
 
 /// How many levels a schema may nest with each `$ref` followed. The schema library
 /// calls itself for each level, both when it compiles and when it validates.
@@ -43,113 +49,169 @@ struct Target<'a> {
     refs: Vec<(usize, usize)>,
 }
 
-type Anchors<'a> = BTreeMap<(*const Value, &'a str), &'a Value>;
+/// What a reference can name. A schema with an id of its own is a document too.
+#[derive(Default)]
+struct Documents<'a> {
+    by_url: BTreeMap<String, &'a Value>,
+    /// The URL and the file of each document.
+    origins: BTreeMap<*const Value, (Uri<String>, &'a str)>,
+    /// The anchors of each document.
+    anchors: BTreeMap<(*const Value, &'a str), &'a Value>,
+}
+
+impl<'a> Documents<'a> {
+    fn add(&mut self, url: &'a str, file: &'a str, document: &'a Value) {
+        // A document without a URL is `json-schema:///`, as in the schema library.
+        if let Ok(base) = uri::from_str(url).or_else(|_| uri::from_str("")) {
+            self.add_document(base, file, document);
+            self.add_inner(document, document, id_keyword(document));
+        }
+    }
+
+    fn add_document(&mut self, mut url: Uri<String>, file: &'a str, document: &'a Value) {
+        url.set_fragment(None);
+        self.by_url.insert(url.to_string(), document);
+        self.origins
+            .insert(std::ptr::from_ref(document), (url, file));
+    }
+
+    /// Adds the ids and anchors in `value`, which stands in the document `root`.
+    fn add_inner(&mut self, value: &'a Value, mut root: &'a Value, id_keyword: &str) {
+        let text = |keyword: &str| value.get(keyword).and_then(Value::as_str);
+        if let Some(id) = text(id_keyword) {
+            if let Some(name) = id.strip_prefix('#') {
+                self.anchors.insert((std::ptr::from_ref(root), name), value);
+            } else if let Some((url, file)) = self.resolve(root, id) {
+                self.add_document(url, file, value);
+                root = value;
+            }
+        }
+        for name in ANCHORS.into_iter().filter_map(text) {
+            self.anchors.insert((std::ptr::from_ref(root), name), value);
+        }
+        match value {
+            Value::Object(map) => {
+                for member in map.values() {
+                    self.add_inner(member, root, id_keyword);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.add_inner(item, root, id_keyword);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What `url` means in the document `root`, and the file of that document.
+    fn resolve(&self, root: &Value, url: &str) -> Option<(Uri<String>, &'a str)> {
+        let (base, file) = self.origins.get(&std::ptr::from_ref(root))?;
+        let url = uri::resolve_against(&base.borrow(), url).ok()?;
+        Some((url, file))
+    }
+
+    /// The schema that `reference` names in the document `root`, and its document.
+    fn named(&self, reference: &str, root: &'a Value) -> Option<(&'a Value, &'a Value)> {
+        let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+        let root = if url.is_empty() {
+            root
+        } else {
+            let (url, _) = self.resolve(root, url)?;
+            self.by_url.get(url.as_str()).copied()?
+        };
+        let fragment = percent_decode_str(fragment).decode_utf8_lossy();
+        if !fragment.is_empty() && !fragment.starts_with('/') {
+            let anchor = (std::ptr::from_ref(root), fragment.as_ref());
+            return Some((self.anchors.get(&anchor).copied()?, root));
+        }
+        // The pointer can lead through a document inside this one.
+        let passed = fragment
+            .rmatch_indices('/')
+            .map(|(end, _)| &fragment[..end]);
+        let inner = passed
+            .filter_map(|pointer| root.pointer(pointer))
+            .find(|schema| self.origins.contains_key(&std::ptr::from_ref(*schema)));
+        Some((root.pointer(&fragment)?, inner.unwrap_or(root)))
+    }
+
+    /// Adds each reference in `value` to `found`, with the document it stands in and
+    /// its level. Returns how deep `value` nests. A JSON text nests no deeper than 128
+    /// levels.
+    fn visit(
+        &self,
+        value: &'a Value,
+        root: &'a Value,
+        level: usize,
+        found: &mut Vec<(&'a str, &'a Value, usize)>,
+    ) -> usize {
+        let is_document = self.origins.contains_key(&std::ptr::from_ref(value));
+        let root = if is_document { value } else { root };
+        match value {
+            Value::Object(map) => {
+                let mut height = level + 1;
+                for (key, member) in map {
+                    match member.as_str() {
+                        Some(reference) if REFERENCES.contains(&key.as_str()) => {
+                            found.push((reference, root, level));
+                        }
+                        _ => height = height.max(self.visit(member, root, level + 1, found)),
+                    }
+                }
+                height
+            }
+            Value::Array(items) => {
+                let heights = items
+                    .iter()
+                    .map(|item| self.visit(item, root, level + 1, found))
+                    .max();
+                heights.unwrap_or(level + 1)
+            }
+            _ => level,
+        }
+    }
+}
 
 /// The schema to compile, first, and every target that it reaches.
-fn graph<'a>(schema: &'a Value, documents: &'a BTreeMap<String, Value>) -> Vec<Target<'a>> {
-    let id = schema.get("$id").and_then(Value::as_str);
-    let file = id.unwrap_or("the schema");
-    let mut anchors = Anchors::new();
-    for document in documents.values().chain([schema]) {
-        visit(document, document, 0, &mut |object, key, value, root, _| {
-            if ANCHORS.contains(&key) {
-                anchors.insert((std::ptr::from_ref(root), value), object);
-            } else if let Some(name) = value.strip_prefix('#').filter(|_| key == "$id") {
-                anchors.insert((std::ptr::from_ref(root), name), object);
-            }
-        });
+fn graph<'a>(schema: &'a Value, others: &'a BTreeMap<String, Value>) -> Vec<Target<'a>> {
+    let mut documents = Documents::default();
+    for (url, document) in others {
+        documents.add(url, url, document);
     }
-    let target = |schema, root, file| Target {
+    let id = schema.get(id_keyword(schema)).and_then(Value::as_str);
+    documents.add(id.unwrap_or_default(), id.unwrap_or("the schema"), schema);
+    let target = |schema: &'a Value, root: &'a Value| Target {
         schema,
         root,
-        file,
+        file: documents
+            .origins
+            .get(&std::ptr::from_ref(root))
+            .map_or("the schema", |origin| origin.1),
         height: 0,
         refs: Vec::new(),
     };
-    let mut targets = vec![target(schema, schema, file)];
+    let mut targets = vec![target(schema, schema)];
     let mut known = BTreeMap::from([(std::ptr::from_ref(schema), 0)]);
     let mut next = 0;
-    while let Some(&Target {
-        schema: here,
-        root,
-        file,
-        ..
-    }) = targets.get(next)
-    {
+    while next < targets.len() {
+        let mut found = Vec::new();
+        let here = &targets[next];
+        let height = documents.visit(here.schema, here.root, 0, &mut found);
         let mut refs = Vec::new();
-        let height = visit(here, root, 0, &mut |_, key, reference, root, levels| {
-            if !REFERENCES.contains(&key) {
-                return;
-            }
-            let (url, fragment) = reference.split_once('#').unwrap_or((reference, ""));
-            let is_own = url.is_empty() || root["$id"].as_str() == Some(url);
-            let (file, root) = if is_own {
-                (file, root)
-            } else if Some(url) == id {
-                (url, schema)
-            } else {
-                match documents.get_key_value(url) {
-                    Some((url, document)) => (url.as_str(), document),
-                    None => return,
-                }
-            };
-            let fragment = percent_decode_str(fragment).decode_utf8_lossy();
-            let named = root.pointer(&fragment).or_else(|| {
-                let anchor = (std::ptr::from_ref(root), fragment.as_ref());
-                anchors.get(&anchor).copied()
-            });
-            if let Some(named) = named {
+        for (reference, root, level) in found {
+            if let Some((named, root)) = documents.named(reference, root) {
                 let index = *known.entry(std::ptr::from_ref(named)).or_insert_with(|| {
-                    targets.push(target(named, root, file));
+                    targets.push(target(named, root));
                     targets.len() - 1
                 });
-                refs.push((index, levels + 1));
+                refs.push((index, level + 1));
             }
-        });
+        }
         targets[next].height = height;
         targets[next].refs = refs;
         next += 1;
     }
     targets
-}
-
-/// Calls `found` with each member of an object in `value` that is a string, and with
-/// the object, its document and its level. Returns how deep `value` nests. A JSON
-/// text nests no deeper than 128 levels.
-fn visit<'a>(
-    value: &'a Value,
-    root: &'a Value,
-    level: usize,
-    found: &mut impl FnMut(&'a Value, &'a str, &'a str, &'a Value, usize),
-) -> usize {
-    match value {
-        Value::Object(map) => {
-            // A schema with an `$id` of its own is a document of its own.
-            let id = map.get("$id").and_then(Value::as_str);
-            let root = if id.is_some_and(|id| !id.starts_with('#')) {
-                value
-            } else {
-                root
-            };
-            let mut height = level + 1;
-            for (key, member) in map {
-                if let Some(text) = member.as_str() {
-                    found(value, key, text, root, level);
-                } else {
-                    height = height.max(visit(member, root, level + 1, found));
-                }
-            }
-            height
-        }
-        Value::Array(items) => {
-            let heights = items
-                .iter()
-                .map(|item| visit(item, root, level + 1, found))
-                .max();
-            heights.unwrap_or(level + 1)
-        }
-        _ => level,
-    }
 }
 
 /// How deep the first target nests with each reference followed, or the file of a
@@ -245,6 +307,25 @@ mod tests {
         // A schema with an `$id` of its own is what `#` means inside it.
         let inner = json!({ "$id": "u:c", "not": third("#/$defs/x"), "$defs": { "x": two } });
         assert_eq!(depth(&json!({ "not": inner }), &[]), Ok(7));
+        // Such a schema is found by its URL, also by one relative to the one around it.
+        let two_ids = json!({
+            "$id": "https://a.b/c/root.json",
+            "not": { "not": { "not": { "not": { "$ref": "inner.json#x" } } } },
+            "$defs": { "i": { "$id": "inner.json", "$defs": { "x": { "$anchor": "x", "not": two } } } },
+        });
+        assert_eq!(depth(&two_ids, &[]), Ok(9));
+        let old = json!({
+            "$schema": "http://json-schema.org/draft-04/schema#",
+            "not": { "not": { "not": { "$ref": "u:x" } } },
+            "definitions": { "x": { "id": "u:x", "not": two } },
+        });
+        assert_eq!(depth(&old, &[]), Ok(8));
+        // The pointer leads through `u:c`, so `#` means `u:c` in what it names.
+        let through = json!({
+            "not": { "not": { "not": { "$ref": "#/$defs/c/$defs/y" } } },
+            "$defs": { "c": { "$id": "u:c", "$defs": { "y": { "$ref": "#/$defs/x" }, "x": two } } },
+        });
+        assert_eq!(depth(&through, &[]), Ok(8));
         // What is not at hand adds nothing.
         assert_eq!(depth(&json!({ "$ref": "u:none#/x" }), &[]), Ok(1));
     }
