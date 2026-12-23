@@ -741,7 +741,8 @@ pub(crate) fn mint(
                     .expect("validated table target section"),
                 ctx,
             );
-            let found = ids_outside(spec, &rows, id_column);
+            let strays = stray_rows(spec, root, scope, target.section.as_ref());
+            let found = ids_outside(spec, rows.iter().chain(&strays), id_column);
             for (row, id) in found {
                 ctx.note(
                     &target.name,
@@ -749,7 +750,12 @@ pub(crate) fn mint(
                         document: relative_path(root, &row.path),
                         id: id.to_string(),
                         id_columns: id_column.names().to_vec(),
-                        columns: row.columns.clone(),
+                        // A row in no table has no columns of its own.
+                        columns: if strays.iter().any(|stray| std::ptr::eq(stray, row)) {
+                            Vec::new()
+                        } else {
+                            row.columns.clone()
+                        },
                         line: row.line,
                     },
                 );
@@ -813,20 +819,20 @@ pub(crate) fn mint(
 #[implements("FR-049-AC-34")]
 fn ids_outside<'r>(
     spec: &Spec,
-    rows: &'r [ScannedRow],
+    rows: impl Iterator<Item = &'r ScannedRow> + Clone,
     id_columns: &IdColumns,
 ) -> Vec<(&'r ScannedRow, &'r str)> {
     let has_column = |row: &ScannedRow| row.columns.iter().any(|h| id_columns.matches(h));
     let mut minted: BTreeSet<&str> = BTreeSet::new();
     let mut stems: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
-    for row in rows.iter().filter(|row| has_column(row)) {
+    for row in rows.clone().filter(|row| has_column(row)) {
         for id in row.ids(id_columns) {
             let id = undecorated(id);
             minted.insert(id);
             stems.entry(&row.path).or_default().extend(stem_of(id));
         }
     }
-    let outside: Vec<&ScannedRow> = rows.iter().filter(|row| !has_column(row)).collect();
+    let outside: Vec<&ScannedRow> = rows.filter(|row| !has_column(row)).collect();
     if outside.is_empty() {
         return Vec::new();
     }
@@ -862,7 +868,7 @@ fn ids_outside<'r>(
 }
 
 /// An id cell without the Markdown emphasis or code marks around it.
-fn undecorated(cell: &str) -> &str {
+pub(crate) fn undecorated(cell: &str) -> &str {
     cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace())
 }
 
@@ -872,6 +878,58 @@ fn stem_of(id: &str) -> Option<&str> {
     let stem = id.trim_end_matches(|c: char| c.is_ascii_digit());
     (stem.len() < id.len() && !stem.is_empty() && !stem.contains(char::is_whitespace))
         .then_some(stem)
+}
+
+/// The rows in no table (see [`crate::query::stray_rows_of`]) under the
+/// declared `sections` of the documents [`scan`] reads, each cell under a
+/// column that no declaration can name.
+fn stray_rows(
+    spec: &Spec,
+    root: &Path,
+    scope: DeclaredScope<'_>,
+    sections: Option<&SectionNames>,
+) -> Vec<ScannedRow> {
+    fn collect(
+        found: &[QuireSection],
+        sections: &SectionNames,
+        inside: bool,
+        out: &mut Vec<(Vec<String>, usize)>,
+    ) {
+        for section in found {
+            let inside = inside || sections.matches(&section.heading);
+            if inside {
+                out.extend(crate::query::stray_rows_of(section));
+            }
+            collect(&section.children, sections, inside, out);
+        }
+    }
+    let Some(sections) = sections else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for doc in spec.documents() {
+        if doc.concept_type() != Some(scope.archetype) || scope.excludes(root, &doc.path) {
+            continue;
+        }
+        let mut rows = Vec::new();
+        collect(&doc.body().sections, sections, false, &mut rows);
+        let line_offset = crate::validate_document::body_line_offset(doc.raw());
+        for (cells, line) in rows {
+            let columns: Vec<String> = (0..cells.len()).map(|i| format!("\0{i}")).collect();
+            out.push(ScannedRow {
+                path: doc.path.clone(),
+                cells: columns
+                    .iter()
+                    .cloned()
+                    .zip(cells.iter().map(|cell| cell.trim().to_string()))
+                    .collect(),
+                columns,
+                section: 0,
+                line: line_offset + line + 1,
+            });
+        }
+    }
+    out
 }
 
 /// The non-table sources [`scan_text`] reads.
@@ -1495,14 +1553,23 @@ pub(crate) fn scan_finding(
             ..
         } => (
             root.join(document),
-            format!(
-                "'{id}' is in a table of {document} that has none of the id column(s) {} of \
-                 declaration '{declaration}' — the columns it has are {} — and no table that \
-                 has one gives that id, so the row is in no count. Name the column as \
-                 declared, or correct the id if it is a reference",
-                declared_list(id_columns),
-                quoted_list(columns)
-            ),
+            if columns.is_empty() {
+                format!(
+                    "'{id}' is in a row of {document} that belongs to no table, as after a blank \
+                     line, and no table gives that id, so the row is in no count of declaration \
+                     '{declaration}'. Move the row into the table with the id column(s) {}",
+                    declared_list(id_columns)
+                )
+            } else {
+                format!(
+                    "'{id}' is in a table of {document} that has none of the id column(s) {} of \
+                     declaration '{declaration}' — the columns it has are {} — and no table that \
+                     has one gives that id, so the row is in no count. Name the column as \
+                     declared, or correct the id if it is a reference",
+                    declared_list(id_columns),
+                    quoted_list(columns)
+                )
+            },
         ),
     }
 }

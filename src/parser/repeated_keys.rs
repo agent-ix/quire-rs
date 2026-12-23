@@ -3,12 +3,15 @@
 //! The reader builds each mapping as a map, so it keeps the last value of a
 //! repeated key and the result no longer shows that there was another. The
 //! parser's events still have every key with its line, and expand no alias.
+//! That parser rejects some YAML that the reader accepts; such a text is walked
+//! with the reader's own parser instead ([`walk`]).
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use ix_trace_rs::implements;
 use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, Tag};
+use serde::de::{self, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -155,23 +158,292 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
     Ok(repeated)
 }
 
+/// The repeated keys of a text in the eyes of its reader. A text the event
+/// parser cannot read, or whose lines it counts otherwise, is walked with the
+/// reader's parser, so that a text which was not checked never reads as one
+/// without a repeated key.
+///
+/// # Errors
+///
+/// Returns why the keys could not be checked, for a text the reader accepts.
+#[implements("FR-006-AC-8")]
+pub(crate) fn checked_keys(yaml: &str, first_line: usize) -> Result<Vec<RepeatedKey>, String> {
+    // Line breaks to the reader, and ordinary characters to the event parser.
+    if !yaml.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+        if let Ok(found) = repeated_keys(yaml, first_line) {
+            return Ok(found);
+        }
+    }
+    match walk::repeated_keys(yaml, first_line) {
+        Ok(found) => Ok(found),
+        // The reader refuses the text itself, with its own reason.
+        Err(_) if serde_yaml::from_str::<Value>(yaml).is_err() => Ok(Vec::new()),
+        Err(error) => Err(format!(
+            "its keys could not be checked for repeats: {error}"
+        )),
+    }
+}
+
+/// The walk of a text with the reader's parser, which tells the line of a node
+/// only in an error. So one pass finds the repetitions by the ordinal of each
+/// key, and one pass for each of their keys stops at it to learn its line.
+mod walk {
+    use super::*;
+
+    #[derive(Default)]
+    struct State {
+        keys: usize,
+        stop_at: Option<usize>,
+        path: String,
+        /// `(path, ordinal of the first, ordinal of the repetition)`.
+        found: Vec<(String, usize, usize)>,
+    }
+
+    fn run(yaml: &str, state: &mut State) -> Result<(), serde_yaml::Error> {
+        Node(state).deserialize(serde_yaml::Deserializer::from_str(yaml))
+    }
+
+    pub(super) fn repeated_keys(
+        yaml: &str,
+        first_line: usize,
+    ) -> Result<Vec<RepeatedKey>, serde_yaml::Error> {
+        let mut state = State::default();
+        run(yaml, &mut state)?;
+        let line_of = |ordinal: usize| {
+            let mut state = State {
+                stop_at: Some(ordinal),
+                ..State::default()
+            };
+            match run(yaml, &mut state) {
+                Err(error) => match error.location() {
+                    Some(location) => Ok(first_line + location.line() - 1),
+                    None => Err(error),
+                },
+                Ok(()) => Err(de::Error::custom("a key was not met again")),
+            }
+        };
+        let mut repeated: Vec<RepeatedKey> = Vec::new();
+        for (path, first, again) in state.found {
+            let key = RepeatedKey {
+                path,
+                line: line_of(again)?,
+                first_line: line_of(first)?,
+            };
+            // An alias gives the mapping it stands for a second time.
+            let is_known = repeated
+                .iter()
+                .any(|known| (known.line, known.first_line) == (key.line, key.first_line));
+            if !is_known {
+                repeated.push(key);
+            }
+        }
+        Ok(repeated)
+    }
+
+    /// Any node.
+    struct Node<'a>(&'a mut State);
+
+    impl<'de> DeserializeSeed<'de> for Node<'_> {
+        type Value = ();
+
+        fn deserialize<D: de::Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            deserializer.deserialize_any(self)
+        }
+    }
+
+    impl<'de> Visitor<'de> for Node<'_> {
+        type Value = ();
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a YAML node")
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_i128<E>(self, _: i128) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_u128<E>(self, _: u128) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_str<E>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_unit<E>(self) -> Result<(), E> {
+            Ok(())
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
+            let at = self.0.path.len();
+            for index in 0.. {
+                self.0.path.push_str(&format!("[{index}]"));
+                let item = items.next_element_seed(Node(&mut *self.0))?;
+                self.0.path.truncate(at);
+                if item.is_none() {
+                    break;
+                }
+            }
+            Ok(())
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<(), A::Error> {
+            let at = self.0.path.len();
+            let mut firsts: BTreeMap<String, usize> = BTreeMap::new();
+            while let Some(text) = entries.next_key_seed(Key(&mut *self.0))? {
+                if at > 0 {
+                    self.0.path.push('.');
+                }
+                if let Some(text) = text {
+                    self.0.path.push_str(&text);
+                    let ordinal = self.0.keys;
+                    match firsts.entry(text) {
+                        Entry::Vacant(entry) => {
+                            entry.insert(ordinal);
+                        }
+                        Entry::Occupied(entry) => {
+                            self.0
+                                .found
+                                .push((self.0.path.clone(), *entry.get(), ordinal));
+                        }
+                    }
+                }
+                entries.next_value_seed(Node(&mut *self.0))?;
+                self.0.path.truncate(at);
+            }
+            Ok(())
+        }
+
+        fn visit_enum<A: EnumAccess<'de>>(self, tagged: A) -> Result<(), A::Error> {
+            let (_, value) = tagged.variant::<String>()?;
+            value.newtype_variant_seed(self)
+        }
+    }
+
+    /// A mapping key: its text, or none for a mapping or sequence.
+    struct Key<'a>(&'a mut State);
+
+    impl<'de> DeserializeSeed<'de> for Key<'_> {
+        type Value = Option<String>;
+
+        fn deserialize<D: de::Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            self.0.keys += 1;
+            let stops = self.0.stop_at == Some(self.0.keys);
+            deserializer.deserialize_any(KeyText { stops })
+        }
+    }
+
+    struct KeyText {
+        stops: bool,
+    }
+
+    impl KeyText {
+        fn text<E: de::Error>(&self, text: impl ToString) -> Result<Option<String>, E> {
+            if self.stops {
+                return Err(E::custom("the key that was looked for"));
+            }
+            Ok(Some(text.to_string()))
+        }
+    }
+
+    impl<'de> Visitor<'de> for KeyText {
+        type Value = Option<String>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a mapping key")
+        }
+
+        fn visit_bool<E: de::Error>(self, key: bool) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_i64<E: de::Error>(self, key: i64) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_i128<E: de::Error>(self, key: i128) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_u64<E: de::Error>(self, key: u64) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_u128<E: de::Error>(self, key: u128) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_f64<E: de::Error>(self, key: f64) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+            self.text(key)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            self.text("null")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+            while items.next_element::<de::IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+            while entries
+                .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                .is_some()
+            {}
+            Ok(None)
+        }
+
+        fn visit_enum<A: EnumAccess<'de>>(self, tagged: A) -> Result<Self::Value, A::Error> {
+            let (_, value) = tagged.variant::<String>()?;
+            value.newtype_variant_seed(Key(&mut State::default()))
+        }
+    }
+}
+
 /// Refuse a YAML text, whose first line is line `first_line` of its file, that
 /// gives a key twice in one mapping, naming the key and both lines. The typed
 /// readers refuse a repeated field and keep the last of two equal map entries.
 pub(crate) fn refuse_repeated_keys(bytes: &[u8], first_line: usize) -> Result<(), String> {
-    match keys_repeated_in(bytes, first_line).first() {
+    match keys_repeated_in(bytes, first_line)?.first() {
         Some(key) => Err(refusal(key)),
         None => Ok(()),
     }
 }
 
-/// [`repeated_keys`] of a text that is refused by its reader when it is not
-/// UTF-8 or not well-formed.
-pub(crate) fn keys_repeated_in(bytes: &[u8], first_line: usize) -> Vec<RepeatedKey> {
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| repeated_keys(text, first_line).ok())
-        .unwrap_or_default()
+/// [`checked_keys`] of a text that is refused by its reader when it is not
+/// UTF-8.
+pub(crate) fn keys_repeated_in(
+    bytes: &[u8],
+    first_line: usize,
+) -> Result<Vec<RepeatedKey>, String> {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => checked_keys(text, first_line),
+        Err(_) => Ok(Vec::new()),
+    }
 }
 
 /// The error of a reader that refuses a text because of `key`.

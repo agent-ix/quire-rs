@@ -592,3 +592,57 @@ fn the_filed_documents_give_every_criterion_or_name_what_is_left_out() {
         }
     }
 }
+
+#[trace("FR-047-AC-21", "FR-049-AC-34", "FR-052-AC-21")]
+#[test]
+fn a_criterion_row_outside_every_table_is_named() {
+    let row = "| FR-001-AC-2 | The rotor stops within 20 seconds. |\n";
+    for (what, between) in [
+        ("after a blank line", "\n"),
+        ("after a sentence", "In storm mode also:\n"),
+        ("after a comment", "<!-- storm mode -->\n"),
+    ] {
+        let text = format!(
+            "{HEAD}## Acceptance Criteria\n\n{}{between}{row}",
+            criteria(&[1])
+        );
+        let line = line_of(&text, "AC-2");
+        let report = Bundle::new(&text).coverage();
+        assert_eq!(
+            diagnostics(&report, "id-outside-id-column"),
+            [("FR-001-AC-2".to_string(), line)],
+            "{what}"
+        );
+        assert!(strict_causes(&report).contains("UnreadRows"), "{what}");
+        let found = records(&text);
+        assert_eq!(found.len(), 2, "{what}: {found:?}");
+        assert_eq!(found[1].0, "FR-001-AC-2", "{what}");
+        assert_eq!(grammar_lines(&text, "unread-criterion"), [line], "{what}");
+    }
+    // A row in a comment or a fence is no criterion of the document.
+    for between in [format!("\n<!--\n{row}-->\n"), format!("\n```\n{row}```\n")] {
+        let text = format!(
+            "{HEAD}## Acceptance Criteria\n\n{}{between}",
+            criteria(&[1])
+        );
+        assert_nothing_is_unread(&Bundle::new(&text).coverage(), &between);
+        assert!(grammar_lines(&text, "unread-criterion").is_empty());
+    }
+}
+
+#[trace("FR-047-AC-21", "FR-052-AC-21")]
+#[test]
+fn a_bold_or_code_marked_id_without_text_is_named() {
+    for id in ["**FR-001-AC-2**", "`FR-001-AC-2`", "_AC-2_"] {
+        let text = format!(
+            "{HEAD}## Acceptance Criteria\n\n{}\nAlso:\n\n| ID | Criterion |\n|----|----|\n\
+             | {id} | The rotor stops within 20 seconds. |\n",
+            criteria(&[1])
+        );
+        let line = line_of(&text, "AC-2");
+        let found = records(&text);
+        assert_eq!(found.len(), 2, "{id}: {found:?}");
+        assert!(found[1].0.ends_with("AC-2") && !found[1].0.contains(['*', '`', '_']));
+        assert_eq!(grammar_lines(&text, "unread-criterion"), [line], "{id}");
+    }
+}

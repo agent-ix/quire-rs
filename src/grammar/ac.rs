@@ -32,6 +32,7 @@ use regex::Regex;
 use super::ears;
 use super::{GrammarFinding, GrammarSeverity, GrammarVocabularies};
 use crate::ast::{QuireDocument, QuireSection};
+use crate::corpus::declared_tables::undecorated;
 use crate::query;
 
 /// The shape of one acceptance criterion (FR-047, CR-013).
@@ -172,14 +173,15 @@ pub(super) fn statements(archetype: &str, doc: &QuireDocument, line_offset: usiz
     let mut stated: BTreeSet<String> = stmts
         .iter()
         .filter(|stmt| !stmt.text.is_empty())
-        .filter_map(|stmt| stmt.row_id.clone())
+        .filter_map(|stmt| stmt.row_id.as_deref())
+        .map(|id| undecorated(id).to_string())
         .collect();
     stmts.retain(|stmt| {
         !stmt.text.is_empty()
             || stmt
                 .row_id
                 .as_ref()
-                .is_some_and(|id| stated.insert(id.clone()))
+                .is_some_and(|id| stated.insert(undecorated(id).to_string()))
     });
     stmts
 }
@@ -216,7 +218,8 @@ fn unread_criterion(stmt: &Stmt) -> GrammarFinding {
         pattern: None,
         message: format!(
             "criterion `{id}` has no text that can be read: its table has no `{CRITERIA_COLUMN}` \
-             column, or the cell is blank; put the text in a `{CRITERIA_COLUMN}` column"
+             column, the cell is blank, or the row stands in no table, as after a blank line; put \
+             the text in a `{CRITERIA_COLUMN}` column of a table"
         ),
         line: stmt.line,
         statement: id.to_string(),
@@ -569,7 +572,8 @@ fn outcome_clause(statement: &str, shape: AcShape) -> &str {
 /// document order. Every non-empty `Criteria` cell is one statement — no
 /// modal-verb filter (FR-047-AC-2) — with the id of the row's `ID` cell, when
 /// there is one. A row that gives an id and no text is a statement without
-/// text (FR-047-AC-21); any other row without text is none.
+/// text (FR-047-AC-21), as is a row outside every table that gives an id of the
+/// document; any other row without text is none.
 #[implements("FR-047-AC-20", "FR-047-AC-21")]
 fn criteria_rows(
     doc: &QuireDocument,
@@ -593,11 +597,13 @@ fn criteria_rows(
                 .map(|index| row[index].trim())
                 .filter(|id| !id.is_empty());
             let row_id = if text.is_empty() {
-                id.filter(|id| is_criterion_id(id, kind)).or_else(|| {
-                    row.iter()
-                        .map(|cell| cell.trim())
-                        .find(|cell| is_own_criterion_id(cell, own_id, kind))
-                })
+                id.map(undecorated)
+                    .filter(|id| is_criterion_id(id, kind))
+                    .or_else(|| {
+                        row.iter()
+                            .map(|cell| undecorated(cell))
+                            .find(|cell| is_own_criterion_id(cell, own_id, kind))
+                    })
             } else {
                 id
             };
@@ -611,9 +617,33 @@ fn criteria_rows(
             });
         }
     }
+    for (cells, line) in query::stray_rows_under(doc, criteria_section) {
+        // Without a header the first cell stands for the id column.
+        let first = cells.first().map(|cell| undecorated(cell));
+        let id = first
+            .filter(|id| {
+                is_criterion_id(id, kind)
+                    && (id.starts_with(kind) || is_own_criterion_id(id, own_id, kind))
+            })
+            .or_else(|| {
+                cells
+                    .iter()
+                    .map(|cell| undecorated(cell))
+                    .find(|cell| is_own_criterion_id(cell, own_id, kind))
+            });
+        if let Some(id) = id {
+            out.push(Stmt {
+                text: String::new(),
+                line: Some(line_offset + line + 1),
+                row_id: Some(id.to_string()),
+            });
+        }
+    }
+    out.sort_by_key(|stmt| stmt.line);
     out
 }
 
+/// An id cell without the Markdown emphasis or code marks around it.
 /// True for `AC-3` and `FR-001-AC-3` when `kind` is `AC`.
 fn is_criterion_id(cell: &str, kind: &str) -> bool {
     let Some((head, number)) = cell.rsplit_once('-') else {

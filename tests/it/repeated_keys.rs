@@ -312,3 +312,46 @@ fn a_manifest_with_a_repeated_key_is_refused_with_the_key_and_both_lines() {
     }
     assert_eq!(refusal(MODULE), None);
 }
+
+/// YAML that the reader accepts and the key scanner does not: a tab after a
+/// colon, and a quoted text continued on a line that is indented less.
+const HARD: [&str; 2] = ["title:\tStop\n", "meta:\n    note: \"a\n b\"\n"];
+
+#[trace("FR-006-AC-8", "FR-013-AC-23")]
+#[test]
+fn a_block_the_key_scanner_rejects_still_names_its_repeated_keys() {
+    for hard in HARD {
+        let twice = format!(
+            "---\nid: FR-001\ntype: FR\n{hard}relationships:\n  - type: a\n\
+             relationships:\n  - type: b\n---\n{BODY}"
+        );
+        let line_of = |nth: usize| {
+            1 + twice
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| *l == "relationships:")
+                .nth(nth)
+                .expect("line")
+                .0
+        };
+        let doc = parse_document(&twice);
+        assert!(doc.frontmatter.is_some(), "the reader accepts {hard:?}");
+        assert_eq!(
+            serde_json::to_value(&doc).expect("json")["repeated_keys"],
+            json!([{"path": "relationships", "line": line_of(1), "first_line": line_of(0)}]),
+            "{hard:?}"
+        );
+
+        let once = format!("---\nid: FR-001\ntype: FR\n{hard}---\n{BODY}");
+        let json = serde_json::to_value(parse_document(&once)).expect("json");
+        assert_eq!(json.get("repeated_keys"), None, "{hard:?}");
+
+        let manifest = format!(
+            "{MODULE}{}edge_types:\n  refines: {{description: a, category: traceability}}\n  \
+             refines: {{description: b, category: traceability}}\n",
+            hard.replace("title:", "description:")
+        );
+        let reason = refusal(&manifest).expect("refused");
+        assert!(reason.contains("edge_types.refines"), "{hard:?}: {reason}");
+    }
+}

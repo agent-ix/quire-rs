@@ -112,6 +112,10 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   (FR-049-AC-35), and an `assert` error for a table that no locator reads
   (FR-033-AC-24). `strict_decision` fails on such a report with the cause `unread-rows`
   (FR-050-AC-84).
+- A criterion row after the end of its table, as after a blank line, a sentence or a
+  comment, is named with its line (`unread-criterion`, `id-outside-id-column`), and an
+  id in emphasis or code marks without criterion text is named too (FR-047-AC-21,
+  FR-049-AC-34).
 - Of two equal frontmatter keys Quire kept the last value and said nothing, in every
   release up to 0.73.1 (PLAT-2901), so a second `relationships:` list hid the first.
   The document is still read with the last value, and each repeated key is named with

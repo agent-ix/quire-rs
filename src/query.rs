@@ -410,6 +410,65 @@ pub(crate) fn tables_under(doc: &QuireDocument, heading: &str) -> Vec<LocatedTab
     out
 }
 
+/// The lines of the section's own text that begin with a pipe and belong to no
+/// table, as after a blank line in a table, with their cells and body lines. A
+/// line in a fenced code block, an indented one and one in an HTML comment is
+/// none.
+#[implements("FR-047-AC-21", "FR-049-AC-34")]
+pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)> {
+    let fenced = fenced_lines(&section.content);
+    let tables = located_tables(&section.content);
+    let in_table = |line: usize| {
+        tables.iter().any(|table| {
+            let end = table.row_lines.last().map_or(table.header_line + 1, |l| *l);
+            (table.header_line..=end).contains(&line)
+        })
+    };
+    let mut out = Vec::new();
+    let mut in_comment = false;
+    for (index, line) in section.content.split('\n').enumerate() {
+        if fenced[index] || in_table(index) {
+            continue;
+        }
+        let is_row = !in_comment
+            && line.trim_start().starts_with('|')
+            && !line.starts_with("    ")
+            && !line.starts_with('\t');
+        let mut rest = line;
+        while let Some(at) = rest.find(if in_comment { "-->" } else { "<!--" }) {
+            rest = &rest[at + if in_comment { 3 } else { 4 }..];
+            in_comment = !in_comment;
+        }
+        if is_row {
+            let cells = split_row_unescaped(line);
+            // The content begins on the line after the heading.
+            out.push((cells, section.start_line + 1 + index));
+        }
+    }
+    out
+}
+
+/// [`stray_rows_of`] every section that [`tables_under`] reads.
+pub(crate) fn stray_rows_under(doc: &QuireDocument, heading: &str) -> Vec<(Vec<String>, usize)> {
+    fn collect(
+        sections: &[QuireSection],
+        heading: &str,
+        inside: bool,
+        out: &mut Vec<(Vec<String>, usize)>,
+    ) {
+        for section in sections {
+            let inside = inside || matches_heading(section, heading);
+            if inside {
+                out.extend(stray_rows_of(section));
+            }
+            collect(&section.children, heading, inside, out);
+        }
+    }
+    let mut out = Vec::new();
+    collect(&doc.sections, heading, false, &mut out);
+    out
+}
+
 /// Every section headed `heading`, in document order.
 pub(crate) fn sections_named<'d>(doc: &'d QuireDocument, heading: &str) -> Vec<&'d QuireSection> {
     sections(doc, None)

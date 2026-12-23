@@ -18,7 +18,7 @@
 
 use serde_json::{Map, Value};
 
-use super::repeated_keys::{repeated_keys, RepeatedKey};
+use super::repeated_keys::{checked_keys, RepeatedKey};
 
 /// Why [`extract_frontmatter`] produced (or did not produce) a frontmatter
 /// mapping. This is the single authority for distinguishing an *absent*
@@ -97,12 +97,16 @@ pub(crate) fn extract_frontmatter_ref(markdown: &str) -> FrontmatterRef<'_> {
         Ok(Value::Null) => return no_frontmatter(stripped, FrontmatterStatus::Absent),
         _ => return no_frontmatter(stripped, FrontmatterStatus::Malformed),
     };
+    // The opening fence is line 1. A block whose keys cannot be checked is not
+    // one that can be read.
+    let Ok(repeated_keys) = checked_keys(yaml_str, 2) else {
+        return no_frontmatter(stripped, FrontmatterStatus::Malformed);
+    };
     FrontmatterRef {
         frontmatter: Some(frontmatter),
         body,
         status: FrontmatterStatus::Present,
-        // The opening fence is line 1.
-        repeated_keys: repeated_keys(yaml_str, 2).unwrap_or_default(),
+        repeated_keys,
     }
 }
 

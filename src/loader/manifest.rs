@@ -654,7 +654,7 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
 fn refuse_repeated_keys(bytes: &[u8]) -> Result<(), String> {
     use crate::parser::repeated_keys::{keys_repeated_in, refusal};
 
-    keys_repeated_in(bytes, 1)
+    keys_repeated_in(bytes, 1)?
         .iter()
         .find(|key| !key.path.contains("].kind_targets."))
         .map_or(Ok(()), |key| Err(refusal(key)))
