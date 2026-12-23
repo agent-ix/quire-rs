@@ -17,7 +17,7 @@ relationships:
 ## Description
 
 When a consumer supplies a source change between two revisions, the Quire-RS
-impact engine SHALL report the changed Rust symbols, tests selected by the
+impact engine SHALL report the changed symbols, tests selected by the
 change, related implementations, and any part of the change that it could not
 connect to requirement links or tests.
 
@@ -36,10 +36,22 @@ individual criteria must declare those criterion ids. An id with a repository
 prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 `FR-…` id.
 
-The first supported impact analysis is for Rust source, using structural symbol
-extraction. Other source languages are not covered by this requirement. If a
-change includes unsupported or unavailable source, the report identifies it as
-uncovered rather than treating it as a change with no affected symbols.
+The covered languages are Rust (`.rs`), TypeScript (`.ts`, `.tsx`), Python
+(`.py`), C and C++, using the symbol extraction of
+[FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
+extensions of C and C++, and FR-051-AC-71 decides when a `.h` is C++. Their
+extraction is opt-in, so a build can be without it. An id connects code and tests
+across these languages: a changed Rust function selects a Python test that
+verifies the same id. Every other language is uncovered, plain JavaScript
+included. A changed file in an uncovered language is reported as not
+analyzed, and a test written in one is never selected. If a change includes
+uncovered or unavailable source, the report identifies it as such rather than
+treating it as a change with no affected symbols. For each changed file the
+report says whether it was analyzed, so that "checked, nothing found" and "not
+checked" are different results.
+
+Caller following and dependency-move analysis cover Rust source only.
+
 The source locations and reason chains make the findings interpretable by
 assurance owners and reviewers ([StR-007](../stakeholder/StR-007-source-grounded-assurance-data.md)).
 
@@ -61,6 +73,8 @@ engine.
 
 ## Outputs
 
+- For each changed file and revision side: its language, whether it was
+  analyzed, and the tag relations that could not be read in it.
 - Changed symbols and changed lines, each identified by repository-relative
   path and revision side.
 - Selected tests, related implementing symbols, and a reason chain for every
@@ -75,16 +89,102 @@ engine.
   return an error that identifies the unavailable or invalid revision.
 - The engine SHALL NOT return an empty impact report for a change it could not
   read.
-- The engine SHALL map changed lines in both revisions to the Rust symbols
-  whose source spans contain them. When a changed symbol is nested in a
+- For each changed file, the engine SHALL report one analysis status for each
+  revision side that holds the file, also when no line changed on that side:
+  analyzed, partly analyzed, uncovered language, language not in this build, or
+  unreadable.
+- When a change names a file without changed lines, the engine SHALL report the
+  source as not supplied on each side that does not hold it. When the other side
+  holds an empty file, this does not apply: the addition or deletion of an empty
+  file changes no line.
+- When a changed TypeScript, Python, C or C++ file has a syntax error that
+  extraction tolerates, the engine SHALL report the file as partly analyzed,
+  because a symbol inside the error could be missing.
+- When extraction reports a definition or a test registration that it did not
+  read in a changed file, the engine SHALL report the file as partly analyzed.
+  A registration that this analysis resolves in another file is read.
+- When extraction drops the tag of a C or C++ test because its body has a syntax
+  error, the engine SHALL report the file as partly analyzed.
+- For a `.h` file, the engine SHALL report the language that extraction read it
+  as, C or C++.
+- When the traceability model declares no readable tag form of a relation
+  (`verifies` or `implements`) for the language of a changed file,
+  the engine SHALL name that relation as unread for the file.
+- When a changed test is in a file whose `verifies` tags are unread,
+  the engine SHALL report a finding.
+- The engine SHALL map changed lines in both revisions to the symbols
+  whose source spans contain them. The span of a symbol starts at the
+  attributes, decorators and comments attached to it, so that a change of a tag
+  alone changes the symbol. When a changed symbol is nested in a
   container, the engine SHALL also include enclosing extracted containers
   that carry requirement links relevant to that change.
 - The engine SHALL represent deleted symbols from the base revision.
 - The engine SHALL represent added symbols from the head revision.
+- The engine SHALL NOT treat the symbol that stands for a whole TypeScript or
+  Python file as a changed symbol.
 - The engine SHALL retain each changed line that maps to no extracted symbol
   as an unmapped-change record naming its path, revision side, and line range.
-- The engine SHALL select every test symbol added or edited by the diff.
-- For each selected Rust test, the engine SHALL include a test-runner filter.
+- The engine SHALL select every test symbol added or edited by the diff. A test
+  that the change only shortens is edited too: when a changed base-side line is in
+  a test that the head revision still holds, the engine SHALL select that test.
+- When a changed line is in a test suite, or in a hook of a Unity program, and in no
+  test, the engine SHALL select every test that it finds to run the changed code. For
+  a suite these are its own tests and the tests of each suite that names it as a base
+  class. For a Unity hook these are the tests of its file and the tests that a
+  runner registers together with them.
+- For each such line, the engine SHALL also report that shared test code changed,
+  with its path, side, symbol and line range, because the tests found do not prove
+  that there are no others. The finding asks for a run of the whole suite. It says
+  nothing against a tag.
+- The engine SHALL omit that finding only for a TypeScript `describe` block that shows
+  all its tests. Such a block stands directly in the file or in another `describe`
+  block, and each of its members is a test that extraction read, a hook, a
+  declaration, a comment, or a block that shows all its tests. A call of anything
+  else outside a function body could register a test. A class, a fixture and a Unity
+  program can always be used from another place under another name.
+- When a changed Python test is in a class that other code names, the engine SHALL
+  report the same finding for the test, because another class can inherit it.
+- The engine SHALL treat a changed blank line as no change. This does not hold for a
+  blank line in a string or a comment, directly below a comment, or after a line that
+  ends in a backslash: there it can change a value, part a tag from its declaration,
+  or end a statement. A change of indentation is a change.
+- When a C or C++ file calls `RUN_TEST`, `run_test` or `UnityDefaultTestRun` with
+  the name of a function, the engine SHALL treat that function as a test, also when
+  another function than `main` makes the call or another supplied file defines the
+  function. This is wider than FR-051-AC-62, which reads one file at a time.
+- When a C or C++ file with such a call also defines or undefines one of these three
+  names as a macro, outside a literally disabled part, the engine SHALL register no
+  function by the calls in that file. They do what that file says.
+- When the engine ignores the registrations of a file for this reason, the engine SHALL
+  report the file and the line of the definition.
+- For each selected test, the engine SHALL include a filter for a test runner of
+  the test's own language and the kind of that filter.
+- For a Rust test, the filter SHALL be the qualified test name, a substring
+  filter for the Rust test runner.
+- For a Python test, the filter SHALL be the pytest node id
+  `<path>::<class>::<function>`, relative to the repository root, with every
+  enclosing class and without a parameter suffix.
+- For a TypeScript test, the filter SHALL be a regular expression for the
+  test-name option of vitest and jest (`-t`), used together with the path of the
+  test. It is the title with its regular-expression characters escaped, and each
+  part that is computed when the test runs (`${...}`, `%s`, `$name`) replaced by
+  a wildcard. It can match more tests than the selected one, never fewer.
+- When no filter can be expressed for a test, the engine SHALL report that the
+  test has none. This holds for a TypeScript title with no fixed text and for a
+  Python test function nested in another function.
+- For a GoogleTest test, the filter SHALL be a value of `--gtest_filter`:
+  `<suite>.<name>` for `TEST` and `TEST_F`, `*<suite>.<name>/*` for `TEST_P`,
+  `<suite>/*.<name>` for `TYPED_TEST` and `*<suite>/*.<name>` for `TYPED_TEST_P`. A
+  pattern can match more tests than the selected one, never fewer.
+- When a GoogleTest test is disabled, the engine SHALL give a filter of a separate
+  kind, because the program runs the test only with
+  `--gtest_also_run_disabled_tests`.
+- For a CppUTest test, the filter SHALL be the arguments `-sg <group> -sn <name>` of
+  its program, with `-ri` before them for an `IGNORE_TEST`.
+- For a Unity test, the engine SHALL report that the test has no filter: whether a
+  Unity program takes one is decided when it is built.
+- The engine SHALL NOT give a filter of one language's runner for a test in
+  another language.
 - The engine SHALL NOT present a deleted test as a test to run.
 - When a changed symbol has an `implements` relation, the engine SHALL select
   every test whose `verifies` relation carries the same exact id.
@@ -102,15 +202,42 @@ engine.
 - The engine SHALL preserve the full spelling of an id from another repository.
 - The engine SHALL NOT collapse an id from another repository into a local id.
 - When a changed production symbol has no bound `implements` relation, the
-  engine SHALL report it as unlinked.
+  engine SHALL report it as unlinked. When the change only deletes the tag of a
+  symbol that the head revision still holds, the engine SHALL report that symbol as
+  unlinked too. In every covered language except Rust, a test suite and a symbol
+  inside a test or a test suite are not production symbols. In C and C++, these are
+  test suites: a GoogleTest fixture of a test in the same file and a CppUTest group.
+  `main`, `setUp` and `tearDown` of a Unity program and a function that registers
+  Unity tests are its hooks, not production symbols. A C++ namespace is not one
+  either: it only names a scope.
+- When a test changed on the head side verifies an id, the engine SHALL check
+  that id against the supplied specification artifacts as it checks the id of
+  an `implements` relation. An id on the base side of a test is not checked: the
+  change removes or replaces it.
 - The engine SHALL distinguish an id that fails to resolve in supplied
   specification artifacts, an id whose specification is unavailable, and a
   source marker that does not bind to the symbol.
 - Each such finding SHALL name the qualified name of the changed symbol it
   belongs to and the revision side (base or head) of that symbol.
 - The engine SHALL report a path-qualified or otherwise non-binding Rust
-  attribute containing a requirement id as non-binding.
-- The engine SHALL NOT report a non-binding Rust attribute as a successful link.
+  attribute, Python decorator, TypeScript decorator or TypeScript wrapper call
+  containing a requirement id as non-binding, on a production symbol and on a
+  test.
+- When a changed TypeScript test binds no id, the engine SHALL check each id in
+  a string of its body, because a TypeScript test declares its ids in a call.
+- The engine SHALL check each id in the comment block above a changed C or C++
+  symbol that the symbol does not bind, because that block is where it declares its
+  ids. When the symbol binds another id, an id that the specification holds SHALL be
+  reported only when its comment starts as the binding one does. Other text, such as
+  "see FR-002", names a requirement and claims nothing.
+- When a changed TypeScript test binds an id, the engine SHALL check each id in a
+  string that stands in a call of the same name as the binding one.
+- When a changed line of a TypeScript or Python file is in no symbol,
+  the engine SHALL report an id in a string on that line that names no requirement.
+- The engine SHALL NOT report a token as an id when its prefix is one that no
+  supplied specification id has, unless the token is in marker syntax. `UTF-8`
+  is such a token.
+- The engine SHALL NOT report a non-binding marker as a successful link.
 - The engine SHALL use FR-062 binding results and FR-077 mention records for
   this check.
 - The engine SHALL NOT implement a second trace-marker grammar.
@@ -119,11 +246,50 @@ engine.
   unverifiable.
 - The engine SHALL NOT present an incomplete analysis as an empty selection or
   as evidence that remaining tests are unaffected.
+- The engine SHALL report a selection as complete only when all of these hold:
+  - each changed file was read in full, in a covered language, on each side that has
+    changed lines and on the head side;
+  - each changed line is in a selected or deleted test, in code that carries a
+    requirement link, or in a `describe` block that shows all its tests;
+  - for each id that the selection looks up, every test tag in the head revision that
+    names the id was read;
+  - no other finding is reported.
+- When a changed line has none of these outcomes and no finding, the engine SHALL
+  report it as an unmapped change, also when a symbol holds it. A line of a C++
+  namespace outside its members is such a line, and so is a line of a TypeScript test
+  outside any `describe` block whose title is computed.
+- When a changed line holds a symbol with an outcome and also other code of the same
+  body, the engine SHALL report the line as an unmapped change, unless each part of it
+  has an outcome. A line range does not tell which part changed.
+- When a test tag in the head revision names an id that the selection looks up and
+  does not bind, the engine SHALL report the tag with its path, line and symbol,
+  also when the change does not touch the file. Such a tag stands above a Unity
+  function that no supplied file registers, on a test with a syntax error, on a test
+  with a computed title, or on a Python class or module. An id range in a tag is one
+  too. A title, a comment or a docstring that only names the id is no such tag.
+- When the traceability model declares no `verifies` form for a language and the head
+  revision holds tests in it, the engine SHALL report that the test tags of that
+  language are unread when it looks up an id.
+- When a supplied head file in an uncovered language names an id that the selection
+  looks up, in any case and with `_` for `-`, the engine SHALL report the file as
+  unsupported source. Files that hold no tests by their kind are exempt: Markdown,
+  AsciiDoc, reStructuredText, plain text, JSON, TOML, lock files, CSV, SVG, CSS and
+  QSL. Every other file is reported, one without an ending included.
+- The engine never selects a test of the Unity fixture extension, `TEST(group, name)`
+  in a C file, because the C grammar does not follow that macro and extraction reads
+  nothing of the file.
+- When the head revision holds a file that extraction could not read, the engine SHALL
+  report the file for every change, so that the selection is incomplete.
 - The engine SHALL follow extracted caller edges to linked symbols no farther
   than the supplied finite depth when caller following is requested for an
   unlinked changed symbol.
 - When caller following reaches one or more linked symbols, the engine SHALL
   return linked callers at the nearest reached depth.
+- When caller following is requested for a changed symbol in a language other
+  than Rust, the engine SHALL report that the callers of that symbol were not
+  searched.
+- The engine SHALL NOT present a search that was not done as a search that found
+  no callers.
 - The engine SHALL derive caller edges from Rust call-site syntax and the
   extracted Rust symbol identities.
 - The engine SHALL resolve a call site only when its statically named callee
@@ -149,6 +315,7 @@ engine.
   items.
 - The engine SHALL report local files that refer to those upstream changes and
   tests selected through those local references.
+- Dependency-move analysis SHALL select Rust tests only.
 - When dependency-move analysis selects a test, the engine SHALL include the
   upstream-to-local-to-test reason chain.
 - Each dependency-move reason row SHALL include the Rust test-runner filter
@@ -177,25 +344,38 @@ engine.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-099-AC-1 | Given readable base and head revisions, the report maps changed Rust lines on both sides to the containing symbols, includes enclosing containers, and reports deleted base-side and added head-side symbols. An unavailable revision is an explicit error, not an empty report. | Test |
-| FR-099-AC-2 | Every changed line outside an extracted symbol is returned as an unmapped-change record with repository-relative path, revision side, and line range. | Test |
-| FR-099-AC-3 | Every test symbol added or edited by the diff is selected with a Rust test-runner filter and a direct-change reason; a deleted test is not selected. | Test |
+| FR-099-AC-1 | Given readable base and head revisions, the report maps changed lines on both sides to the containing symbols, includes enclosing containers, and reports deleted base-side and added head-side symbols. An unavailable revision is an explicit error, not an empty report. | Test |
+| FR-099-AC-2 | Every changed line outside an extracted symbol is returned as an unmapped-change record with repository-relative path, revision side, and line range. A blank line is not, unless it is in a string or a comment, directly below a comment, or after a continued line. | Test |
+| FR-099-AC-3 | Every test symbol added or edited by the diff is selected with a direct-change reason and, for a Rust test, a Rust test-runner filter; a deleted test is not selected. A test that only loses lines, its tag included, is selected too. | Test |
 | FR-099-AC-4 | For a changed symbol implementing an exact id, the report selects every test verifying that id and lists every other symbol implementing it. A test or symbol with only a different id is not included by this rule. | Test |
 | FR-099-AC-5 | Every selected test and related symbol carries a complete reason chain from a changed path and line range through the relevant symbol and exact relation id; a directly edited test carries its direct-change chain. | Test |
 | FR-099-AC-6 | Requirement-level ids match only the same normalized requirement-level id and do not expand to criterion ids; criterion ids match only the same normalized criterion id; repository-prefixed ids remain distinct from local ids. | Test |
 | FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. Each such finding names its changed symbol and revision side. | Test |
 | FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. | Test |
 | FR-099-AC-9 | Caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
-| FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. | Test |
+| FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. Only Rust tests are selected, also when a test in another language names the changed item. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
+| FR-099-AC-12 | For a changed `.ts`, `.tsx` or `.py` file, the report gives changed symbols on both sides, directly edited tests, tests verifying an exact id that changed code implements, and other code implementing it, also when the changed code and the test are in different covered languages. A line outside every declared symbol is an unmapped change, not a change of the whole file. | Test |
+| FR-099-AC-13 | Given a test added in TypeScript, Python or Rust with a tag that names no requirement in the supplied specification, the report has an unresolved-id finding with the id, path, test and head side; the same test with an existing id has no tag finding. The same holds for an `implements` tag in TypeScript and Python. A change of the tag line alone is checked too. A wrong tag that the change removes from a test is not a finding. | Test |
+| FR-099-AC-14 | In TypeScript and Python, a changed production symbol without a link is unlinked, a decorator or wrapper that carries an id and does not bind is non-binding, and neither a test suite nor a helper inside a test is reported as unlinked. A token such as `UTF-8` is not reported as an unresolved id. | Test |
+| FR-099-AC-15 | A selected Python test has a pytest node id and a selected TypeScript test has an escaped title pattern in which computed parts are wildcards; each filter names its kind. A test with no expressible filter says so and has no filter. No test outside Rust has a Rust filter. | Test |
+| FR-099-AC-16 | Given a caller-search depth and a changed unlinked TypeScript or Python function, the caller-search result for that function says that its language is not searched, and the report is incomplete. A Rust call is never resolved to a symbol of another language. | Test |
+| FR-099-AC-17 | Each changed file has a status for each revision side that holds it, also for a side without changed lines, and a side without the file is reported when the change has no lines. An uncovered language, a language left out of the build, a file that cannot be parsed, a file with a tolerated syntax error, inside a linkage guard too, or an unread definition, a changed path without supplied source, and a language without a declared `verifies` form are each told apart from an analyzed file, and each makes the report incomplete when tests or tags could be missed. A build without one language still selects tests in the others. | Test |
+| FR-099-AC-18 | In a build with the extractor of its language, a changed C or C++ file, headers included, gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, and unlinked symbols. A `.h` read as C++ is reported as C++ and binds the C++ tag forms. A changed header selects the tests of an id that it implements when no source file changed. Code that a literal `#if 0` disables gives no symbol, test or tag finding. A fixture, a CppUTest group, a Unity `main` and a namespace are not reported as unlinked. | Test |
+| FR-099-AC-19 | Given a C or C++ test or production symbol with a comment tag that names no requirement in the supplied specification, the report has an unresolved-id finding; the same symbol with an existing id has no tag finding. This holds for GoogleTest `TEST` and `TEST_F` and for a registered Unity test. A wrong id beside a valid one is a finding, and an id that a comment only refers to is not. | Test |
+| FR-099-AC-20 | In a build without the C or the C++ extractor, a changed file of that language has the status that its language is not in this build, the report names the language as unavailable, and the report is incomplete. | Test |
+| FR-099-AC-21 | A selected GoogleTest `TEST` or `TEST_F` has the filter `<suite>.<name>`; a parameterized or typed one has a pattern that matches each of its instances; a disabled one has a filter of a separate kind. A CppUTest test has the arguments that select it by group and name. A Unity test says that it has no filter. The caller-search result of a C or C++ symbol says that its language is not searched. | Test |
 | FR-099-AC-22 | Caller following needs memory in proportion to the source and to the symbol paths, however its calls and scopes nest: 15,000 generic callees inside one another, 20,000 chained calls, and 500 calls below 1,000 nested modules. The callees of a file that hold another call, taken from the last call on, are kept up to 1 MiB in total. A callee beyond that is unresolved, is listed as `...` and its last name, and keeps its line. | Test |
+| FR-099-AC-23 | A test tag for a looked-up id that is not read makes the report incomplete and is named, in an unchanged file too: on a C++ test with a syntax error, on a TypeScript test with a computed title, on a Python class or module, on a Unity function without a supplied runner, in a language without a declared `verifies` form, and in any uncovered file whose kind is not exempt. A tag that binds, an id used as data, and an id in a document are not named. A C file with a test of the Unity fixture extension is reported as unavailable. | Test |
+| FR-099-AC-24 | A Unity function that a supplied file registers, in another file or in a helper of `main`, is a test: it is selected by its id and its wrong id is a finding. A repository with separate runner files gives a complete selection for an unrelated change. A changed Unity hook selects the tests of its program. A file that defines or undefines a registration macro registers nothing and is reported. | Test |
+| FR-099-AC-25 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A test that shares its line with an unread test leaves the line open. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
 
 ## Dependencies
 
 - **Upstream**: [FR-062](./FR-062-implements-relation.md) supplies the
   requirement-to-production-code relation; [FR-077](./FR-077-trace-search-index.md)
   supplies exact forward and inverse lookup over the existing relations and
-  mentions; [FR-051](./FR-051-source-symbol-extraction.md) supplies structural
-  Rust symbols and source spans.
+  mentions; [FR-051](./FR-051-source-symbol-extraction.md) supplies the
+  symbols and source spans of each covered language.
 - **Downstream**: the quire-cli impact command presents this report; the
   engine and CLI contracts are specified separately.
