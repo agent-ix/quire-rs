@@ -377,7 +377,8 @@ pub(crate) struct RawSymbol {
 }
 
 /// The language an extension binds to, or `None` for a file the extractor
-/// ignores. QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
+/// ignores. A `.h` is C here; [`extract_file`] can read it as C++ instead
+/// (FR-051-AC-71). QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
 /// plain JavaScript is out of scope (FR-051 names Rust, Python, and TypeScript).
 #[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60")]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
@@ -700,7 +701,8 @@ impl SymbolExtraction {
         "FR-051-AC-58",
         "FR-051-AC-59",
         "FR-051-AC-60",
-        "FR-051-AC-61"
+        "FR-051-AC-61",
+        "FR-051-AC-71"
     )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
         // FR-051-AC-29: a build without the language's adapter cannot measure
@@ -724,6 +726,9 @@ impl SymbolExtraction {
             allow(unused_mut)
         )]
         let mut unread: Vec<(usize, &str, String)> = Vec::new();
+        // A `.h` can turn out to be C++ (FR-051-AC-71).
+        #[cfg_attr(not(feature = "c-symbols"), allow(unused_mut))]
+        let mut language = language;
         let mut unbalanced_braces = false;
         let parsed: Option<Result<Vec<RawSymbol>, String>> = match language {
             SourceLanguage::Qsl => {
@@ -778,10 +783,14 @@ impl SymbolExtraction {
                 None
             }
             #[cfg(feature = "c-symbols")]
-            SourceLanguage::C => Some(c::parse(&source).map(|parsed| {
-                unread = parsed.unread;
-                parsed.symbols
-            })),
+            SourceLanguage::C => {
+                let (read_as, parsed) = c::parse_file(path, &source);
+                language = read_as;
+                Some(parsed.map(|parsed| {
+                    unread = parsed.unread;
+                    parsed.symbols
+                }))
+            }
             #[cfg(not(feature = "c-symbols"))]
             SourceLanguage::C => {
                 self.record_unavailable(language);

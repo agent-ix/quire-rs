@@ -7,10 +7,22 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
-These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522).
+These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- A C++ header named `.h` is read as C++ in a build with both features when the C
+  grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
+  not (FR-051-AC-71). A class with a base, a template or an `enum class` made the
+  whole header unreadable, and a plain class or a namespace was left out with a
+  warning. The symbols of such a header have the language `cpp`, so a trace tag in it
+  needs a `cpp` tag form. A header that the C grammar reads without a fault gives what
+  it gave before. A valid C header that only the C++ grammar can read, because of its
+  macros, gave no symbols before and is now read as C++ too.
+- A Unity `RUN_TEST` in `main` of a function that the file does not define, or
+  defines more than once, gives an `unbound-registration` warning with its line and
+  makes nothing a test (FR-051-AC-72). It made the whole file unreadable before, with
+  all its other tests.
 - Code that a literal `#if 0` disables, or that stands in the `#else` of a literal
   `#if 1`, gives no symbols, tests or claims in C and C++ (FR-051-AC-70). A test or
   an `implements` comment in such code counted before.
@@ -35,6 +47,11 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522).
 
 ### Known limits
 
+- An edit that makes a `.h` read as C++ instead of C, such as a class added to a C
+  header, changes the language in the ids of all its symbols (FR-051-AC-57).
+- A Unity `main` in a `.h` that is read as C++ registers no test.
+- A class inside a function body of a `.h` that the C grammar otherwise follows is not
+  listed, as before.
 - `DEFINE(*check_led())(int x) { }` at file level reads the same as a function that
   returns a function pointer. It is listed as `check_led` and can take a claim or a
   test registration.
@@ -46,9 +63,9 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522).
   are all one bare name. It gives an `unnamed-declaration` warning and is not listed.
   That is `row_t get(row_t, col_t) { return 0; }`, which C23 allows and gcc accepted
   before, `inline Status on(Event, Context) { return Status(); }` in a C++ header
-  named `.h`, and the old form `row_t get(a, b) { }` that declares no parameter. A
-  name for one parameter avoids it. A function that returns a built-in type,
-  `size_t` or a pointer is listed.
+  named `.h` that the C grammar otherwise follows, and the old form
+  `row_t get(a, b) { }` that declares no parameter. A name for one parameter avoids
+  it. A function that returns a built-in type, `size_t` or a pointer is listed.
 - Only the literals `0` and `1` are read as conditions. `#if (0)` and `#if FEATURE`
   leave both branches in place, and a disabled branch that holds text the grammar
   cannot read still makes the whole file unreadable, which is reported.
