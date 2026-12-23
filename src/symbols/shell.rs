@@ -94,6 +94,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
         end_line: line_count,
         container: None,
         tag_comments: header,
+        body_calls: Vec::new(),
         ignored: false,
     }];
     for function in functions {
@@ -109,6 +110,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
             end_line: function.end_line,
             container: function.container,
             tag_comments: block,
+            body_calls: Vec::new(),
             ignored: false,
         });
     }

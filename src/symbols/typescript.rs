@@ -172,7 +172,10 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{leading_span, RawSymbol, SourceAttribute, SymbolKind};
+use super::{
+    annotation_comments, leading_span, marker_node, marker_text, RawSymbol, SourceAttribute,
+    SymbolKind,
+};
 use crate::traceability::TraceMarkerSyntax;
 
 /// What one TypeScript file yields.
@@ -241,6 +244,7 @@ pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, Strin
         end_line: line_count,
         container: None,
         tag_comments: Vec::new(),
+        body_calls: Vec::new(),
         ignored: false,
     }];
 
@@ -346,14 +350,204 @@ fn unattached_calls(root: Node, source: &str) -> Result<Vec<SourceAttribute>, St
         .collect())
 }
 
-/// A node as a candidate: its exact source text and 1-based start line.
+/// The names that the file binds to a whole module: `import * as ns` and
+/// `import ns = require(...)`.
+fn module_namespaces<'s>(root: Node, source: &'s str) -> BTreeSet<&'s str> {
+    let mut names = BTreeSet::new();
+    let mut cursor = root.walk();
+    for import in root
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "import_statement")
+    {
+        descend(import, (), |place, ()| {
+            let node = place.node();
+            if matches!(node.kind(), "namespace_import" | "import_require_clause") {
+                let mut inner = node.walk();
+                let name = node
+                    .named_children(&mut inner)
+                    .find(|child| child.kind() == "identifier");
+                names.extend(name.map(|name| node_text(name, source)));
+                return Below::Nothing;
+            }
+            Below::All(())
+        });
+    }
+    names
+}
+
+/// Whether `node` can be an argument of a marker: an id written out, or a name
+/// for one. An argument that holds code is none, which also keeps the text of
+/// all candidates of a file in proportion to its length (FR-051-AC-75).
+fn is_marker_argument(node: Node) -> bool {
+    let is_leaf = |node: Node| matches!(node.kind(), "string" | "identifier" | "number");
+    let mut cursor = node.walk();
+    match node.kind() {
+        "template_string" => node
+            .named_children(&mut cursor)
+            .all(|child| child.kind() != "template_substitution"),
+        "array" => node
+            .named_children(&mut cursor)
+            .all(|child| child.kind() == "comment" || is_leaf(child)),
+        "member_expression" => {
+            let mut object = node.child_by_field_name("object");
+            while let Some(inner) = object.filter(|o| o.kind() == "member_expression") {
+                object = inner.child_by_field_name("object");
+            }
+            object.is_some_and(|o| matches!(o.kind(), "identifier" | "this"))
+        }
+        _ => is_leaf(node),
+    }
+}
+
+/// `call` as a marker candidate (FR-051-AC-76): a call of a plain name, or of a
+/// member of a whole module, then written from the member's name on. A member of
+/// any other value is no marker.
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn marker_call(call: Node, source: &str, namespaces: &BTreeSet<&str>) -> Option<SourceAttribute> {
+    let function = call.child_by_field_name("function")?;
+    let name = match function.kind() {
+        "identifier" => function,
+        "member_expression" => {
+            let object = function.child_by_field_name("object")?;
+            if object.kind() != "identifier" || !namespaces.contains(node_text(object, source)) {
+                return None;
+            }
+            function.child_by_field_name("property")?
+        }
+        _ => return None,
+    };
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let written_out = arguments.kind() == "arguments"
+        && arguments
+            .named_children(&mut cursor)
+            .all(|child| child.kind() == "comment" || is_marker_argument(child));
+    let line = name.start_position().row + 1;
+    written_out.then(|| marker_text(source, name.start_byte(), line, call))
+}
+
+/// Whether `arguments` hold exactly one value.
+fn has_one_argument(arguments: Node) -> bool {
+    let mut cursor = arguments.walk();
+    let values = arguments
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() != "comment");
+    values.take(2).count() == 1
+}
+
+/// The one argument of `call`, when it has exactly one and it is a call.
+fn sole_call_argument(call: Node) -> Option<Node> {
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut values = arguments
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() != "comment");
+    let value = values.next()?;
+    (values.next().is_none() && value.kind() == "call_expression").then_some(value)
+}
+
+/// Whether each curried call seen so far wraps a registration, by node id.
+type Wrappers = HashMap<usize, bool>;
+
+/// Whether `place` is the callee of a call that wraps a registration, however
+/// many wrappers lie between: a marker that belongs to that registration and
+/// not to the test around it. A wrapper around any other call is no such thing.
+/// One answer holds for every wrapper of a chain, so each chain is walked once
+/// (FR-051-AC-75).
+#[implements("FR-051-AC-75", "FR-051-AC-77")]
+fn wraps_a_registration(
+    place: Place<'_, '_>,
+    source: &str,
+    callees: &mut Callees,
+    wrappers: &mut Wrappers,
+) -> bool {
+    let Some(outer) = place
+        .parent()
+        .map(Place::node)
+        .filter(|outer| callee_call(*outer) == Some(place.node()))
+    else {
+        return false;
+    };
+    let mut chain = Vec::new();
+    let mut current = outer;
+    let wraps = loop {
+        if let Some(known) = wrappers.get(&current.id()) {
+            break *known;
+        }
+        chain.push(current.id());
+        let Some(wrapped) = sole_call_argument(current) else {
+            break false;
+        };
+        if registration(wrapped, source, callees).is_some() {
+            break true;
+        }
+        if callee_call(wrapped).is_none() {
+            break false;
+        }
+        current = wrapped;
+    };
+    wrappers.extend(chain.into_iter().map(|id| (id, wraps)));
+    wraps
+}
+
+/// The marker candidates of the calls that wrap the registration at `place`
+/// (FR-051-AC-77): `trace("A")(it(...))`, however many wrap one another.
+fn wrapping_markers(
+    place: Place<'_, '_>,
+    source: &str,
+    namespaces: &BTreeSet<&str>,
+) -> Vec<SourceAttribute> {
+    let mut markers = Vec::new();
+    let mut current = place;
+    while let Some(outer) = current
+        .parent()
+        .filter(|p| p.node().kind() == "arguments" && has_one_argument(p.node()))
+        .and_then(Place::parent)
+    {
+        let Some(callee) = callee_call(outer.node()) else {
+            break;
+        };
+        markers.extend(marker_call(callee, source, namespaces));
+        current = outer;
+    }
+    markers
+}
+
+/// The source with everything but its comments blanked, bytes and lines kept:
+/// the annotation channel of FR-051-AC-49, read off the same syntax tree as the
+/// binding (AC-79), so a quote in a regular expression hides no comment.
+#[implements("FR-051-AC-79")]
+pub(crate) fn comment_channel(source: &str) -> Option<String> {
+    // The TSX grammar reads JSX, which the TypeScript grammar does not; a file
+    // that uses `<T>value` assertions is read by the latter.
+    let parsed = [Language::TypeScript, Language::Tsx]
+        .into_iter()
+        .filter_map(|language| parse_file(language, "<source>", source).ok())
+        .min_by_key(|parsed| parsed.diagnostic().is_some())?;
+    let mut channel: Vec<u8> = source
+        .bytes()
+        .map(|b| if matches!(b, b'\n' | b'\r') { b } else { b' ' })
+        .collect();
+    descend(parsed.root_node(), (), |place, ()| {
+        let node = place.node();
+        if node.kind() != "comment" {
+            return Below::All(());
+        }
+        let range = node.byte_range();
+        if let (Some(into), Some(from)) =
+            (channel.get_mut(range.clone()), source.as_bytes().get(range))
+        {
+            into.copy_from_slice(from);
+        }
+        Below::Nothing
+    });
+    String::from_utf8(channel).ok()
+}
+
+/// A node as a candidate: its source text, comments blanked, and 1-based start
+/// line.
 fn node_candidate(node: Node, source: &str) -> Option<SourceAttribute> {
-    node.utf8_text(source.as_bytes())
-        .ok()
-        .map(|text| SourceAttribute {
-            text: text.to_string(),
-            line: node.start_position().row + 1,
-        })
+    Some(marker_node(source, node))
 }
 
 /// The decorators of a class declaration, in source order: those written before
@@ -597,6 +791,10 @@ struct Scope {
     ignored: bool,
     /// The number of symbols around the place.
     depth: usize,
+    /// The index of the test whose own code the place is in: `None` outside a
+    /// registration, and inside a declaration that is a symbol of its own
+    /// (FR-051-AC-76).
+    test: Option<usize>,
 }
 
 impl Scope {
@@ -629,6 +827,7 @@ impl Scope {
             end_line: node.end_position().row + 1,
             container: Some(self.container.to_string()),
             tag_comments: Vec::new(),
+            body_calls: Vec::new(),
             ignored,
         }
     }
@@ -664,12 +863,15 @@ const SUITE_NAMES: &[&str] = &["describe", "suite", "xdescribe"];
 #[implements("FR-051-AC-75")]
 fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Result<(), String> {
     let mut callees = Callees::default();
+    let mut wrappers = Wrappers::default();
     let mut outcome = Ok(());
+    let namespaces = module_namespaces(root, source);
     let top = Scope {
         container: Rc::from(module),
         class: None,
         ignored: false,
         depth: 0,
+        test: None,
     };
     descend(root, top, |place, scope| {
         let node = place.node();
@@ -708,8 +910,21 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
             "lexical_declaration" | "variable_declaration" => {
                 mint_arrow_const_declarators(place, source, scope, out);
             }
+            // What a nested declaration encloses is its own code (AC-77).
+            "variable_declarator" if names_a_function_or_class(node) => inside.test = None,
+            "generator_function_declaration" => inside.test = None,
             "call_expression" => {
-                if let Some(found) = registration(node, source, &mut callees) {
+                let found = registration(node, source, &mut callees);
+                if found.is_none()
+                    && !wraps_a_registration(place, source, &mut callees, &mut wrappers)
+                {
+                    let test = scope.test.and_then(|at| out.get_mut(at));
+                    if let Some(test) = test {
+                        test.body_calls
+                            .extend(marker_call(node, source, &namespaces));
+                    }
+                }
+                if let Some(found) = found {
                     let ignored = found.ignored || scope.ignored;
                     let kind = match found.kind {
                         RegistrationKind::Test => SymbolKind::TestFunction,
@@ -719,12 +934,27 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                             SymbolKind::Container
                         }
                     };
-                    out.push(scope.symbol_at(stmt_anchor(place), found.title, kind, ignored));
+                    let anchor = stmt_anchor(place);
+                    let mut symbol = scope.symbol_at(anchor, found.title, kind, ignored);
+                    inside.test = None;
+                    if kind == SymbolKind::TestFunction {
+                        inside.test = Some(out.len());
+                        symbol.attributes = wrapping_markers(place, source, &namespaces);
+                        symbol.tag_comments =
+                            annotation_comments(source, anchor.before(), symbol.leading_line);
+                    }
+                    out.push(symbol);
                 }
             }
             _ => {}
         }
         if out.len() > known {
+            if !matches!(
+                node.kind(),
+                "call_expression" | "lexical_declaration" | "variable_declaration"
+            ) {
+                inside.test = None;
+            }
             if scope.depth == MAX_SCOPES {
                 outcome = Err(too_many_scopes(node));
                 return Below::Stop;
@@ -734,6 +964,23 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
         Below::Named(inside)
     });
     outcome
+}
+
+/// Whether `declarator` binds a name to a function or a class, a symbol of its
+/// own or not (FR-051-AC-77).
+#[implements("FR-051-AC-76", "FR-051-AC-77")]
+fn names_a_function_or_class(declarator: Node) -> bool {
+    let named = declarator
+        .child_by_field_name("name")
+        .is_some_and(|name| name.kind() == "identifier");
+    named
+        && declarator
+            .child_by_field_name("value")
+            .is_some_and(|value| {
+                value.kind() == "class"
+                    || is_function_value(value)
+                    || wrapper_chain(value).is_some()
+            })
 }
 
 /// Mint a symbol for every `const`/`let`/`var` declarator in `decl` whose
