@@ -20,7 +20,7 @@ When the local mutation-verification lane runs, quire-rs SHALL execute the relev
 ## Scope
 
 - Applies to: parser primitives (`src/parser/`), the DSL evaluator (`src/extract/`), and the edge harvester.
-- Operational context: an explicitly invoked local pre-release verification run; this requirement does not require a CI schedule.
+- Operational context: a local run that a person or an agent starts with `make mutants`. No gate, schedule or release step starts it, so a release is no evidence that mutation testing ran.
 - Not applied to: mutations that cannot compile or cannot be executed; the retained results identify these as unviable rather than as killed.
 
 ## Rationale

@@ -818,7 +818,7 @@ If the syncer violates this contract (non-atomic writes, malformed YAML, etc.), 
 | ~~`cargo miri test --lib`~~ **RETIRED** (ADR 0006) | Removed — zero first-party `unsafe` (now compile-enforced by `forbid`); dependency UB → cargo-audit; Miri false-positived on rayon | [NFR-012](./non-functional/NFR-012-miri-ub-check.md) (retired) |
 | **`kani` on small position and decision logic** | Bounded proofs of byte ranges, columns, outcome combination and calendar dates; no proof of the parser or of coverage | [NFR-022](./non-functional/NFR-022-bounded-proofs.md) |
 | **`cargo-mutants` on high-value paths** | Test-quality validation | [NFR-013](./non-functional/NFR-013-mutation-testing.md) |
-| **`cargo-audit` daily + on PR** | RustSec advisory check | [NFR-014](./non-functional/NFR-014-advisory-checking.md) |
+| **`cargo-audit` on demand** | RustSec advisory check | [NFR-014](./non-functional/NFR-014-advisory-checking.md) |
 | **`TSAN` on the Python extension** *(v0.3)* | Data races in the GIL-release window ([FR-023](./functional/FR-023-python-binding-surface.md)) | [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) |
 | **`ASAN` on the Python extension** *(v0.3)* | Memory errors in FFI object handoff ([FR-023](./functional/FR-023-python-binding-surface.md)) | [NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md) |
 
@@ -842,9 +842,9 @@ The v0.3 surface — rayon data-parallelism ([FR-024](./functional/FR-024-parall
 ### Implementation notes
 
 - Fuzzing ([NFR-011](./non-functional/NFR-011-fuzz-testing.md)) runs on demand (`make fuzz`), not per pull request; no release step starts it.
-- Mutation testing ([NFR-013](./non-functional/NFR-013-mutation-testing.md)) is explicitly invoked before release — NOT per-PR.
+- Mutation testing ([NFR-013](./non-functional/NFR-013-mutation-testing.md)) runs on demand (`make mutants`), not per pull request; no release step starts it.
 - **TSAN + ASAN ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md))** run through manual dispatch after local checks.
-- `make ci` runs the standard checks locally. `make hardening` runs the hardening checks locally for pre-tag verification, including `make sanitize`.
+- `make ci` runs the standard checks locally. `make hardening` runs the hardening checks locally, including `make sanitize`; nothing starts it before a tag.
 - **Miri retired (ADR 0006):** first-party `unsafe` is compile-impossible via `#![forbid(unsafe_code)]` ([NFR-003-AC-5](./non-functional/NFR-003-zero-unsafe.md)), so there is no first-party UB surface; dependency advisories are covered by `cargo-audit` ([NFR-014](./non-functional/NFR-014-advisory-checking.md)). The `python`-feature binding layer is covered by the pytest harness ([FR-023](./functional/FR-023-python-binding-surface.md)) + the sanitizer lanes ([NFR-018](./non-functional/NFR-018-ffi-sanitizer-lanes.md)).
 - Discovered crashes / UB / advisory hits are P0 — fix or contain before next release.
 
