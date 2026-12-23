@@ -46,6 +46,12 @@ mod lean_symbols;
 mod legacy_implements_warning;
 mod located_findings;
 mod markdown_validation;
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+mod marker_syntax;
 #[cfg(unix)]
 mod mutation_target;
 mod no_hidden_recompile;
