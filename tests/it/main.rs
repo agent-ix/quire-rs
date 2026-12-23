@@ -10,6 +10,8 @@ mod assurance_export;
 mod audit_table;
 mod bundle_validate;
 mod c_cpp_symbols;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+mod c_family_evidence;
 mod clause_publishable;
 mod combinatorial;
 mod core_record;
@@ -87,6 +89,8 @@ mod semantic_surface;
 mod semantic_systems;
 #[cfg(feature = "shell-symbols")]
 mod shell_symbols;
+#[cfg(feature = "python-symbols")]
+mod source_kinds;
 #[cfg(any(
     feature = "rust-symbols",
     all(feature = "python-symbols", feature = "typescript-symbols")
