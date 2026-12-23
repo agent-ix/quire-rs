@@ -102,7 +102,9 @@ engine.
 - When a changed test is in a file whose `verifies` tags are unread,
   the engine SHALL report a finding.
 - The engine SHALL map changed lines in both revisions to the symbols
-  whose source spans contain them. When a changed symbol is nested in a
+  whose source spans contain them. The span of a symbol starts at the
+  attributes, decorators and comments attached to it, so that a change of a tag
+  alone changes the symbol. When a changed symbol is nested in a
   container, the engine SHALL also include enclosing extracted containers
   that carry requirement links relevant to that change.
 - The engine SHALL represent deleted symbols from the base revision.
@@ -250,7 +252,7 @@ engine.
 | FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
 | FR-099-AC-12 | For a changed `.ts`, `.tsx` or `.py` file, the report gives changed symbols on both sides, directly edited tests, tests verifying an exact id that changed code implements, and other code implementing it, also when the changed code and the test are in different covered languages. A line outside every declared symbol is an unmapped change, not a change of the whole file. | Test |
-| FR-099-AC-13 | Given a test added in TypeScript, Python or Rust with a tag that names no requirement in the supplied specification, the report has an unresolved-id finding with the id, path, test and head side; the same test with an existing id has no tag finding. The same holds for an `implements` tag in TypeScript and Python. A wrong tag that the change removes from a test is not a finding. | Test |
+| FR-099-AC-13 | Given a test added in TypeScript, Python or Rust with a tag that names no requirement in the supplied specification, the report has an unresolved-id finding with the id, path, test and head side; the same test with an existing id has no tag finding. The same holds for an `implements` tag in TypeScript and Python. A change of the tag line alone is checked too. A wrong tag that the change removes from a test is not a finding. | Test |
 | FR-099-AC-14 | In TypeScript and Python, a changed production symbol without a link is unlinked, a decorator or wrapper that carries an id and does not bind is non-binding, and neither a test suite nor a helper inside a test is reported as unlinked. A token such as `UTF-8` is not reported as an unresolved id. | Test |
 | FR-099-AC-15 | A selected Python test has a pytest node id and a selected TypeScript test has an escaped title pattern in which computed parts are wildcards; each filter names its kind. A test with no expressible filter says so and has no filter. No test outside Rust has a Rust filter. | Test |
 | FR-099-AC-16 | Given a caller-search depth and a changed unlinked TypeScript or Python function, the caller-search result for that function says that its language is not searched, and the report is incomplete. A Rust call is never resolved to a symbol of another language. | Test |

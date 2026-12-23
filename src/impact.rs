@@ -9,8 +9,18 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
-use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
+use crate::symbols::{
+    extract_file, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
+    SymbolExtraction, SymbolKind,
+};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
+
+mod files;
+mod filter;
+mod links;
+
+pub use files::{FileAnalysis, FileAnalysisStatus, TagRelation};
+pub use filter::TestFilter;
 
 /// Inclusive, one-based changed line range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -129,15 +139,16 @@ pub enum ImpactReason {
     },
 }
 
-/// Test selected for the Rust runner.
+/// Test selected for the runner of its own language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SelectedTest {
     /// Test path.
     pub path: String,
     /// Qualified test name.
     pub name: String,
-    /// Runner substring filter.
-    pub filter: String,
+    /// How to run this test alone.
+    #[serde(flatten)]
+    pub filter: TestFilter,
     /// Additive selection reasons.
     pub reasons: Vec<ImpactReason>,
 }
@@ -204,12 +215,18 @@ pub enum ImpactFinding {
         /// Revision side of that changed symbol.
         side: RevisionSide,
     },
-    /// Source is outside the Rust-only support boundary.
+    /// The source is in a language that impact analysis does not cover.
     UnsupportedSource { path: String },
     /// Existing trace search could not prove a complete result.
     TraceSearchUnavailable { trace_id: String, reason: String },
     /// Caller following encountered a truncated call graph or unresolved call.
     CallerSearchIncomplete { path: String, symbol: String },
+    /// A changed test is in a file whose tags of this relation were not read.
+    UnreadTags {
+        path: String,
+        side: RevisionSide,
+        relation: TagRelation,
+    },
 }
 
 /// Deterministically ordered impact report.
@@ -219,6 +236,8 @@ pub struct ImpactReport {
     pub base_revision: String,
     /// Head revision label.
     pub head_revision: String,
+    /// The analysis status of each changed file on each side.
+    pub changed_files: Vec<FileAnalysis>,
     /// Changed symbols on each side.
     pub changed_symbols: Vec<ChangedSymbol>,
     /// Unmapped changed ranges.
@@ -242,6 +261,8 @@ pub struct CallerSearch {
     pub changed_path: String,
     /// Qualified changed symbol.
     pub changed_symbol: String,
+    /// Whether callers were searched. The other members are empty when not.
+    pub status: CallerSearchStatus,
     /// Requested maximum caller depth.
     pub depth_limit: usize,
     /// Nearest linked callers and their test evidence.
@@ -250,6 +271,16 @@ pub struct CallerSearch {
     pub unresolved_calls: Vec<UnresolvedCallSite>,
     /// Whether additional caller edges remained beyond `depth_limit`.
     pub truncated: bool,
+}
+
+/// Whether callers of a changed symbol were searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerSearchStatus {
+    /// The call graph was searched.
+    Searched,
+    /// The engine has no call graph for the language of the symbol.
+    LanguageNotSearched,
 }
 
 /// A linked caller reached during caller following.
@@ -419,7 +450,8 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
         });
     }
 
-    let local_extraction = extract_snapshot(input.head);
+    let local_extraction =
+        extract_snapshot(input.head, |language| language == SourceLanguage::Rust);
     let mut references = BTreeSet::new();
     let mut reasons = BTreeSet::new();
     let extraction_available = local_extraction.require_available().is_ok();
@@ -876,13 +908,19 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             });
         }
     }
-    let base_extraction = extract_snapshot(base);
-    let head_extraction = extract_snapshot(head);
+    let mut base_extraction = extract_snapshot(base, |_| true);
+    let mut head_extraction = extract_snapshot(head, |_| true);
+    // Reported below, so that trace search still answers for the languages this
+    // build does read.
+    let base_unavailable = std::mem::take(&mut base_extraction.unavailable_languages);
+    let head_unavailable = std::mem::take(&mut head_extraction.unavailable_languages);
+    let spec_ids = links::SpecIds::new(input.available_spec_ids, input.unavailable_spec_ids);
     let base_graph = trace::bind(&base_extraction, input.traceability);
     let head_graph = trace::bind(&head_extraction, input.traceability);
     let mut report = ImpactReport {
         base_revision: base.revision.clone(),
         head_revision: head.revision.clone(),
+        changed_files: Vec::new(),
         changed_symbols: Vec::new(),
         unmapped_changes: Vec::new(),
         selected_tests: Vec::new(),
@@ -893,22 +931,25 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     };
     let mut selected: BTreeMap<(String, String), BTreeSet<ImpactReason>> = BTreeMap::new();
     let mut related = BTreeSet::new();
-    for (side, extraction) in [
-        (RevisionSide::Base, &base_extraction),
-        (RevisionSide::Head, &head_extraction),
+    for (side, extraction, unavailable) in [
+        (RevisionSide::Base, &base_extraction, &base_unavailable),
+        (RevisionSide::Head, &head_extraction, &head_unavailable),
     ] {
-        for diagnostic in &extraction.diagnostics {
+        for diagnostic in extraction
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| !is_repeated_title(diagnostic))
+        {
             report.findings.push(ImpactFinding::ExtractionUnavailable {
                 path: diagnostic.path.clone(),
                 side,
                 reason: diagnostic.reason.clone(),
             });
         }
-        if !extraction.unavailable_languages.is_empty() {
+        if !unavailable.is_empty() {
             report.findings.push(ImpactFinding::LanguagesUnavailable {
                 side,
-                languages: extraction
-                    .unavailable_languages
+                languages: unavailable
                     .iter()
                     .map(|language| language.as_str().to_string())
                     .collect(),
@@ -916,6 +957,25 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         }
     }
     for change in input.changes {
+        report_file_status(
+            change,
+            [
+                (
+                    RevisionSide::Base,
+                    base,
+                    &base_extraction,
+                    &base_unavailable,
+                ),
+                (
+                    RevisionSide::Head,
+                    head,
+                    &head_extraction,
+                    &head_unavailable,
+                ),
+            ],
+            input.traceability,
+            &mut report,
+        );
         for (side, range, extraction, graph) in [
             (
                 RevisionSide::Base,
@@ -931,15 +991,9 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             ),
         ] {
             let Some(range) = range else { continue };
-            let symbols: Vec<&Symbol> = extraction
-                .symbols
-                .iter()
-                .filter(|symbol| {
-                    symbol.path == change.path
-                        && symbol.line <= range.end
-                        && range.start <= symbol.end_line
-                })
-                .collect();
+            let links = links::FileLinks::new(&change.path, side, extraction, graph, &spec_ids);
+            let symbols = links.changed_symbols(range);
+            report.findings.extend(links.file_level_findings(range));
             for uncovered in uncovered_ranges(range, &symbols) {
                 report.unmapped_changes.push(UnmappedChange {
                     path: change.path.clone(),
@@ -951,7 +1005,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                 let ids: Vec<String> = graph
                     .implements
                     .iter()
-                    .filter(|edge| edge.symbol_id == symbol.id)
+                    .filter(|edge| links::owns(symbol, &edge.symbol_id, edge.line))
                     .map(|edge| edge.trace_id.clone())
                     .collect();
                 report.changed_symbols.push(ChangedSymbol {
@@ -975,83 +1029,29 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             changed_lines: range,
                             test_symbol: symbol.qualified_name.clone(),
                         });
-                } else if symbol.kind.carries_implements() && ids.is_empty() {
+                }
+                if ids.is_empty() && links.is_production(symbol) {
                     report.findings.push(ImpactFinding::UnlinkedSymbol {
                         path: symbol.path.clone(),
                         symbol: symbol.qualified_name.clone(),
                         changed_lines: range,
                     });
-                    for mention in graph.mentions.iter().filter(|mention| {
-                        mention.path == symbol.path
-                            && mention.symbol.as_deref() == Some(symbol.qualified_name.as_str())
-                    }) {
-                        let normalized = trace::normalized_trace_id(&mention.trace_id);
-                        let available = input
-                            .available_spec_ids
-                            .iter()
-                            .any(|id| trace::normalized_trace_id(id) == normalized);
-                        let unavailable = input
-                            .unavailable_spec_ids
-                            .iter()
-                            .any(|id| trace::normalized_trace_id(id) == normalized);
-                        let has_nonbinding_attr = symbol.attributes.iter().any(|attribute| {
-                            attribute.line == mention.line
-                                && attribute.text.contains(&mention.trace_id)
-                        });
-                        if unavailable {
-                            report
-                                .findings
-                                .push(ImpactFinding::UnavailableSpecification {
-                                    path: mention.path.clone(),
-                                    trace_id: mention.trace_id.clone(),
-                                    symbol: symbol.qualified_name.clone(),
-                                    side,
-                                });
-                        } else if !available {
-                            report.findings.push(ImpactFinding::UnresolvedId {
-                                path: mention.path.clone(),
-                                trace_id: mention.trace_id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
-                            });
-                        } else if has_nonbinding_attr {
-                            report.findings.push(ImpactFinding::NonBindingMarker {
-                                path: mention.path.clone(),
-                                trace_id: mention.trace_id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
-                                line: mention.line,
-                            });
-                        }
-                    }
                 }
+                let verified = links.verified_ids(symbol);
+                let linked = !ids.is_empty() || !verified.is_empty();
+                report
+                    .findings
+                    .extend(links.unbound_id_findings(symbol, linked));
+                report.findings.extend(verified.iter().filter_map(|id| {
+                    spec_ids.finding(&symbol.path, id, &symbol.qualified_name, side)
+                }));
                 for id in ids {
-                    let normalized_id = trace::normalized_trace_id(&id);
-                    let available = input
-                        .available_spec_ids
-                        .iter()
-                        .any(|candidate| trace::normalized_trace_id(candidate) == normalized_id);
-                    let unavailable = input
-                        .unavailable_spec_ids
-                        .iter()
-                        .any(|candidate| trace::normalized_trace_id(candidate) == normalized_id);
-                    if unavailable {
-                        report
-                            .findings
-                            .push(ImpactFinding::UnavailableSpecification {
-                                path: symbol.path.clone(),
-                                trace_id: id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
-                            });
-                    } else if !available {
-                        report.findings.push(ImpactFinding::UnresolvedId {
-                            path: symbol.path.clone(),
-                            trace_id: id.clone(),
-                            symbol: symbol.qualified_name.clone(),
-                            side,
-                        });
-                    }
+                    report.findings.extend(spec_ids.finding(
+                        &symbol.path,
+                        &id,
+                        &symbol.qualified_name,
+                        side,
+                    ));
                     let matches = match trace_search::search(
                         &head_graph,
                         &head_extraction,
@@ -1078,11 +1078,11 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                                 trace_id: id.clone(),
                             });
                     }
-                    for other in matches
-                        .implements
-                        .into_iter()
-                        .filter(|edge| edge.symbol_id != symbol.id)
-                    {
+                    for other in matches.implements.into_iter().filter(|edge| {
+                        edge.symbol_id != symbol.id
+                            || side == RevisionSide::Head
+                                && !links::owns(symbol, &edge.symbol_id, edge.line)
+                    }) {
                         let reason = ImpactReason::ImplementedId {
                             changed_path: change.path.clone(),
                             changed_lines: range,
@@ -1093,11 +1093,6 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                         related.insert((other.path, other.symbol, id.clone(), reason));
                     }
                 }
-            }
-            if !change.path.ends_with(".rs") {
-                report.findings.push(ImpactFinding::UnsupportedSource {
-                    path: change.path.clone(),
-                });
             }
         }
     }
@@ -1118,14 +1113,21 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             }) else {
                 continue;
             };
-            let search = search_callers(
-                symbol,
-                depth_limit,
-                &caller_data.symbols_by_file,
-                &head_graph,
-                &caller_data,
-            );
-            if search.truncated || !search.unresolved_calls.is_empty() {
+            let search = if symbol.language == SourceLanguage::Rust {
+                search_callers(
+                    symbol,
+                    depth_limit,
+                    &caller_data.symbols_by_file,
+                    &head_graph,
+                    &caller_data,
+                )
+            } else {
+                callers_not_searched(symbol, depth_limit)
+            };
+            if search.status != CallerSearchStatus::Searched
+                || search.truncated
+                || !search.unresolved_calls.is_empty()
+            {
                 report.findings.push(ImpactFinding::CallerSearchIncomplete {
                     path: changed.path.clone(),
                     symbol: changed.name.clone(),
@@ -1190,8 +1192,8 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     report.selected_tests = selected
         .into_iter()
         .map(|((path, name), reasons)| SelectedTest {
+            filter: filter::test_filter(&head_extraction, &path, &name),
             path,
-            filter: name.clone(),
             name,
             reasons: reasons.into_iter().collect(),
         })
@@ -1206,6 +1208,10 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         })
         .collect();
     report.selection_complete = report.findings.is_empty() && report.unmapped_changes.is_empty();
+    report
+        .changed_files
+        .sort_by(|a, b| (&a.path, a.side).cmp(&(&b.path, b.side)));
+    report.changed_files.dedup();
     report.changed_symbols.sort_by(|a, b| {
         (&a.path, a.lines.start, &a.name, a.side).cmp(&(&b.path, b.lines.start, &b.name, b.side))
     });
@@ -1222,12 +1228,97 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     Ok(report)
 }
 
+/// Record the status of one changed file on each side the change touches, with
+/// the finding for a file that was not completely analyzed.
+#[implements("FR-099-AC-8", "FR-099-AC-17")]
+fn report_file_status(
+    change: &FileChange,
+    sides: [(
+        RevisionSide,
+        &SourceSnapshot,
+        &SymbolExtraction,
+        &Vec<SourceLanguage>,
+    ); 2],
+    model: &TraceabilityModel,
+    report: &mut ImpactReport,
+) {
+    if files::covered_language(&change.path).is_none() {
+        report.findings.push(ImpactFinding::UnsupportedSource {
+            path: change.path.clone(),
+        });
+    }
+    let has_lines = change.base.is_some() || change.head.is_some();
+    let is_supplied = sides
+        .iter()
+        .any(|(_, snapshot, _, _)| snapshot.files.contains_key(&change.path));
+    for (side, snapshot, extraction, unavailable) in sides {
+        let lines = match side {
+            RevisionSide::Base => change.base,
+            RevisionSide::Head => change.head,
+        };
+        // A change without lines is a move, a mode change or a file that the
+        // caller could not read: its status is that of each side that holds it.
+        let touched = if has_lines {
+            lines.is_some()
+        } else {
+            !is_supplied || snapshot.files.contains_key(&change.path)
+        };
+        if !touched {
+            continue;
+        }
+        let file =
+            files::analyze_file(&change.path, side, snapshot, extraction, unavailable, model);
+        let gap = match file.status {
+            FileAnalysisStatus::SourceNotSupplied => Some("the source was not supplied"),
+            FileAnalysisStatus::PartlyAnalyzed => {
+                Some("the file has a syntax error, and a symbol inside it could be missing")
+            }
+            // The snapshot or the language already has its own finding.
+            FileAnalysisStatus::Analyzed
+            | FileAnalysisStatus::UncoveredLanguage
+            | FileAnalysisStatus::LanguageNotInBuild
+            | FileAnalysisStatus::Unreadable => None,
+        };
+        report
+            .findings
+            .extend(gap.map(|reason| ImpactFinding::ExtractionUnavailable {
+                path: change.path.clone(),
+                side,
+                reason: reason.to_owned(),
+            }));
+        let has_changed_test = side == RevisionSide::Head
+            && lines.is_some_and(|lines| {
+                extraction.symbols.iter().any(|symbol| {
+                    symbol.path == change.path
+                        && symbol.kind.binds_trace_ids()
+                        && links::overlaps(symbol, lines)
+                })
+            });
+        if has_changed_test && file.unread_tags.contains(&TagRelation::Verifies) {
+            report.findings.push(ImpactFinding::UnreadTags {
+                path: change.path.clone(),
+                side,
+                relation: TagRelation::Verifies,
+            });
+        }
+        report.changed_files.push(file);
+    }
+}
+
+/// Whether the diagnostic only says that a TypeScript or Python file repeats a
+/// name. Titles repeat across suites, and the file was read in full.
+fn is_repeated_title(diagnostic: &SymbolDiagnostic) -> bool {
+    files::covered_language(&diagnostic.path) != Some(SourceLanguage::Rust)
+        && diagnostic.severity == DiagnosticSeverity::Warning
+        && diagnostic.reason.starts_with("symbol-id-collision")
+}
+
 #[implements("FR-099-AC-2")]
 fn uncovered_ranges(changed: LineRange, symbols: &[&Symbol]) -> Vec<LineRange> {
     let mut covered: Vec<(usize, usize)> = symbols
         .iter()
         .filter_map(|symbol| {
-            let start = symbol.line.max(changed.start);
+            let start = symbol.leading_line.max(changed.start);
             let end = symbol.end_line.min(changed.end);
             (start <= end).then_some((start, end))
         })
@@ -1314,7 +1405,11 @@ struct CallerCallGraph<'a> {
 fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a> {
     let mut graph = CallerCallGraph::default();
     let mut functions_by_path: BTreeMap<String, Vec<&Symbol>> = BTreeMap::new();
-    for symbol in &extraction.symbols {
+    for symbol in extraction
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.language == SourceLanguage::Rust)
+    {
         graph
             .symbols_by_file
             .entry(symbol.path.clone())
@@ -1732,6 +1827,20 @@ fn resolve_callee(
     Err("no-exact-symbol-path")
 }
 
+/// The caller-search result of a symbol in a language without a call graph.
+#[implements("FR-099-AC-16")]
+fn callers_not_searched(changed: &Symbol, depth_limit: usize) -> CallerSearch {
+    CallerSearch {
+        changed_path: changed.path.clone(),
+        changed_symbol: changed.qualified_name.clone(),
+        status: CallerSearchStatus::LanguageNotSearched,
+        depth_limit,
+        linked_callers: Vec::new(),
+        unresolved_calls: Vec::new(),
+        truncated: false,
+    }
+}
+
 #[implements("FR-099-AC-9")]
 fn search_callers(
     changed: &Symbol,
@@ -1774,6 +1883,7 @@ fn search_callers(
         return CallerSearch {
             changed_path: changed.path.clone(),
             changed_symbol: changed.qualified_name.clone(),
+            status: CallerSearchStatus::Searched,
             depth_limit,
             linked_callers: reached,
             unresolved_calls: unresolved.into_iter().collect(),
@@ -1862,6 +1972,7 @@ fn search_callers(
     CallerSearch {
         changed_path: changed.path.clone(),
         changed_symbol: changed.qualified_name.clone(),
+        status: CallerSearchStatus::Searched,
         depth_limit,
         linked_callers: reached,
         unresolved_calls: unresolved.into_iter().collect(),
@@ -1872,13 +1983,18 @@ fn search_callers(
 #[implements("FR-099-AC-1")]
 #[implements("FR-099-AC-8")]
 #[implements("FR-099-AC-10")]
-fn extract_snapshot(snapshot: &SourceSnapshot) -> SymbolExtraction {
+#[implements("FR-099-AC-12")]
+fn extract_snapshot(
+    snapshot: &SourceSnapshot,
+    include: impl Fn(SourceLanguage) -> bool,
+) -> SymbolExtraction {
     let mut all = SymbolExtraction::default();
     for (path, source) in &snapshot.files {
-        if !path.ends_with(".rs") {
+        let Some(language) = files::covered_language(path).filter(|language| include(*language))
+        else {
             continue;
-        }
-        let part = extract_file(path, SourceLanguage::Rust, source);
+        };
+        let part = extract_file(path, language, source);
         all.symbols.extend(part.symbols);
         all.files.extend(part.files);
         all.diagnostics.extend(part.diagnostics);
@@ -2083,7 +2199,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(report.selected_tests[0].filter, "added_test");
+        assert_eq!(report.selected_tests[0].filter.as_str(), Some("added_test"));
         assert!(matches!(
             report.selected_tests[0].reasons[0],
             ImpactReason::DirectTestChange { .. }

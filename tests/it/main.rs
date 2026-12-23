@@ -36,6 +36,12 @@ mod formalizes_relation;
 mod frontmatter_owned_keys;
 mod hardening_properties;
 mod id_column_lists;
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+mod impact_languages;
 #[cfg(feature = "rust-symbols")]
 mod implements_relation;
 mod implements_structural;
