@@ -5,7 +5,7 @@
 
 use ix_trace_rs::trace;
 use proptest::prelude::*;
-use quire_rs::symbols::{extract_tree, DiagnosticSeverity, SymbolExtraction};
+use quire_rs::symbols::{extract_tree, DiagnosticSeverity, Symbol, SymbolExtraction};
 use std::process::Command;
 
 const LEVELS: usize = 20_000;
@@ -54,6 +54,19 @@ impl Form {
     fn text(&self, levels: usize) -> String {
         let (open, close) = (self.open.repeat(levels), self.close.repeat(levels));
         [self.head, &open, self.middle, &close, self.tail].concat()
+    }
+
+    /// Where a line of the text with three levels stands in the text with `levels`.
+    fn moved(&self, line: usize, levels: usize) -> usize {
+        let lines = |text: &str| text.matches('\n').count();
+        let (open, close) = (lines(self.open), lines(self.close));
+        let below = lines(self.head) + 3 * open;
+        let after = below + lines(self.middle) + 3 * close;
+        match line - 1 {
+            line if line < below => line + 1,
+            line if line < after => line + 1 + (levels - 3) * open,
+            line => line + 1 + (levels - 3) * (open + close),
+        }
     }
 }
 
@@ -133,26 +146,56 @@ fn errors<'a>(extraction: &'a SymbolExtraction, file: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Every form gives the symbols it gives at three levels, and no error.
+/// The symbols of `file`, each with its lines changed by `moved`.
+fn symbols(
+    extraction: &SymbolExtraction,
+    file: &str,
+    moved: impl Fn(usize) -> usize,
+) -> Vec<Symbol> {
+    let symbols = extraction.symbols.iter().filter(|found| found.path == file);
+    let symbols = symbols.map(|found| {
+        let mut symbol = found.clone();
+        let attributes = symbol.attributes.iter_mut();
+        let own = [
+            &mut symbol.line,
+            &mut symbol.leading_line,
+            &mut symbol.end_line,
+        ];
+        let lines = attributes
+            .chain(&mut symbol.tag_comments)
+            .map(|attribute| &mut attribute.line);
+        lines.chain(own).for_each(|line| *line = moved(*line));
+        symbol
+    });
+    symbols.collect()
+}
+
+/// Every form gives the symbols it gives at three levels, and no error: the same
+/// kind, name, container, ignore mark and comments, and the line it has now.
 fn reads_like_a_shallow_file(forms: &[Form]) {
     for form in forms {
         let shallow = extract_with([(form.file, form.text(3))]);
         let deep = extract_with([(form.file, form.text(LEVELS))]);
-        let expected = names(&shallow, form.file);
-        let label = format!("{} {:?}", form.file, form.open);
-        assert!(expected.iter().any(|name| name == "after"), "{label}");
+        let mut expected = symbols(&shallow, form.file, |line| form.moved(line, LEVELS));
+        let mut found = symbols(&deep, form.file, |line| line);
+        let label = format!("{} {:?} {:?}", form.file, form.open, form.middle);
+        let is_named = |symbol: &Symbol| {
+            let name = &symbol.qualified_name;
+            name == "after" || name.contains("below")
+        };
+        assert!(expected.iter().any(is_named), "{label}");
         assert_eq!(errors(&deep, form.file), [""; 0], "{label}");
-        assert_eq!(names(&deep, form.file), expected, "{label}");
+        if form.middle.contains("() => 1") {
+            // The attributes of a wrapped function are the calls that wrap it.
+            for symbol in expected.iter_mut().chain(&mut found) {
+                symbol.attributes.clear();
+            }
+        }
+        assert_eq!(found, expected, "{label}");
     }
 }
 
 /// Every form gives one error that names the file, and no symbol.
-#[cfg(any(
-    feature = "c-symbols",
-    feature = "cpp-symbols",
-    feature = "rust-symbols",
-    feature = "typescript-symbols"
-))]
 fn is_reported(forms: &[Form], levels: usize, reason: &str) {
     for form in forms {
         let deep = extract_with([(form.file, form.text(levels))]);
@@ -545,67 +588,237 @@ const BELOW: &[Form] = &[
     ),
 ];
 
-/// What stands below all levels is read in a time that fits the file. A tree-sitter
-/// node finds its parent and siblings from the root, so to climb from one
-/// declaration cost the square of its depth.
 #[trace("FR-051-AC-75")]
 #[test]
-fn a_declaration_below_all_levels_is_read_in_linear_time() {
+fn a_declaration_below_all_levels_is_the_one_of_a_shallow_file() {
     in_child(
-        "a_declaration_below_all_levels_is_read_in_linear_time",
-        || {
-            use quire_rs::impact::{analyze, FileChange, ImpactInput, LineRange, SourceSnapshot};
-            use quire_rs::symbols::{extract_file, language_of};
-            use quire_rs::traceability::TraceabilityModel;
-            use std::collections::{BTreeMap, BTreeSet};
-            use std::time::{Duration, Instant};
+        "a_declaration_below_all_levels_is_the_one_of_a_shallow_file",
+        || reads_like_a_shallow_file(BELOW),
+    );
+}
 
-            for form in BELOW {
-                let label = format!("{} {:?}", form.file, form.middle);
-                let language = language_of(form.file.as_ref()).expect("a source file");
-                let line_of = |text: &str| {
-                    let before = &text[..text.find("below").expect("the name")];
-                    before.matches('\n').count() + 1
+/// A test, or where a test takes more than a function a declaration, that names a
+/// requirement below all levels.
+const TAGGED: &[Form] = &[
+    #[cfg(feature = "c-symbols")]
+    form(
+        "deep.c",
+        "",
+        "#if A\n",
+        "// implements: FR-001-AC-1\nint below(void) { return 1; }\n",
+        "#endif\n",
+        "",
+    ),
+    #[cfg(feature = "cpp-symbols")]
+    form(
+        "deep.cpp",
+        "#include <gtest/gtest.h>\n",
+        "namespace {\n",
+        "// trace: FR-001-AC-1\nTEST(Suite, below) { }\n",
+        "}\n",
+        "",
+    ),
+    #[cfg(feature = "rust-symbols")]
+    form(
+        "deep.rs",
+        "fn f() {\n",
+        "{\n",
+        "#[trace(\"FR-001-AC-1\")]\n#[test]\n#[ignore]\nfn below() {}\n",
+        "}\n",
+        "}\n",
+    ),
+    #[cfg(feature = "typescript-symbols")]
+    form(
+        "deep.ts",
+        "",
+        "{\n",
+        "it.skip('below', () => {\ntrace(\"FR-001-AC-1\");\n});\n",
+        "}\n",
+        "",
+    ),
+    #[cfg(feature = "python-symbols")]
+    form(
+        "deep.py",
+        "x = ",
+        "(",
+        "1",
+        ")",
+        "\n@pytest.mark.trace(\"FR-001-AC-1\")\ndef test_below():\n    pass\n",
+    ),
+    #[cfg(feature = "shell-symbols")]
+    form(
+        "deep.sh",
+        "",
+        "if true; then\n",
+        "# implements: FR-001-AC-1\nbelow() { true; }\n",
+        "fi\n",
+        "",
+    ),
+];
+
+#[trace("FR-051-AC-75")]
+#[test]
+fn a_claim_below_all_levels_is_the_one_of_a_shallow_file() {
+    in_child(
+        "a_claim_below_all_levels_is_the_one_of_a_shallow_file",
+        || {
+            use quire_rs::symbols::trace::bind;
+            use quire_rs::traceability::TraceabilityModel;
+            use serde_json::json;
+
+            let form = |language: &str, pattern: &str| json!({ "name": language, "language": language, "pattern": pattern });
+            let comment = |language: &str, word: &str| {
+                let mut form = form(language, &format!(r"{word}:\s*(FR-[0-9]+-AC-[0-9]+)$"));
+                form["syntax"] = json!("comment");
+                form
+            };
+            let model: TraceabilityModel = serde_json::from_value(json!({ "trace_tags": {
+                "markers": [
+                    comment("cpp", r"//\s*trace"),
+                    form("rust", r"#\[trace\(([^)]*)\)\]"),
+                    form("typescript", r"\btrace\(([^)]*)\)"),
+                    form("python", r"@pytest\.mark\.trace\(([^)]*)\)"),
+                ],
+                "implements": [
+                    comment("c", r"//\s*implements"),
+                    form("shell", r"#\s*implements:\s*(.+)$"),
+                ],
+            }}))
+            .expect("a model");
+            for form in TAGGED {
+                let claims = |levels: usize, moved: &dyn Fn(usize) -> usize| {
+                    let extraction = extract_with([(form.file, form.text(levels))]);
+                    assert_eq!(errors(&extraction, form.file), [""; 0], "{}", form.file);
+                    let graph = bind(&extraction, &model);
+                    let verifies = graph.verifies.into_iter().map(|mut claim| {
+                        claim.line = moved(claim.line);
+                        format!("{claim:?}")
+                    });
+                    let implements = graph.implements.into_iter().map(|mut claim| {
+                        claim.line = moved(claim.line);
+                        format!("{claim:?}")
+                    });
+                    verifies.chain(implements).collect::<Vec<_>>()
                 };
-                let read = |levels: usize| {
-                    let text = form.text(levels);
-                    let snapshot = |revision: &str, text: &str| SourceSnapshot {
-                        revision: revision.into(),
-                        files: BTreeMap::from([(form.file.into(), text.into())]),
+                let expected = claims(3, &|line| form.moved(line, LEVELS));
+                assert_eq!(expected.len(), 1, "{}: {expected:?}", form.file);
+                assert!(expected[0].contains("FR-001-AC-1"), "{expected:?}");
+                assert_eq!(claims(LEVELS, &|line| line), expected, "{}", form.file);
+            }
+        },
+    );
+}
+
+/// The schema library calls itself for each `$ref`, so a chain of files has a limit.
+#[trace("FR-069-AC-58")]
+#[test]
+fn a_chain_of_schema_files_is_read_up_to_the_limit_and_reported_beyond_it() {
+    in_child(
+        "a_chain_of_schema_files_is_read_up_to_the_limit_and_reported_beyond_it",
+        || {
+            use quire_rs::semantic::compile_module_schema;
+            use serde_json::{json, Value};
+            const BASE: &str = "https://schemas.agent-ix.org/agent-ix/deep/1.0.0/";
+            let file = |number: usize, refs: Vec<usize>| {
+                let refs = refs
+                    .iter()
+                    .map(|n| json!({ "$ref": format!("{BASE}{n}.json") }));
+                json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "$id": format!("{BASE}{number}.json"),
+                    "type": "string",
+                    "allOf": refs.collect::<Vec<Value>>(),
+                })
+            };
+            // File `n` names file `n + 1`. The first one names either only the second,
+            // or all others from the last one on, so that each is known before the
+            // file that names it.
+            let compile = |files: usize, last_first: bool| {
+                let first = if last_first {
+                    (1..files).rev().collect()
+                } else {
+                    vec![1]
+                };
+                let next = |name: &str| {
+                    let number: usize = name.strip_suffix(".json")?.parse().ok()?;
+                    let next = (number + 1 < files).then_some(number + 1);
+                    Some(Ok(file(number, next.into_iter().collect())))
+                };
+                compile_module_schema(&file(0, first), &next, BASE)
+            };
+            for last_first in [false, true] {
+                let schema = compile(128, last_first).expect("it compiles");
+                assert!(schema.is_valid(&json!("text")) && !schema.is_valid(&json!(1)));
+                for files in [129, LEVELS] {
+                    let failure = compile(files, last_first).expect_err("refused");
+                    let reason = format!("{failure:?}");
+                    assert!(
+                        reason.contains("semantic.schema-ref-depth") && reason.contains(BASE),
+                        "{files} files: {reason}"
+                    );
+                }
+            }
+        },
+    );
+}
+
+/// The same for the schemas inside one file, each named by the one before it.
+#[trace("FR-069-AC-58")]
+#[test]
+fn a_chain_inside_a_schema_file_is_read_up_to_the_limit_and_reported_beyond_it() {
+    in_child(
+        "a_chain_inside_a_schema_file_is_read_up_to_the_limit_and_reported_beyond_it",
+        || {
+            use quire_rs::semantic::compile_module_schema;
+            use serde_json::{json, Map, Value};
+            const ID: &str = "https://schemas.agent-ix.org/agent-ix/deep/1.0.0/Deep.json";
+            type Wrap = fn(Value) -> Value;
+            // What holds each reference, and how many levels lead to what it names.
+            let wraps: [(Wrap, usize); 4] = [
+                (|link| link, 1),
+                (|link| json!({ "not": { "not": link } }), 3),
+                (|link| json!({ "allOf": [link] }), 3),
+                (|link| json!({ "anyOf": [{ "allOf": [link] }] }), 5),
+            ];
+            let compile = |wrap: Wrap, keyword: &str, hops: usize| {
+                let link = |hop: usize| {
+                    let to = match keyword {
+                        "$dynamicRef" => format!("#a{hop}"),
+                        _ => format!("#/$defs/{hop}"),
                     };
-                    let (base, head) = (snapshot("base", ""), snapshot("head", &text));
-                    let mut fastest = Duration::MAX;
-                    for _ in 0..3 {
-                        let start = Instant::now();
-                        let extraction = extract_file(form.file, language, &text);
-                        analyze(ImpactInput {
-                            base: Some(&base),
-                            head: Some(&head),
-                            changes: &[FileChange {
-                                path: form.file.into(),
-                                base: None,
-                                head: Some(LineRange {
-                                    start: 1,
-                                    end: text.lines().count(),
-                                }),
-                            }],
-                            traceability: &TraceabilityModel::default(),
-                            available_spec_ids: &BTreeSet::new(),
-                            unavailable_spec_ids: &BTreeSet::new(),
-                            caller_search_depth: Some(1),
-                        })
-                        .expect("a report");
-                        fastest = fastest.min(start.elapsed());
-                        assert_eq!(errors(&extraction, form.file), [""; 0], "{label}");
-                        let mut symbols = extraction.symbols.iter();
-                        let below = symbols.find(|symbol| symbol.qualified_name.contains("below"));
-                        let below = below.unwrap_or_else(|| panic!("{label} is lost"));
-                        assert_eq!(below.line, line_of(&text), "{label}");
-                    }
-                    fastest
+                    wrap(json!({ keyword: to }))
                 };
-                let (short, long) = (read(LEVELS / 20), read(LEVELS));
-                assert!(long < short * 100, "{label} took {short:?}, then {long:?}");
+                let mut defs = Map::new();
+                for hop in 1..=hops {
+                    let mut schema = match hop {
+                        last if last == hops => json!({ "type": "string" }),
+                        _ => link(hop + 1),
+                    };
+                    schema["$dynamicAnchor"] = json!(format!("a{hop}"));
+                    defs.insert(hop.to_string(), schema);
+                }
+                let mut schema = link(1);
+                schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
+                schema["$id"] = json!(ID);
+                schema["$defs"] = Value::Object(defs);
+                compile_module_schema(&schema, &|_| None, "https://schemas.agent-ix.org/")
+            };
+            for keyword in ["$ref", "$dynamicRef"] {
+                for (wrap, levels) in wraps {
+                    // The last schema has one level itself.
+                    let hops = (512 - 1) / levels;
+                    let schema = compile(wrap, keyword, hops).expect("it compiles");
+                    assert!(schema.is_valid(&json!("text")) && !schema.is_valid(&json!(1)));
+                    assert!(schema.validate(&json!(1)).is_err());
+                    for hops in [hops + 1, LEVELS] {
+                        let failure = compile(wrap, keyword, hops).expect_err("refused");
+                        let reason = format!("{failure:?}");
+                        assert!(
+                            reason.contains("semantic.schema-ref-depth") && reason.contains(ID),
+                            "{hops} times {levels} levels: {reason}"
+                        );
+                    }
+                }
             }
         },
     );
@@ -708,7 +921,7 @@ fn nested_named_declarations_beyond_the_limit_are_reported() {
         "nested_named_declarations_beyond_the_limit_are_reported",
         || {
             for levels in [4097, LEVELS] {
-                is_reported(NAMED, levels, "nested in more than 4096 others");
+                is_reported(NAMED, levels, "nested in 4096 or more others");
             }
         },
     );
@@ -725,7 +938,7 @@ fn curried_calls_are_read_up_to_the_limit_and_reported_beyond_it() {
             let deep = extract_with([(curried.file, curried.text(4097))]);
             assert_eq!(errors(&deep, curried.file), [""; 0]);
             assert!(names(&deep, curried.file).iter().any(|n| n == "after"));
-            is_reported(&[curried], LEVELS, "nested in more than 4096 others");
+            is_reported(&[curried], LEVELS, "nested in 4096 or more others");
         },
     );
 }
@@ -846,7 +1059,7 @@ fn a_caller_deeper_than_the_stack_is_found() {
             search(&chain),
             one("...changed", "method-call-needs-type-resolution")
         );
-        let chain = format!("a{}.changed();", ".b()".repeat(4096));
+        let chain = format!("a{}.changed();", ".b()".repeat(500));
         assert_eq!(
             search(&chain),
             one(

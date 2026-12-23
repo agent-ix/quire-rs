@@ -21,7 +21,15 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   declarations nested in one another, or as many curried calls in TypeScript, is
   reported as unreadable, and the others are read.
 - The Python binding refuses a value nested deeper than 128 levels, or one that holds
-  itself, with a `ValueError`. It overflowed the stack before.
+  itself, with a `ValueError` (FR-023-AC-8). It overflowed the stack before.
+- A chain of `$ref`s through more than 128 schema files of a module, or a schema that
+  nests deeper than 512 levels when each `$ref` is followed, is refused with
+  `semantic.schema-ref-depth` (FR-069-AC-58, PLAT-2910). It overflowed the stack
+  before.
+- Caller search needs memory in proportion to the file (FR-099-AC-22). Generic
+  callees inside one another, chained calls and calls below nested modules took the
+  square of it. A callee beyond 1 MiB of repeated text is listed as `...` and its last
+  name.
 - A C++ header named `.h` is read as C++ in a build with both features when the C
   grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
   not (FR-051-AC-71). A class with a base, a template or an `enum class` made the
