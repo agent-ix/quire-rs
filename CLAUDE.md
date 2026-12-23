@@ -102,7 +102,7 @@ decision.
 
 Safety controls are maintained in this repository's Rust and Cargo configuration.
 
-- **`#![cfg_attr(not(feature = "python"), forbid(unsafe_code))]`** at the crate root is the safety guarantee: the default build makes any first-party `unsafe` a **compile error** (NFR-003-AC-5). It's scoped off for `--features python` because PyO3 macros expand to `unsafe` in-crate. **The Miri job is retired (ADR 0006)** — with zero first-party `unsafe` enforced at compile time there's no first-party UB surface; dependency advisories are covered by `cargo-audit` (NFR-014), the concurrency surface by `loom` (NFR-017).
+- **`#![cfg_attr(not(feature = "python"), forbid(unsafe_code))]`** at the crate root is the safety guarantee: the default build makes any first-party `unsafe` a **compile error** (NFR-003-AC-5). It's scoped off for `--features python` because PyO3 macros expand to `unsafe` in-crate. **The Miri job is retired (ADR 0006)** — with zero first-party `unsafe` enforced at compile time there's no first-party UB surface; dependency advisories are covered by `cargo-audit` (NFR-014). The concurrent cell is raced by TC-816, also under ThreadSanitizer with `make sanitize`; no test model checks production code (NFR-017 is withdrawn).
 - `deny.toml` allow-lists licenses, bans network clients and `schemars`, and denies unknown registries/git sources
 - The workspace Clippy `undocumented_unsafe_blocks` lint checks safety comments in the default and `python` feature builds. The `python` feature is separately type-checked by `make check-python`.
 - `rustfmt.toml` uses 100-char width and `StdExternalCrate` import grouping. CI fails on drift.

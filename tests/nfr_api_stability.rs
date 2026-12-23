@@ -61,7 +61,11 @@ fn is_non_exhaustive(lines: &[&str], item_line: usize) -> bool {
 fn reexported_names(lib: &str) -> Vec<String> {
     without_comments(lib)
         .split(';')
-        .filter_map(|statement| statement.trim().strip_prefix("pub use ").map(str::to_owned))
+        .filter_map(|statement| {
+            statement
+                .split_once("pub use ")
+                .map(|(_, path)| path.to_owned())
+        })
         .flat_map(|path| {
             let names = match path.split_once('{') {
                 Some((_, names)) => names.trim_end().trim_end_matches('}').to_owned(),
@@ -99,6 +103,28 @@ fn reexported_enums() -> BTreeMap<String, bool> {
     enums
 }
 
+/// Re-exported enums that lack `#[non_exhaustive]` today. No name is added here.
+const UNMARKED: [&str; 18] = [
+    "AssertReason",
+    "BundlePosture",
+    "CorpusError",
+    "CoverageError",
+    "Extraction",
+    "GrammarSeverity",
+    "IterateKind",
+    "LinkResolution",
+    "LinkedEntry",
+    "ListPattern",
+    "PathTraversalReason",
+    "PropertyShape",
+    "RelationReportError",
+    "RowState",
+    "UnlinkedFix",
+    "UnlinkedReason",
+    "ValidationReason",
+    "Verification",
+];
+
 /// The three enums NFR-010 names, and those that already follow it.
 #[test]
 fn enums_that_are_non_exhaustive_stay_so() {
@@ -127,6 +153,23 @@ fn enums_that_are_non_exhaustive_stay_so() {
             "{name} lacks #[non_exhaustive]"
         );
     }
+}
+
+/// A new re-exported enum is non-exhaustive: the only unmarked ones are those
+/// that already were.
+#[trace("NFR-010-AC-2")]
+#[test]
+fn no_new_reexported_enum_lacks_non_exhaustive() {
+    let added: Vec<_> = reexported_enums()
+        .into_iter()
+        .filter(|(name, marked)| !marked && !UNMARKED.contains(&name.as_str()))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        added.is_empty(),
+        "no #[non_exhaustive] on {}",
+        added.join(", ")
+    );
 }
 
 #[trace("NFR-010-AC-2", "NFR-010-M-2")]

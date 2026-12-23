@@ -20,6 +20,9 @@ fn any_line(bytes: &mut [u8]) -> &str {
 /// For every ASCII line of up to 6 bytes, indentation is counted in columns:
 /// a space is one, a tab runs to the next multiple of four, and counting stops
 /// at the first other byte.
+///
+/// Not covered: longer lines, text that is not ASCII, and text holding a line
+/// feed.
 #[trace("FR-007-AC-5", "NFR-022-AC-1")]
 #[kani::proof]
 #[kani::unwind(9)]

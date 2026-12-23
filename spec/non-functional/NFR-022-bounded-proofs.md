@@ -41,7 +41,7 @@ and the calendar check of a query time.
 
 | Function | Statement checked | Method | Bound |
 |---|---|---|---|
-| `writeback::body_start_offset` | An edit counts its lines from the body the frontmatter reader returns ([FR-022](../functional/FR-022-writeback-primitives.md)) | Enumeration | texts up to 10 bytes of a letter, a dash, LF and CR, with or without a byte order mark |
+| `writeback::body_start_offset` | An edit counts its lines from the body the frontmatter reader returns ([FR-022](../functional/FR-022-writeback-primitives.md)) | Enumeration | documents up to 5 lines out of a fence, a mapping entry with a two-byte letter, a list item, a broken entry, a blank line and a heading, each ended by LF or CR LF, with or without the last ending and a byte order mark |
 | `parser::slice` line table and section content | The content of a section is exactly the bytes between its heading line and the next heading or the end ([FR-008](../functional/FR-008-byte-exact-slicing.md)) | Enumeration | bodies up to 6 characters of a letter, a two-byte letter, LF and CR, any two lines |
 | `parser::walk::leading_columns` | Indentation is counted in columns, a tab to the next multiple of four ([FR-007](../functional/FR-007-fenced-block-heading-walk.md)) | Kani | ASCII line up to 6 bytes |
 | `parser::walk::Fence::closes` | Only a bare run of the same mark, at least as long and indented at most three columns, closes a fence ([FR-007](../functional/FR-007-fenced-block-heading-walk.md)) | Kani | fences of 3 to 5 marks at top level, ASCII line up to 7 bytes |
