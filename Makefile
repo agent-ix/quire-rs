@@ -351,6 +351,7 @@ perf-baseline:
 .PHONY: perf-check
 perf-check:
 	$(CARGO) bench --bench parse --bench load --bench load_repo -- --baseline main
+	$(CARGO) bench --bench deep_nesting
 	$(CARGO) run --locked -p quire-bench --bin quire-perf-gate
 
 .PHONY: perf-gate

@@ -23,6 +23,15 @@ mod coverage_matrix;
 mod coverage_rollup;
 mod cross_repo;
 mod declaration_drop;
+#[cfg(any(
+    feature = "c-symbols",
+    feature = "cpp-symbols",
+    feature = "python-symbols",
+    feature = "rust-symbols",
+    feature = "shell-symbols",
+    feature = "typescript-symbols"
+))]
+mod deep_nesting;
 mod design_join;
 mod design_matrix;
 mod determinism;

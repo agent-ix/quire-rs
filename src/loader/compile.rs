@@ -20,6 +20,9 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+use crate::semantic::ref_depth::check_ref_depth;
+#[cfg(feature = "resolve-file")]
+use crate::semantic::ref_depth::MAX_SCHEMA_FILES;
 use crate::semantic::resolver::{compile_with_imports, import_package};
 use crate::semantic::SemanticFailure;
 
@@ -610,7 +613,9 @@ pub(crate) fn compile_schema_recording(
     schema: &Value,
     retrieved: &RetrievedDocuments,
 ) -> Result<Validator, String> {
-    check_number_range(schema).map_err(|e| format!("schema compile error: {e}"))?;
+    check_number_range(schema)
+        .and_then(|()| check_ref_depth(schema, &Default::default(), schema_draft(schema)))
+        .map_err(|e| format!("schema compile error: {e}"))?;
     schema_options(schema, retrieved)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
@@ -676,14 +681,24 @@ pub(crate) fn schema_options(
 ) -> jsonschema::ValidationOptions<'static> {
     let options = jsonschema::options().with_draft(schema_draft(schema));
     #[cfg(feature = "resolve-file")]
-    let options = options.with_retriever(CheckedFileRetriever(Arc::clone(retrieved)));
+    let options = options.with_retriever(CheckedFileRetriever {
+        schema: schema.clone(),
+        read: Mutex::default(),
+        retrieved: Arc::clone(retrieved),
+    });
     options
 }
 
 /// `jsonschema`'s `file:` retrieval with [`check_number_range`] applied to the
-/// document read, which would otherwise reach the validator unchecked.
+/// document read, which would otherwise reach the validator unchecked, and with
+/// the limits of [`check_ref_depth`] applied to all documents read so far.
 #[cfg(feature = "resolve-file")]
-struct CheckedFileRetriever(RetrievedDocuments);
+struct CheckedFileRetriever {
+    schema: Value,
+    /// The documents read for `schema`, by URL.
+    read: Mutex<std::collections::BTreeMap<String, Value>>,
+    retrieved: RetrievedDocuments,
+}
 
 #[cfg(feature = "resolve-file")]
 impl jsonschema::Retrieve for CheckedFileRetriever {
@@ -700,7 +715,15 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         let path = path.trim_start_matches('/');
         let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
         check_number_range(&document)?;
-        let mut retrieved = self.0.lock().map_err(|e| e.to_string())?;
+        let mut read = self.read.lock().map_err(|e| e.to_string())?;
+        // `schema` is the first file.
+        if read.len() + 2 > MAX_SCHEMA_FILES {
+            let reason = format!("{uri} is file {} of one schema", MAX_SCHEMA_FILES + 1);
+            return Err(format!("{reason}, the limit is {MAX_SCHEMA_FILES}").into());
+        }
+        read.insert(uri.to_string(), document.clone());
+        check_ref_depth(&self.schema, &read, schema_draft(&self.schema))?;
+        let mut retrieved = self.retrieved.lock().map_err(|e| e.to_string())?;
         retrieved.push((uri.to_string(), document.clone()));
         Ok(document)
     }
