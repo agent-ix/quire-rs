@@ -33,6 +33,15 @@ pub mod c;
 mod c_family;
 #[cfg(feature = "cpp-symbols")]
 pub mod cpp;
+#[cfg(any(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols",
+    feature = "shell-symbols",
+    feature = "c-symbols",
+    feature = "cpp-symbols"
+))]
+pub(crate) mod descent;
 #[cfg(feature = "python-symbols")]
 pub mod python;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
@@ -988,7 +997,7 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
 /// child node — `///`/`//!` — does; a plain `//` `line_comment` does not,
 /// contrary to this function's own first-pass claim).
 ///
-/// Purely structural — `Node` positions and sibling links only, never
+/// Purely structural — `Node` positions and siblings only, never
 /// source text or a trace form — matching this subsystem's own seam:
 /// language (and now cross-language) adapters answer structural questions;
 /// `trace.rs` alone knows what a trace form looks like.
@@ -997,40 +1006,26 @@ pub(crate) fn stable_id(parts: &[&str]) -> String {
     feature = "python-symbols",
     feature = "typescript-symbols"
 ))]
-pub(crate) fn leading_span(
-    node: quire_code_extraction::tree_sitter::Node,
+fn leading_span(
+    place: descent::Place<'_, '_>,
     is_annotation: fn(quire_code_extraction::tree_sitter::Node) -> bool,
 ) -> usize {
-    let mut boundary_row = node.start_position().row;
-    let mut current = node;
-    while let Some(prev) = current.prev_sibling() {
-        if !is_annotation(prev) {
-            break;
-        }
+    let before = place.before();
+    // The nearest real code, past every annotation-kind sibling — see this
+    // function's own doc for why a one-hop check against only the immediate
+    // predecessor is wrong when two annotation siblings share one line.
+    let code = before.iter().rposition(|sibling| !is_annotation(*sibling));
+    let mut boundary_row = place.node().start_position().row;
+    for annotation in before[code.map_or(0, |at| at + 1)..].iter().rev() {
+        let (start, end) = (annotation.start_position(), annotation.end_position());
         // A blank line between this annotation and the block already
         // collected breaks the run.
-        if boundary_row.saturating_sub(prev.end_position().row) > 1 {
+        if boundary_row.saturating_sub(end.row) > 1
+            || code.is_some_and(|at| start.row == before[at].end_position().row)
+        {
             break;
         }
-        // Walk back past every annotation-kind sibling to the nearest real
-        // code, then compare rows unconditionally — see this function's own
-        // doc for why a one-hop check against only `prev`'s immediate
-        // predecessor is wrong when two annotation siblings share one line.
-        let mut before = prev.prev_sibling();
-        while let Some(b) = before {
-            if is_annotation(b) {
-                before = b.prev_sibling();
-            } else {
-                break;
-            }
-        }
-        if let Some(before) = before {
-            if prev.start_position().row == before.end_position().row {
-                break;
-            }
-        }
-        boundary_row = prev.start_position().row;
-        current = prev;
+        boundary_row = start.row;
     }
     boundary_row + 1
 }

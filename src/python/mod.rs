@@ -1104,6 +1104,21 @@ fn quire_error_to_parse_pyerr(e: QuireError) -> PyErr {
 /// string round-trip). Bool is checked before int (Python `bool`
 /// subclasses `int`).
 fn py_to_json(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
+    py_to_json_within(obj, MAX_VALUE_DEPTH)
+}
+
+/// How deep lists and dicts may nest, as in a JSON text. A Python list can also
+/// hold itself.
+const MAX_VALUE_DEPTH: usize = 128;
+
+#[implements("FR-051-AC-75")]
+fn py_to_json_within(obj: &Bound<'_, PyAny>, depth: usize) -> PyResult<Value> {
+    let inner = |obj: &Bound<'_, PyAny>| match depth.checked_sub(1) {
+        Some(depth) => py_to_json_within(obj, depth),
+        None => Err(PyValueError::new_err(format!(
+            "value nested deeper than {MAX_VALUE_DEPTH} levels"
+        ))),
+    };
     if obj.is_none() {
         return Ok(Value::Null);
     }
@@ -1122,14 +1137,14 @@ fn py_to_json(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     if let Ok(list) = obj.cast::<PyList>() {
         let mut arr = Vec::with_capacity(list.len());
         for item in list.iter() {
-            arr.push(py_to_json(&item)?);
+            arr.push(inner(&item)?);
         }
         return Ok(Value::Array(arr));
     }
     if let Ok(dict) = obj.cast::<PyDict>() {
         let mut map = serde_json::Map::new();
         for (k, v) in dict.iter() {
-            map.insert(k.extract::<String>()?, py_to_json(&v)?);
+            map.insert(k.extract::<String>()?, inner(&v)?);
         }
         return Ok(Value::Object(map));
     }
@@ -1251,7 +1266,8 @@ fn decimal_integer_to_py<'py>(py: Python<'py>, number_text: &str) -> PyResult<Bo
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
-    use pyo3::Python;
+    use pyo3::types::PyList;
+    use pyo3::{prelude::*, Python};
     use serde_json::{json, Value};
 
     use super::{check_grammar, classify_properties, py_to_json, QuireSchemaError};
@@ -1315,6 +1331,27 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    #[trace("FR-051-AC-75")]
+    #[test]
+    fn a_value_nested_deeper_than_the_stack_is_refused() {
+        attach(|py| {
+            let nested = |levels: usize| {
+                let mut value = PyList::empty(py);
+                for _ in 1..levels {
+                    value = PyList::new(py, [value]).expect("a list");
+                }
+                value
+            };
+            assert!(py_to_json(nested(128).as_any()).is_ok());
+            let cyclic = PyList::empty(py);
+            cyclic.append(&cyclic).expect("a list that holds itself");
+            for value in [nested(200), nested(100_000), cyclic] {
+                let error = py_to_json(value.as_any()).expect_err("refused");
+                assert!(error.to_string().contains("deeper than 128 levels"));
+            }
+        });
     }
 
     #[trace("FR-047-AC-9")]

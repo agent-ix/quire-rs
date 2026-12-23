@@ -28,10 +28,13 @@
 //! inside a string, a heredoc, `$#`, `${#x}`, `${x#pat}` or a word is never a
 //! comment node, so none of them is ever a tag (AC-41).
 
+use std::rc::Rc;
+
 use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
+use super::descent::{descend, too_many_scopes, Below, MAX_SCOPES};
 use super::{RawSymbol, SourceAttribute, SymbolKind};
 
 /// What one `.sh` file yields.
@@ -76,16 +79,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
 
     let mut functions: Vec<Function> = Vec::new();
     let mut comments: Vec<Comment> = Vec::new();
-    // Open function bodies, innermost last: `(end byte, name)`.
-    let mut enclosing: Vec<(usize, String)> = Vec::new();
-    walk(
-        root,
-        source,
-        &line_starts,
-        &mut enclosing,
-        &mut functions,
-        &mut comments,
-    );
+    walk(root, source, &line_starts, &mut functions, &mut comments)?;
 
     let line_count = source.lines().count().max(1);
     let header = header_comments(root, &comments);
@@ -185,25 +179,30 @@ fn line_starts(source: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Pre-order walk with an explicit cursor, so a deeply nested script cannot
-/// exhaust the stack.
+/// Where a node stands.
+#[derive(Clone, Default)]
+struct Here {
+    /// The innermost function around it.
+    function: Option<Rc<str>>,
+    /// The number of functions around it.
+    depth: usize,
+    /// Inside a command substitution (`$( )` or backticks).
+    substituted: bool,
+}
+
+/// Collect the functions and comments below `root`, in source order.
+#[implements("FR-051-AC-75")]
 fn walk(
     root: Node<'_>,
     source: &str,
     line_starts: &[usize],
-    enclosing: &mut Vec<(usize, String)>,
     functions: &mut Vec<Function>,
     comments: &mut Vec<Comment>,
-) {
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
-        while enclosing
-            .last()
-            .is_some_and(|(end, _)| *end <= node.start_byte())
-        {
-            enclosing.pop();
-        }
+) -> Result<(), String> {
+    let mut outcome = Ok(());
+    descend(root, Here::default(), |place, here| {
+        let node = place.node();
+        let mut inside = here.clone();
         match node.kind() {
             "comment" => {
                 let start = node.start_position();
@@ -217,15 +216,19 @@ fn walk(
                     own_line: before.trim().is_empty(),
                 });
             }
-            // A definition inside a command substitution (`$( )` or backticks)
-            // lives in a subshell and is not a global function; FR-051-AC-36
-            // lists the substitution among the places a definition-shaped line
-            // mints nothing.
-            "function_definition" if !in_command_substitution(node) => {
+            "command_substitution" => inside.substituted = true,
+            // A definition inside a command substitution lives in a subshell and
+            // is not a global function; FR-051-AC-36 lists the substitution among
+            // the places a definition-shaped line mints nothing.
+            "function_definition" if !here.substituted => {
                 if let Some(name) = node
                     .child_by_field_name("name")
                     .map(|n| source[n.byte_range()].to_string())
                 {
+                    if here.depth == MAX_SCOPES {
+                        outcome = Err(too_many_scopes(node));
+                        return Below::Stop;
+                    }
                     let start = node.start_position();
                     let end = node.end_position();
                     // A node ending at column 0 ends on the previous line.
@@ -234,34 +237,22 @@ fn walk(
                     } else {
                         end.row + 1
                     };
+                    inside.function = Some(Rc::from(name.as_str()));
+                    inside.depth += 1;
                     functions.push(Function {
-                        container: enclosing.last().map(|(_, n)| n.clone()),
-                        name: name.clone(),
+                        container: here.function.as_deref().map(str::to_owned),
+                        name,
                         line: start.row + 1,
                         column: start.column + 1,
                         end_line,
                     });
-                    enclosing.push((node.end_byte(), name));
                 }
             }
             _ => {}
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return;
-            }
-        }
-    }
-}
-
-fn in_command_substitution(node: Node<'_>) -> bool {
-    std::iter::successors(node.parent(), |n| n.parent()).any(|n| n.kind() == "command_substitution")
+        Below::All(inside)
+    });
+    outcome
 }
 
 /// The contiguous own-line comment lines ending on the line just above `line`.

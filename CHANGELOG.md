@@ -11,6 +11,17 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
 
+- A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every build
+  and language but shell it overflowed the stack and ended the process, and nothing
+  was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
+  about 1,200 chained calls (`b.a().a()`) or `else if` branches in TypeScript and
+  Rust, and 2,400 operators, brackets or parentheses; 1,460 `else if` branches or
+  2,930 operators in C and C++; 11,250 operators or brackets in Python. A smaller
+  stack, such as that of a spawned thread, held less. A file with more than 4,096
+  declarations nested in one another, or as many curried calls in TypeScript, is
+  reported as unreadable, and the others are read.
+- The Python binding refuses a value nested deeper than 128 levels, or one that holds
+  itself, with a `ValueError`. It overflowed the stack before.
 - A C++ header named `.h` is read as C++ in a build with both features when the C
   grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
   not (FR-051-AC-71). A class with a base, a template or an `enum class` made the
