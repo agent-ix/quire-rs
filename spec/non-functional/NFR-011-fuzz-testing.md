@@ -45,8 +45,8 @@ relationships:
 ### Operational policy
 
 - Fuzz targets live under `fuzz/fuzz_targets/`.
-- `make fuzz` runs every target above for 60 seconds on the local host. No gate, schedule or release step starts it, so a release is no evidence that fuzzing ran.
-- `.github/workflows/fuzz.yml` runs every target above for 5 minutes. It starts only when a person dispatches it.
+- `make fuzz` runs every target that `cargo fuzz list` names for 60 seconds on the local host. No gate, schedule or release step starts it, so a release is no evidence that fuzzing ran.
+- `.github/workflows/fuzz.yml` runs the targets of its own matrix for 5 minutes each. It starts only when a person dispatches it.
 - Every run, local or hosted, passes `-timeout=5 -malloc_limit_mb=100`: an input that takes longer than 5 seconds and a single allocation above 100 MB are failures.
 - A target with a structured input format keeps at least one healthy input under `fuzz/corpus/<target>/`, so a campaign starts from an accepted input.
 - A discovered crash MUST be filed as an issue with the reproducer corpus.
@@ -68,22 +68,20 @@ Parser, schema loader, and DSL evaluator all consume input that may be hostile o
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| NFR-011-AC-1 | `fuzz/fuzz_targets/` contains exactly the targets listed above, each built by `cargo +nightly fuzz`. | Test, Inspection |
+| NFR-011-AC-1 | `fuzz/fuzz_targets/` contains the targets listed above, each built by `cargo +nightly fuzz`. | Inspection |
 | NFR-011-AC-2 | Each target runs cleanly for 60 seconds on the canonical baseline runner without producing a crash. | Fuzzing (`cargo-fuzz`) |
-| NFR-011-AC-3 | `make fuzz` runs exactly the targets listed above, for 60 seconds each, and fails when a target fails. | Test, Inspection |
+| NFR-011-AC-3 | `make fuzz` takes its targets from `cargo fuzz list`, runs each for 60 seconds, and fails when a target fails or none is listed. | Demonstration |
 | NFR-011-AC-4 | A documented crash reproducer (when discovered) is committed under `fuzz/corpus/<target>/` with a regression test under `tests/regression/`. | Demonstration |
-| NFR-011-AC-5 | The matrix of `.github/workflows/fuzz.yml` names exactly the targets listed above, and the workflow starts by manual dispatch only. | Test |
+| NFR-011-AC-5 | `.github/workflows/fuzz.yml` starts by manual dispatch only, and its matrix names the targets listed above. | Inspection |
 
 ## Measurement and Evaluation
 
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
-| Required `cargo-fuzz` targets present and compiling | 19 | 19 | Inspection (`fuzz/fuzz_targets/`) |
+| Listed `cargo-fuzz` targets that are absent or do not build | 0 | 0 | Inspection (`fuzz/fuzz_targets/`) |
 | Crashes per target in 60s smoke run (canonical runner) | 0 | 0 | fuzzing (cargo-fuzz) |
-| Targets that `make fuzz` leaves out | 0 | 0 | Test |
 | Discovered crash committed as reproducer + regression test | Pass | Pass | Inspection |
 
 ## Verification
 
 - `make fuzz`, on demand: each fuzz target in sequence for 60 seconds.
-- `tests/it/fuzz_targets.rs` compares the lists of targets on every test run; it runs no fuzzing.

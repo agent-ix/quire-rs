@@ -25,9 +25,13 @@ typed `Result`/`ValidationResult` or a well-formed (possibly empty) value — ne
 unwind via `panic!`, `unwrap`, `expect`, slice-index out of bounds, or arithmetic
 overflow.
 
+The same holds for source files: `extract_file` with every language adapter and the
+trace binder ([FR-051](../functional/FR-051-source-symbol-extraction.md)) SHALL return an
+extraction or a diagnostic for any source text, whatever its syntax or nesting.
+
 This is the engine-wide expression of the §11 failure model ("the library SHALL NOT
-panic on malformed input") for the post-render surface, and it is enforced
-mechanically by fuzzing rather than asserted only in prose.
+panic on malformed input") for the post-render surface. Property tests check it on
+every run of the test suite; fuzzing checks it when a person runs `make fuzz`.
 
 ## Rationale
 
@@ -39,10 +43,16 @@ degrade to typed errors, not crashes.
 
 ## Acceptance Criteria
 
+> **CR note (2026-12-22, PLAT-2598):** source files are named beside documents
+> (AC-3). The texts no longer say that fuzzing runs before a release or that the
+> property test runs on every pull request: no step starts the first, and the
+> hosted test workflow starts by hand only.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | NFR-019-AC-1 | A `cargo-fuzz` target feeds arbitrary byte slices (as lossy `&str`) into `parse_document`, `validate_document`, and `extract` and runs clean (no panic) for 60 seconds under `make fuzz`; any discovered crash is committed as a regression reproducer (parity with [NFR-011-AC-4](./NFR-011-fuzz-testing.md)). | Test |
 | NFR-019-AC-2 | A proptest generates random strings (including empty, fence-only, frontmatter-only, and deeply nested heading inputs) and asserts `parse_document`, `validate_document`, and `extract` each return a value or typed error without panicking across all generated cases. | Test |
+| NFR-019-AC-3 | A `cargo-fuzz` target feeds arbitrary text to `extract_file` for every source language with an adapter, binds trace markers on the result, and runs clean (no panic) for 60 seconds under `make fuzz`. | Test |
 
 ## Measurement and Evaluation
 
@@ -54,5 +64,5 @@ degrade to typed errors, not crashes.
 
 ## Verification
 
-- Fuzz target under `fuzz/fuzz_targets/`, run on demand with `make fuzz` ([NFR-011](./NFR-011-fuzz-testing.md)).
-- Proptest in `tests/it/robustness.rs` run on every PR (`PROPTEST_CASES=512`).
+- Fuzz targets under `fuzz/fuzz_targets/`, run on demand with `make fuzz` ([NFR-011](./NFR-011-fuzz-testing.md)).
+- Proptest in `tests/it/robustness.rs`, part of `make test`.
