@@ -1,10 +1,12 @@
 //! The test-runner filter of a selected test, in the terms of the runner of its
-//! own language (FR-099-AC-15).
+//! own language (FR-099-AC-15, FR-099-AC-21).
 
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use crate::symbols::{Symbol, SymbolExtraction, SymbolKind};
+use super::suites::declaration;
+use super::tree::Tree;
+use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
 
 /// Matches any text, line breaks included, in a JavaScript regular expression.
@@ -24,9 +26,15 @@ pub enum TestFilter {
     /// Regular expression for the test-name option (`-t`) of vitest and jest, to
     /// be used with the path of the test. It can match further tests.
     TitlePattern(String),
-    /// `<suite>.<name>`, the value of `--gtest_filter` of a GoogleTest program.
+    /// The value of `--gtest_filter` of a GoogleTest program. For a parameterized
+    /// or typed test it is a pattern, which can match further tests.
     GoogleTestName(String),
-    /// No filter selects this test; only its whole file can be run.
+    /// The same for a disabled test, which runs only when the program also gets
+    /// `--gtest_also_run_disabled_tests`.
+    DisabledGoogleTestName(String),
+    /// Command-line arguments of a CppUTest program, separated by spaces.
+    CpputestArguments(String),
+    /// No filter selects this test; only its whole file or program can be run.
     Inexpressible,
 }
 
@@ -37,7 +45,9 @@ impl TestFilter {
             Self::RustTestName(text)
             | Self::PytestNodeId(text)
             | Self::TitlePattern(text)
-            | Self::GoogleTestName(text) => Some(text),
+            | Self::GoogleTestName(text)
+            | Self::DisabledGoogleTestName(text)
+            | Self::CpputestArguments(text) => Some(text),
             Self::Inexpressible => None,
         }
     }
@@ -45,60 +55,62 @@ impl TestFilter {
 
 /// The filter of the test `name` in `path`.
 #[implements("FR-099-AC-3", "FR-099-AC-15", "FR-099-AC-21")]
-pub(super) fn test_filter(extraction: &SymbolExtraction, path: &str, name: &str) -> TestFilter {
-    let in_file: Vec<&Symbol> = extraction
-        .symbols
-        .iter()
-        .filter(|symbol| symbol.path == path)
-        .collect();
-    let mut declarations = in_file
-        .iter()
-        .filter(|symbol| symbol.kind.binds_trace_ids() && symbol.qualified_name == name)
+pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
+    let mut tests = tree
+        .named(path, name)
+        .filter(|symbol| symbol.kind.binds_trace_ids())
         .peekable();
-    match declarations.peek().map(|symbol| symbol.language) {
+    match tests.peek().map(|symbol| symbol.language) {
         Some(SourceLanguage::Rust) => TestFilter::RustTestName(name.to_owned()),
         Some(SourceLanguage::Typescript) => {
             title_pattern(name).map_or(TestFilter::Inexpressible, TestFilter::TitlePattern)
         }
         // pytest does not collect a function that is nested in another one.
         Some(SourceLanguage::Python)
-            if declarations.any(|test| !in_file.iter().any(|other| nests(other, test))) =>
+            if tests.any(|test| !tree.symbols(path).iter().any(|other| nests(other, test))) =>
         {
             TestFilter::PytestNodeId(format!("{path}::{}", name.replace('.', "::")))
         }
-        Some(SourceLanguage::Cpp)
-            if declarations.any(|test| is_plain_google_test(extraction, test)) =>
-        {
-            TestFilter::GoogleTestName(name.to_owned())
-        }
+        Some(SourceLanguage::Cpp) => tests
+            .find_map(|test| cpp_filter(tree, test))
+            .unwrap_or(TestFilter::Inexpressible),
         _ => TestFilter::Inexpressible,
     }
 }
 
-/// Whether `test` is a GoogleTest `TEST` or `TEST_F` that runs by its name. The
-/// runtime names of the other GoogleTest macros are made by code elsewhere, and
-/// CppUTest, which has a `TEST` too, takes another option.
-fn is_plain_google_test(extraction: &SymbolExtraction, test: &Symbol) -> bool {
-    let Some(source) = extraction.source_of(&test.path) else {
-        return false;
-    };
-    let macro_name = source
-        .lines()
-        .nth(test.line.saturating_sub(1))
-        .and_then(|line| line.get(test.column.saturating_sub(1)..))
-        .map(|text| {
-            text.split(|c: char| c != '_' && !c.is_ascii_alphanumeric())
-                .next()
-                .unwrap_or_default()
-        });
-    !test.ignored
-        && match macro_name {
-            Some("TEST_F") => true,
-            // Extraction counts a `TEST` only in a file that includes exactly one
-            // of the two frameworks.
-            Some("TEST") => !source.contains("CppUTest/TestHarness.h"),
-            _ => false,
+/// The filter of a GoogleTest or CppUTest test, read off the macro that declares
+/// it. GoogleTest puts a parameterized name between an optional prefix and an
+/// index, and the index of a type after the suite.
+fn cpp_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
+    let source = tree.extraction.source_of(&test.path)?;
+    let (suite, name) = test.qualified_name.split_once('.')?;
+    let macro_name = declaration(source, test)
+        .split(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+        .next()?;
+    let pattern = match macro_name {
+        "IGNORE_TEST" => {
+            return Some(TestFilter::CpputestArguments(format!(
+                "-ri -sg {suite} -sn {name}"
+            )))
         }
+        // Extraction counts a `TEST` only in a file that includes exactly one of the
+        // two frameworks.
+        "TEST" if source.contains("CppUTest/TestHarness.h") => {
+            return Some(TestFilter::CpputestArguments(format!(
+                "-sg {suite} -sn {name}"
+            )))
+        }
+        "TEST" | "TEST_F" => format!("{suite}.{name}"),
+        "TEST_P" => format!("*{suite}.{name}/*"),
+        "TYPED_TEST" => format!("{suite}/*.{name}"),
+        "TYPED_TEST_P" => format!("*{suite}/*.{name}"),
+        _ => return None,
+    };
+    Some(if test.ignored {
+        TestFilter::DisabledGoogleTestName(pattern)
+    } else {
+        TestFilter::GoogleTestName(pattern)
+    })
 }
 
 /// Whether the function `outer` holds the declaration of `inner`.
@@ -124,7 +136,6 @@ fn title_pattern(title: &str) -> Option<String> {
             '\\' => match after.chars().next() {
                 Some(quoted @ ('\'' | '"' | '`' | '\\' | '$')) => {
                     push_literal(&mut pattern, quoted);
-                    fixed |= quoted.is_alphanumeric();
                     rest = &after[quoted.len_utf8()..];
                     continue;
                 }

@@ -183,11 +183,11 @@ engine.
 - When a changed production symbol has no bound `implements` relation, the
   engine SHALL report it as unlinked. When the change only deletes the tag of a
   symbol that the head revision still holds, the engine SHALL report that symbol as
-  unlinked too. In every covered language except Rust, a
-  test suite and a symbol inside a test or a test suite are not production
-  symbols. In C and C++, these are test suites: a GoogleTest fixture of a test in
-  the same file and a CppUTest group. `main`, `setUp` and `tearDown` of a Unity program and a function
-  that registers Unity tests are its hooks, not production symbols. A C++ namespace is not one
+  unlinked too. In every covered language except Rust, a test suite and a symbol
+  inside a test or a test suite are not production symbols. In C and C++, these are
+  test suites: a GoogleTest fixture of a test in the same file and a CppUTest group.
+  `main`, `setUp` and `tearDown` of a Unity program and a function that registers
+  Unity tests are its hooks, not production symbols. A C++ namespace is not one
   either: it only names a scope.
 - When a test changed on the head side verifies an id, the engine SHALL check
   that id against the supplied specification artifacts as it checks the id of
@@ -241,7 +241,8 @@ engine.
   does not bind, the engine SHALL report the tag with its path, line and symbol,
   also when the change does not touch the file. Such a tag stands above a Unity
   function that no supplied file registers, on a test with a syntax error, on a test
-  with a computed title, or on a Python class or module.
+  with a computed title, or on a Python class or module. An id range in a tag is one
+  too. A title, a comment or a docstring that only names the id is no such tag.
 - When the traceability model declares no `verifies` form for a language and the head
   revision holds tests in it, the engine SHALL report that the test tags of that
   language are unread when it looks up an id.

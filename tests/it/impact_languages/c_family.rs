@@ -194,33 +194,284 @@ mod with_extractors {
         assert_eq!(selected(&report), [("tests/cart.cpp", "Cart.Now")]);
     }
 
-    #[trace("FR-099-AC-17", "FR-099-AC-19")]
+    /// A change of the given line on both sides of one file.
+    fn both_lines(path: &str, line: usize) -> Option<Vec<FileChange>> {
+        let lines = Some(LineRange {
+            start: line,
+            end: line,
+        });
+        Some(vec![FileChange {
+            path: path.into(),
+            base: lines,
+            head: lines,
+        }])
+    }
+
+    #[trace("FR-099-AC-2", "FR-099-AC-22")]
     #[test]
-    fn a_function_that_only_another_file_registers_is_no_test_but_its_wrong_id_is_found() {
-        let runner = "#include \"unity.h\"\nvoid test_empty(void);\nint main(void) {\n  UNITY_BEGIN();\n  RUN_TEST(test_empty);\n  return UNITY_END();\n}\n";
+    fn a_line_of_a_namespace_outside_its_members_is_unmapped() {
+        let source = |value: &str| {
+            format!("namespace pitch {{\nconstexpr double kMax = {value};\nint load() {{ return 1; }}\n}}\n")
+        };
+        let (before, after) = (source("8.0"), source("9.0"));
+        let path = "src/a.cpp";
+        let change = |line| {
+            run_with(
+                verifies_forms(),
+                &[(path, &before)],
+                &[(path, &after)],
+                both_lines(path, line),
+                None,
+            )
+        };
+        assert_eq!(change(2).unmapped_changes.len(), 2);
+        assert!(!change(2).selection_complete);
+        let member = change(3);
+        assert_eq!(member.unmapped_changes, []);
+        assert_eq!(unlinked(&member), ["pitch.load"]);
+    }
+
+    #[trace("FR-099-AC-22")]
+    #[test]
+    fn a_changed_fixture_selects_its_tests_and_those_of_derived_fixtures() {
+        let base = format!("{GTEST}class CartTest : public ::testing::Test {{\n public:\n  int count = 1;\n}};\nTEST_F(CartTest, Adds) {{}}\nTEST(Other, Runs) {{}}\n");
+        let derived = format!("{GTEST}#include \"cart.h\"\nclass BigCartTest : public CartTest {{}};\nTEST_F(BigCartTest, Drops) {{}}\n");
+        let head = [
+            ("tests/cart.cpp", base.as_str()),
+            ("tests/derived.cpp", derived.as_str()),
+        ];
+        let changes = head_lines("tests/cart.cpp", 4, 4);
+        let report = run_with(verifies_forms(), &[], &head, changes, None);
+        assert_eq!(
+            selected(&report),
+            [
+                ("tests/cart.cpp", "CartTest.Adds"),
+                ("tests/derived.cpp", "BigCartTest.Drops")
+            ]
+        );
+        assert!(report.selection_complete, "{report:?}");
+    }
+
+    #[trace("FR-099-AC-17")]
+    #[test]
+    fn a_deletion_that_makes_the_head_unread_gives_a_status_on_each_side() {
+        use FileAnalysisStatus::{Analyzed, PartlyAnalyzed};
+        let base = format!("{GTEST}// trace: FR-001-AC-1\nTEST(Cart, IsEmpty) {{}}\n");
+        let head = base.replacen(GTEST, "", 1);
+        let path = "tests/cart.cpp";
+        let report = run_with(
+            verifies_forms(),
+            &[(path, &base)],
+            &[(path, &head)],
+            deleted_lines(path, 1, 1),
+            None,
+        );
+        assert_eq!(
+            statuses(&report),
+            [
+                (path, RevisionSide::Base, Analyzed),
+                (path, RevisionSide::Head, PartlyAnalyzed)
+            ]
+        );
+        assert!(!report.selection_complete);
+    }
+
+    #[trace("FR-099-AC-22", "FR-099-AC-23")]
+    #[test]
+    fn a_test_that_was_not_read_in_an_unchanged_file_makes_the_selection_incomplete() {
+        let broken =
+            format!("{GTEST}// trace: FR-001-AC-1\nTEST(Cart, Broken) {{\n  int x = ;\n}}\n");
+        let good = format!("{GTEST}// trace: FR-001-AC-1\nTEST(Cart, Works) {{}}\n");
+        let fixture = "#include \"unity_fixture.h\"\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n";
+        let report = run_beside(verifies_forms(), "t/a.cpp", &broken);
+        assert_eq!(unread_test_tags(&report), [("Cart.Broken", 2)]);
+        let report = run_beside(verifies_forms(), "t/a.c", fixture);
+        assert_eq!(selected(&report), []);
+        assert!(!report.selection_complete);
+
+        let mut forms = verifies_forms();
+        forms.retain(|form| form["language"] != "cpp");
+        let report = run_beside(forms, "t/a.cpp", &good);
+        assert_eq!(selected(&report), []);
+        assert!(report
+            .findings
+            .contains(&ImpactFinding::UnreadLanguageTags {
+                language: "cpp".into(),
+                relation: TagRelation::Verifies,
+            }));
+
+        let report = run_beside(verifies_forms(), "t/a.cpp", &good);
+        assert_eq!(selected(&report), [("t/a.cpp", "Cart.Works")]);
+        assert!(report.selection_complete, "{:?}", report.findings);
+    }
+
+    const RUNNER: &str = "#include \"unity.h\"\nvoid test_empty(void);\nint main(void) {\n  UNITY_BEGIN();\n  RUN_TEST(test_empty);\n  return UNITY_END();\n}\n";
+
+    #[trace("FR-099-AC-17", "FR-099-AC-19", "FR-099-AC-24")]
+    #[test]
+    fn a_unity_test_that_another_file_registers_is_a_test() {
         let run_with_id = |id: &str| {
             let source =
                 format!("#include \"unity.h\"\n// trace: {id}\nvoid test_empty(void) {{}}\n");
             run(
                 &[],
-                &[("tests/cart.c", &source), ("tests/runner.c", runner)],
+                &[("tests/cart.c", &source), ("tests/runner.c", RUNNER)],
             )
         };
-        let report = run_with_id("FR-009-AC-1");
+        let wrong = run_with_id("FR-009-AC-1");
         assert_eq!(
-            unresolved(&report),
+            unresolved(&wrong),
             [("test_empty", "FR-009-AC-1", RevisionSide::Head)]
         );
-        for report in [report, run_with_id("FR-001-AC-1")] {
-            assert_eq!(selected(&report), []);
-            assert!(unlinked(&report).contains(&"test_empty"));
+        let valid = run_with_id("FR-001-AC-1");
+        assert_eq!(valid.findings, []);
+        for report in [wrong, valid] {
+            assert_eq!(selected(&report), [("tests/cart.c", "test_empty")]);
             assert_eq!(
                 status(&report, "tests/runner.c"),
-                FileAnalysisStatus::PartlyAnalyzed
+                FileAnalysisStatus::Analyzed
             );
+        }
+    }
+
+    #[trace("FR-099-AC-4", "FR-099-AC-24")]
+    #[test]
+    fn every_way_to_register_a_unity_test_selects_it() {
+        let test = "#include \"unity.h\"\n// trace: FR-001-AC-1\nvoid test_load(void) {}\n";
+        let helper = "#include \"unity.h\"\nvoid test_load(void);\nstatic void run_all(void) {\n  RUN_TEST(test_load);\n}\nint main(void) {\n  UNITY_BEGIN();\n  run_all();\n  return UNITY_END();\n}\n";
+        let generated = "#include \"unity.h\"\nextern void test_load(void);\nint main(void) {\n  UnityBegin(\"test_load.c\");\n  run_test(test_load, \"test_load\", 3);\n  return UnityEnd();\n}\n";
+        let code = |value: u8| {
+            format!("// implements: FR-001-AC-1\nint load(void) {{ return {value}; }}\n")
+        };
+        let (before, after) = (code(1), code(2));
+        let with_runner = |runner: &str| {
+            let others = [("tests/runner.c", runner), ("tests/test_load.c", test)];
+            let base = [&others[..], &[("src/load.c", before.as_str())]].concat();
+            let head = [&others[..], &[("src/load.c", after.as_str())]].concat();
+            run(&base, &head)
+        };
+        for runner in [helper, generated] {
+            let report = with_runner(runner);
+            assert_eq!(selected(&report), [("tests/test_load.c", "test_load")]);
+            assert!(report.selection_complete, "{:?}", report.findings);
+        }
+
+        // Without a registration in the tree the tag is named, not the test.
+        let disabled = helper.replace(
+            "  RUN_TEST(test_load);",
+            "#if 0\n  RUN_TEST(test_load);\n#endif",
+        );
+        for runner in ["int main(void) { return 0; }\n", &disabled] {
+            let report = with_runner(runner);
+            assert_eq!(selected(&report), []);
+            assert_eq!(unread_test_tags(&report), [("test_load", 2)]);
             assert!(!report.selection_complete);
         }
-        assert_eq!(unresolved(&run_with_id("FR-001-AC-1")), []);
+    }
+
+    #[trace("FR-099-AC-24")]
+    #[test]
+    fn a_registration_does_not_reach_a_static_function_of_another_file() {
+        let head = [
+            (
+                "tests/other.c",
+                "// implements: FR-001-AC-1\nstatic void test_empty(void) {}\n",
+            ),
+            ("tests/runner.c", RUNNER),
+        ];
+        let changes = head_lines("tests/other.c", 2, 2);
+        let report = run_with(verifies_forms(), &[], &head, changes, None);
+        assert_eq!(selected(&report), []);
+        assert_eq!(report.changed_symbols[0].kind, "function");
+    }
+
+    #[trace("FR-099-AC-18", "FR-099-AC-22", "FR-099-AC-24")]
+    #[test]
+    fn a_change_of_a_unity_hook_selects_the_tests_of_its_program() {
+        let tests = "#include \"unity.h\"\nvoid setUp(void) { reset(); }\nvoid tearDown(void) {}\nvoid test_empty(void) {}\n";
+        let head = [("tests/cart.c", tests), ("tests/runner.c", RUNNER)];
+        for (path, line) in [("tests/cart.c", 2), ("tests/runner.c", 4)] {
+            let changes = head_lines(path, line, line);
+            let report = run_with(verifies_forms(), &[], &head, changes, None);
+            assert_eq!(selected(&report), [("tests/cart.c", "test_empty")]);
+            assert!(report.selection_complete, "{path}: {report:?}");
+        }
+    }
+
+    #[trace("FR-099-AC-13", "FR-099-AC-19")]
+    #[test]
+    fn a_wrong_tag_beside_a_valid_one_is_found() {
+        let test = format!("{GTEST}TAGS\nTEST(Cart, IsEmpty) {{}}\n");
+        let function = "TAGS\nint load(void) { return 1; }\n";
+        for (path, name, source, word) in [
+            ("tests/cart.cpp", "Cart.IsEmpty", test.as_str(), "trace"),
+            ("src/load.c", "load", function, "implements"),
+        ] {
+            let run_with_tag = |second: &str| {
+                let tags = format!("// {word}: FR-001-AC-1\n// {second}");
+                run(&[], &[(path, &source.replace("TAGS", &tags))])
+            };
+            let wrong = run_with_tag(&format!("{word}: FR-009-AC-1 (partly)"));
+            assert_eq!(
+                unresolved(&wrong),
+                [(name, "FR-009-AC-1", RevisionSide::Head)]
+            );
+            let known = run_with_tag(&format!("{word}: FR-001-AC-2 (partly)"));
+            assert_eq!(non_binding(&known), [(name, "FR-001-AC-2")]);
+            assert_eq!(run_with_tag("see FR-001-AC-2").findings, [], "{path}");
+        }
+    }
+
+    #[trace("FR-099-AC-15", "FR-099-AC-21")]
+    #[test]
+    fn each_framework_gets_a_filter_of_its_own_program() {
+        use TestFilter::{
+            CpputestArguments, DisabledGoogleTestName, GoogleTestName, Inexpressible,
+        };
+        let google = format!("{GTEST}TEST(Cart, IsEmpty) {{}}\nTEST_F(CartTest, IsEmpty) {{}}\nTEST_P(CartRows, Adds) {{}}\nTYPED_TEST(CartTypes, Adds) {{}}\nTYPED_TEST_P(CartAll, Adds) {{}}\nTEST(Cart, DISABLED_Old) {{}}\n");
+        let cpputest = "#include \"CppUTest/TestHarness.h\"\nTEST(Group, Runs) {}\nIGNORE_TEST(Group, Skips) {}\n";
+        let report = run(
+            &[],
+            &[
+                ("tests/cart.c", UNITY),
+                ("tests/google.cpp", &google),
+                ("tests/group.cpp", cpputest),
+            ],
+        );
+        let filters: BTreeMap<&str, TestFilter> = report
+            .selected_tests
+            .iter()
+            .map(|test| (test.name.as_str(), test.filter.clone()))
+            .collect();
+        assert_eq!(
+            filters,
+            BTreeMap::from([
+                (
+                    "Cart.DISABLED_Old",
+                    DisabledGoogleTestName("Cart.DISABLED_Old".into())
+                ),
+                ("Cart.IsEmpty", GoogleTestName("Cart.IsEmpty".into())),
+                ("CartAll.Adds", GoogleTestName("*CartAll/*.Adds".into())),
+                ("CartRows.Adds", GoogleTestName("*CartRows.Adds/*".into())),
+                (
+                    "CartTest.IsEmpty",
+                    GoogleTestName("CartTest.IsEmpty".into())
+                ),
+                ("CartTypes.Adds", GoogleTestName("CartTypes/*.Adds".into())),
+                ("Group.Runs", CpputestArguments("-sg Group -sn Runs".into())),
+                (
+                    "Group.Skips",
+                    CpputestArguments("-ri -sg Group -sn Skips".into())
+                ),
+                ("test_empty", Inexpressible),
+            ])
+        );
+        let rows = serde_json::to_value(&report).unwrap()["selected_tests"].clone();
+        let mut kinds = rows.as_array().unwrap().iter();
+        assert!(kinds.any(|row| {
+            row["filter_kind"] == "disabled_google_test_name"
+                && row["filter"] == "Cart.DISABLED_Old"
+        }));
     }
 
     #[trace("FR-099-AC-8", "FR-099-AC-17")]
@@ -237,6 +488,8 @@ mod with_extractors {
                 "int b(void) {\n  int x = ;\n  return 1;\n}\n",
                 PartlyAnalyzed,
             ),
+            // Inside a linkage guard, which extraction reads around.
+            ("src/g.c", "#ifdef __cplusplus\nextern \"C\" {\n#endif\nint b(void) {\n  int x = ;\n  return 1;\n}\n#ifdef __cplusplus\n}\n#endif\n", PartlyAnalyzed),
             ("tests/a.cpp", broken_test.as_str(), PartlyAnalyzed),
             ("tests/b.cpp", &guarded, PartlyAnalyzed),
             // The include that makes this a test is missing.
@@ -277,50 +530,6 @@ mod with_extractors {
         // The syntax error in the body makes extraction drop the tag.
         let dropped = test("// trace: FR-009-AC-1", " int x = ; ");
         assert_eq!(unresolved(&dropped).len(), 1);
-    }
-
-    #[trace("FR-099-AC-15", "FR-099-AC-21")]
-    #[test]
-    fn only_a_plain_google_test_has_a_filter() {
-        let google = format!("{GTEST}TEST(Cart, IsEmpty) {{}}\nTEST_F(CartTest, IsEmpty) {{}}\nTEST_P(CartRows, Adds) {{}}\nTYPED_TEST(CartTypes, Adds) {{}}\nTEST(Cart, DISABLED_Old) {{}}\n");
-        let cpputest = "#include \"CppUTest/TestHarness.h\"\nTEST(Group, Runs) {}\n";
-        let report = run(
-            &[],
-            &[
-                ("tests/cart.c", UNITY),
-                ("tests/google.cpp", &google),
-                ("tests/group.cpp", cpputest),
-            ],
-        );
-        let filters: BTreeMap<&str, Option<&str>> = report
-            .selected_tests
-            .iter()
-            .map(|test| (test.name.as_str(), test.filter.as_str()))
-            .collect();
-        assert_eq!(
-            filters,
-            BTreeMap::from([
-                ("Cart.DISABLED_Old", None),
-                ("Cart.IsEmpty", Some("Cart.IsEmpty")),
-                ("CartRows.Adds", None),
-                ("CartTest.IsEmpty", Some("CartTest.IsEmpty")),
-                ("CartTypes.Adds", None),
-                ("Group.Runs", None),
-                ("test_empty", None),
-            ])
-        );
-        assert!(report
-            .selected_tests
-            .iter()
-            .all(|test| !matches!(test.filter, TestFilter::RustTestName(_))));
-        let rows = serde_json::to_value(&report).unwrap()["selected_tests"].clone();
-        assert!(
-            rows.as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["filter_kind"] == "google_test_name"
-                    && row["filter"] == "Cart.IsEmpty")
-        );
     }
 
     #[trace("FR-099-AC-16", "FR-099-AC-21")]

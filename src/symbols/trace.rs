@@ -1191,7 +1191,7 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
                     continue;
                 }
 
-                let owner = innermost_symbol_at(&symbols_in_file, line);
+                let owner = innermost_symbol_at(&symbols_in_file, line, matched.start() + 1);
 
                 if let Some(symbol) = owner {
                     if claimed.contains(&(symbol.id.as_str(), normalized_trace_id(&trace_id))) {
@@ -1491,21 +1491,48 @@ fn python_docstring_lines(
 }
 
 /// The innermost symbol in `symbols` (already filtered to one file) whose
-/// span contains `line`, or `None` when no symbol's span does.
+/// span contains the token at `line` and `column`, or `None` when no symbol's
+/// span does.
 ///
-/// Greatest `leading_line` wins (the more deeply nested declaration
-/// starts later), and at equal `leading_line` a [`SymbolKind::Container`]
-/// loses — a container's span starts at the top of the file, so ties there
-/// are ties against something that is never the more specific answer.
-fn innermost_symbol_at<'a>(symbols: &[&'a Symbol], line: usize) -> Option<&'a Symbol> {
+/// The greatest first line wins, because the more deeply nested declaration
+/// starts later. At an equal first line the symbol of the whole file loses to
+/// everything and any other container loses to what it can hold. Two
+/// declarations on one line are told apart by the column.
+fn innermost_symbol_at<'a>(
+    symbols: &[&'a Symbol],
+    line: usize,
+    column: usize,
+) -> Option<&'a Symbol> {
     symbols
         .iter()
-        .filter(|s| s.leading_line <= line && line <= s.end_line)
+        .filter(|s| first_attached_line(s) <= line && line <= s.end_line)
         .max_by_key(|s| {
-            let non_container = usize::from(!matches!(s.kind, super::SymbolKind::Container));
-            (s.leading_line, non_container)
+            (
+                first_attached_line(s),
+                !is_file_symbol(s),
+                s.kind != super::SymbolKind::Container,
+                (s.line, s.column) <= (line, column),
+                s.line,
+                s.column,
+            )
         })
         .copied()
+}
+
+/// The first line of `symbol` with everything attached to it. The decorators of
+/// an exported TypeScript class stand above the span that extraction gives it.
+pub(crate) fn first_attached_line(symbol: &Symbol) -> usize {
+    let attributes = symbol.attributes.iter().map(|attribute| attribute.line);
+    attributes.fold(symbol.leading_line, usize::min)
+}
+
+/// Whether `symbol` stands for a whole TypeScript or Python file.
+pub(crate) fn is_file_symbol(symbol: &Symbol) -> bool {
+    matches!(
+        symbol.language,
+        SourceLanguage::Typescript | SourceLanguage::Python
+    ) && symbol.kind == super::SymbolKind::Container
+        && symbol.container.is_none()
 }
 
 /// The segment-preserving form of the engine's trace-id fold: the maximal runs

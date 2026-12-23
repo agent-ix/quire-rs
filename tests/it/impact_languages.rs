@@ -5,9 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::trace;
 use quire_rs::impact::{
-    analyze, CallerSearchStatus, FileAnalysisStatus, FileChange, ImpactFinding, ImpactInput,
-    ImpactReport, LineRange, RevisionSide, SourceSnapshot, TagRelation, TestFilter,
+    analyze, covered_language, CallerSearchStatus, FileAnalysisStatus, FileChange, ImpactFinding,
+    ImpactInput, ImpactReason, ImpactReport, LineRange, RevisionSide, SourceSnapshot, TagRelation,
+    TestFilter, UnmappedChange,
 };
+use quire_rs::symbols::extract_file;
+use quire_rs::symbols::trace::bind;
+use quire_rs::symbols::trace_search::{search, Query};
+use quire_rs::traceability::SourceLanguage;
 use quire_rs::Registry;
 use serde_json::{json, Value};
 
@@ -770,4 +775,346 @@ fn tags_of_a_language_without_a_declared_form_are_reported_as_unread() {
         relation: TagRelation::Verifies,
     }));
     assert!(!report.selection_complete);
+}
+
+#[trace("FR-099-AC-12", "FR-099-AC-18")]
+#[test]
+fn a_caller_can_ask_which_files_are_covered() {
+    assert_eq!(covered_language("a.sh"), None);
+    assert_eq!(covered_language("a.js"), None);
+    assert_eq!(covered_language("a.h"), Some(SourceLanguage::C));
+    assert_eq!(covered_language("a.tsx"), Some(SourceLanguage::Typescript));
+}
+
+/// A change of only the base-side lines `start..=end`, as a deletion gives.
+fn deleted_lines(path: &str, start: usize, end: usize) -> Option<Vec<FileChange>> {
+    Some(vec![FileChange {
+        path: path.into(),
+        base: Some(LineRange { start, end }),
+        head: None,
+    }])
+}
+
+#[trace("FR-099-AC-3")]
+#[test]
+fn a_test_that_only_loses_lines_is_selected() {
+    let path = "tests/test_a.py";
+    let head = "def test_total():\n    assert a()\n";
+    for (base, line) in [
+        ("def test_total():\n    assert a()\n    assert b()\n", 3),
+        (
+            "@pytest.mark.trace(\"FR-001-AC-1\")\ndef test_total():\n    assert a()\n",
+            1,
+        ),
+    ] {
+        let report = run_with(
+            verifies_forms(),
+            &[(path, base)],
+            &[(path, head)],
+            deleted_lines(path, line, line),
+            None,
+        );
+        assert_eq!(selected(&report), [(path, "test_total")]);
+        assert!(report.selection_complete, "{report:?}");
+    }
+}
+
+#[trace("FR-099-AC-7", "FR-099-AC-22")]
+#[test]
+fn a_symbol_that_loses_its_link_by_deletion_is_unlinked() {
+    let base = "@implements(\"FR-001-AC-1\")\ndef load():\n    x = 1\n    return 1\n";
+    let deleted = |head: &str, line| {
+        let path = "src/a.py";
+        run_with(
+            verifies_forms(),
+            &[(path, base)],
+            &[(path, head)],
+            deleted_lines(path, line, line),
+            Some(1),
+        )
+    };
+    let without_tag = deleted("def load():\n    x = 1\n    return 1\n", 1);
+    assert_eq!(unlinked(&without_tag), ["load"]);
+    assert_eq!(without_tag.caller_searches.len(), 1);
+    let with_tag = deleted(
+        "@implements(\"FR-001-AC-1\")\ndef load():\n    return 1\n",
+        3,
+    );
+    assert_eq!(with_tag.findings, []);
+    assert_eq!(with_tag.caller_searches, []);
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_change_of_shared_test_code_selects_the_tests_that_run_it() {
+    let typescript = "describe(\"cart\", () => {\n  beforeEach(() => reset());\n\n  it(\"adds\", () => { trace(\"FR-001-AC-1\"); });\n  it(\"drops\", () => {});\n});\nit(\"other\", () => {});\n";
+    let python = "class TestCart:\n    def setup_method(self):\n        self.n = 0\n\n    def test_adds(self):\n        assert not self.n\n\ndef test_other():\n    pass\n";
+    let cases = [
+        ("t/a.test.ts", typescript, vec!["adds", "drops"], "cart"),
+        (
+            "t/test_a.py",
+            python,
+            vec!["TestCart.test_adds"],
+            "TestCart",
+        ),
+    ];
+    for (path, source, tests, suite) in cases {
+        let change = |line| {
+            let changes = head_lines(path, line, line);
+            run_with(verifies_forms(), &[], &[(path, source)], changes, None)
+        };
+        let report = change(2);
+        let names: Vec<&str> = selected(&report).iter().map(|test| test.1).collect();
+        assert_eq!(names, tests, "{path}");
+        assert!(report.selected_tests[0]
+            .reasons
+            .contains(&ImpactReason::SharedTestCode {
+                changed_path: path.into(),
+                changed_lines: LineRange { start: 2, end: 2 },
+                shared_symbol: suite.into(),
+            }));
+        assert!(report.selection_complete, "{path}: {report:?}");
+    }
+
+    // A blank line changes no test, and a line of one test is that test's alone.
+    let blank = run_with(
+        verifies_forms(),
+        &[],
+        &[("t/a.test.ts", typescript)],
+        head_lines("t/a.test.ts", 3, 3),
+        None,
+    );
+    assert_eq!(selected(&blank), []);
+    assert!(blank.selection_complete, "{blank:?}");
+    let one = run_with(
+        verifies_forms(),
+        &[],
+        &[("t/a.test.ts", typescript)],
+        head_lines("t/a.test.ts", 5, 5),
+        None,
+    );
+    assert_eq!(selected(&one), [("t/a.test.ts", "drops")]);
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_change_of_a_base_suite_selects_the_tests_of_each_derived_suite() {
+    let head: Files = &[
+        (
+            "t/test_a.py",
+            "class TestBase:\n    def setup_method(self):\n        self.n = 0\n\n    def test_a(self):\n        pass\n",
+        ),
+        (
+            "t/test_b.py",
+            "class TestDerived(TestBase):\n    def test_b(self):\n        pass\n\nclass TestOther:\n    def test_c(self):\n        pass\n",
+        ),
+    ];
+    let changes = head_lines("t/test_a.py", 3, 3);
+    let report = run_with(verifies_forms(), &[], head, changes, None);
+    assert_eq!(
+        selected(&report),
+        [
+            ("t/test_a.py", "TestBase.test_a"),
+            ("t/test_b.py", "TestDerived.test_b")
+        ]
+    );
+}
+
+#[trace("FR-099-AC-22")]
+#[test]
+fn a_change_in_a_test_with_a_computed_title_is_unmapped() {
+    let source = "describe(\"cart\", () => {\n  it(title, () => {\n    trace(\"FR-001-AC-1\");\n  });\n  it(\"adds\", () => {});\n});\n";
+    let path = "t/b.test.ts";
+    let changes = head_lines(path, 3, 3);
+    let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
+    assert_eq!(
+        report.unmapped_changes,
+        [UnmappedChange {
+            path: path.into(),
+            side: RevisionSide::Head,
+            lines: LineRange { start: 3, end: 3 },
+        }]
+    );
+    assert!(!report.selection_complete);
+}
+
+#[trace("FR-099-AC-17")]
+#[test]
+fn a_side_that_the_caller_did_not_supply_is_reported() {
+    use FileAnalysisStatus::{Analyzed, SourceNotSupplied};
+    use RevisionSide::{Base, Head};
+    let path = "src/a.py";
+    let change = || {
+        Some(vec![FileChange {
+            path: path.into(),
+            base: None,
+            head: None,
+        }])
+    };
+    let report = run_with(verifies_forms(), &[(path, "X = 1\n")], &[], change(), None);
+    assert_eq!(
+        statuses(&report),
+        [(path, Base, Analyzed), (path, Head, SourceNotSupplied)]
+    );
+    assert!(!report.selection_complete);
+    // The deletion of an empty file has no lines either.
+    let report = run_with(verifies_forms(), &[(path, "")], &[], change(), None);
+    assert_eq!(statuses(&report), [(path, Base, Analyzed)]);
+    assert!(report.selection_complete, "{report:?}");
+}
+
+/// Change Rust code that implements `FR-001-AC-1` beside an unchanged file.
+fn run_beside(markers: Vec<Value>, path: &str, source: &str) -> ImpactReport {
+    let code =
+        |value: u8| format!("#[implements(\"FR-001-AC-1\")]\nfn load() -> u8 {{ {value} }}\n");
+    let (before, after) = (code(1), code(2));
+    run_with(
+        markers,
+        &[("src/a.rs", &before), (path, source)],
+        &[("src/a.rs", &after), (path, source)],
+        None,
+        None,
+    )
+}
+
+/// `(symbol, line)` of every test tag that was not read.
+fn unread_test_tags(report: &ImpactReport) -> Vec<(&str, usize)> {
+    report
+        .findings
+        .iter()
+        .filter_map(|finding| match finding {
+            ImpactFinding::UnreadTestTag { symbol, line, .. } => Some((symbol.as_str(), *line)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[trace("FR-099-AC-22", "FR-099-AC-23")]
+#[test]
+fn an_unread_tag_of_a_looked_up_id_in_an_unchanged_file_is_a_finding() {
+    let cases = [
+        ("t/a.test.ts", 2, "it(title, () => {\n  trace(\"FR-001-AC-1\");\n});\n"),
+        ("t/b.test.ts", 2, "it(\"a\", () => {\n  trace('FR-001-AC-1');\n});\n"),
+        ("t/test_a.py", 1, "@pytest.mark.trace(\"FR-001-AC-1\")\nclass TestA:\n    def test_a(self):\n        pass\n"),
+        ("t/test_b.py", 1, "pytestmark = pytest.mark.trace(\"FR-001-AC-1\")\n\ndef test_b():\n    pass\n"),
+        ("t/a.rs", 2, "#[test]\n#[ix_trace_rs::trace(\"FR-001-AC-1\")]\nfn loads() {}\n"),
+    ];
+    for (path, line, source) in cases {
+        let report = run_beside(verifies_forms(), path, source);
+        let lines: Vec<usize> = unread_test_tags(&report).iter().map(|tag| tag.1).collect();
+        assert_eq!(lines, [line], "{path}: {:?}", report.findings);
+        assert!(!report.selection_complete);
+        // The same tag of an id that nothing looks up says nothing here.
+        let other = source.replace("FR-001-AC-1", "FR-001-AC-2");
+        let report = run_beside(verifies_forms(), path, &other);
+        assert_eq!(report.findings, [], "{path}");
+        assert!(report.selection_complete);
+    }
+}
+
+#[trace("FR-099-AC-23")]
+#[test]
+fn prose_titles_and_read_tags_are_no_unread_tags() {
+    for (path, source) in [
+        ("t/a.test.ts", "// FR-001-AC-1\ndescribe(\"FR-001-AC-1\", () => {\n  it(\"FR-001-AC-1 adds\", () => {\n    trace(\"FR-001-AC-1\");\n  });\n});\n"),
+        ("t/test_a.py", "\"\"\"Tests of FR-001-AC-1.\"\"\"\n\nclass TestA:\n    \"\"\"FR-001-AC-1\n\n    More of FR-001-AC-1.\n    \"\"\"\n\n    @pytest.mark.trace(\"FR-001-AC-1\")\n    def test_a(self):\n        pass\n"),
+        ("t/a.rs", "// FR-001-AC-1\n#[test]\n#[trace(\"FR-001-AC-1\")]\nfn loads() { parse(\"FR-001-AC-1\"); }\n"),
+        ("src/b.ts", "export function text() {\n  return \"FR-001-AC-1\";\n}\n"),
+    ] {
+        let report = run_beside(verifies_forms(), path, source);
+        assert_eq!(report.findings, [], "{path}");
+        assert!(report.selection_complete, "{path}");
+    }
+}
+
+#[trace("FR-099-AC-8", "FR-099-AC-23")]
+#[test]
+fn a_language_whose_test_tags_cannot_be_read_makes_the_selection_incomplete() {
+    let without = |language: &str| {
+        let mut forms = verifies_forms();
+        forms.retain(|form| form["language"] != language);
+        forms
+    };
+    let test = "def test_a():\n    pass\n";
+    let report = run_beside(without("python"), "t/test_a.py", test);
+    assert_eq!(
+        report.findings,
+        [ImpactFinding::UnreadLanguageTags {
+            language: "python".into(),
+            relation: TagRelation::Verifies,
+        }]
+    );
+    assert!(!report.selection_complete);
+    // A tree without a test of the language loses nothing.
+    let code = run_beside(without("python"), "src/b.py", "def load():\n    pass\n");
+    assert_eq!(code.findings, []);
+}
+
+#[trace("FR-099-AC-23")]
+#[test]
+fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
+    for path in ["t/a.test.js", "t/a.sh"] {
+        let named = "# FR-001-AC-1\n# FR-001-AC-1\n";
+        let report = run_beside(verifies_forms(), path, named);
+        let unsupported = ImpactFinding::UnsupportedSource { path: path.into() };
+        assert_eq!(report.findings, [unsupported]);
+        assert!(!report.selection_complete);
+        let other = run_beside(verifies_forms(), path, "# FR-001-AC-10\n");
+        assert_eq!(other.findings, [], "{path}");
+    }
+}
+
+#[trace("FR-099-AC-13")]
+#[test]
+fn a_wrong_typescript_tag_beside_a_valid_one_is_a_finding() {
+    let path = "t/a.test.ts";
+    let source = "it(\"adds\", () => {\n  trace(\"FR-001-AC-1\");\n  trace('FR-009-AC-1');\n  parse('FR-009-AC-2');\n});\n";
+    let report = run(&[], &[(path, source)]);
+    assert_eq!(
+        unresolved(&report),
+        [("adds", "FR-009-AC-1", RevisionSide::Head)]
+    );
+    assert_eq!(report.findings.len(), 1);
+}
+
+#[trace("FR-099-AC-13", "FR-099-AC-22")]
+#[test]
+fn a_range_in_a_changed_tag_binds_nothing_and_is_a_finding() {
+    let path = "t/test_a.py";
+    let source = "@pytest.mark.trace(\"FR-001-AC-1..2\")\ndef test_a():\n    pass\n";
+    let report = run(&[], &[(path, source)]);
+    assert!(non_binding(&report).contains(&("test_a", "FR-001-AC-1..2")));
+    assert!(!report.selection_complete);
+}
+
+#[trace("FR-099-AC-7", "FR-099-AC-11")]
+#[test]
+fn a_file_with_thousands_of_symbols_gives_one_finding_for_each() {
+    let count = 2_000;
+    let source: String = (0..count)
+        .map(|at| format!("def f{at}():\n    # FR-009-AC-1\n    pass\n\n"))
+        .collect();
+    let report = run(&[], &[("src/a.py", &source)]);
+    assert_eq!(unlinked(&report).len(), count);
+    assert_eq!(unresolved(&report).len(), count);
+}
+
+#[trace("FR-077-AC-2")]
+#[test]
+fn a_tag_that_a_class_or_a_suite_claims_is_not_a_mention_of_the_file_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path(), verifies_forms());
+    let owners = |source: &str| {
+        let extraction = extract_file("src/a.ts", SourceLanguage::Typescript, source);
+        let graph = bind(&extraction, registry.traceability().unwrap());
+        let query = Query::Id("FR-001-AC-1".into());
+        let found = search(&graph, &extraction, &query).unwrap();
+        let citations: Vec<Option<String>> =
+            found.citations.into_iter().map(|c| c.symbol).collect();
+        (found.implements.len(), citations)
+    };
+    let class = "@implementing(\"FR-001-AC-1\")\nexport class Parser {}\n";
+    assert_eq!(owners(class), (1, vec![]));
+    let suite = "describe(\"cart\", () => {}); // FR-001-AC-1\n";
+    assert_eq!(owners(suite), (0, vec![Some("cart".into())]));
 }
