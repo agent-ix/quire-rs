@@ -59,10 +59,19 @@ bumps; once 1.0 ships, semver is strict.
 
 ### C and C++
 
-These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
+These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536,
+PLAT-2537).
 
 ### Fixed
 
+- A C or C++ file is read when a macro name stands in a class head
+  (`class LAMP_API Lamp : public Device`), alone in a class body (`Q_OBJECT`,
+  `Q_PROPERTY(...)`, `signals:`, `public slots:`) or among the specifiers of a
+  function or variable (`LAMP_API void f();`) (FR-051-AC-73). One such name made the
+  whole file unreadable, or left the class out with a warning. No macro is expanded:
+  the file is read with these names replaced by spaces. A file that was read without
+  an `unnamed-declaration` warning gives what it gave before, and no symbol or claim
+  of the reading before is lost (FR-051-AC-74).
 - A recursive schema over a deeply nested value no longer overflows the stack and ends the
   process, in every build: the value is validated on a stack sized for it, and a value nested
   deeper than 160 arrays and objects is reported as not validated. A wasm build has no larger
@@ -177,6 +186,13 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Known limits
 
+- A macro in a parameter list, after a declarator (`int f(int) FORMAT(1, 2);`) or in a
+  namespace head, and a macro call without a semicolon that no declaration follows,
+  still make a C or C++ file unreadable, which is reported (FR-051-AC-73).
+- A class behind a macro whose name is itself written in capitals, such as
+  `class LAMP_API LED`, is listed only when the body declares its constructor or
+  destructor, and is reported otherwise. A comment above `Q_OBJECT`, or above an
+  export macro on a line of its own, claims nothing for the definition below it.
 - An edit that makes a `.h` read as C++ instead of C, such as a class added to a C
   header, changes the language in the ids of all its symbols (FR-051-AC-57). A header
   in which C finds a Unity test stays C, and a class in it is reported and not listed.

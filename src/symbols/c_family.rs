@@ -9,13 +9,16 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language, ParsedFile};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{macro_names, RawSymbol, SourceAttribute, SymbolKind};
 
 #[derive(Clone, Copy)]
 enum Family {
     C,
     Cpp,
 }
+
+/// The reason of the report on a definition whose name cannot be read.
+const UNNAMED_DECLARATION: &str = "unnamed-declaration";
 
 /// What one C or C++ file yields.
 pub(crate) struct Parsed {
@@ -39,7 +42,7 @@ impl Parsed {
 
     fn report_unnamed(&mut self, node: Node<'_>) {
         let text = "no name can be read for this definition; it yields no symbol";
-        self.report(node, "unnamed-declaration", text.to_owned());
+        self.report(node, UNNAMED_DECLARATION, text.to_owned());
     }
 }
 
@@ -56,11 +59,95 @@ impl Parsed {
     "FR-051-AC-70"
 )]
 pub(crate) fn parse(source: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
+    read(source, source, language, cpp)
+}
+
+/// Whether `reading` is none, or reports a definition that it could not name.
+pub(crate) fn lacks_definition(reading: &Result<Parsed, String>) -> bool {
+    reading.as_ref().map_or(true, |parsed| {
+        parsed
+            .unread
+            .iter()
+            .any(|(_, reason, _)| *reason == UNNAMED_DECLARATION)
+    })
+}
+
+/// `first`, the reading of `source`, or in its place a second reading without the
+/// macro names that stand where the languages allow no name. The second is tried
+/// only where the first lacks a definition, and taken only where it lacks no
+/// symbol of the first.
+#[implements("FR-051-AC-73", "FR-051-AC-74")]
+pub(crate) fn read_macro_names(
+    source: &str,
+    language: Language,
+    cpp: bool,
+    first: Result<Parsed, String>,
+) -> Result<Parsed, String> {
+    if !lacks_definition(&first) {
+        return first;
+    }
+    let macros = macro_names::find(source);
+    if macros.is_empty() {
+        return first;
+    }
+    let Some(text) = blank(source, &macros) else {
+        return first;
+    };
+    let second = read(source, &text, language, cpp);
+    match (&first, &second) {
+        (Ok(_), Err(_)) => first,
+        (Ok(one), Ok(other)) if !keeps_all(&one.symbols, &other.symbols) => first,
+        _ => second,
+    }
+}
+
+/// What a second reading must keep of a symbol: its name, its kind, whether it is
+/// ignored, and its comments.
+type Kept<'a> = (&'a str, &'a str, bool, Vec<(usize, &'a str)>);
+
+/// Whether each of `symbols` is in `others` too, with the same claims.
+fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
+    fn count(symbols: &[RawSymbol]) -> BTreeMap<Kept<'_>, usize> {
+        let mut counts = BTreeMap::new();
+        for symbol in symbols {
+            let comments = symbol
+                .tag_comments
+                .iter()
+                .map(|comment| (comment.line, comment.text.as_str()))
+                .collect::<Vec<_>>();
+            let key = (
+                symbol.qualified_name.as_str(),
+                symbol.kind.as_str(),
+                symbol.ignored,
+                comments,
+            );
+            *counts.entry(key).or_insert(0) += 1;
+        }
+        counts
+    }
+    let others = count(others);
+    count(symbols)
+        .iter()
+        .all(|(key, count)| others.get(key).is_some_and(|other| other >= count))
+}
+
+/// `source` with each byte of `ranges` replaced by one space. Line ends stay, so
+/// nothing else moves.
+fn blank(source: &str, ranges: &[Range<usize>]) -> Option<String> {
+    let mut text = source.as_bytes().to_vec();
+    for byte in ranges.iter().flat_map(Clone::clone) {
+        if !matches!(text[byte], b'\n' | b'\r') {
+            text[byte] = b' ';
+        }
+    }
+    String::from_utf8(text).ok()
+}
+
+/// Read `text`, which is `source` or a copy with some bytes replaced by spaces.
+fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
-    let direct = parse_text(source, language)?;
-    let guards = direct
-        .diagnostic()
-        .and_then(|_| blank_linkage_guards(source));
+    let direct = parse_text(text, language)?;
+    let guards = direct.diagnostic().and_then(|_| blank_linkage_guards(text));
     // Blanking keeps every byte offset, so the nodes of either tree index `source`.
     let parsed = match &guards {
         Some((text, halves)) => Some(parse_text(text, language)?)
@@ -141,13 +228,7 @@ fn blank_linkage_guards(source: &str) -> Option<(String, Vec<Range<usize>>)> {
     if halves.is_empty() || halves.len() % 2 != 0 {
         return None;
     }
-    let mut text = source.as_bytes().to_vec();
-    for byte in halves.iter().flat_map(|half| half.clone()) {
-        if !matches!(text[byte], b'\n' | b'\r') {
-            text[byte] = b' ';
-        }
-    }
-    Some((String::from_utf8(text).ok()?, halves))
+    Some((blank(source, &halves)?, halves))
 }
 
 /// Whether both halves of every guard stand in one brace scope. Where they do
