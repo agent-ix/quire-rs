@@ -1,9 +1,7 @@
 //! Macro marks of C and C++: `NAME("id", ...);` above a definition (FR-051).
 
 use ix_trace_rs::trace;
-use quire_rs::symbols::trace::{bind, SymbolGraph};
-use quire_rs::symbols::{extract_file, SymbolExtraction};
-use quire_rs::traceability::{SourceLanguage, TraceabilityModel};
+use quire_rs::traceability::TraceabilityModel;
 use serde_json::{json, Value};
 
 const IDS: &str = r#"\(\s*("[^"]*"(?:\s*,\s*"[^"]*")*)\s*\)\s*;"#;
@@ -14,16 +12,6 @@ fn forms(name: &str) -> Vec<Value> {
         .map(|language| {
             json!({"name": format!("{language}-{name}"), "language": language,
                 "syntax": "c_macro", "pattern": format!("{name}{IDS}")})
-        })
-        .collect()
-}
-
-fn comment_forms(word: &str) -> Vec<Value> {
-    ["c", "cpp"]
-        .iter()
-        .map(|language| {
-            json!({"name": format!("{language}-{word}"), "language": language,
-                "syntax": "comment", "pattern": format!(r"//\s*{word}:\s*(FR-[0-9]+-AC-[0-9]+)$")})
         })
         .collect()
 }
@@ -59,7 +47,21 @@ fn a_macro_form_loads_for_c_and_cpp_only() {
 
 #[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
 mod with_adapters {
+    use quire_rs::symbols::trace::{bind, SymbolGraph};
+    use quire_rs::symbols::{extract_file, SymbolExtraction};
+    use quire_rs::traceability::SourceLanguage;
+
     use super::*;
+
+    fn comment_forms(word: &str) -> Vec<Value> {
+        ["c", "cpp"]
+            .iter()
+            .map(|language| {
+                json!({"name": format!("{language}-{word}"), "language": language,
+                    "syntax": "comment", "pattern": format!(r"//\s*{word}:\s*(FR-[0-9]+-AC-[0-9]+)$")})
+            })
+            .collect()
+    }
 
     fn extract(path: &str, source: &str) -> SymbolExtraction {
         let language = if path.ends_with(".c") || path.ends_with(".h") {
@@ -195,7 +197,8 @@ mod with_adapters {
             ("gtest/gtest.h", "TEST_P(Cart, Empty)", "Cart.Empty"),
             ("CppUTest/TestHarness.h", "TEST(Cart, Empty)", "Cart.Empty"),
         ] {
-            let source = format!("#include <{include}>\nnamespace a {{\nIX_TRACE(\"FR-001-AC-1\");\nIX_TRACE(\n  \"TC-041\", // \"TC-042\"\n  \"TC-043\"\n);\n{test} {{ }}\n}}\n{test} {{ }}\n");
+            let other = test.replace("Empty", "Other");
+            let source = format!("#include <{include}>\nnamespace a {{\nIX_TRACE(\"FR-001-AC-1\");\nIX_TRACE(\n  \"TC-041\", // \"TC-042\"\n  \"TC-043\"\n);\n{test} {{ }}\n}}\n{other} {{ }}\n");
             let found = verifies("t.cpp", &source);
             assert_eq!(
                 found,
@@ -303,7 +306,7 @@ mod with_adapters {
         for body in [
             "if (a)\n    LOG(\"x\");\n  else\n    LOG(\"y\");",
             "for (;; LOG(\"x\")) { }",
-            "const char *s = PREFIX\n    TEXT(\"x\");",
+            "const char *s =\n    TEXT(\"x\");",
             "struct lamp { int on; } LAMP(\"x\");",
         ] {
             let source = format!("#include <gtest/gtest.h>\nIX_TRACE(\"FR-001-AC-1\");\nTEST(A, B) {{\n  {body}\n}}\n");

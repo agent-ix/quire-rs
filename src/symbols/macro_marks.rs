@@ -163,11 +163,12 @@ fn mark_length(tokens: &[Token<'_>]) -> Option<usize> {
     if name.kind != Kind::Word || !is_macro_name(name.text) || open.kind != Kind::Mark(b'(') {
         return None;
     }
-    for (index, pair) in arguments.chunks_exact(2).take(MAX_IDS).enumerate() {
-        if !is_plain_string(pair[0]) {
+    let pairs = arguments.as_chunks::<2>().0;
+    for (index, [argument, after]) in pairs.iter().take(MAX_IDS).enumerate() {
+        if !is_plain_string(*argument) {
             return None;
         }
-        match pair[1].kind {
+        match after.kind {
             Kind::Mark(b',') => {}
             Kind::Mark(b')') => {
                 let semicolon = 2 * index + 4;
