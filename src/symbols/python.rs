@@ -758,7 +758,10 @@ impl UnittestImports {
 /// Dotted module name from a repo-relative path: `pkg/mod.py` → `pkg.mod`,
 /// `pkg/__init__.py` → `pkg`.
 fn module_name(path: &str) -> String {
-    let stem = path.strip_suffix(".py").unwrap_or(path);
+    let stem = path
+        .rsplit_once('.')
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case("py"))
+        .map_or(path, |(stem, _)| stem);
     let stem = stem.strip_suffix("/__init__").unwrap_or(stem);
     stem.replace('/', ".")
 }

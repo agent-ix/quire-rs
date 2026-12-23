@@ -1,5 +1,5 @@
 //! Which source files the extractor reads, and which it names without reading
-//! them (FR-051-AC-60, AC-85, AC-86).
+//! them (FR-051-AC-60, AC-85, AC-86, AC-90).
 
 use std::fs;
 use std::path::Path;
@@ -46,9 +46,9 @@ fn named(extraction: &SymbolExtraction) -> Vec<&str> {
         .collect()
 }
 
-const CPP_EXTENSIONS: [&str; 19] = [
+const CPP_EXTENSIONS: [&str; 20] = [
     "cc", "cpp", "cxx", "c++", "cp", "C", "CPP", "hh", "hpp", "hxx", "h++", "hp", "H", "HPP",
-    "inl", "ipp", "tcc", "tpp", "txx",
+    "inl", "ipp", "tcc", "tpp", "txx", "icc",
 ];
 
 #[trace("FR-051-AC-60")]
@@ -68,6 +68,93 @@ fn every_cpp_extension_has_a_decided_reading() {
             Some(SourceLanguage::C),
             "{extension}"
         );
+    }
+}
+
+#[cfg(not(feature = "cpp-symbols"))]
+#[trace("FR-051-AC-29", "FR-051-AC-60")]
+#[test]
+fn a_build_without_the_cpp_adapter_refuses_a_tree_with_a_fragment() {
+    for path in ["src/lamp.inl", "src/lamp.C", "src/lamp.icc"] {
+        let root = tree(&[(path, "int lamp;\n"), ("src/a.py", "a = 1\n")]);
+        let extraction = extract_tree(root.path());
+        assert_eq!(extraction.unavailable_languages, [SourceLanguage::Cpp]);
+        assert!(extraction.require_available().is_err(), "{path}");
+        assert!(extraction.diagnostics.is_empty(), "{path}");
+    }
+}
+
+/// Each language that is read, with one of its extensions in other letter case.
+const OTHER_CASE: [(&str, SourceLanguage); 12] = [
+    ("src/a.RS", SourceLanguage::Rust),
+    ("src/b.Py", SourceLanguage::Python),
+    ("src/c.TS", SourceLanguage::Typescript),
+    ("src/d.TSX", SourceLanguage::Typescript),
+    ("src/e.MJS", SourceLanguage::Typescript),
+    ("src/f.CPP", SourceLanguage::Cpp),
+    ("src/g.C", SourceLanguage::Cpp),
+    ("src/h.H", SourceLanguage::Cpp),
+    ("src/i.SH", SourceLanguage::Shell),
+    ("src/j.QSL", SourceLanguage::Qsl),
+    ("src/k.Native", SourceLanguage::Qsl),
+    ("src/l.LEAN", SourceLanguage::Lean),
+];
+
+#[trace("FR-051-AC-34", "FR-051-AC-90")]
+#[test]
+fn letter_case_does_not_count_in_an_extension_of_any_language() {
+    for (path, language) in OTHER_CASE {
+        assert_eq!(language_of(Path::new(path)), Some(language), "{path}");
+        let lower = path.to_ascii_lowercase();
+        let expected = match lower.as_str() {
+            "src/g.c" | "src/h.h" => SourceLanguage::C,
+            _ => language,
+        };
+        assert_eq!(language_of(Path::new(&lower)), Some(expected), "{lower}");
+    }
+}
+
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "typescript-symbols",
+    feature = "shell-symbols"
+))]
+#[trace("FR-051-AC-34", "FR-051-AC-90")]
+#[test]
+fn a_file_with_an_upper_case_extension_gives_its_symbols() {
+    const JSX: &str = "\nexport function ready() { return <b>text</b>; }\n";
+    const TYPESCRIPT: &str = "\nexport function ready(): number { return 1 as number; }\n";
+    const CASES: [(&str, &str, &[&str]); 7] = [
+        ("src/a.RS", "fn ready() {}\n", &["ready"]),
+        (
+            "src/b.PY",
+            "\ndef ready():\n    pass\n",
+            &["src.b", "ready"],
+        ),
+        ("src/c.TS", TYPESCRIPT, &["src/c", "ready"]),
+        ("src/d.TSX", JSX, &["src/d", "ready"]),
+        ("src/e.JS", JSX, &["src/e", "ready"]),
+        (
+            "src/f.SH",
+            "#!/bin/sh\nready() { :; }\n",
+            &["entry_point", "ready"],
+        ),
+        ("src/g.QSL", "requirement ready {\n}\n", &["ready"]),
+    ];
+    for (path, source, names) in CASES {
+        let root = tree(&[(path, source)]);
+        let extraction = extract_tree(root.path());
+        assert!(
+            extraction.diagnostics.is_empty(),
+            "{path}: {:#?}",
+            extraction.diagnostics
+        );
+        let read = extraction
+            .symbols
+            .iter()
+            .map(|symbol| symbol.qualified_name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(read, names, "{path}");
     }
 }
 
@@ -100,7 +187,7 @@ fn a_cpp_file_is_read_under_every_extension_and_never_passed_over() {
 #[trace("FR-051-AC-9", "FR-051-AC-60")]
 #[test]
 fn a_fragment_that_does_not_parse_alone_is_reported() {
-    for extension in ["inl", "ipp", "tcc"] {
+    for extension in ["inl", "ipp", "tcc", "icc"] {
         let path = format!("src/lamp.{extension}");
         let root = tree(&[
             (path.as_str(), "  int id;\n};\nint after;\n"),
@@ -136,6 +223,11 @@ fn a_known_kind_that_is_not_read_is_named() {
         "j.min.mjs",
         "k.pyw",
         "l.BASH",
+        "m.bats",
+        "n.ksh",
+        "o.mpp",
+        "p.mxx",
+        "q.zsh",
     ];
     let mut files = kinds.map(|path| (path, "text\n")).to_vec();
     files.push(("read.py", "def ready():\n    pass\n"));
@@ -169,6 +261,8 @@ fn a_file_of_another_kind_gives_no_diagnostic() {
         ("page.html", "<script>let a = 1;</script>\n"),
         ("stub.pyi", "def ready() -> None: ...\n"),
         ("notes.js.txt", "text\n"),
+        // More than one language uses this one.
+        ("table.inc", "text\n"),
     ]);
     let extraction = extract_tree(root.path());
     assert!(
@@ -337,6 +431,17 @@ mod javascript {
         ]);
         let extraction = extract_tree(root.path());
         assert_eq!(named(&extraction), ["bundle.js", "lib.min.js"]);
+        let causes = extraction
+            .diagnostics
+            .iter()
+            .map(|diagnostic| &diagnostic.reason);
+        let [long_line, minified] = causes.collect::<Vec<_>>()[..] else {
+            panic!("two causes");
+        };
+        // The line can be data in a test, and then there is no other source.
+        assert!(long_line.contains("has a line longer than 50,000 bytes"));
+        assert!(!long_line.contains("the source it was made from"));
+        assert!(minified.contains("is generated JavaScript"));
         for path in ["hand.js", "long.mjs", "table.ts"] {
             assert!(
                 extraction.symbols.iter().any(|symbol| symbol.path == path),

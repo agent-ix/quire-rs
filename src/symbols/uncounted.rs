@@ -45,7 +45,8 @@ impl UncountedTag {
              conditional"
         };
         format!(
-            "`{}` carries the trace id `{}` and counts as no test, so the id backs nothing: {rule}",
+            "`{}` carries the trace id `{}` and counts as no test, so this tag backs nothing: \
+             {rule}. Tests of other frameworks are not read",
             self.symbol, self.trace_id
         )
     }

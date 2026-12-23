@@ -1,4 +1,4 @@
-//! The file kinds the extractor knows (FR-051-AC-60, AC-85, AC-86).
+//! The file kinds the extractor knows (FR-051-AC-60, AC-85, AC-86, AC-90).
 //!
 //! One table says for every spelling of a supported language whether the file is
 //! read, or why it is not. A file that is not read is reported by name, so its
@@ -21,6 +21,7 @@ pub(super) enum FileKind {
 }
 
 const GENERATED: &str = "is generated JavaScript; only the source it was made from is read";
+const LONG_LINE: &str = "has a line longer than 50,000 bytes and is taken to be generated";
 
 /// Extensions in lower case, without the dot. `.C` and `.H` are not here, see
 /// [`file_kind`].
@@ -35,7 +36,7 @@ const EXTENSIONS: &[(&[&str], FileKind)] = &[
     (
         &[
             "cc", "cpp", "cxx", "c++", "cp", "hh", "hpp", "hxx", "h++", "hp", "inl", "ipp", "tcc",
-            "tpp", "txx",
+            "tpp", "txx", "icc",
         ],
         FileKind::Read(SourceLanguage::Cpp),
     ),
@@ -43,7 +44,7 @@ const EXTENSIONS: &[(&[&str], FileKind)] = &[
     (&["native", "qsl"], FileKind::Read(SourceLanguage::Qsl)),
     (&["lean"], FileKind::Read(SourceLanguage::Lean)),
     (
-        &["ixx", "cppm", "ccm", "cxxm", "c++m"],
+        &["ixx", "cppm", "ccm", "cxxm", "c++m", "mpp", "mxx"],
         FileKind::NotRead("is a C++ module unit, which the C++ grammar does not read"),
     ),
     (
@@ -51,8 +52,8 @@ const EXTENSIONS: &[(&[&str], FileKind)] = &[
         FileKind::NotRead("is an Arduino sketch, which is no complete C++ file"),
     ),
     (
-        &["bash"],
-        FileKind::NotRead("is a Bash script; only a `.sh` file is read"),
+        &["bash", "bats", "ksh", "zsh"],
+        FileKind::NotRead("is a script of another shell or test runner; only a `.sh` file is read"),
     ),
     (
         &["pyw"],
@@ -63,9 +64,9 @@ const EXTENSIONS: &[(&[&str], FileKind)] = &[
 /// The extensions that hold plain JavaScript.
 const JAVASCRIPT: [&str; 4] = ["js", "jsx", "mjs", "cjs"];
 
-/// The longest line of JavaScript that a person is taken to have written, in
-/// bytes. A bundler writes a whole library on one line. Spans are whole lines, so
-/// each symbol of such a file would hold the text of all the others.
+/// The longest line of JavaScript that a person is taken to have written, in bytes;
+/// [`LONG_LINE`] names it too. A bundler writes a whole library on one line. Spans are
+/// whole lines, so each symbol of such a file would hold the text of all the others.
 const LONGEST_WRITTEN_LINE: usize = 50_000;
 
 fn extension(path: &Path) -> Option<&str> {
@@ -85,7 +86,7 @@ fn has_extension(path: &Path, known: &[&str]) -> bool {
 ///
 /// Letter case counts only for `.C` and `.H`, which are C++ as compilers read
 /// them, while `.c` and `.h` are C.
-#[implements("FR-051-AC-60", "FR-051-AC-85", "FR-051-AC-86")]
+#[implements("FR-051-AC-60", "FR-051-AC-85", "FR-051-AC-86", "FR-051-AC-90")]
 pub(super) fn file_kind(path: &Path) -> Option<FileKind> {
     if matches!(extension(path)?, "C" | "H") {
         return Some(FileKind::Read(SourceLanguage::Cpp));
@@ -103,13 +104,14 @@ pub(super) fn file_kind(path: &Path) -> Option<FileKind> {
         .map(|(_, kind)| *kind)
 }
 
-/// Why `source` is not read although its kind is: a JavaScript file with a line
-/// that no person wrote.
+/// Why `source` is not read although its kind is: JavaScript with a line that no
+/// person is taken to have written. It can still be data in a test, so the cause
+/// names the line and not a source that the file was made from.
 #[implements("FR-051-AC-86")]
 pub(super) fn unread_cause(path: &Path, source: &str) -> Option<&'static str> {
-    let is_generated = has_extension(path, &JAVASCRIPT)
+    let has_long_line = has_extension(path, &JAVASCRIPT)
         && source.lines().any(|line| line.len() > LONGEST_WRITTEN_LINE);
-    is_generated.then_some(GENERATED)
+    has_long_line.then_some(LONG_LINE)
 }
 
 /// Whether the file at `path` can hold JSX. The TypeScript grammar does not read
@@ -117,7 +119,7 @@ pub(super) fn unread_cause(path: &Path, source: &str) -> Option<&'static str> {
 /// JavaScript.
 #[cfg_attr(not(feature = "typescript-symbols"), allow(dead_code))]
 #[implements("FR-051-AC-86")]
-pub(super) fn holds_jsx(path: &Path) -> bool {
+pub(crate) fn holds_jsx(path: &Path) -> bool {
     has_extension(path, &["tsx"]) || has_extension(path, &JAVASCRIPT)
 }
 

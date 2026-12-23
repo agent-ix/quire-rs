@@ -92,6 +92,11 @@ impl Run {
             let place = format!("uncounted-test: {path}:{line} ");
             assert!(row.reason.starts_with(&place), "{}", row.reason);
             assert!(row.reason.contains(id.as_str()), "{}", row.reason);
+            assert!(
+                row.reason.contains("this tag backs nothing"),
+                "{}",
+                row.reason
+            );
         }
         lost
     }
@@ -179,6 +184,19 @@ fn a_tagged_function_in_a_unity_file_that_binds_nothing_is_reported() {
     let counted = format!("{TAGGED}{main}");
     let run = Run::over(&[("tests/lamp.c", &counted)]);
     assert_eq!(run.lost_tags(), lost(&[]));
+    assert_eq!(run.status("FR-001-AC-1"), CoverageMatrixStatus::Tagged);
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-87")]
+#[test]
+fn a_lost_tag_says_nothing_about_a_criterion_that_another_test_backs() {
+    let counted = format!(
+        "{TAGGED}int main(void) {{ UNITY_BEGIN(); RUN_TEST(test_lamp); return UNITY_END(); }}\n\
+         // trace: FR-001-AC-1\nstatic void helper(void) {{ }}\n"
+    );
+    let run = Run::over(&[("tests/lamp.c", &counted)]);
+    assert_eq!(run.lost_tags(), lost(&[("lamp.c", 5, "FR-001-AC-1")]));
     assert_eq!(run.status("FR-001-AC-1"), CoverageMatrixStatus::Tagged);
 }
 
