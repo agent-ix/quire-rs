@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::corpus::declared_tables::{self, DeclaredScope, ExcludeSet, ScanContext, ScannedRow};
@@ -363,7 +364,67 @@ fn render_id(template: &str, document: &str, row: usize) -> String {
 pub struct SkippedRow {
     pub source: String,
     pub document: String,
+    /// The number of the row among those the source reads in the document.
     pub row: usize,
+    /// 1-based document line of the row.
+    pub line: usize,
+    /// What the row says that is then in no obligation: its id, or its
+    /// statement when it gives no id. `None` for a row with neither.
+    pub value: Option<String>,
+}
+
+/// The rows, by document and line, that would be passed over although they say
+/// something (FR-049-AC-35): the table lacks the id or the statement column
+/// that another table of its section has, and the row gives an id, or a
+/// statement without an id, that no complete table of the section gives. Any
+/// other row of such a table is a legend grid.
+#[implements("FR-049-AC-35")]
+fn unstated_rows<'r>(
+    rows: impl Iterator<Item = &'r ScannedRow> + Clone,
+    statement_column: &str,
+    id_column: Option<&str>,
+) -> std::collections::BTreeSet<(&'r Path, usize)> {
+    use std::collections::BTreeSet;
+
+    let place = |row: &'r ScannedRow| (row.path.as_path(), row.section);
+    let mut complete: BTreeSet<(&Path, usize)> = BTreeSet::new();
+    let mut said: BTreeSet<(&Path, usize, &str)> = BTreeSet::new();
+    for row in rows
+        .clone()
+        .filter(|row| has_columns(row, statement_column, id_column))
+    {
+        let (path, section) = place(row);
+        complete.insert((path, section));
+        for column in id_column.into_iter().chain([statement_column]) {
+            said.extend(row.cell(column).map(|cell| (path, section, cell)));
+        }
+    }
+    rows.filter(|row| {
+        let (path, section) = place(row);
+        complete.contains(&(path, section))
+            && !has_columns(row, statement_column, id_column)
+            && unstated_value(row, statement_column, id_column)
+                .is_some_and(|value| said.insert((path, section, value)))
+    })
+    .map(|row| (row.path.as_path(), row.line))
+    .collect()
+}
+
+/// True when the table of `row` has the statement column and the id column.
+fn has_columns(row: &ScannedRow, statement_column: &str, id_column: Option<&str>) -> bool {
+    std::iter::once(statement_column)
+        .chain(id_column)
+        .all(|column| row.columns.iter().any(|h| h.eq_ignore_ascii_case(column)))
+}
+
+/// The id of a row, or its statement when the source reads ids and it has none.
+fn unstated_value<'r>(
+    row: &'r ScannedRow,
+    statement_column: &str,
+    id_column: Option<&str>,
+) -> Option<&'r str> {
+    let id_column = id_column?;
+    row.cell(id_column).or_else(|| row.cell(statement_column))
 }
 
 /// Derive every obligation the model declares, in a deterministic order.
@@ -447,15 +508,11 @@ pub fn derive(
         // table of the same section has it (a legend grid): it is neither a
         // skipped row nor an advance of the `{row}` ordinal (FR-049-AC-32).
         // Where no table of the section has the column its rows stay, so the
-        // skipped-row signal is kept.
-        let required: Vec<&str> = std::iter::once(source.statement_column.as_str())
-            .chain(resolved.id_column)
-            .collect();
-        let complete = |row: &ScannedRow| {
-            required
-                .iter()
-                .all(|column| row.columns.iter().any(|h| h.eq_ignore_ascii_case(column)))
-        };
+        // skipped-row signal is kept, as it is for a row that says something no
+        // other row does (FR-049-AC-35).
+        let complete =
+            |row: &ScannedRow| has_columns(row, &source.statement_column, resolved.id_column);
+        let unstated = unstated_rows(rows.iter(), &source.statement_column, resolved.id_column);
         let sections_with_columns: std::collections::BTreeSet<(&Path, usize)> = rows
             .iter()
             .filter(|row| complete(row))
@@ -464,7 +521,9 @@ pub fn derive(
         let rows: Vec<ScannedRow> = rows
             .iter()
             .filter(|row| {
-                complete(row) || !sections_with_columns.contains(&(row.path.as_path(), row.section))
+                complete(row)
+                    || !sections_with_columns.contains(&(row.path.as_path(), row.section))
+                    || unstated.contains(&(row.path.as_path(), row.line))
             })
             .cloned()
             .collect();
@@ -636,6 +695,11 @@ fn collect(
     // second row of this NFR's measurement table", or an id changes whenever an
     // unrelated document is added to the corpus.
     let mut ordinal: BTreeMap<&Path, usize> = BTreeMap::new();
+    let stated: std::collections::BTreeSet<(&Path, &str)> = rows
+        .iter()
+        .filter(|row| has_columns(row, &source.statement_column, resolved.id_column))
+        .filter_map(|row| Some((row.path.as_path(), row.cell(resolved.id_column?)?)))
+        .collect();
     for row in rows {
         let n = ordinal.entry(row.path.as_path()).or_insert(0);
         *n += 1;
@@ -649,6 +713,13 @@ fn collect(
                 source: source.name.clone(),
                 document,
                 row: n,
+                line: row.line,
+                value: unstated_value(row, &source.statement_column, resolved.id_column)
+                    .filter(|value| {
+                        has_columns(row, &source.statement_column, resolved.id_column)
+                            || !stated.contains(&(row.path.as_path(), value))
+                    })
+                    .map(str::to_string),
             }),
         }
     }

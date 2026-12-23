@@ -67,6 +67,8 @@ Semantics match `agent-ix/quire/src/core/query.ts` exactly:
 > whose scanner also backs the `code_block` locator. Consumer: quire-cli FR-042
 > names blocks by `line`.
 
+- `search()` returns substring matches across heading and content, with section ID and byte offsets.
+
 ### Every table of a section (PLAT-2873)
 
 A reader that takes a section by its heading and wants its tables SHALL use one
@@ -79,8 +81,6 @@ reader of the engine takes criteria, constraints, terms or records through them.
 
 A reader that cannot use one of these tables SHALL name it with its line when the
 table states something that is then in no result.
-
-- `search()` returns substring matches across heading and content, with section ID and byte offsets.
 
 ## Acceptance Criteria
 

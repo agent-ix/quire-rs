@@ -623,6 +623,7 @@ impl Archetype {
 /// for wrapping in `QuireError::ManifestError`.
 #[implements("FR-074-AC-7")]
 pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
+    refuse_repeated_keys(bytes)?;
     let (mut manifest, section_errors) = deserialize_manifest(bytes)?;
     note_explicit_nulls(bytes, &mut manifest)?;
     check_grammar_severity_keys(&manifest)?;
@@ -644,6 +645,19 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
         profile.validate(id)?;
     }
     Ok(manifest)
+}
+
+/// Refuse a manifest that gives a key twice in one mapping. Without this only
+/// a repeated field is an error: of two equal entries of a map the reader keeps
+/// the last. The reader of `kind_targets` keeps both and names them itself.
+#[implements("FR-013-AC-23")]
+fn refuse_repeated_keys(bytes: &[u8]) -> Result<(), String> {
+    use crate::parser::repeated_keys::{keys_repeated_in, refusal};
+
+    keys_repeated_in(bytes, 1)
+        .iter()
+        .find(|key| !key.path.contains("].kind_targets."))
+        .map_or(Ok(()), |key| Err(refusal(key)))
 }
 
 /// Deserialize the manifest. A traceability entry that cannot be deserialized
@@ -984,6 +998,7 @@ pub(crate) fn load_manifest_with_origins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
     use std::fs;
     use std::path::PathBuf;
 
@@ -996,6 +1011,19 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).expect("mkdir");
         p
+    }
+
+    #[trace("FR-013-AC-23")]
+    #[test]
+    fn the_typed_reader_refuses_a_repeated_field() {
+        let once = b"name: m\nversion: 0.1.0\n";
+        let twice = b"name: m\nversion: 0.1.0\nversion: 0.2.0\n";
+        assert!(serde_yaml::from_slice::<Manifest>(once).is_ok());
+        let error = serde_yaml::from_slice::<Manifest>(twice).expect_err("refused");
+        assert!(error.to_string().contains("version"), "{error}");
+        // The first reader of the bytes names both lines.
+        let error = parse_manifest(twice).expect_err("refused");
+        assert!(error.contains("on line 2 and again on line 3"), "{error}");
     }
 
     #[test]

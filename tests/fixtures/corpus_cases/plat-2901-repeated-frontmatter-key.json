@@ -1,0 +1,28 @@
+[
+  {
+    "name": "second-relationships-list-hides-the-first",
+    "issue_ref": "PLAT-2901",
+    "tags": ["FR-006-AC-8", "FR-050-AC-83"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Stop\nrelationships:\n  - type: refines\n    target: ix://acme/turbine/US-001\nrelationships:\n  - type: refines\n    target: ix://acme/turbine/US-002\n---\n\n# Stop\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The rotor stops. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 19]],
+      "diagnostics": [["repeated-frontmatter-key", "relationships", 8]],
+      "absent_diagnostic_reasons": []
+    }
+  },
+  {
+    "name": "one-list-with-both-relationships-control",
+    "issue_ref": "PLAT-2901",
+    "tags": ["FR-050-AC-83"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Stop\nrelationships:\n  - type: refines\n    target: ix://acme/turbine/US-001\n  - type: refines\n    target: ix://acme/turbine/US-002\n---\n\n# Stop\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The rotor stops. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 18]],
+      "diagnostics": [],
+      "absent_diagnostic_reasons": ["repeated-frontmatter-key"]
+    }
+  }
+]

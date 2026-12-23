@@ -387,6 +387,35 @@ fn revision_checks_precede_seeds_and_unreadable_declarations_degrade_coverage() 
 }
 
 #[test]
+#[trace("FR-103-AC-12")]
+fn a_repeated_frontmatter_key_makes_its_member_partial() {
+    let registry = registry(MANIFEST);
+    let modules = PathQueryModules::from_registry(&registry);
+    let gaps = |fields: &str| {
+        let source = format!("---\nid: NODE\nobject: node\ntype: node\n{fields}---\n");
+        let spec = Spec::from_members(vec![CorpusMember {
+            identity: Some("acme/turbine".to_owned()),
+            load: load_documents(vec![(PathBuf::from("spec/source.md"), source)]),
+        }])
+        .unwrap();
+        let snapshots = [SnapshotMember {
+            repo: "acme/turbine".to_owned(),
+            revision: "production-2".to_owned(),
+            coverage: Coverage::Complete,
+        }];
+        let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+        let mut input = request_body();
+        input["members"][0]["revision"] = json!("production-2");
+        input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+        input["steps"] = json!([]);
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        report.gaps.iter().map(|gap| gap.code).collect::<Vec<_>>()
+    };
+    assert!(gaps("status: a\nstatus: b\n").contains(&GapCode::PartialSource));
+    assert!(!gaps("status: a\n").contains(&GapCode::PartialSource));
+}
+
+#[test]
 #[trace("FR-103-AC-6", "FR-103-AC-7")]
 fn a_prepared_corpus_requires_its_original_family_model_and_export_premises() {
     let original = registry(MANIFEST);

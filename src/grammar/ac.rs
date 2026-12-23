@@ -23,8 +23,10 @@
 //! Every check ships advisory (`warning`); promotion is a per-check policy
 //! lever (FR-048) gated on a corpus baseline sweep (FR-047-CON-1).
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
+use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::ears;
@@ -130,6 +132,8 @@ fn binding_for(archetype: &str) -> Option<(&'static str, &'static str)> {
 
 /// One acceptance criterion with its 1-based document line.
 pub(super) struct Stmt {
+    /// Blank for a criterion of which only the id could be read
+    /// (FR-047-AC-21).
     pub(super) text: String,
     pub(super) line: Option<usize>,
     /// The criterion's own id (`FR-047-AC-3`) — the `ID` column of the
@@ -159,13 +163,24 @@ pub(super) fn statements(archetype: &str, doc: &QuireDocument, line_offset: usiz
     let Some((criteria_section, sub_id_kind)) = binding_for(archetype) else {
         return Vec::new();
     };
-    let mut stmts: Vec<Stmt> = Vec::new();
-    if let Some(section) = query::section(doc, criteria_section) {
-        stmts.extend(criteria_cells(section, line_offset));
-    }
+    let mut stmts = criteria_rows(doc, criteria_section, sub_id_kind, line_offset);
     for section in supplement_sections(&doc.sections, sub_id_kind) {
         stmts.extend(supplement_statements(section, line_offset, sub_id_kind));
     }
+    // An id without a text is a criterion of its own only when nothing else in
+    // the document states the criterion of that id.
+    let mut stated: BTreeSet<String> = stmts
+        .iter()
+        .filter(|stmt| !stmt.text.is_empty())
+        .filter_map(|stmt| stmt.row_id.clone())
+        .collect();
+    stmts.retain(|stmt| {
+        !stmt.text.is_empty()
+            || stmt
+                .row_id
+                .as_ref()
+                .is_some_and(|id| stated.insert(id.clone()))
+    });
     stmts
 }
 
@@ -181,9 +196,32 @@ pub fn check(
 ) -> Vec<GrammarFinding> {
     let mut findings = Vec::new();
     for stmt in &statements(archetype, doc, line_offset) {
-        check_statement(stmt, vocab, &mut findings);
+        if stmt.text.is_empty() {
+            findings.push(unread_criterion(stmt));
+        } else {
+            check_statement(stmt, vocab, &mut findings);
+        }
     }
     findings
+}
+
+/// The finding for a criterion of which only the id could be read. No other
+/// check applies: there is no text to judge.
+#[implements("FR-047-AC-21")]
+fn unread_criterion(stmt: &Stmt) -> GrammarFinding {
+    let id = stmt.row_id.as_deref().unwrap_or_default();
+    GrammarFinding {
+        grammar: "ac".to_string(),
+        check: "unread-criterion".to_string(),
+        pattern: None,
+        message: format!(
+            "criterion `{id}` has no text that can be read: its table has no `{CRITERIA_COLUMN}` \
+             column, or the cell is blank; put the text in a `{CRITERIA_COLUMN}` column"
+        ),
+        line: stmt.line,
+        statement: id.to_string(),
+        severity: DEFAULT_SEVERITY,
+    }
 }
 
 fn check_statement(stmt: &Stmt, vocab: GrammarVocabularies<'_>, out: &mut Vec<GrammarFinding>) {
@@ -527,46 +565,79 @@ fn outcome_clause(statement: &str, shape: AcShape) -> &str {
 
 // ─── Statement extraction ───────────────────────────────────────────────────
 
-/// Every non-empty `Criteria` cell is one statement — no modal-verb filter
-/// (FR-047-AC-2). A missing section, table, or column yields none.
-///
-/// The `ID` column is read alongside (FR-052): it carries the criterion's own
-/// id onto the statement. A table declaring no `ID` column still yields its
-/// criteria, with no id — the column is optional here, as it is for every
-/// check.
-fn criteria_cells(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
-    let Some(table) = query::parse_table(&section.content) else {
-        return Vec::new();
-    };
-    let column = |name: &str| {
-        table
-            .headers
-            .iter()
-            .position(|h| h.trim().eq_ignore_ascii_case(name))
-    };
-    let Some(col_idx) = column(CRITERIA_COLUMN) else {
-        return Vec::new();
-    };
-    let id_idx = column(ID_COLUMN);
-    table
-        .rows
-        .iter()
-        .filter_map(|row| {
-            let cell = row.get(col_idx)?.trim();
-            if cell.is_empty() {
-                return None;
+/// The criteria of every table under the criteria section (FR-010-AC-12), in
+/// document order. Every non-empty `Criteria` cell is one statement — no
+/// modal-verb filter (FR-047-AC-2) — with the id of the row's `ID` cell, when
+/// there is one. A row that gives an id and no text is a statement without
+/// text (FR-047-AC-21); any other row without text is none.
+#[implements("FR-047-AC-20", "FR-047-AC-21")]
+fn criteria_rows(
+    doc: &QuireDocument,
+    criteria_section: &str,
+    kind: &str,
+    line_offset: usize,
+) -> Vec<Stmt> {
+    let own_id = doc
+        .frontmatter
+        .as_ref()
+        .and_then(|frontmatter| frontmatter.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for table in query::tables_under(doc, criteria_section) {
+        let text_column = table.column_ignoring_case(CRITERIA_COLUMN);
+        let id_column = table.column_ignoring_case(ID_COLUMN);
+        for (row, line) in table.rows() {
+            let text = text_column.map_or("", |index| row[index].trim());
+            let id = id_column
+                .map(|index| row[index].trim())
+                .filter(|id| !id.is_empty());
+            let row_id = if text.is_empty() {
+                id.filter(|id| is_criterion_id(id, kind)).or_else(|| {
+                    row.iter()
+                        .map(|cell| cell.trim())
+                        .find(|cell| is_own_criterion_id(cell, own_id, kind))
+                })
+            } else {
+                id
+            };
+            if text.is_empty() && row_id.is_none() {
+                continue;
             }
-            Some(Stmt {
-                text: cell.to_string(),
-                line: ears::locate_line(section, cell, line_offset),
-                row_id: id_idx
-                    .and_then(|i| row.get(i))
-                    .map(|id| id.trim())
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_string),
-            })
+            out.push(Stmt {
+                text: text.to_string(),
+                line: Some(line_offset + line + 1),
+                row_id: row_id.map(str::to_string),
+            });
+        }
+    }
+    out
+}
+
+/// True for `AC-3` and `FR-001-AC-3` when `kind` is `AC`.
+fn is_criterion_id(cell: &str, kind: &str) -> bool {
+    let Some((head, number)) = cell.rsplit_once('-') else {
+        return false;
+    };
+    let is_kind = head == kind
+        || head
+            .strip_suffix(kind)
+            .is_some_and(|document| document.ends_with('-'));
+    is_kind
+        && !cell.contains(char::is_whitespace)
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// True for a whole criterion id of the document `own_id` itself. An id of
+/// another document is a reference, not a criterion stated here.
+fn is_own_criterion_id(cell: &str, own_id: &str, kind: &str) -> bool {
+    !own_id.is_empty()
+        && is_criterion_id(cell, kind)
+        && cell.strip_prefix(own_id).is_some_and(|rest| {
+            rest.strip_prefix('-')
+                .is_some_and(|r| is_criterion_id(r, kind))
         })
-        .collect()
 }
 
 /// Every `### <doc-id>-<kind>-N` section in the document tree — the supplement
@@ -957,9 +1028,12 @@ mod tests {
         let f = findings(&["It all works end to end."]);
         assert!(!f.is_empty(), "modal-free cell must still be checked");
 
-        // An empty cell yields nothing (no unclassifiable, no outcome finding).
-        assert!(findings(&[""]).is_empty());
-        assert!(findings(&["   "]).is_empty());
+        // An empty cell yields no statement: no check of a statement fires, and
+        // only the row's id is named (FR-047-AC-21).
+        for blank in ["", "   "] {
+            let checks: Vec<String> = findings(&[blank]).into_iter().map(|f| f.check).collect();
+            assert_eq!(checks, ["unread-criterion"]);
+        }
     }
 
     #[trace("FR-047-AC-3")]

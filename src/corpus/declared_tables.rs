@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::spec::Spec;
-use crate::ast::QuireDocument;
-use crate::parser::walk::{FenceTracker, LineKind};
+use crate::ast::{QuireDocument, QuireSection};
+use crate::query::LocatedTable;
 use crate::traceability::{IdColumns, SectionNames, TraceTarget, TraceTargetSource};
 use ix_trace_rs::implements;
 
@@ -275,9 +275,9 @@ pub(crate) enum ScanDiagnostic {
     /// nothing and no other diagnostic fires.
     ///
     /// A single section holding no table is ordinary — a parent heading whose
-    /// rows live under its sub-headings — and reporting it would be noise on
-    /// every nested matrix. It is a minting defect only when it is true of
-    /// EVERY section the declaration matched, because then the document mints
+    /// rows live under deeper headings that are declared themselves — and
+    /// reporting it would be noise on every nested matrix. It is a minting
+    /// defect only when it is true of EVERY section the declaration matched, because then the document mints
     /// nothing and the two diagnostics that would have said so both stand
     /// down: `section-matches-nothing` needs no section to match, and
     /// `id-column-matches-nothing` needs a table to read headers from.
@@ -326,6 +326,15 @@ pub(crate) enum ScanDiagnostic {
         columns: Vec<String>,
         line: usize,
     },
+    /// A table without the id column, beside one that has it, holds an id of
+    /// the document's own series that the target mints nowhere (FR-049-AC-34).
+    IdOutsideIdColumn {
+        document: String,
+        id: String,
+        id_columns: Vec<String>,
+        columns: Vec<String>,
+        line: usize,
+    },
 }
 
 impl ScanDiagnostic {
@@ -341,7 +350,8 @@ impl ScanDiagnostic {
             | Self::SectionHoldsNoTable { document, .. }
             | Self::IdColumnMatchesNothing { document, .. }
             | Self::StatusColumnMatchesNothing { document, .. }
-            | Self::KindColumnMatchesNothing { document, .. } => Some(document),
+            | Self::KindColumnMatchesNothing { document, .. }
+            | Self::IdOutsideIdColumn { document, .. } => Some(document),
         }
     }
 
@@ -349,7 +359,16 @@ impl ScanDiagnostic {
     pub(crate) fn line(&self) -> Option<usize> {
         match self {
             Self::StatusColumnMatchesNothing { line, .. }
-            | Self::KindColumnMatchesNothing { line, .. } => Some(*line),
+            | Self::KindColumnMatchesNothing { line, .. }
+            | Self::IdOutsideIdColumn { line, .. } => Some(*line),
+            _ => None,
+        }
+    }
+
+    /// The one authored value the diagnostic is about, when there is one.
+    pub(crate) fn value(&self) -> Option<&str> {
+        match self {
+            Self::IdOutsideIdColumn { id, .. } => Some(id),
             _ => None,
         }
     }
@@ -518,8 +537,8 @@ pub(crate) fn scan(
         // Every matched section holding NO table is a silent zero: the
         // document mints nothing and neither existing diagnostic can fire.
         // One such section among others is ordinary (a parent heading whose
-        // rows live under its sub-headings), so this is a property of the
-        // document, not of a section.
+        // rows live under a deeper heading that is itself declared), so this is
+        // a property of the document, not of a section.
         if scope.mints.is_some()
             && !scanned.is_empty()
             && !scanned
@@ -711,38 +730,53 @@ pub(crate) fn mint(
             }
             out
         }
-        TraceTargetSource::TableRow { id_column } => scan(
-            spec,
-            root,
-            scope,
-            target
-                .section
-                .as_ref()
-                .expect("validated table target section"),
-            ctx,
-        )
-        .into_iter()
-        .flat_map(|row| {
-            row.ids(id_column)
-                .into_iter()
-                .map(|id| MintedId {
-                    id: id.to_string(),
-                    path: row.path.clone(),
-                    line: row.line,
-                    parent_id: target
-                        .parent_id_column
-                        .as_deref()
-                        .and_then(|column| row.cell(column))
-                        .map(str::to_string),
-                    child_group_value: target
-                        .all_children_value_warning
-                        .as_ref()
-                        .and_then(|warning| row.cell(&warning.column))
-                        .map(str::to_string),
+        TraceTargetSource::TableRow { id_column } => {
+            let rows = scan(
+                spec,
+                root,
+                scope,
+                target
+                    .section
+                    .as_ref()
+                    .expect("validated table target section"),
+                ctx,
+            );
+            let found = ids_outside(spec, &rows, id_column);
+            for (row, id) in found {
+                ctx.note(
+                    &target.name,
+                    ScanDiagnostic::IdOutsideIdColumn {
+                        document: relative_path(root, &row.path),
+                        id: id.to_string(),
+                        id_columns: id_column.names().to_vec(),
+                        columns: row.columns.clone(),
+                        line: row.line,
+                    },
+                );
+            }
+            rows.into_iter()
+                .flat_map(|row| {
+                    row.ids(id_column)
+                        .into_iter()
+                        .map(|id| MintedId {
+                            id: id.to_string(),
+                            path: row.path.clone(),
+                            line: row.line,
+                            parent_id: target
+                                .parent_id_column
+                                .as_deref()
+                                .and_then(|column| row.cell(column))
+                                .map(str::to_string),
+                            child_group_value: target
+                                .all_children_value_warning
+                                .as_ref()
+                                .and_then(|warning| row.cell(&warning.column))
+                                .map(str::to_string),
+                        })
+                        .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>()
-        })
-        .collect(),
+                .collect()
+        }
         TraceTargetSource::ListItem { pattern } => scan_text(
             spec,
             root,
@@ -768,6 +802,76 @@ pub(crate) fn mint(
             ctx,
         ),
     }
+}
+
+/// The cells that hold an id of the document's own series in a table without
+/// the id column, when no row of the corpus gives that id (FR-049-AC-34). A
+/// legend grid that names only minted ids yields none.
+///
+/// The series of a document are those of the ids it mints. One that mints none
+/// has every id that begins with its own, `FR-001-AC-1` in `FR-001`.
+#[implements("FR-049-AC-34")]
+fn ids_outside<'r>(
+    spec: &Spec,
+    rows: &'r [ScannedRow],
+    id_columns: &IdColumns,
+) -> Vec<(&'r ScannedRow, &'r str)> {
+    let has_column = |row: &ScannedRow| row.columns.iter().any(|h| id_columns.matches(h));
+    let mut minted: BTreeSet<&str> = BTreeSet::new();
+    let mut stems: BTreeMap<&Path, BTreeSet<&str>> = BTreeMap::new();
+    for row in rows.iter().filter(|row| has_column(row)) {
+        for id in row.ids(id_columns) {
+            let id = undecorated(id);
+            minted.insert(id);
+            stems.entry(&row.path).or_default().extend(stem_of(id));
+        }
+    }
+    let outside: Vec<&ScannedRow> = rows.iter().filter(|row| !has_column(row)).collect();
+    if outside.is_empty() {
+        return Vec::new();
+    }
+    let documents: BTreeMap<&Path, &str> = spec
+        .documents()
+        .iter()
+        .map(|document| (document.path.as_path(), document.id.as_str()))
+        .collect();
+    let mut out = Vec::new();
+    for row in outside {
+        let path = row.path.as_path();
+        let is_own = |id: &str| {
+            stem_of(id).is_some_and(|stem| match stems.get(path) {
+                Some(stems) => stems.contains(stem),
+                None => documents.get(path).is_some_and(|document| {
+                    !document.is_empty()
+                        && stem
+                            .strip_prefix(document)
+                            .is_some_and(|rest| rest.starts_with('-'))
+                }),
+            })
+        };
+        for column in &row.columns {
+            let Some(id) = row.cell(column).map(undecorated) else {
+                continue;
+            };
+            if is_own(id) && !minted.contains(id) {
+                out.push((row, id));
+            }
+        }
+    }
+    out
+}
+
+/// An id cell without the Markdown emphasis or code marks around it.
+fn undecorated(cell: &str) -> &str {
+    cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace())
+}
+
+/// The text of an id before its last number: `FR-001-AC-` of `FR-001-AC-1`.
+/// `None` for a text that is no such id.
+fn stem_of(id: &str) -> Option<&str> {
+    let stem = id.trim_end_matches(|c: char| c.is_ascii_digit());
+    (stem.len() < id.len() && !stem.is_empty() && !stem.contains(char::is_whitespace))
+        .then_some(stem)
 }
 
 /// The non-table sources [`scan_text`] reads.
@@ -948,8 +1052,9 @@ pub(crate) fn rows_of(
         .collect()
 }
 
-/// Every table under every section of `doc` a declaration names, in document
-/// order, paired with its section heading (CR-118, FR-049-AC-23). Several
+/// Every table under every section of `doc` a declaration names, those under
+/// deeper headings included, in document order, paired with the heading of the
+/// declared section (CR-118, FR-049-AC-23, FR-049-AC-33). Several
 /// tables under one heading appear as several entries sharing that heading.
 ///
 /// An empty result is the one shape that means **no declared section is in this
@@ -972,25 +1077,95 @@ pub(crate) fn tables_of(
 /// [`tables_of`] with the ordinal of the matched section each table sits
 /// under, so a check can treat the section, not the heading text, as the unit
 /// (two sections may share a heading, CR-118).
+#[implements("FR-049-AC-33")]
 pub(crate) fn tables_of_sections(
     doc: &QuireDocument,
     path: &Path,
     sections: &SectionNames,
 ) -> Vec<SectionTable> {
-    crate::query::sections(doc, None)
-        .into_iter()
-        .filter(|sec| sections.matches(&sec.heading))
-        .enumerate()
-        .flat_map(|(ordinal, sec)| {
-            let heading = sec.heading.trim().to_string();
-            tables_in(doc, path, sec).into_iter().map(move |mut table| {
-                if let ScannedTable::Table { rows, .. } = &mut table {
-                    rows.iter_mut().for_each(|row| row.section = ordinal);
-                }
-                (ordinal, heading.clone(), table)
+    let mut scan = SectionScan {
+        path,
+        sections,
+        // The frontmatter's line count: a body line plus this, plus one, is
+        // the 1-based document line `validate` findings use (#210).
+        line_offset: crate::validate_document::body_line_offset(&doc.raw),
+        matched: 0,
+        out: Vec::new(),
+    };
+    scan.walk(&doc.sections, None);
+    scan.out
+}
+
+/// The walk behind [`tables_of_sections`].
+struct SectionScan<'a> {
+    path: &'a Path,
+    sections: &'a SectionNames,
+    line_offset: usize,
+    /// How many declared sections were met so far.
+    matched: usize,
+    out: Vec<SectionTable>,
+}
+
+impl SectionScan<'_> {
+    /// Read `sections` and what is below them. A table belongs to the nearest
+    /// declared section around it, `inside`, so none is read twice.
+    fn walk(&mut self, sections: &[QuireSection], inside: Option<(usize, &str)>) {
+        for section in sections {
+            if !self.sections.matches(&section.heading) {
+                self.read(section, inside);
+                self.walk(&section.children, inside);
+                continue;
+            }
+            let ordinal = self.matched;
+            self.matched += 1;
+            let heading = section.heading.trim();
+            let at = self.out.len();
+            self.read(section, Some((ordinal, heading)));
+            self.walk(&section.children, Some((ordinal, heading)));
+            if !self.out[at..].iter().any(|(o, _, _)| *o == ordinal) {
+                self.out
+                    .insert(at, (ordinal, heading.to_string(), ScannedTable::NoTable));
+            }
+        }
+    }
+
+    fn read(&mut self, section: &QuireSection, inside: Option<(usize, &str)>) {
+        let Some((ordinal, heading)) = inside else {
+            return;
+        };
+        for found in crate::query::tables_of(section) {
+            let table = self.scanned(found, ordinal);
+            self.out.push((ordinal, heading.to_string(), table));
+        }
+    }
+
+    fn scanned(&self, found: LocatedTable, section: usize) -> ScannedTable {
+        let columns: Vec<String> = found
+            .table
+            .headers
+            .iter()
+            .map(|h| h.trim().to_string())
+            .collect();
+        let rows = found
+            .rows()
+            .map(|(row, line)| ScannedRow {
+                path: self.path.to_path_buf(),
+                cells: columns
+                    .iter()
+                    .cloned()
+                    .zip(row.iter().map(|cell| cell.trim().to_string()))
+                    .collect(),
+                columns: columns.clone(),
+                section,
+                line: self.line_offset + line + 1,
             })
-        })
-        .collect()
+            .collect();
+        ScannedTable::Table {
+            line: self.line_offset + found.header_line + 1,
+            headers: columns,
+            rows,
+        }
+    }
 }
 
 /// One table (or [`ScannedTable::NoTable`]) with its matched-section ordinal
@@ -1017,85 +1192,6 @@ pub(crate) fn section_lacks(
                 })
         })
         .collect()
-}
-
-/// The tables one already-selected section holds outside fenced code blocks
-/// (a fenced table is an example, not data, FR-049-AC-27), in document order.
-/// A section holding none is one [`ScannedTable::NoTable`].
-fn tables_in(
-    doc: &QuireDocument,
-    path: &Path,
-    sec: &crate::ast::QuireSection,
-) -> Vec<ScannedTable> {
-    let mut parsed = crate::query::parse_tables_with_lines(&sec.content);
-    let fenced = fenced_lines(&sec.content);
-    parsed.retain(|(_, _, header_line)| !fenced[*header_line]);
-    if parsed.is_empty() {
-        return vec![ScannedTable::NoTable];
-    }
-    parsed
-        .into_iter()
-        .map(|found| table_of_parsed(doc, path, sec, found))
-        .collect()
-}
-
-/// For each line of `content`, whether it sits inside a fenced code block
-/// (the fence lines included), by the shared CommonMark model of
-/// [`FenceTracker`]; an unclosed fence runs to the end of the section.
-fn fenced_lines(content: &str) -> Vec<bool> {
-    let mut tracker = FenceTracker::default();
-    content
-        .split('\n')
-        .map(|line| tracker.feed(line).kind != LineKind::Outside)
-        .collect()
-}
-
-fn table_of_parsed(
-    doc: &QuireDocument,
-    path: &Path,
-    sec: &crate::ast::QuireSection,
-    (table, row_lines, header_line): (crate::query::TableResult, Vec<usize>, usize),
-) -> ScannedTable {
-    // The frontmatter's line count, so a section's body-relative `start_line`
-    // converts to the 1-based document line `validate` findings use (#210).
-    // Parsed line information was discarded here from v0.1: `ScannedRow` had
-    // no line, so no coverage record could say which authored row it was
-    // about, and `path:line:` output was impossible downstream.
-    let line_offset = crate::validate_document::body_line_offset(&doc.raw);
-    let headers: Vec<String> = table.headers.iter().map(|h| h.trim().to_string()).collect();
-    let rows = table
-        .rows
-        .iter()
-        .zip(row_lines)
-        .map(|(row, rel)| {
-            let mut cells = BTreeMap::new();
-            for (idx, header) in headers.iter().enumerate() {
-                cells.insert(
-                    header.clone(),
-                    row.get(idx).map(|v| v.trim()).unwrap_or("").to_string(),
-                );
-            }
-            ScannedRow {
-                path: path.to_path_buf(),
-                cells,
-                columns: headers.clone(),
-                section: 0,
-                // `validate_document::to_doc_line` arithmetic over the row's
-                // body line: content index `rel` sits `rel + 1` lines below
-                // the 0-based heading line, and `+ 1` converts to 1-based.
-                // Hand-verified against authored fixtures (TC-955); NOT
-                // `ears::abs_line`, which is one line short of the file for
-                // exactly this shape — a latent defect in the grammar
-                // findings' `line`, out of #210's scope and noted there.
-                line: line_offset + sec.start_line + rel + 2,
-            }
-        })
-        .collect();
-    ScannedTable::Table {
-        headers,
-        rows,
-        line: line_offset + sec.start_line + header_line + 2,
-    }
 }
 
 /// Every heading the document carries, in document order, deduped.
@@ -1226,6 +1322,7 @@ pub(crate) fn scan_reason(diagnostic: &ScanDiagnostic) -> &'static str {
         ScanDiagnostic::IdColumnMatchesNothing { .. } => "id-column-matches-nothing",
         ScanDiagnostic::StatusColumnMatchesNothing { .. } => "status-column-matches-nothing",
         ScanDiagnostic::KindColumnMatchesNothing { .. } => "kind-column-matches-nothing",
+        ScanDiagnostic::IdOutsideIdColumn { .. } => "id-outside-id-column",
     }
 }
 
@@ -1327,7 +1424,11 @@ pub(crate) fn scan_finding(
         } => (
             root.join(document),
             format!(
-                "declaration '{declaration}' found {} in {document} — every section it                  declares that this document has — and not one of them holds a table.                  The declared sections are {}. So the document mints nothing, and the two                  diagnostics that would say so both stand down: the section WAS found,                  and there is no table to read an id column from. A heading whose rows                  live under its sub-headings is the usual cause — declare those                  sub-headings, or the pattern that reaches them",
+                "declaration '{declaration}' found {} in {document} — every section it \
+                 declares that this document has — and not one of them holds a table, \
+                 nor does a heading below them. A table in a code block is an example. The \
+                 declared sections are {}. The document mints nothing. If its rows are under \
+                 other headings, declare those",
                 quoted_list(matched),
                 quoted_list(sections)
             ),
@@ -1383,6 +1484,23 @@ pub(crate) fn scan_finding(
                  under '{section}' in {document} has no '{kind_column}' kind column — the \
                  columns it has are {}. Its references are checked against the union of \
                  targets only",
+                quoted_list(columns)
+            ),
+        ),
+        ScanDiagnostic::IdOutsideIdColumn {
+            document,
+            id,
+            id_columns,
+            columns,
+            ..
+        } => (
+            root.join(document),
+            format!(
+                "'{id}' is in a table of {document} that has none of the id column(s) {} of \
+                 declaration '{declaration}' — the columns it has are {} — and no table that \
+                 has one gives that id, so the row is in no count. Name the column as \
+                 declared, or correct the id if it is a reference",
+                declared_list(id_columns),
                 quoted_list(columns)
             ),
         ),
@@ -1495,13 +1613,11 @@ mod cr110_scanned_table {
         let path = Path::new("spec/tests.md");
 
         // The regressed shape, taken from `agent-duncan/spec/tests.md`: the
-        // declared heading is THERE and its own content holds no table,
-        // because its rows live under a sub-heading the declaration does not
-        // name.
+        // declared heading is THERE and neither it nor a sub-heading holds a
+        // table.
         let doc = parse(
             "---\nid: TM-001\ntype: TestMatrix\n---\n\n\
-             ## Integration Test Matrix\n\n### External Service Integrations\n\n\
-             | Test ID |\n|---|\n| TC-001 |\n",
+             ## Integration Test Matrix\n\n### External Service Integrations\n\nNone.\n",
         );
         let found = tables_of(&doc, path, &SectionNames::from("Integration Test Matrix"));
         assert_eq!(
