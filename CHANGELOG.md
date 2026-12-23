@@ -7,6 +7,30 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Change impact analysis (PLAT-2528)
+
+- `impact::analyze` covers TypeScript (`.ts`, `.tsx`) and Python (`.py`) as well as
+  Rust: changed symbols, edited tests, tests selected by exact id, related code, and
+  unlinked, non-binding and unresolved-id findings (FR-099-AC-12, FR-099-AC-14).
+- A changed test whose tag names no requirement of the supplied specification gives
+  an `UnresolvedId` finding, in Rust too (FR-099-AC-13). It gave none before.
+- A change of a tag, attribute or decorator line alone changes the symbol below it.
+- **Breaking:** `SelectedTest::filter` is a `TestFilter`, which names its runner: a
+  Rust test name, a pytest node id, a title pattern for `-t` of vitest and jest, or
+  inexpressible (FR-099-AC-15). The JSON gains `filter_kind`; `filter` stays a string
+  and is absent when no filter can be expressed.
+- **Breaking:** `ImpactReport::changed_files` gives the analysis status of each changed
+  file on each side, so that "checked, nothing found" differs from "not checked"
+  (FR-099-AC-17). C, C++, JavaScript and other languages have the status
+  `uncovered_language` and an `UnsupportedSource` finding.
+- **Breaking:** `CallerSearch::status` says whether callers were searched. They are
+  not for TypeScript and Python (FR-099-AC-16).
+- **Breaking:** `ImpactFinding::UnreadTags` reports a changed test in a language for
+  which the module declares no `verifies` form.
+- A language left out of the build no longer stops test selection in the others.
+
+### C and C++
+
 These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
