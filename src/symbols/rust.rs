@@ -126,10 +126,13 @@
 //! correctly, not as a deliberate optimisation — no benchmark exists for
 //! that site alone.
 
+use std::rc::Rc;
+
 use ix_trace_rs::implements;
 use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
+use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
 use super::{leading_span, RawSymbol, SymbolKind};
 
 /// Parse `source` into raw symbols, or return a per-file reason to skip it.
@@ -178,10 +181,9 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     walk(
         parsed.root_node(),
         source,
-        None,
         &mut out,
         &mut registered_benches,
-    );
+    )?;
 
     // At most one per file: a second `fuzz_target!` would mint a second
     // symbol with the identical `(language, path, qualified_name, kind)`
@@ -207,125 +209,120 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     Ok(out)
 }
 
-/// Walk `node`'s named children, minting a [`RawSymbol`] for each
-/// declaration and recursing to find every nested one — `fn`/`mod`/`impl`
-/// bodies, and anywhere else a Rust item can legally appear (an `if`, a
-/// `match` arm, a block), the same set the old line-structural scanner saw
-/// regardless of statement context.
+/// The innermost *container* scope around a place in the file.
+#[derive(Clone, Default)]
+struct Scope {
+    /// Its qualified name; `None` at the top of the file.
+    name: Option<Rc<str>>,
+    /// The number of declarations around the place that open a scope.
+    depth: usize,
+}
+
+impl Scope {
+    fn name(&self) -> Option<String> {
+        self.name.as_deref().map(str::to_owned)
+    }
+
+    /// The scope of what `opener`, which stands in `self`, encloses. An opener
+    /// without a name encloses under the name already in effect.
+    #[implements("FR-051-AC-75")]
+    fn inside(&self, name: Option<String>, opener: Node) -> Result<Self, String> {
+        if self.depth == MAX_SCOPES {
+            return Err(too_many_scopes(opener));
+        }
+        Ok(Self {
+            name: name.map(Rc::from).or_else(|| self.name.clone()),
+            depth: self.depth + 1,
+        })
+    }
+}
+
+/// [`descend`] from `root`, ending at the first error that `visit` returns.
+#[implements("FR-051-AC-75")]
+fn descend_scopes<'t>(
+    root: Node<'t>,
+    scope: Scope,
+    mut visit: impl FnMut(Place<'_, 't>, &Scope) -> Result<Below<'t, Scope>, String>,
+) -> Result<(), String> {
+    let mut outcome = Ok(());
+    descend(root, scope, |place, scope| {
+        visit(place, scope).unwrap_or_else(|reason| {
+            outcome = Err(reason);
+            Below::Stop
+        })
+    });
+    outcome
+}
+
+/// Mint a [`RawSymbol`] for each declaration below `root`, every nested one
+/// included — `fn`/`mod`/`impl` bodies, and anywhere else a Rust item can
+/// legally appear (an `if`, a `match` arm, a block), the same set the old
+/// line-structural scanner saw regardless of statement context.
 ///
-/// `container` is the qualified name of the innermost *container* scope —
-/// including a function's own name when recursing into its own body, since
-/// a `fn` is a container for its own body (PLAT-845; see this module's own
-/// docs) — and `criterion_group!` registrations are collected into
-/// `registered_benches` wherever they occur.
+/// The [`Scope`] of a place is the innermost *container* — including a
+/// function for its own body, since a `fn` is a container for it (PLAT-845; see
+/// this module's own docs) — and `criterion_group!` registrations are collected
+/// into `registered_benches` wherever they occur.
 fn walk(
-    node: Node,
+    root: Node,
     source: &str,
-    container: Option<String>,
     out: &mut Vec<RawSymbol>,
     registered_benches: &mut Vec<String>,
-) {
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        match child.kind() {
+) -> Result<(), String> {
+    descend_scopes(root, Scope::default(), |place, scope| {
+        let node = place.node();
+        let inside = match node.kind() {
             "function_item" | "function_signature_item" => {
-                let symbol = function_symbol(child, source, container.clone());
-                // A `fn` IS a container for its own body (PLAT-845): recurse
-                // with the function's own qualified name, the same `::`
-                // threading `mod`/`struct`/`trait`/`impl` already use, so a
-                // symbol nested inside it qualifies under it rather than
-                // under whatever container the function itself was found
-                // in. The function's own qualified name is unchanged by
-                // this — only what nests *inside* it is affected — so a
-                // non-nested symbol's name is byte-identical to before.
-                //
-                // Derived from the pushed symbol's own `qualified_name`
-                // (review N3) rather than recomputed with a second
-                // `qualify(&container, &name)` call: a second computation
-                // that happens to agree with `function_symbol`'s today would
-                // silently diverge from it if that function's naming ever
-                // changed, and nothing would catch it — the same two-path
-                // divergence class the `proptest!` scanner fix above closes.
-                let inner_container = match &symbol {
-                    Some(s) => Some(s.qualified_name.clone()),
-                    None => container.clone(),
-                };
-                if let Some(symbol) = symbol {
-                    out.push(symbol);
-                }
-                walk(child, source, inner_container, out, registered_benches);
+                // A `fn` IS a container for its own body (PLAT-845): what nests
+                // inside it qualifies under the function's own qualified name,
+                // the same `::` threading `mod`/`struct`/`trait`/`impl` already
+                // use. The name is the pushed symbol's own (review N3), never a
+                // second `qualify` call that could diverge from it.
+                let symbol = function_symbol(place, source, scope);
+                let name = symbol.as_ref().map(|s| s.qualified_name.clone());
+                out.extend(symbol);
+                scope.inside(name, node)?
             }
-            "mod_item" => {
-                let name = field_text(child, "name", source);
-                if let Some(name) = name {
-                    let qualified = qualify(&container, &name);
-                    out.push(container_symbol(
-                        child,
-                        source,
-                        qualified.clone(),
-                        container.clone(),
-                    ));
-                    walk(child, source, Some(qualified), out, registered_benches);
-                } else {
-                    walk(child, source, container.clone(), out, registered_benches);
+            "mod_item" | "trait_item" => {
+                let name = field_text(node, "name", source).map(|name| qualify(scope, &name));
+                if let Some(qualified) = &name {
+                    out.push(container_symbol(place, source, qualified.clone(), scope));
                 }
+                scope.inside(name, node)?
             }
             "struct_item" | "enum_item" => {
-                if let Some(name) = field_text(child, "name", source) {
-                    let qualified = qualify(&container, &name);
-                    out.push(container_symbol(
-                        child,
-                        source,
-                        qualified,
-                        container.clone(),
-                    ));
+                if let Some(name) = field_text(node, "name", source) {
+                    let qualified = qualify(scope, &name);
+                    out.push(container_symbol(place, source, qualified, scope));
                 }
                 // A struct/enum body is a field or variant list, never a
                 // declaration list: nothing recognised by this adapter can
-                // nest inside one, so there is nothing to recurse into.
-            }
-            "trait_item" => {
-                let name = field_text(child, "name", source);
-                if let Some(name) = name {
-                    let qualified = qualify(&container, &name);
-                    out.push(container_symbol(
-                        child,
-                        source,
-                        qualified.clone(),
-                        container.clone(),
-                    ));
-                    walk(child, source, Some(qualified), out, registered_benches);
-                } else {
-                    walk(child, source, container.clone(), out, registered_benches);
-                }
+                // nest inside one, so there is nothing to descend into.
+                return Ok(Below::Nothing);
             }
             "impl_item" => {
                 // The `impl` block itself mints nothing. An inherent impl's
                 // methods qualify under the plain target type; a trait impl's
                 // under `<Type as Trait>`, so `impl From<A> for T` and
                 // `impl From<B> for T` never share `T::from`.
-                let inner_container = match field_text(child, "trait", source) {
+                let name = match field_text(node, "trait", source) {
                     Some(trait_text) => {
-                        let target = field_text(child, "type", source).unwrap_or_default();
-                        let scope = format!(
+                        let target = field_text(node, "type", source).unwrap_or_default();
+                        Some(format!(
                             "<{} as {}>",
                             normalize_type_text(&target),
                             normalize_type_text(&trait_text)
-                        );
-                        Some(qualify(&container, &scope))
+                        ))
                     }
-                    None => match field_text(child, "type", source).and_then(|t| ident(&t)) {
-                        Some(name) => Some(qualify(&container, &name)),
-                        // An unresolvable inherent target (a reference or
-                        // tuple type) makes the impl transparent: methods
-                        // inherit whatever container was already in effect.
-                        None => container.clone(),
-                    },
+                    // An unresolvable inherent target (a reference or
+                    // tuple type) makes the impl transparent: methods
+                    // inherit whatever container was already in effect.
+                    None => field_text(node, "type", source).and_then(|t| ident(&t)),
                 };
-                walk(child, source, inner_container, out, registered_benches);
+                scope.inside(name.map(|name| qualify(scope, &name)), node)?
             }
             "macro_invocation" => {
-                collect_criterion_registrations(child, source, registered_benches);
+                collect_criterion_registrations(node, source, registered_benches);
                 // `proptest! { ... }` declares tests through its own custom
                 // argument syntax (`name(pattern in strategy) { body }`),
                 // which tree-sitter tokenizes but never parses as
@@ -336,14 +333,13 @@ fn walk(
                 // (the pre-PLAT-843 adapter's line scanner never pushed a
                 // scope for it either — its declarations qualify under
                 // whatever scope already contained the invocation).
-                collect_proptest_tests(child, source, &container, out);
-                walk(child, source, container.clone(), out, registered_benches);
+                collect_proptest_tests(node, source, scope, out)?;
+                scope.clone()
             }
-            _ => {
-                walk(child, source, container.clone(), out, registered_benches);
-            }
-        }
-    }
+            _ => scope.clone(),
+        };
+        Ok(Below::Named(inside))
+    })
 }
 
 /// The symbol-graph parent for a `container` of a Rust symbol. A trait-impl
@@ -392,8 +388,8 @@ fn normalize_type_text(text: &str) -> String {
 }
 
 /// `container::name`, or `name` alone when `container` is `None`.
-fn qualify(container: &Option<String>, name: &str) -> String {
-    match container {
+fn qualify(scope: &Scope, name: &str) -> String {
+    match &scope.name {
         Some(prefix) => format!("{prefix}::{name}"),
         None => name.to_string(),
     }
@@ -410,21 +406,22 @@ fn qualify(container: &Option<String>, name: &str) -> String {
 /// `None`), matching `RawSymbol::container`'s own meaning everywhere else in
 /// this adapter.
 fn container_symbol(
-    node: Node,
+    place: Place<'_, '_>,
     source: &str,
     qualified_name: String,
-    container: Option<String>,
+    scope: &Scope,
 ) -> RawSymbol {
+    let node = place.node();
     RawSymbol {
-        attributes: declaration_attributes(node, source),
+        attributes: declaration_attributes(place, source),
         position: None,
         qualified_name,
         kind: SymbolKind::Container,
         line: node.start_position().row + 1,
         column: node.start_position().column + 1,
-        leading_line: leading_span(node, is_annotation_node),
+        leading_line: leading_span(place, is_annotation_node),
         end_line: node.end_position().row + 1,
-        container,
+        container: scope.name(),
         tag_comments: Vec::new(),
         ignored: false,
     }
@@ -436,17 +433,18 @@ fn container_symbol(
 /// these two kinds — kept as a guard rather than a panic, matching this
 /// crate's no-panic-in-production-code convention.
 #[implements("FR-051-AC-32")]
-fn function_symbol(node: Node, source: &str, container: Option<String>) -> Option<RawSymbol> {
+fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<RawSymbol> {
+    let node = place.node();
     let name = field_text(node, "name", source)?;
-    let qualified_name = qualify(&container, &name);
+    let qualified_name = qualify(scope, &name);
     // Kani proofs are test evidence even though Kani does not mark them with
     // Rust's built-in `#[test]`. Keeping them in the same symbol kind lets the
     // existing trace binder attach `#[trace(...)]`
     // tags without treating production functions as evidence.
-    let is_test = has_attribute(node, source, "test") || has_kani_proof_attribute(node, source);
+    let is_test = has_attribute(place, source, "test") || has_kani_proof_attribute(place, source);
     let kind = if is_test {
         SymbolKind::TestFunction
-    } else if has_attribute(node, source, "bench") {
+    } else if has_attribute(place, source, "bench") {
         SymbolKind::Benchmark
     } else {
         SymbolKind::Function
@@ -457,27 +455,26 @@ fn function_symbol(node: Node, source: &str, container: Option<String>) -> Optio
     // (CR-187, FR-051-AC-27). `#[cfg_attr(..., ignore)]`'s outer path is
     // `cfg_attr`, not `ignore`, so the conditional form is excluded for free:
     // this reads only the attribute's own top-level path, never its args.
-    let ignored = is_test && has_attribute(node, source, "ignore");
+    let ignored = is_test && has_attribute(place, source, "ignore");
     Some(RawSymbol {
-        attributes: declaration_attributes(node, source),
+        attributes: declaration_attributes(place, source),
         position: None,
         qualified_name,
         kind,
         line: node.start_position().row + 1,
         column: node.start_position().column + 1,
-        leading_line: leading_span(node, is_annotation_node),
+        leading_line: leading_span(place, is_annotation_node),
         end_line: node.end_position().row + 1,
-        container,
+        container: scope.name(),
         tag_comments: Vec::new(),
         ignored,
     })
 }
 
 /// Read only sibling attribute syntax associated with this declaration.
-fn declaration_attributes(node: Node, source: &str) -> Vec<super::SourceAttribute> {
+fn declaration_attributes(place: Place<'_, '_>, source: &str) -> Vec<super::SourceAttribute> {
     let mut attributes = Vec::new();
-    let mut current = node;
-    while let Some(previous) = current.prev_sibling() {
+    for &previous in place.before().iter().rev() {
         if !is_annotation_node(previous) {
             break;
         }
@@ -489,7 +486,6 @@ fn declaration_attributes(node: Node, source: &str) -> Vec<super::SourceAttribut
                 });
             }
         }
-        current = previous;
     }
     attributes.reverse();
     attributes
@@ -552,12 +548,12 @@ fn is_annotation_node(node: Node) -> bool {
 /// predicate to each outer attribute. Comments and blank-line boundaries
 /// retain the same semantics as [`leading_span`].
 fn for_each_leading_attribute(
-    node: Node,
+    place: Place<'_, '_>,
     source: &str,
     mut predicate: impl FnMut(&str, Node) -> bool,
 ) -> bool {
-    let mut current = node;
-    while let Some(prev) = current.prev_sibling() {
+    let mut current = place.node();
+    for &prev in place.before().iter().rev() {
         if !is_annotation_node(prev) {
             break;
         }
@@ -592,14 +588,14 @@ fn for_each_leading_attribute(
 /// pre-PLAT-843 adapter exactly): the same reading that already makes
 /// PLAT-305 pass (`#[ignore]` before `#[test]` — every attribute in the
 /// block is checked, not only the one immediately above the declaration).
-fn has_attribute(node: Node, source: &str, segment: &str) -> bool {
-    for_each_leading_attribute(node, source, |path, _| {
+fn has_attribute(place: Place<'_, '_>, source: &str, segment: &str) -> bool {
+    for_each_leading_attribute(place, source, |path, _| {
         path.trim_start_matches("::").rsplit("::").next() == Some(segment)
     })
 }
 
-fn has_kani_proof_attribute(node: Node, source: &str) -> bool {
-    for_each_leading_attribute(node, source, |path, attribute| {
+fn has_kani_proof_attribute(place: Place<'_, '_>, source: &str) -> bool {
+    for_each_leading_attribute(place, source, |path, attribute| {
         let normalized = path.trim_start_matches("::");
         if matches!(normalized, "kani::proof" | "kani::proof_for_contract") {
             return true;
@@ -733,93 +729,101 @@ fn criterion_group_members(token_tree: Node, source: &str) -> Vec<String> {
 fn collect_proptest_tests(
     node: Node,
     source: &str,
-    container: &Option<String>,
+    scope: &Scope,
     out: &mut Vec<RawSymbol>,
-) {
+) -> Result<(), String> {
     let Some(invocation) = macro_invocation(node) else {
-        return;
+        return Ok(());
     };
     let Some(macro_path) = invocation
         .child_by_field_name("macro")
         .and_then(|n| n.utf8_text(source.as_bytes()).ok())
     else {
-        return;
+        return Ok(());
     };
     if macro_path != "proptest" && macro_path != "proptest::proptest" {
-        return;
+        return Ok(());
     }
-    if let Some(token_tree) = invocation
+    match invocation
         .named_children(&mut invocation.walk())
         .find(|n| n.kind() == "token_tree")
     {
-        scan_token_tree_for_fns(token_tree, source, container, out);
+        Some(token_tree) => scan_token_tree_for_fns(token_tree, source, scope, out),
+        None => Ok(()),
     }
 }
 
-/// Scan `token_tree`'s own flat (named + anonymous) children for a `fn
-/// NAME(...) { ... }` token sequence, minting a symbol for each and
-/// recursing into any other nested `token_tree` — including a matched
-/// `fn`'s own body, so a helper `fn` declared inside a proptest test's body
-/// is still found, matching the pre-PLAT-843 scanner's own fully
-/// context-free line scan.
+/// Scan the tokens below `token_tree`, named and anonymous, for a `fn
+/// NAME(...) { ... }` sequence, minting a symbol for each and going on into any
+/// other nested `token_tree` — including a matched `fn`'s own body, so a helper
+/// `fn` declared inside a proptest test's body is still found, matching the
+/// pre-PLAT-843 scanner's own fully context-free line scan.
+#[implements("FR-051-AC-75")]
 fn scan_token_tree_for_fns(
     token_tree: Node,
     source: &str,
-    container: &Option<String>,
+    scope: &Scope,
     out: &mut Vec<RawSymbol>,
-) {
-    let children: Vec<Node> = token_tree.children(&mut token_tree.walk()).collect();
-    let mut i = 0;
-    while i < children.len() {
-        let child = children[i];
-        if child.kind() == "fn" {
-            let name = children
-                .get(i + 1)
-                .filter(|n| n.kind() == "identifier")
-                .and_then(|n| n.utf8_text(source.as_bytes()).ok());
-            let params = children.get(i + 2).filter(|n| n.kind() == "token_tree");
-            let body = children.get(i + 3).filter(|n| n.kind() == "token_tree");
-            if let (Some(name), Some(_params), Some(body)) = (name, params, body) {
-                let qualified_name = qualify(container, name);
-                let (leading_line, is_test, is_ignored) =
-                    flat_leading_span_and_test(&children, i, source);
-                out.push(RawSymbol {
-                    attributes: Vec::new(),
-                    position: None,
-                    qualified_name: qualified_name.clone(),
-                    kind: if is_test {
-                        SymbolKind::TestFunction
-                    } else {
-                        SymbolKind::Function
-                    },
-                    line: child.start_position().row + 1,
-                    column: child.start_position().column + 1,
-                    leading_line,
-                    end_line: body.end_position().row + 1,
-                    container: container.clone(),
-                    // FR-051-AC-27: `#[ignore]` on any
-                    // function AC-3 classifies as a test, including a
-                    // `proptest!`-declared one — gated on `is_test`, matching
-                    // the real-`function_item` path's own rule.
-                    tag_comments: Vec::new(),
-                    ignored: is_test && is_ignored,
-                });
-                // The identical PLAT-845 fix as the plain-AST `walk`: this
-                // matched `fn` is a container for its own body too, so a
-                // helper nested inside a `proptest!`-declared test qualifies
-                // under *that test*, not under whatever container held the
-                // `proptest!` block itself — otherwise the property would
-                // hold in the ordinary-AST path and not here.
-                scan_token_tree_for_fns(*body, source, &Some(qualified_name), out);
-                i += 4;
-                continue;
-            }
+) -> Result<(), String> {
+    descend_scopes(token_tree, scope.clone(), |place, scope| {
+        let (node, siblings) = (place.node(), place.siblings());
+        if node.kind() != "token_tree" {
+            return Ok(Below::Nothing);
         }
-        if child.kind() == "token_tree" {
-            scan_token_tree_for_fns(child, source, container, out);
+        // Where `node` is the parameters or the body of a matched `fn`.
+        let at = place.before().len();
+        if at >= 2 && proptest_fn(siblings, at - 2).is_some() {
+            return Ok(Below::Nothing);
         }
-        i += 1;
-    }
+        let Some((fn_at, name)) = at
+            .checked_sub(3)
+            .and_then(|fn_at| Some((fn_at, proptest_fn(siblings, fn_at)?)))
+        else {
+            return Ok(Below::All(scope.clone()));
+        };
+        let qualified_name = qualify(scope, node_text(name, source));
+        let (leading_line, is_test, is_ignored) =
+            flat_leading_span_and_test(siblings, fn_at, source);
+        let keyword = siblings[fn_at].start_position();
+        out.push(RawSymbol {
+            attributes: Vec::new(),
+            position: None,
+            qualified_name: qualified_name.clone(),
+            kind: if is_test {
+                SymbolKind::TestFunction
+            } else {
+                SymbolKind::Function
+            },
+            line: keyword.row + 1,
+            column: keyword.column + 1,
+            leading_line,
+            end_line: node.end_position().row + 1,
+            container: scope.name(),
+            // FR-051-AC-27: `#[ignore]` on any
+            // function AC-3 classifies as a test, including a
+            // `proptest!`-declared one — gated on `is_test`, matching
+            // the real-`function_item` path's own rule.
+            tag_comments: Vec::new(),
+            ignored: is_test && is_ignored,
+        });
+        // The identical PLAT-845 rule as in `walk`: a matched `fn` is a
+        // container for its own body too, so a helper nested inside a
+        // `proptest!`-declared test qualifies under *that test*.
+        Ok(Below::All(scope.inside(Some(qualified_name), node)?))
+    })
+}
+
+/// The name of the `fn NAME(...) { ... }` token sequence that starts at `at`.
+fn proptest_fn<'t>(tokens: &[Node<'t>], at: usize) -> Option<Node<'t>> {
+    let [keyword, name, parameters, body, ..] = tokens.get(at..)? else {
+        return None;
+    };
+    let kinds = [keyword, name, parameters, body].map(|token| token.kind());
+    (kinds == ["fn", "identifier", "token_tree", "token_tree"]).then_some(*name)
+}
+
+fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
+    source.get(node.byte_range()).unwrap_or_default()
 }
 
 /// For the `fn` token at `children[fn_idx]`: the 1-based line of the start
@@ -935,10 +939,10 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
     // match alone silently dropped the whole symbol in exactly that shape —
     // a regression this rewrite introduced, not one the old line scanner
     // (which read every line regardless of position) ever had.
-    let invocation = root
+    let (statement, invocation) = root
         .named_children(&mut cursor)
-        .filter_map(macro_invocation)
-        .find(|invocation| {
+        .filter_map(|child| Some((child, macro_invocation(child)?)))
+        .find(|(_, invocation)| {
             invocation
                 .child_by_field_name("macro")
                 .and_then(|n| n.utf8_text(source.as_bytes()).ok())
@@ -947,7 +951,11 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
     // The statement wrapping the invocation (its `;`) is what the old
     // line-structural scanner's own `block_end` walked to — its span is the
     // invocation's own parent when that parent is the wrapping statement.
-    let span_node = invocation.parent().unwrap_or(invocation);
+    let span_node = if statement == invocation {
+        root
+    } else {
+        statement
+    };
     Some(RawSymbol {
         attributes: Vec::new(),
         position: None,

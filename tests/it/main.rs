@@ -23,6 +23,15 @@ mod coverage_matrix;
 mod coverage_rollup;
 mod cross_repo;
 mod declaration_drop;
+#[cfg(any(
+    feature = "c-symbols",
+    feature = "cpp-symbols",
+    feature = "python-symbols",
+    feature = "rust-symbols",
+    feature = "shell-symbols",
+    feature = "typescript-symbols"
+))]
+mod deep_nesting;
 mod design_join;
 mod design_matrix;
 mod determinism;
@@ -36,6 +45,12 @@ mod formalizes_relation;
 mod frontmatter_owned_keys;
 mod hardening_properties;
 mod id_column_lists;
+#[cfg(all(
+    feature = "rust-symbols",
+    feature = "python-symbols",
+    feature = "typescript-symbols"
+))]
+mod impact_languages;
 #[cfg(feature = "rust-symbols")]
 mod implements_relation;
 mod implements_structural;

@@ -7,6 +7,58 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Change impact analysis (PLAT-2528)
+
+- `impact::analyze` covers TypeScript (`.ts`, `.tsx`), Python (`.py`), C and C++ as
+  well as Rust: changed symbols, edited tests, tests selected by exact id, related
+  code, and unlinked, non-binding and unresolved-id findings (FR-099-AC-12,
+  FR-099-AC-14, FR-099-AC-18, FR-099-AC-19).
+- C and C++ need `c-symbols` and `cpp-symbols`. Without them a changed C or C++ file
+  has the status `language_not_in_build` (FR-099-AC-20). A repository that holds a C or
+  C++ file then gives a `LanguagesUnavailable` finding for every change, because a test
+  in that file could be missed.
+- A changed test whose tag names no requirement of the supplied specification gives
+  an `UnresolvedId` finding, in Rust too (FR-099-AC-13). It gave none before.
+- A change of a tag, attribute or decorator line alone changes the symbol below it.
+- **Breaking:** `SelectedTest::filter` is a `TestFilter`, which names its runner: a
+  Rust test name, a pytest node id, a title pattern for `-t` of vitest and jest, a
+  name or pattern for `--gtest_filter`, the same for a disabled test, the arguments of
+  a CppUTest program, or inexpressible (FR-099-AC-15, FR-099-AC-21). The JSON gains `filter_kind`; `filter` stays a string
+  and is absent when no filter can be expressed.
+- **Breaking:** `ImpactReport::changed_files` gives the analysis status of each changed
+  file on each side, so that "checked, nothing found" differs from "not checked"
+  (FR-099-AC-17). JavaScript and other languages have the status `uncovered_language`
+  and an `UnsupportedSource` finding.
+- **Breaking:** `CallerSearch::status` says whether callers were searched. They are
+  for Rust only (FR-099-AC-16).
+- **Breaking:** `ImpactFinding::UnreadTags` reports a changed test in a language for
+  which the module declares no `verifies` form.
+- **Breaking:** `ImpactFinding::UnreadTestTag` and `ImpactFinding::UnreadLanguageTags`
+  report test tags for a selected id that were not read, in unchanged files too
+  (FR-099-AC-23). Every file in an uncovered language that names such an id gives an
+  `UnsupportedSource` finding, except documents, data and QSL.
+- **Breaking:** a changed line of a test suite, fixture or Unity hook selects the tests
+  found to run it, with `ImpactReason::SharedTestCode`, and gives the finding
+  `ImpactFinding::SharedTestCodeChanged`: run the whole suite. A TypeScript `describe`
+  block that shows all its tests gives no such finding. A line without any outcome, such
+  as a constant in a C++ namespace, is an unmapped change (FR-099-AC-25).
+- A changed blank line is no unmapped change, in Rust too, unless it is in a string or a
+  comment, directly below a comment, or after a continued line (FR-099-AC-2).
+- A test that only loses lines is selected, and a symbol that loses its tag by a
+  deletion is unlinked, in Rust too.
+- A Unity test that another supplied file or a helper of `main` registers is a test
+  (FR-099-AC-24). A file that defines or undefines `RUN_TEST` itself registers nothing
+  and gives a finding.
+- A C file with a test of the Unity fixture extension, `TEST(group, name)`, cannot be
+  read. It gives an `ExtractionUnavailable` finding for every change.
+- A line that a test or linked symbol shares with other code is an unmapped change.
+- `impact::covered_language` names the language of a path that impact analysis covers.
+- An id on an exported TypeScript class or a first-line suite belongs to that symbol in
+  trace search, not to the file (FR-077-AC-2).
+- A language left out of the build no longer stops test selection in the others.
+
+### C and C++
+
 These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
 
 ### Fixed
@@ -15,6 +67,25 @@ These hold for a build with `c-symbols` or `cpp-symbols` (PLAT-2522, PLAT-2536).
   `wireless-access is "absent"`, in `reasons` of the `clause-binding-v1` report
   (FR-073-AC-13). The list was empty before, so no report could say why a clause does
   not apply.
+- A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every build
+  and language but shell it overflowed the stack and ended the process, and nothing
+  was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
+  about 1,200 chained calls (`b.a().a()`) or `else if` branches in TypeScript and
+  Rust, and 2,400 operators, brackets or parentheses; 1,460 `else if` branches or
+  2,930 operators in C and C++; 11,250 operators or brackets in Python. A smaller
+  stack, such as that of a spawned thread, held less. A file with more than 4,096
+  declarations nested in one another, or as many curried calls in TypeScript, is
+  reported as unreadable, and the others are read.
+- The Python binding refuses a value nested deeper than 128 levels, or one that holds
+  itself, with a `ValueError` (FR-023-AC-8). It overflowed the stack before.
+- A chain of `$ref`s through more than 128 schema files of a module, or a schema that
+  nests deeper than 256 levels when each `$ref` is followed, is refused with
+  `semantic.schema-ref-depth` (FR-069-AC-58, PLAT-2910). It overflowed the stack
+  before.
+- Caller search needs memory in proportion to the file (FR-099-AC-22). Generic
+  callees inside one another, chained calls and calls below nested modules took the
+  square of it. A callee beyond 1 MiB of repeated text is listed as `...` and its last
+  name.
 - A C++ header named `.h` is read as C++ in a build with both features when the C
   grammar cannot read it, or reads it with a fault and C++ finds a symbol that C does
   not (FR-051-AC-71). A class with a base, a template or an `enum class` made the

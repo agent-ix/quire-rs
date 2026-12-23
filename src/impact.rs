@@ -1,6 +1,10 @@
 //! Source-diff impact selection using FR-062 bindings and FR-077 exact lookup.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(feature = "rust-symbols")]
+use std::ops::Range;
+use std::rc::Rc;
 
 use ix_trace_rs::implements;
 #[cfg(feature = "rust-symbols")]
@@ -9,8 +13,27 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
+#[cfg(feature = "rust-symbols")]
+use crate::symbols::descent::{descend, Below, Place};
 use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
+
+mod completeness;
+mod files;
+mod filter;
+mod layout;
+mod links;
+mod suites;
+mod tree;
+mod unity;
+
+pub use files::{covered_language, FileAnalysis, FileAnalysisStatus, TagRelation};
+pub use filter::TestFilter;
+
+use completeness::{Lookup, SharedTests};
+use layout::Layout;
+use links::FileLinks;
+use tree::Tree;
 
 /// Inclusive, one-based changed line range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -119,6 +142,13 @@ pub enum ImpactReason {
         implementation: String,
         trace_id: String,
     },
+    /// A suite, a fixture or a hook that the test runs was changed outside every test.
+    SharedTestCode {
+        changed_path: String,
+        changed_lines: LineRange,
+        /// Qualified name of the suite or hook.
+        shared_symbol: String,
+    },
     /// Linked caller reached from an unlinked changed symbol.
     CallerFollowing {
         changed_path: String,
@@ -129,15 +159,16 @@ pub enum ImpactReason {
     },
 }
 
-/// Test selected for the Rust runner.
+/// Test selected for the runner of its own language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SelectedTest {
     /// Test path.
     pub path: String,
     /// Qualified test name.
     pub name: String,
-    /// Runner substring filter.
-    pub filter: String,
+    /// How to run this test alone.
+    #[serde(flatten)]
+    pub filter: TestFilter,
     /// Additive selection reasons.
     pub reasons: Vec<ImpactReason>,
 }
@@ -204,12 +235,45 @@ pub enum ImpactFinding {
         /// Revision side of that changed symbol.
         side: RevisionSide,
     },
-    /// Source is outside the Rust-only support boundary.
+    /// The source is in a language that impact analysis does not cover.
     UnsupportedSource { path: String },
     /// Existing trace search could not prove a complete result.
     TraceSearchUnavailable { trace_id: String, reason: String },
     /// Caller following encountered a truncated call graph or unresolved call.
     CallerSearchIncomplete { path: String, symbol: String },
+    /// A changed test is in a file whose tags of this relation were not read.
+    UnreadTags {
+        path: String,
+        side: RevisionSide,
+        relation: TagRelation,
+    },
+    /// A test tag in the head revision names an id that the selection looked up, and
+    /// binds nothing. The test it belongs to could be missing from the selection.
+    UnreadTestTag {
+        path: String,
+        trace_id: String,
+        line: usize,
+        /// Qualified name of the symbol around the tag, or the path when none is.
+        symbol: String,
+    },
+    /// Changed code that tests share, and possibly others than the selected ones: a
+    /// suite, a fixture, a hook, or a test that another class can inherit. Run every
+    /// test of the file and of the suites and programs that use it. This finding is about
+    /// the selection; it says nothing against a tag.
+    SharedTestCodeChanged {
+        path: String,
+        side: RevisionSide,
+        /// Qualified name of the changed symbol.
+        symbol: String,
+        changed_lines: LineRange,
+    },
+    /// The head revision holds tests in a language whose tags of this relation were
+    /// not read, because the traceability model declares no form of them.
+    UnreadLanguageTags {
+        /// Label of the language.
+        language: String,
+        relation: TagRelation,
+    },
 }
 
 /// Deterministically ordered impact report.
@@ -219,6 +283,8 @@ pub struct ImpactReport {
     pub base_revision: String,
     /// Head revision label.
     pub head_revision: String,
+    /// The analysis status of each changed file on each side.
+    pub changed_files: Vec<FileAnalysis>,
     /// Changed symbols on each side.
     pub changed_symbols: Vec<ChangedSymbol>,
     /// Unmapped changed ranges.
@@ -242,6 +308,8 @@ pub struct CallerSearch {
     pub changed_path: String,
     /// Qualified changed symbol.
     pub changed_symbol: String,
+    /// Whether callers were searched. The other members are empty when not.
+    pub status: CallerSearchStatus,
     /// Requested maximum caller depth.
     pub depth_limit: usize,
     /// Nearest linked callers and their test evidence.
@@ -250,6 +318,16 @@ pub struct CallerSearch {
     pub unresolved_calls: Vec<UnresolvedCallSite>,
     /// Whether additional caller edges remained beyond `depth_limit`.
     pub truncated: bool,
+}
+
+/// Whether callers of a changed symbol were searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallerSearchStatus {
+    /// The call graph was searched.
+    Searched,
+    /// The engine has no call graph for the language of the symbol.
+    LanguageNotSearched,
 }
 
 /// A linked caller reached during caller following.
@@ -419,7 +497,8 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
         });
     }
 
-    let local_extraction = extract_snapshot(input.head);
+    let local_extraction =
+        extract_snapshot(input.head, |language| language == SourceLanguage::Rust);
     let mut references = BTreeSet::new();
     let mut reasons = BTreeSet::new();
     let extraction_available = local_extraction.require_available().is_ok();
@@ -876,13 +955,38 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             });
         }
     }
-    let base_extraction = extract_snapshot(base);
-    let head_extraction = extract_snapshot(head);
+    let mut base_extraction = extract_snapshot(base, |_| true);
+    let mut head_extraction = extract_snapshot(head, |_| true);
+    let base_runners = unity::register_tests(&mut base_extraction);
+    let head_runners = unity::register_tests(&mut head_extraction);
+    // Reported below, so that trace search still answers for the languages this
+    // build does read.
+    let base_unavailable = std::mem::take(&mut base_extraction.unavailable_languages);
+    let head_unavailable = std::mem::take(&mut head_extraction.unavailable_languages);
+    let spec_ids = links::SpecIds::new(input.available_spec_ids, input.unavailable_spec_ids);
     let base_graph = trace::bind(&base_extraction, input.traceability);
     let head_graph = trace::bind(&head_extraction, input.traceability);
+    let base_tree = Tree::new(
+        RevisionSide::Base,
+        base,
+        &base_extraction,
+        &base_graph,
+        &base_unavailable,
+        &base_runners,
+    );
+    let head_tree = Tree::new(
+        RevisionSide::Head,
+        head,
+        &head_extraction,
+        &head_graph,
+        &head_unavailable,
+        &head_runners,
+    );
+    let mut lookup = Lookup::new(&head_tree, input.traceability, &spec_ids);
     let mut report = ImpactReport {
         base_revision: base.revision.clone(),
         head_revision: head.revision.clone(),
+        changed_files: Vec::new(),
         changed_symbols: Vec::new(),
         unmapped_changes: Vec::new(),
         selected_tests: Vec::new(),
@@ -893,211 +997,201 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     };
     let mut selected: BTreeMap<(String, String), BTreeSet<ImpactReason>> = BTreeMap::new();
     let mut related = BTreeSet::new();
-    for (side, extraction) in [
-        (RevisionSide::Base, &base_extraction),
-        (RevisionSide::Head, &head_extraction),
-    ] {
-        for diagnostic in &extraction.diagnostics {
+    for tree in [&base_tree, &head_tree] {
+        for diagnostic in tree.extraction.diagnostics.iter().filter(|diagnostic| {
+            files::covered_language(&diagnostic.path) == Some(SourceLanguage::Rust)
+                || !files::is_repeated_name(diagnostic)
+        }) {
             report.findings.push(ImpactFinding::ExtractionUnavailable {
                 path: diagnostic.path.clone(),
-                side,
+                side: tree.side,
                 reason: diagnostic.reason.clone(),
             });
         }
-        if !extraction.unavailable_languages.is_empty() {
+        if !tree.unavailable.is_empty() {
             report.findings.push(ImpactFinding::LanguagesUnavailable {
-                side,
-                languages: extraction
-                    .unavailable_languages
+                side: tree.side,
+                languages: tree
+                    .unavailable
                     .iter()
                     .map(|language| language.as_str().to_string())
                     .collect(),
             });
         }
     }
+    let mut changes_by_path: BTreeMap<&str, Vec<&FileChange>> = BTreeMap::new();
     for change in input.changes {
-        for (side, range, extraction, graph) in [
-            (
-                RevisionSide::Base,
-                change.base,
-                &base_extraction,
-                &base_graph,
-            ),
-            (
-                RevisionSide::Head,
-                change.head,
-                &head_extraction,
-                &head_graph,
-            ),
+        changes_by_path
+            .entry(&change.path)
+            .or_default()
+            .push(change);
+    }
+    for (path, changes) in changes_by_path {
+        completeness::report_file(
+            path,
+            &changes,
+            &base_tree,
+            &head_tree,
+            input.traceability,
+            &mut report,
+        );
+        let base_links = FileLinks::new(&base_tree, path, &spec_ids);
+        let head_links = FileLinks::new(&head_tree, path, &spec_ids);
+        let head_links = head_links.as_ref();
+        let base_layout = layout_of(&base_tree, path);
+        let head_layout = layout_of(&head_tree, path);
+        for (tree, links, layout) in [
+            (&base_tree, base_links.as_ref(), &base_layout),
+            (&head_tree, head_links, &head_layout),
         ] {
-            let Some(range) = range else { continue };
-            let symbols: Vec<&Symbol> = extraction
-                .symbols
+            let side = tree.side;
+            let ranges: Vec<LineRange> = changes
                 .iter()
-                .filter(|symbol| {
-                    symbol.path == change.path
-                        && symbol.line <= range.end
-                        && range.start <= symbol.end_line
-                })
+                .filter_map(|change| completeness::lines_of(change, tree))
                 .collect();
-            for uncovered in uncovered_ranges(range, &symbols) {
-                report.unmapped_changes.push(UnmappedChange {
-                    path: change.path.clone(),
-                    side,
-                    lines: uncovered,
-                });
+            if ranges.is_empty() {
+                continue;
             }
-            for symbol in symbols {
-                let ids: Vec<String> = graph
-                    .implements
-                    .iter()
-                    .filter(|edge| edge.symbol_id == symbol.id)
-                    .map(|edge| edge.trace_id.clone())
-                    .collect();
-                report.changed_symbols.push(ChangedSymbol {
-                    side,
-                    id: symbol.id.clone(),
-                    path: symbol.path.clone(),
-                    name: symbol.qualified_name.clone(),
-                    kind: symbol.kind.as_str().to_string(),
-                    lines: LineRange {
-                        start: symbol.line,
-                        end: symbol.end_line,
-                    },
-                    implemented_ids: ids.clone(),
-                });
-                if symbol.kind == SymbolKind::TestFunction && side == RevisionSide::Head {
-                    selected
-                        .entry((symbol.path.clone(), symbol.qualified_name.clone()))
-                        .or_default()
-                        .insert(ImpactReason::DirectTestChange {
-                            changed_path: change.path.clone(),
-                            changed_lines: range,
-                            test_symbol: symbol.qualified_name.clone(),
-                        });
-                } else if symbol.kind.carries_implements() && ids.is_empty() {
-                    report.findings.push(ImpactFinding::UnlinkedSymbol {
+            let Some(links) = links else {
+                // A file that was not read: all its changed lines are open.
+                report
+                    .unmapped_changes
+                    .extend(ranges.into_iter().map(|lines| UnmappedChange {
+                        path: path.to_owned(),
+                        side,
+                        lines,
+                    }));
+                continue;
+            };
+            let left = head_links
+                .filter(|_| side == RevisionSide::Base)
+                .map(|links| (links, &head_layout));
+            let mut shared: BTreeMap<usize, SharedTests> = BTreeMap::new();
+            for range in ranges {
+                report.findings.extend(links.file_level_findings(range));
+                let mut settled = Vec::new();
+                for at in links.changed_symbols(range) {
+                    let symbol = links.symbol(at);
+                    let ids = tree.implemented_ids(symbol);
+                    report.changed_symbols.push(ChangedSymbol {
+                        side,
+                        id: symbol.id.clone(),
                         path: symbol.path.clone(),
-                        symbol: symbol.qualified_name.clone(),
-                        changed_lines: range,
+                        name: symbol.qualified_name.clone(),
+                        kind: symbol.kind.as_str().to_string(),
+                        lines: LineRange {
+                            start: symbol.line,
+                            end: symbol.end_line,
+                        },
+                        implemented_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
                     });
-                    for mention in graph.mentions.iter().filter(|mention| {
-                        mention.path == symbol.path
-                            && mention.symbol.as_deref() == Some(symbol.qualified_name.as_str())
-                    }) {
-                        let normalized = trace::normalized_trace_id(&mention.trace_id);
-                        let available = input
-                            .available_spec_ids
-                            .iter()
-                            .any(|id| trace::normalized_trace_id(id) == normalized);
-                        let unavailable = input
-                            .unavailable_spec_ids
-                            .iter()
-                            .any(|id| trace::normalized_trace_id(id) == normalized);
-                        let has_nonbinding_attr = symbol.attributes.iter().any(|attribute| {
-                            attribute.line == mention.line
-                                && attribute.text.contains(&mention.trace_id)
-                        });
-                        if unavailable {
+                    let mut select = |path: &str, name: &str, reason: ImpactReason| {
+                        selected
+                            .entry((path.to_owned(), name.to_owned()))
+                            .or_default()
+                            .insert(reason);
+                    };
+                    let is_unlinked = ids.is_empty() && links.is_production(at);
+                    if symbol.kind == SymbolKind::TestFunction {
+                        // On the base side the test can be deleted, which is an
+                        // outcome too: there is nothing to run.
+                        if head_tree.has_test(path, &symbol.qualified_name) {
+                            let reason = ImpactReason::DirectTestChange {
+                                changed_path: path.to_owned(),
+                                changed_lines: range,
+                                test_symbol: symbol.qualified_name.clone(),
+                            };
+                            select(path, &symbol.qualified_name, reason);
+                        }
+                        if links.is_inherited(at) {
                             report
                                 .findings
-                                .push(ImpactFinding::UnavailableSpecification {
-                                    path: mention.path.clone(),
-                                    trace_id: mention.trace_id.clone(),
-                                    symbol: symbol.qualified_name.clone(),
-                                    side,
-                                });
-                        } else if !available {
-                            report.findings.push(ImpactFinding::UnresolvedId {
-                                path: mention.path.clone(),
-                                trace_id: mention.trace_id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
-                            });
-                        } else if has_nonbinding_attr {
-                            report.findings.push(ImpactFinding::NonBindingMarker {
-                                path: mention.path.clone(),
-                                trace_id: mention.trace_id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
-                                line: mention.line,
-                            });
+                                .push(shared_code_finding(symbol, side, range));
                         }
-                    }
-                }
-                for id in ids {
-                    let normalized_id = trace::normalized_trace_id(&id);
-                    let available = input
-                        .available_spec_ids
-                        .iter()
-                        .any(|candidate| trace::normalized_trace_id(candidate) == normalized_id);
-                    let unavailable = input
-                        .unavailable_spec_ids
-                        .iter()
-                        .any(|candidate| trace::normalized_trace_id(candidate) == normalized_id);
-                    if unavailable {
-                        report
-                            .findings
-                            .push(ImpactFinding::UnavailableSpecification {
-                                path: symbol.path.clone(),
-                                trace_id: id.clone(),
-                                symbol: symbol.qualified_name.clone(),
-                                side,
+                        settled.push(symbol);
+                    } else if links.is_shared(at) {
+                        if links.changes_own_code(at, range, layout) {
+                            let tests = shared.entry(at).or_insert_with(|| {
+                                SharedTests::new(links, layout, at, left, &head_tree)
                             });
-                    } else if !available {
-                        report.findings.push(ImpactFinding::UnresolvedId {
+                            for (path, name) in &tests.found {
+                                let reason = ImpactReason::SharedTestCode {
+                                    changed_path: symbol.path.clone(),
+                                    changed_lines: range,
+                                    shared_symbol: symbol.qualified_name.clone(),
+                                };
+                                select(path, name, reason);
+                            }
+                            if !tests.is_all {
+                                report
+                                    .findings
+                                    .push(shared_code_finding(symbol, side, range));
+                            }
+                            // Only a suite whose own code changed accounts for a line that
+                            // members of its body share.
+                            settled.push(symbol);
+                        }
+                    } else if !ids.is_empty() {
+                        settled.push(symbol);
+                    } else if is_unlinked {
+                        report.findings.push(ImpactFinding::UnlinkedSymbol {
                             path: symbol.path.clone(),
-                            trace_id: id.clone(),
                             symbol: symbol.qualified_name.clone(),
-                            side,
+                            changed_lines: range,
                         });
+                        settled.push(symbol);
                     }
-                    let matches = match trace_search::search(
-                        &head_graph,
-                        &head_extraction,
-                        &trace_search::Query::Id(id.clone()),
-                    ) {
-                        Ok(matches) => matches,
-                        Err(error) => {
-                            report.findings.push(ImpactFinding::TraceSearchUnavailable {
-                                trace_id: id,
-                                reason: error.to_string(),
-                            });
-                            continue;
-                        }
-                    };
-                    for test in matches.verifies {
-                        selected
-                            .entry((test.path, test.symbol))
-                            .or_default()
-                            .insert(ImpactReason::ImplementedId {
-                                changed_path: change.path.clone(),
-                                changed_lines: range,
-                                implementation_path: symbol.path.clone(),
-                                implementation: symbol.qualified_name.clone(),
-                                trace_id: id.clone(),
-                            });
-                    }
-                    for other in matches
-                        .implements
-                        .into_iter()
-                        .filter(|edge| edge.symbol_id != symbol.id)
+                    let had_link = symbol.kind == SymbolKind::TestFunction || !ids.is_empty();
+                    if let Some(rest) =
+                        head_links.filter(|_| side == RevisionSide::Base && had_link)
                     {
+                        let lost = lost_link(&head_tree, rest, &changes, symbol, range);
+                        report.findings.extend(lost);
+                    }
+                    report.findings.extend(links.unbound_id_findings(at));
+                    let named = links
+                        .verified_ids(at)
+                        .into_iter()
+                        .chain(ids.iter().copied());
+                    report.findings.extend(named.filter_map(|id| {
+                        spec_ids.finding(&symbol.path, id, &symbol.qualified_name, side)
+                    }));
+                    for id in ids {
+                        let Some(matches) = lookup.search(id, &mut report.findings) else {
+                            continue;
+                        };
                         let reason = ImpactReason::ImplementedId {
-                            changed_path: change.path.clone(),
+                            changed_path: path.to_owned(),
                             changed_lines: range,
                             implementation_path: symbol.path.clone(),
                             implementation: symbol.qualified_name.clone(),
-                            trace_id: id.clone(),
+                            trace_id: id.to_owned(),
                         };
-                        related.insert((other.path, other.symbol, id.clone(), reason));
+                        for test in &matches.verifies {
+                            select(&test.path, &test.symbol, reason.clone());
+                        }
+                        for other in matches
+                            .implements
+                            .iter()
+                            .filter(|edge| !links::is_own(symbol, side, edge))
+                        {
+                            related.insert((
+                                other.path.clone(),
+                                other.symbol.clone(),
+                                id.to_owned(),
+                                reason.clone(),
+                            ));
+                        }
                     }
                 }
-            }
-            if !change.path.ends_with(".rs") {
-                report.findings.push(ImpactFinding::UnsupportedSource {
-                    path: change.path.clone(),
-                });
+                let open = completeness::open_lines(range, &settled, layout);
+                report
+                    .unmapped_changes
+                    .extend(open.into_iter().map(|lines| UnmappedChange {
+                        path: path.to_owned(),
+                        side,
+                        lines,
+                    }));
             }
         }
     }
@@ -1106,26 +1200,53 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         let caller_data = caller_call_graph(&head_extraction);
         #[cfg(not(feature = "rust-symbols"))]
         let caller_data = caller_call_graph_unavailable(&head_extraction);
-        for changed in report.changed_symbols.iter().filter(|changed| {
-            changed.side == RevisionSide::Head
-                && changed.kind == SymbolKind::Function.as_str()
-                && changed.implemented_ids.is_empty()
-        }) {
-            let Some(symbol) = head_extraction.symbols.iter().find(|symbol| {
-                symbol.path == changed.path
-                    && symbol.qualified_name == changed.name
-                    && symbol.kind.carries_implements()
-            }) else {
+        let unlinked: BTreeSet<(String, String)> = report
+            .findings
+            .iter()
+            .filter_map(|finding| match finding {
+                ImpactFinding::UnlinkedSymbol { path, symbol, .. } => {
+                    Some((path.clone(), symbol.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut searched = BTreeSet::new();
+        // A function that the change only shortens is changed on the base side alone.
+        let (in_head, in_base): (Vec<_>, Vec<_>) = report
+            .changed_symbols
+            .iter()
+            .filter(|changed| {
+                changed.kind == SymbolKind::Function.as_str()
+                    && unlinked.contains(&(changed.path.clone(), changed.name.clone()))
+            })
+            .partition(|changed| changed.side == RevisionSide::Head);
+        for changed in in_head.into_iter().chain(in_base) {
+            let Some(symbol) = head_tree
+                .named(&changed.path, &changed.name)
+                .find(|symbol| {
+                    symbol.kind.carries_implements() && head_tree.implemented_ids(symbol).is_empty()
+                })
+            else {
                 continue;
             };
-            let search = search_callers(
-                symbol,
-                depth_limit,
-                &caller_data.symbols_by_file,
-                &head_graph,
-                &caller_data,
-            );
-            if search.truncated || !search.unresolved_calls.is_empty() {
+            if !searched.insert((&changed.path, &changed.name)) {
+                continue;
+            }
+            let search = if symbol.language == SourceLanguage::Rust {
+                search_callers(
+                    symbol,
+                    depth_limit,
+                    &caller_data.symbols_by_file,
+                    &head_graph,
+                    &caller_data,
+                )
+            } else {
+                callers_not_searched(symbol, depth_limit)
+            };
+            if search.status != CallerSearchStatus::Searched
+                || search.truncated
+                || !search.unresolved_calls.is_empty()
+            {
                 report.findings.push(ImpactFinding::CallerSearchIncomplete {
                     path: changed.path.clone(),
                     symbol: changed.name.clone(),
@@ -1133,14 +1254,10 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             }
             for caller in &search.linked_callers {
                 for trace_id in &caller.linked_ids {
-                    if let Ok(matches) = trace_search::search(
-                        &head_graph,
-                        &head_extraction,
-                        &trace_search::Query::Id(trace_id.clone()),
-                    ) {
-                        for test in matches.verifies {
+                    if let Some(matches) = lookup.search(trace_id, &mut report.findings) {
+                        for test in &matches.verifies {
                             selected
-                                .entry((test.path, test.symbol))
+                                .entry((test.path.clone(), test.symbol.clone()))
                                 .or_default()
                                 .insert(ImpactReason::CallerFollowing {
                                     changed_path: changed.path.clone(),
@@ -1150,11 +1267,6 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                                     trace_id: trace_id.clone(),
                                 });
                         }
-                    } else {
-                        report.findings.push(ImpactFinding::TraceSearchUnavailable {
-                            trace_id: trace_id.clone(),
-                            reason: "caller-following trace lookup failed".to_string(),
-                        });
                     }
                 }
                 if let Some(test_symbol) = head_extraction.symbols.iter().find(|candidate| {
@@ -1190,8 +1302,8 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     report.selected_tests = selected
         .into_iter()
         .map(|((path, name), reasons)| SelectedTest {
+            filter: filter::test_filter(&head_tree, &path, &name),
             path,
-            filter: name.clone(),
             name,
             reasons: reasons.into_iter().collect(),
         })
@@ -1205,7 +1317,11 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             reason,
         })
         .collect();
-    report.selection_complete = report.findings.is_empty() && report.unmapped_changes.is_empty();
+    report.selection_complete = completeness::is_complete(&report);
+    report
+        .changed_files
+        .sort_by(|a, b| (&a.path, a.side).cmp(&(&b.path, b.side)));
+    report.changed_files.dedup();
     report.changed_symbols.sort_by(|a, b| {
         (&a.path, a.lines.start, &a.name, a.side).cmp(&(&b.path, b.lines.start, &b.name, b.side))
     });
@@ -1215,6 +1331,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     report
         .findings
         .sort_by_key(|item| serde_json::to_string(item).unwrap_or_default());
+    report.findings.dedup();
     report.caller_searches.sort_by(|left, right| {
         (&left.changed_path, &left.changed_symbol)
             .cmp(&(&right.changed_path, &right.changed_symbol))
@@ -1222,40 +1339,46 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     Ok(report)
 }
 
-#[implements("FR-099-AC-2")]
-fn uncovered_ranges(changed: LineRange, symbols: &[&Symbol]) -> Vec<LineRange> {
-    let mut covered: Vec<(usize, usize)> = symbols
-        .iter()
-        .filter_map(|symbol| {
-            let start = symbol.line.max(changed.start);
-            let end = symbol.end_line.min(changed.end);
-            (start <= end).then_some((start, end))
-        })
-        .collect();
-    covered.sort_unstable();
-    let mut result = Vec::new();
-    let mut next = changed.start;
-    for (start, end) in covered {
-        if start > next {
-            result.push(LineRange {
-                start: next,
-                end: start - 1,
-            });
-        }
-        if end >= next {
-            next = match end.checked_add(1) {
-                Some(after) => after,
-                None => return result,
-            };
-        }
+fn layout_of(tree: &Tree, path: &str) -> Layout {
+    tree.parts(path)
+        .and_then(|parts| Some(Layout::new(parts.file?, &parts.symbols)))
+        .unwrap_or_default()
+}
+
+fn shared_code_finding(symbol: &Symbol, side: RevisionSide, range: LineRange) -> ImpactFinding {
+    ImpactFinding::SharedTestCodeChanged {
+        path: symbol.path.clone(),
+        side,
+        symbol: symbol.qualified_name.clone(),
+        changed_lines: range,
     }
-    if next <= changed.end {
-        result.push(LineRange {
-            start: next,
-            end: changed.end,
-        });
-    }
-    result
+}
+
+/// The finding for a base-side test or linked symbol whose tag or test syntax the
+/// change deletes, so that what the head file `links` holds of it has no link. A
+/// head symbol with changed lines of its own is judged by those.
+#[implements("FR-099-AC-7", "FR-099-AC-25")]
+fn lost_link(
+    head: &Tree,
+    links: &FileLinks,
+    changes: &[&FileChange],
+    symbol: &Symbol,
+    range: LineRange,
+) -> Option<ImpactFinding> {
+    let same = links.named(&symbol.qualified_name);
+    let is_kept = same.iter().any(|at| {
+        let rest = links.symbol(*at);
+        rest.kind == SymbolKind::TestFunction || !head.implemented_ids(rest).is_empty()
+    });
+    let is_lost = same.iter().any(|at| {
+        let mut lines = changes.iter().filter_map(|change| change.head);
+        links.is_production(*at) && !lines.any(|lines| links::overlaps(links.symbol(*at), lines))
+    });
+    (is_lost && !is_kept).then(|| ImpactFinding::UnlinkedSymbol {
+        path: symbol.path.clone(),
+        symbol: symbol.qualified_name.clone(),
+        changed_lines: range,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1279,10 +1402,14 @@ impl SymbolKey {
 
 #[derive(Debug, Clone)]
 #[cfg(feature = "rust-symbols")]
-struct ParsedCall {
-    caller: SymbolKey,
-    written: String,
-    callee_path: Option<String>,
+struct ParsedCall<'s> {
+    caller: Rc<SymbolKey>,
+    /// The bytes of the call.
+    call: Range<usize>,
+    /// The callee as the source has it, or `...` and its last name.
+    written: Cow<'s, str>,
+    /// The text of a callee that is a path.
+    callee_path: Option<&'s str>,
     callee_hint: Option<String>,
     line: usize,
     unresolved_reason: Option<&'static str>,
@@ -1290,13 +1417,13 @@ struct ParsedCall {
 
 #[derive(Debug, Clone)]
 struct CallerEdge {
-    caller: SymbolKey,
+    caller: Rc<SymbolKey>,
 }
 
 #[derive(Debug, Clone)]
-struct UnresolvedCall {
-    caller: SymbolKey,
-    written: String,
+struct UnresolvedCall<'a> {
+    caller: Rc<SymbolKey>,
+    written: Cow<'a, str>,
     hint: Option<String>,
     line: usize,
     reason: &'static str,
@@ -1305,7 +1432,7 @@ struct UnresolvedCall {
 #[derive(Debug, Default)]
 struct CallerCallGraph<'a> {
     callers_by_callee: BTreeMap<SymbolKey, Vec<CallerEdge>>,
-    unresolved: Vec<UnresolvedCall>,
+    unresolved: Vec<UnresolvedCall<'a>>,
     symbols_by_file: BTreeMap<String, Vec<&'a Symbol>>,
 }
 
@@ -1314,7 +1441,11 @@ struct CallerCallGraph<'a> {
 fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a> {
     let mut graph = CallerCallGraph::default();
     let mut functions_by_path: BTreeMap<String, Vec<&Symbol>> = BTreeMap::new();
-    for symbol in &extraction.symbols {
+    for symbol in extraction
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.language == SourceLanguage::Rust)
+    {
         graph
             .symbols_by_file
             .entry(symbol.path.clone())
@@ -1330,6 +1461,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 .push(symbol);
         }
     }
+    let functions = FunctionPaths::new(&functions_by_path);
     for file in &extraction.files {
         if file.language != SourceLanguage::Rust {
             continue;
@@ -1346,16 +1478,9 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
             .map(Vec::as_slice)
             .unwrap_or_default();
         let aliases = import_aliases(parsed.root_node(), &file.source);
-        let mut calls = Vec::new();
-        collect_calls(
-            parsed.root_node(),
-            &file.source,
-            file_symbols,
-            None,
-            &mut calls,
-        );
-        for call in calls {
-            let Some(callee_path) = call.callee_path.as_deref() else {
+        let mut scopes: Option<(Rc<SymbolKey>, Vec<usize>)> = None;
+        for call in collect_calls(parsed.root_node(), &file.source, file_symbols) {
+            let Some(callee_path) = call.callee_path.map(normalize_call_path) else {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1365,7 +1490,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             };
-            if let Some(target) = aliases.get(callee_path) {
+            if let Some(target) = aliases.get(&callee_path) {
                 graph.unresolved.push(UnresolvedCall {
                     caller: call.caller,
                     written: call.written,
@@ -1375,10 +1500,16 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
                 });
                 continue;
             }
-            match resolve_callee(callee_path, &call.caller, &functions_by_path) {
+            let (_, scopes) = match &mut scopes {
+                Some(known) if Rc::ptr_eq(&known.0, &call.caller) => known,
+                other => {
+                    other.insert((Rc::clone(&call.caller), functions.scopes(&call.caller.name)))
+                }
+            };
+            match functions.resolve(&callee_path, scopes) {
                 Ok(callee) => graph
                     .callers_by_callee
-                    .entry(callee)
+                    .entry(SymbolKey::from_symbol(callee))
                     .or_default()
                     .push(CallerEdge {
                         caller: call.caller,
@@ -1397,20 +1528,6 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
         callers.sort_by(|left, right| left.caller.cmp(&right.caller));
         callers.dedup_by(|left, right| left.caller == right.caller);
     }
-    graph.unresolved.sort_by(|left, right| {
-        (&left.caller, left.line, &left.written, left.reason).cmp(&(
-            &right.caller,
-            right.line,
-            &right.written,
-            right.reason,
-        ))
-    });
-    graph.unresolved.dedup_by(|left, right| {
-        left.caller == right.caller
-            && left.line == right.line
-            && left.written == right.written
-            && left.reason == right.reason
-    });
     graph
 }
 
@@ -1423,245 +1540,310 @@ fn caller_call_graph_unavailable(_extraction: &SymbolExtraction) -> CallerCallGr
     CallerCallGraph::default()
 }
 
+/// How many bytes of a file's callees that hold other calls are kept. In
+/// `a().b().c()` each callee repeats the one before it, so all of them together
+/// take the square of the length of a chain.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn collect_calls(
-    node: Node,
-    source: &str,
-    symbols: &[&Symbol],
-    owner: Option<SymbolKey>,
-    calls: &mut Vec<ParsedCall>,
-) {
-    let owner = if node.kind() == "function_item" {
-        let line = node.start_position().row + 1;
-        let column = node.start_position().column + 1;
-        symbols
-            .iter()
-            .find(|symbol| {
-                symbol.line == line
-                    && symbol.column == column
-                    && matches!(
-                        symbol.kind,
-                        SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
-                    )
-            })
-            .map(|symbol| SymbolKey::from_symbol(symbol))
-            .or(owner)
-    } else {
-        owner
-    };
+const MAX_REPEATED_TEXT: usize = 1 << 20;
 
-    if node.kind() == "call_expression" {
-        if let (Some(caller), Some(function)) =
-            (owner.clone(), node.child_by_field_name("function"))
-        {
-            if let Some(written) = source.get(function.start_byte()..function.end_byte()) {
-                let written = written.trim().to_string();
-                let (mut callee_path, hint, mut unresolved_reason) = call_path(function, source);
-                if callee_path.as_deref().is_some_and(|path| {
-                    !path.contains("::") && shadows_local_binding(node, path, source)
-                }) {
-                    callee_path = None;
-                    unresolved_reason = Some("local-binding-shadows-symbol");
-                }
-                calls.push(ParsedCall {
-                    caller,
-                    written,
-                    callee_path,
-                    callee_hint: hint,
-                    line: node.start_position().row + 1,
-                    unresolved_reason,
-                });
-            }
-        }
-    }
-
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        collect_calls(child, source, symbols, owner.clone(), calls);
-    }
-}
-
+/// Every call inside a function of the file, in source order.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn shadows_local_binding(call: Node, name: &str, source: &str) -> bool {
-    let mut child = call;
-    let mut ancestor = call.parent();
-    while let Some(parent) = ancestor {
-        if parent.kind() == "block" {
-            let mut sibling = parent.named_child(0);
-            while let Some(statement) = sibling {
-                if statement.end_byte() <= call.start_byte()
-                    && statement.kind() == "let_declaration"
-                    && statement
-                        .child_by_field_name("pattern")
-                        .is_some_and(|pattern| pattern_binds_name(pattern, name, source))
-                {
-                    return true;
-                }
-                if statement.id() == child.id() {
-                    break;
-                }
-                sibling = statement.next_named_sibling();
-            }
-        }
-
-        let binding_pattern = match parent.kind() {
-            "function_item" => parent
-                .child_by_field_name("parameters")
-                .map(|parameters| (parameters, parent.child_by_field_name("body"))),
-            "closure_expression" => parent
-                .child_by_field_name("parameters")
-                .or_else(|| {
-                    let mut cursor = parent.walk();
-                    let closure_parameters = parent
-                        .named_children(&mut cursor)
-                        .find(|node| node.kind() == "closure_parameters");
-                    closure_parameters
-                })
-                .map(|parameters| (parameters, parent.child_by_field_name("body"))),
-            "for_expression" => parent
-                .child_by_field_name("pattern")
-                .map(|pattern| (pattern, parent.child_by_field_name("body"))),
-            _ => None,
+#[implements("FR-099-AC-9", "FR-099-AC-22", "FR-051-AC-75")]
+fn collect_calls<'s>(root: Node, source: &'s str, symbols: &[&Symbol]) -> Vec<ParsedCall<'s>> {
+    /// What encloses a node.
+    #[derive(Clone, Default)]
+    struct Here<'t> {
+        owner: Option<Rc<SymbolKey>>,
+        /// The callee that the parent calls, and the call whose callee holds the
+        /// parent, as its index in `calls`.
+        callee: Option<(Node<'t>, usize)>,
+        inside: Option<usize>,
+        binder: InBinder<'t>,
+    }
+    // By its line and column, the first function there.
+    let functions: BTreeMap<(usize, usize), &Symbol> = symbols
+        .iter()
+        .rev()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                SymbolKind::Function | SymbolKind::TestFunction | SymbolKind::Benchmark
+            )
+        })
+        .map(|symbol| ((symbol.line, symbol.column), *symbol))
+        .collect();
+    let mut calls: Vec<ParsedCall> = Vec::new();
+    // Whether the callee of each call holds another call.
+    let mut holds_call: Vec<bool> = Vec::new();
+    let mut bindings = Bindings::default();
+    descend(root, Here::default(), |place, here| {
+        let node = place.node();
+        let mut below = Here {
+            binder: bindings.note(place, &here.binder, source),
+            owner: here.owner.clone(),
+            callee: None,
+            inside: match here.callee {
+                Some((callee, call)) if callee == node => Some(call),
+                _ => here.inside,
+            },
         };
-        if let Some((pattern, body)) = binding_pattern {
-            let in_body = body.is_some_and(|body| {
-                body.start_byte() <= call.start_byte() && call.end_byte() <= body.end_byte()
+        if node.kind() == "function_item" {
+            let line = node.start_position().row + 1;
+            let column = node.start_position().column + 1;
+            if let Some(symbol) = functions.get(&(line, column)) {
+                below.owner = Some(Rc::new(SymbolKey::from_symbol(symbol)));
+            }
+        }
+        if let ("call_expression", Some(caller), Some(function)) = (
+            node.kind(),
+            &here.owner,
+            node.child_by_field_name("function"),
+        ) {
+            let (callee_path, callee_hint, unresolved_reason) = call_path(function, source);
+            below.callee = Some((function, calls.len()));
+            if let Some(outer) = below.inside {
+                holds_call[outer] = true;
+            }
+            holds_call.push(false);
+            let written = source.get(function.byte_range()).unwrap_or_default();
+            calls.push(ParsedCall {
+                caller: Rc::clone(caller),
+                call: node.byte_range(),
+                written: Cow::Borrowed(written.trim()),
+                callee_path,
+                callee_hint,
+                line: node.start_position().row + 1,
+                unresolved_reason,
             });
-            if in_body && pattern_binds_name(pattern, name, source) {
-                return true;
+        }
+        Below::Named(below)
+    });
+
+    let bindings = bindings.sorted();
+    let mut left = MAX_REPEATED_TEXT;
+    // From the last call on, so that a callee comes after those inside it.
+    for (call, holds_call) in calls.iter_mut().zip(holds_call).rev() {
+        if holds_call {
+            if let Some(rest) = left.checked_sub(call.written.len()) {
+                left = rest;
+            } else {
+                let name = call.callee_hint.as_deref().unwrap_or_default();
+                call.written = Cow::Owned(format!("...{name}"));
+                if call.callee_path.take().is_some() {
+                    call.unresolved_reason = Some("no-exact-symbol-path");
+                }
+                continue;
             }
         }
+        if call
+            .callee_path
+            .is_some_and(|path| !path.contains("::") && bindings.hold(path, &call.call))
+        {
+            call.callee_path = None;
+            call.unresolved_reason = Some("local-binding-shadows-symbol");
+        }
+    }
+    calls
+}
 
-        let conditional_pattern = match parent.kind() {
-            "if_expression" => {
-                let in_consequence =
-                    parent
-                        .child_by_field_name("consequence")
-                        .is_some_and(|body| {
-                            body.start_byte() <= call.start_byte()
-                                && call.end_byte() <= body.end_byte()
-                        });
-                in_consequence
-                    && parent
-                        .child_by_field_name("condition")
-                        .is_some_and(|condition| condition_binds_name(condition, name, source))
-            }
-            "while_expression" => {
-                let in_body = parent.child_by_field_name("body").is_some_and(|body| {
-                    body.start_byte() <= call.start_byte() && call.end_byte() <= body.end_byte()
-                });
-                in_body
-                    && parent
-                        .child_by_field_name("condition")
-                        .is_some_and(|condition| condition_binds_name(condition, name, source))
-            }
-            "match_arm" => parent
-                .child_by_field_name("pattern")
-                .is_some_and(|pattern| {
-                    pattern.end_byte() <= call.start_byte()
-                        && pattern_binds_name(pattern, name, source)
-                }),
-            _ => false,
+/// Where each name bound by a pattern is in scope, as byte ranges of the source.
+#[cfg(feature = "rust-symbols")]
+#[derive(Default)]
+struct Bindings<'s> {
+    scopes: BTreeMap<&'s str, Vec<Range<usize>>>,
+    binders: Vec<Binder>,
+    /// The names and binders that need no second look, with whether the name
+    /// stood in the pattern of a `let` condition.
+    seen: BTreeSet<(&'s str, usize, bool)>,
+}
+
+/// A node whose identifiers are names that hold elsewhere: the pattern of a
+/// `let`, `for` or match arm, the parameters of a function or closure, or the
+/// condition of an `if` or `while`.
+#[cfg(feature = "rust-symbols")]
+struct Binder {
+    /// Where the names hold.
+    scope: Range<usize>,
+    /// Whether it is a condition, which binds only what a `let` pattern in it names.
+    is_condition: bool,
+    /// The binder around it, as its index in [`Bindings`].
+    outer: Option<usize>,
+}
+
+/// Where a node stands among the binders.
+#[cfg(feature = "rust-symbols")]
+#[derive(Clone, Copy, Default)]
+struct InBinder<'t> {
+    /// The innermost binder around the node, as its index in [`Bindings`].
+    innermost: Option<usize>,
+    /// The child of the parent that is a binder, with its index.
+    next: Option<(Node<'t>, usize)>,
+    /// The child of the parent that is the pattern of a `let` condition.
+    pattern: Option<Node<'t>>,
+    /// Whether the node stands in such a pattern.
+    in_pattern: bool,
+}
+
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9")]
+impl<'s> Bindings<'s> {
+    /// Record what the node at `place` binds, which stands at `here` among the
+    /// binders. Returns where its children stand.
+    fn note<'t>(
+        &mut self,
+        place: Place<'_, 't>,
+        here: &InBinder<'t>,
+        source: &'s str,
+    ) -> InBinder<'t> {
+        let node = place.node();
+        let innermost = match here.next {
+            Some((binder, index)) if binder == node => Some(index),
+            _ => here.innermost,
         };
-        if conditional_pattern {
-            return true;
+        let in_pattern = here.in_pattern || here.pattern == Some(node);
+        if node.kind() == "identifier" {
+            let name = source.get(node.byte_range()).unwrap_or_default();
+            let mut around = innermost;
+            // What was seen in one binder was seen in all around it.
+            while let Some(index) = around.filter(|i| self.seen.insert((name, *i, in_pattern))) {
+                let binder = &self.binders[index];
+                if in_pattern || !binder.is_condition {
+                    let scopes = self.scopes.entry(name).or_default();
+                    scopes.push(binder.scope.clone());
+                }
+                around = binder.outer;
+            }
         }
-
-        child = parent;
-        ancestor = parent.parent();
+        let next = binder(place).map(|(child, scope)| {
+            self.binders.push(Binder {
+                scope,
+                is_condition: matches!(node.kind(), "if_expression" | "while_expression"),
+                outer: innermost,
+            });
+            (child, self.binders.len() - 1)
+        });
+        let pattern = Some(node)
+            .filter(|node| node.kind() == "let_condition")
+            .and_then(|node| node.child_by_field_name("pattern"));
+        InBinder {
+            innermost,
+            next,
+            pattern,
+            in_pattern,
+        }
     }
-    false
+
+    /// The same scopes by their start, each ending where the last of those that
+    /// start no later ends.
+    fn sorted(mut self) -> Self {
+        for scopes in self.scopes.values_mut() {
+            scopes.sort_unstable_by_key(|scope| scope.start);
+            let mut end = 0;
+            for scope in scopes {
+                end = end.max(scope.end);
+                scope.end = end;
+            }
+        }
+        self
+    }
+
+    /// Whether `name` is bound over the whole of `span`. Needs [`Self::sorted`].
+    fn hold(&self, name: &str, span: &Range<usize>) -> bool {
+        self.scopes.get(name).is_some_and(|scopes| {
+            let after = scopes.partition_point(|scope| scope.start <= span.start);
+            after > 0 && span.end <= scopes[after - 1].end
+        })
+    }
+}
+
+/// The child of the node at `place` that binds names, and where they hold.
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9")]
+fn binder<'t>(place: Place<'_, 't>) -> Option<(Node<'t>, Range<usize>)> {
+    let node = place.node();
+    let field = |name| node.child_by_field_name(name);
+    let (child, holds) = match node.kind() {
+        "let_declaration" => {
+            let block = place.parent()?.node();
+            let scope = node.end_byte()..block.end_byte();
+            return (block.kind() == "block").then_some((field("pattern")?, scope));
+        }
+        "match_arm" => {
+            let pattern = field("pattern")?;
+            return Some((pattern, pattern.end_byte()..node.end_byte()));
+        }
+        "function_item" => (field("parameters"), field("body")),
+        "closure_expression" => {
+            let mut cursor = node.walk();
+            let parameters = field("parameters").or_else(|| {
+                node.named_children(&mut cursor)
+                    .find(|child| child.kind() == "closure_parameters")
+            });
+            (parameters, field("body"))
+        }
+        "for_expression" => (field("pattern"), field("body")),
+        "if_expression" => (field("condition"), field("consequence")),
+        "while_expression" => (field("condition"), field("body")),
+        _ => return None,
+    };
+    Some((child?, holds?.byte_range()))
 }
 
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
-fn condition_binds_name(condition: Node, name: &str, source: &str) -> bool {
-    if condition.kind() == "let_condition"
-        && condition
-            .child_by_field_name("pattern")
-            .is_some_and(|pattern| pattern_binds_name(pattern, name, source))
-    {
-        return true;
-    }
-    let mut cursor = condition.walk();
-    let binds_name = condition
-        .named_children(&mut cursor)
-        .any(|child| condition_binds_name(child, name, source));
-    binds_name
-}
-
-#[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn pattern_binds_name(pattern: Node, name: &str, source: &str) -> bool {
-    if pattern.kind() == "identifier"
-        && source
-            .get(pattern.start_byte()..pattern.end_byte())
-            .is_some_and(|identifier| identifier == name)
-    {
-        return true;
-    }
-    let mut cursor = pattern.walk();
-    let binds_name = pattern
-        .named_children(&mut cursor)
-        .any(|child| pattern_binds_name(child, name, source));
-    binds_name
-}
-
-#[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn import_aliases(node: Node, source: &str) -> BTreeMap<String, String> {
+fn import_aliases(root: Node, source: &str) -> BTreeMap<String, String> {
     let mut aliases = BTreeMap::new();
-    if node.kind() == "use_declaration" {
-        if let Some(text) = source.get(node.start_byte()..node.end_byte()) {
-            let declaration = text
-                .trim()
-                .strip_prefix("use ")
-                .unwrap_or(text.trim())
-                .trim_end_matches(';')
-                .trim();
-            if !declaration.contains('{') && !declaration.contains('*') {
-                let (target, alias) = match declaration.split_once(" as ") {
-                    Some((target, alias)) => (target.trim(), alias.trim()),
-                    None => (
-                        declaration,
-                        declaration
-                            .rsplit("::")
-                            .next()
-                            .unwrap_or(declaration)
-                            .trim(),
-                    ),
-                };
-                let target = normalize_call_path(target);
-                let alias: String = alias
-                    .chars()
-                    .filter(|character| !character.is_whitespace())
-                    .collect();
-                if !target.is_empty() && !alias.is_empty() {
-                    aliases.insert(alias, target);
+    descend(root, (), |place, ()| {
+        let node = place.node();
+        if node.kind() == "use_declaration" {
+            if let Some(text) = source.get(node.start_byte()..node.end_byte()) {
+                let declaration = text
+                    .trim()
+                    .strip_prefix("use ")
+                    .unwrap_or(text.trim())
+                    .trim_end_matches(';')
+                    .trim();
+                if !declaration.contains('{') && !declaration.contains('*') {
+                    let (target, alias) = match declaration.split_once(" as ") {
+                        Some((target, alias)) => (target.trim(), alias.trim()),
+                        None => (
+                            declaration,
+                            declaration
+                                .rsplit("::")
+                                .next()
+                                .unwrap_or(declaration)
+                                .trim(),
+                        ),
+                    };
+                    let target = normalize_call_path(target);
+                    let alias: String = alias
+                        .chars()
+                        .filter(|character| !character.is_whitespace())
+                        .collect();
+                    if !target.is_empty() && !alias.is_empty() {
+                        aliases.insert(alias, target);
+                    }
                 }
             }
         }
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        aliases.extend(import_aliases(child, source));
-    }
+        Below::Named(())
+    });
     aliases
 }
 
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
-fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Option<&'static str>) {
+fn call_path<'s>(
+    node: Node,
+    source: &'s str,
+) -> (Option<&'s str>, Option<String>, Option<&'static str>) {
     match node.kind() {
         "identifier" | "scoped_identifier" | "scoped_type_identifier" => {
             let Some(text) = source.get(node.start_byte()..node.end_byte()) else {
                 return (None, None, Some("invalid-callee-span"));
             };
-            let path = normalize_call_path(text);
-            let hint = path.rsplit("::").next().map(str::to_string);
-            (Some(path), hint, None)
+            let hint = text.rsplit("::").next().map(normalize_call_path);
+            (Some(text), hint, None)
         }
         "generic_function" => match node.child_by_field_name("function") {
             Some(function) => call_path(function, source),
@@ -1681,55 +1863,95 @@ fn call_path(node: Node, source: &str) -> (Option<String>, Option<String>, Optio
 #[cfg(feature = "rust-symbols")]
 #[implements("FR-099-AC-9")]
 fn normalize_call_path(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+    let is_word = |character: char| character.is_alphanumeric() || character == '_';
     let mut normalized = String::with_capacity(text.len());
-    for (index, character) in chars.iter().enumerate() {
-        if !character.is_whitespace() {
-            normalized.push(*character);
-            continue;
-        }
-        let previous = chars[..index]
-            .iter()
-            .rev()
-            .find(|next| !next.is_whitespace());
-        let next = chars[index + 1..].iter().find(|next| !next.is_whitespace());
-        if previous.is_some_and(|value| *value == ':') || next.is_some_and(|value| *value == ':') {
-            continue;
-        }
-        if previous.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && next.is_some_and(|value| value.is_alphanumeric() || *value == '_')
-            && !normalized.ends_with(' ')
-        {
+    for part in text.split_whitespace() {
+        // A space stays only where it parts two words.
+        if normalized.ends_with(is_word) && part.starts_with(is_word) {
             normalized.push(' ');
         }
+        normalized.push_str(part);
     }
     normalized
 }
 
+/// The functions by the segments of their paths.
 #[cfg(feature = "rust-symbols")]
-#[implements("FR-099-AC-9")]
-fn resolve_callee(
-    callee_path: &str,
-    caller: &SymbolKey,
-    functions_by_path: &BTreeMap<String, Vec<&Symbol>>,
-) -> Result<SymbolKey, &'static str> {
-    let mut candidate_paths = Vec::new();
-    let mut prefix = Some(caller.name.as_str());
-    while let Some(scope) = prefix {
-        candidate_paths.push(format!("{scope}::{callee_path}"));
-        prefix = scope.rsplit_once("::").map(|(parent, _)| parent);
-    }
-    candidate_paths.push(callee_path.to_string());
+struct FunctionPaths<'a> {
+    /// By a segment and the number of the path before it, the number of the path
+    /// that ends with the segment. The empty path is 0.
+    longer: BTreeMap<&'a str, BTreeMap<usize, usize>>,
+    /// The functions of each path.
+    functions: Vec<&'a [&'a Symbol]>,
+}
 
-    for candidate in candidate_paths {
-        match functions_by_path.get(&candidate).map(Vec::as_slice) {
-            Some([symbol]) => return Ok(SymbolKey::from_symbol(symbol)),
-            None => {}
-            Some([]) => {}
-            Some(_) => return Err("ambiguous-symbol-path"),
+#[cfg(feature = "rust-symbols")]
+#[implements("FR-099-AC-9", "FR-099-AC-22")]
+impl<'a> FunctionPaths<'a> {
+    fn new(functions_by_path: &'a BTreeMap<String, Vec<&'a Symbol>>) -> Self {
+        let mut paths = Self {
+            longer: BTreeMap::new(),
+            functions: vec![&[]],
+        };
+        for (path, functions) in functions_by_path {
+            let mut number = 0;
+            for segment in path.split("::") {
+                let longer = paths.longer.entry(segment).or_default();
+                number = *longer.entry(number).or_insert_with(|| {
+                    paths.functions.push(&[]);
+                    paths.functions.len() - 1
+                });
+            }
+            paths.functions[number] = functions;
         }
+        paths
     }
-    Err("no-exact-symbol-path")
+
+    /// The numbers of the path of a function and of each scope around it, from the
+    /// empty path on.
+    fn scopes(&self, function: &str) -> Vec<usize> {
+        let mut scopes = vec![0];
+        for segment in function.split("::") {
+            let longer = self.longer.get(segment);
+            match longer.and_then(|longer| longer.get(scopes.last()?)) {
+                Some(number) => scopes.push(*number),
+                None => break,
+            }
+        }
+        scopes
+    }
+
+    /// The function that `callee` names in the innermost of `scopes` that has one.
+    fn resolve(&self, callee: &str, scopes: &[usize]) -> Result<&'a Symbol, &'static str> {
+        let segments = callee.split("::").map(|segment| self.longer.get(segment));
+        let Some(segments) = segments.collect::<Option<Vec<_>>>() else {
+            return Err("no-exact-symbol-path");
+        };
+        for scope in scopes.iter().rev() {
+            let mut segments = segments.iter();
+            let number = segments.try_fold(*scope, |number, longer| longer.get(&number).copied());
+            match number.map_or(&[][..], |number| self.functions[number]) {
+                [] => {}
+                [function] => return Ok(function),
+                _ => return Err("ambiguous-symbol-path"),
+            }
+        }
+        Err("no-exact-symbol-path")
+    }
+}
+
+/// The caller-search result of a symbol in a language without a call graph.
+#[implements("FR-099-AC-16", "FR-099-AC-21")]
+fn callers_not_searched(changed: &Symbol, depth_limit: usize) -> CallerSearch {
+    CallerSearch {
+        changed_path: changed.path.clone(),
+        changed_symbol: changed.qualified_name.clone(),
+        status: CallerSearchStatus::LanguageNotSearched,
+        depth_limit,
+        linked_callers: Vec::new(),
+        unresolved_calls: Vec::new(),
+        truncated: false,
+    }
 }
 
 #[implements("FR-099-AC-9")]
@@ -1740,7 +1962,7 @@ fn search_callers(
     graph: &crate::symbols::trace::SymbolGraph,
     calls: &CallerCallGraph,
 ) -> CallerSearch {
-    let start = SymbolKey::from_symbol(changed);
+    let start = Rc::new(SymbolKey::from_symbol(changed));
     let mut frontier = vec![(start.clone(), vec![start.clone()])];
     let mut visited = BTreeSet::from([start.clone()]);
     let mut reached = Vec::new();
@@ -1762,18 +1984,19 @@ fn search_callers(
                 path: call.caller.path.clone(),
                 caller: call.caller.name.clone(),
                 line: call.line,
-                callee: call.written.clone(),
+                callee: call.written.to_string(),
                 reason: call.reason.to_string(),
             });
         }
         truncated = calls
             .callers_by_callee
-            .get(&start)
+            .get(&*start)
             .is_some_and(|callers| !callers.is_empty())
             || !unresolved.is_empty();
         return CallerSearch {
             changed_path: changed.path.clone(),
             changed_symbol: changed.qualified_name.clone(),
+            status: CallerSearchStatus::Searched,
             depth_limit,
             linked_callers: reached,
             unresolved_calls: unresolved.into_iter().collect(),
@@ -1799,11 +2022,11 @@ fn search_callers(
                     path: call.caller.path.clone(),
                     caller: call.caller.name.clone(),
                     line: call.line,
-                    callee: call.written.clone(),
+                    callee: call.written.to_string(),
                     reason: call.reason.to_string(),
                 });
             }
-            for edge in calls.callers_by_callee.get(&target).into_iter().flatten() {
+            for edge in calls.callers_by_callee.get(&*target).into_iter().flatten() {
                 if !visited.insert(edge.caller.clone()) {
                     continue;
                 }
@@ -1822,7 +2045,7 @@ fn search_callers(
                     .map(|relation| relation.trace_id.clone())
                     .collect();
                 if !linked_ids.is_empty() {
-                    let mut call_path: Vec<String> = path.iter().map(SymbolKey::display).collect();
+                    let mut call_path: Vec<String> = path.iter().map(|key| key.display()).collect();
                     call_path.push(edge.caller.display());
                     call_path.reverse();
                     linked_at_depth.push(LinkedCaller {
@@ -1847,7 +2070,7 @@ fn search_callers(
             truncated = next_frontier.iter().any(|(symbol, _)| {
                 calls
                     .callers_by_callee
-                    .get(symbol)
+                    .get(&**symbol)
                     .is_some_and(|callers| !callers.is_empty())
             });
             break;
@@ -1862,6 +2085,7 @@ fn search_callers(
     CallerSearch {
         changed_path: changed.path.clone(),
         changed_symbol: changed.qualified_name.clone(),
+        status: CallerSearchStatus::Searched,
         depth_limit,
         linked_callers: reached,
         unresolved_calls: unresolved.into_iter().collect(),
@@ -1872,13 +2096,18 @@ fn search_callers(
 #[implements("FR-099-AC-1")]
 #[implements("FR-099-AC-8")]
 #[implements("FR-099-AC-10")]
-fn extract_snapshot(snapshot: &SourceSnapshot) -> SymbolExtraction {
+#[implements("FR-099-AC-12")]
+fn extract_snapshot(
+    snapshot: &SourceSnapshot,
+    include: impl Fn(SourceLanguage) -> bool,
+) -> SymbolExtraction {
     let mut all = SymbolExtraction::default();
     for (path, source) in &snapshot.files {
-        if !path.ends_with(".rs") {
+        let Some(language) = files::covered_language(path).filter(|language| include(*language))
+        else {
             continue;
-        }
-        let part = extract_file(path, SourceLanguage::Rust, source);
+        };
+        let part = extract_file(path, language, source);
         all.symbols.extend(part.symbols);
         all.files.extend(part.files);
         all.diagnostics.extend(part.diagnostics);
@@ -2005,6 +2234,17 @@ mod tests {
         .unwrap();
         assert_eq!(report.changed_symbols.len(), 2);
         let report = run(
+            "use std::fmt;\n",
+            "use std::fmt;\n",
+            FileChange {
+                path: "src/lib.rs".into(),
+                base: Some(LineRange { start: 1, end: 1 }),
+                head: Some(LineRange { start: 1, end: 1 }),
+            },
+        )
+        .unwrap();
+        assert_eq!(report.unmapped_changes.len(), 2);
+        let blank = run(
             "\n",
             "\n",
             FileChange {
@@ -2014,7 +2254,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(report.unmapped_changes.len(), 2);
+        assert_eq!(blank.unmapped_changes, []);
         let report = run(
             "use std::fmt;\nfn changed() {}\n",
             "use std::fmt;\nfn changed() {}\n",
@@ -2083,7 +2323,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(report.selected_tests[0].filter, "added_test");
+        assert_eq!(report.selected_tests[0].filter.as_str(), Some("added_test"));
         assert!(matches!(
             report.selected_tests[0].reasons[0],
             ImpactReason::DirectTestChange { .. }
@@ -2672,17 +2912,20 @@ mod tests {
     fn unsupported_changed_source_marks_selection_incomplete() {
         let base = SourceSnapshot {
             revision: "base".into(),
-            files: BTreeMap::from([("src/lib.py".into(), "def changed(): pass\n".into())]),
+            files: BTreeMap::from([("src/lib.go".into(), "func changed() {}\n".into())]),
         };
         let head = SourceSnapshot {
             revision: "head".into(),
-            files: BTreeMap::from([("src/lib.py".into(), "def changed(): return 1\n".into())]),
+            files: BTreeMap::from([(
+                "src/lib.go".into(),
+                "func changed() int { return 1 }\n".into(),
+            )]),
         };
         let report = analyze(ImpactInput {
             base: Some(&base),
             head: Some(&head),
             changes: &[FileChange {
-                path: "src/lib.py".into(),
+                path: "src/lib.go".into(),
                 base: Some(LineRange { start: 1, end: 1 }),
                 head: Some(LineRange { start: 1, end: 1 }),
             }],
@@ -2693,7 +2936,7 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(
-            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.py")
+            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.go")
         ));
         assert!(!report.selection_complete);
         assert!(report.selected_tests.is_empty());
@@ -2802,6 +3045,10 @@ mod tests {
                     "tests/probability.rs".into(),
                     "fn provider_definition(name: &str) { let _ = \"proposals/backend-provider-v1/schema.json\"; let _ = name; }\n#[test]\n#[trace(\"FSpec-TC-374\")]\nfn probability_from_source() { provider_definition(\"CertificateIdentity\"); let _ = \"TC-374\"; }\n".into(),
                 ),
+                (
+                    "tests/test_probability.py".into(),
+                    "def test_probability():\n    use(\"TC-374\")\n".into(),
+                ),
             ]),
         };
         let upstream_before = SourceSnapshot {
@@ -2854,6 +3101,7 @@ mod tests {
         for reason in &report.selected_tests {
             let value = serde_json::to_value(reason).unwrap();
             assert_eq!(value["filter"], value["test_symbol"]);
+            assert!(reason.test_path.ends_with(".rs"), "{value}");
         }
         assert!(report.selected_tests.iter().any(|reason| {
             reason.test_symbol == "probability_from_source"
