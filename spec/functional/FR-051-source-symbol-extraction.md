@@ -375,6 +375,10 @@ byte-identical JSON ordering and stable record ids.
 > AC-70 covers the literals only. Any other condition depends on the build, which
 > the extractor does not know.
 
+> **CR note (PLAT-2832, 2026-12-23):** An unnamed struct, union or enum that a
+> `typedef` defines is a container under the typedef name (AC-60), so a comment
+> above it binds (AC-61). It was listed nowhere and its mark was dropped.
+
 > **CR note (SWM-981):** C/C++ source support uses independent opt-in grammar
 > features, confines comment-form binding to parsed comment nodes, recognizes
 > the named GoogleTest registration macros statically, and limits Unity-style

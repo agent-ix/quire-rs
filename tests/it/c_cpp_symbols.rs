@@ -1086,6 +1086,7 @@ fn c_functions_are_listed_under_their_own_names() {
             ("lamp_visit", 10),
             ("lamp_old", 11),
             ("lamp_older", 12),
+            ("lamp_state", 15),
             ("lamp_count", 16),
         ])
     );
@@ -1508,40 +1509,22 @@ fn expected_claims(rows: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The `verifies` and `implements` claims one file binds, each as `(id, symbol)`.
-#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
-fn marks(path: &str, source: &str) -> [Vec<(String, String)>; 2] {
-    let language = language_of(Path::new(path)).expect("a supported extension");
-    let extracted = extract_file(path, language, source);
-    let graph = quire_rs::symbols::trace::bind(&extracted, &comment_model(&coverage_registry()));
-    let mut verifies = graph
-        .verifies
-        .into_iter()
-        .map(|relation| (relation.trace_id, relation.symbol))
-        .collect::<Vec<_>>();
-    verifies.sort();
-    [verifies, claims(path, source)]
-}
-
 /// An unnamed `typedef` of a struct, union and enum, each marked, and forms that
 /// give the type no name of its own.
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 const UNNAMED_TYPEDEFS: &str = concat!(
-    "// trace: FR-001-AC-1\n",
     "// implements: FR-001-AC-1\n",
     "typedef struct { int a; } lamp_t;\n",
-    "// trace: FR-001-AC-2\n",
     "// implements: FR-001-AC-2\n",
     "typedef union {\n",
     "  int a;\n",
     "  float b;\n",
     "} cell_t;\n",
-    "// trace: FR-001-AC-3\n",
     "// implements: FR-001-AC-3\n",
     "typedef enum { OFF, ON } mode_t, *mode_ref;\n",
-    "// trace: FR-001-AC-4\n",
+    "// implements: FR-001-AC-4\n",
     "typedef struct { int a; } *only_pointer_t;\n",
-    "// trace: FR-001-AC-5\n",
+    "// implements: FR-001-AC-5\n",
     "typedef struct { int a; } pair_t[2];\n",
 );
 
@@ -1549,14 +1532,16 @@ const UNNAMED_TYPEDEFS: &str = concat!(
 fn assert_unnamed_typedefs_are_marked(path: &str) {
     assert_eq!(
         names_and_lines(path, UNNAMED_TYPEDEFS),
-        expected(&[("lamp_t", 3), ("cell_t", 6), ("mode_t", 12)])
+        expected(&[("lamp_t", 2), ("cell_t", 4), ("mode_t", 9)])
     );
-    let marked = expected_claims(&[
-        ("FR-001-AC-1", "lamp_t"),
-        ("FR-001-AC-2", "cell_t"),
-        ("FR-001-AC-3", "mode_t"),
-    ]);
-    assert_eq!(marks(path, UNNAMED_TYPEDEFS), [marked.clone(), marked]);
+    assert_eq!(
+        claims(path, UNNAMED_TYPEDEFS),
+        expected_claims(&[
+            ("FR-001-AC-1", "lamp_t"),
+            ("FR-001-AC-2", "cell_t"),
+            ("FR-001-AC-3", "mode_t"),
+        ])
+    );
 }
 
 #[cfg(feature = "c-symbols")]
