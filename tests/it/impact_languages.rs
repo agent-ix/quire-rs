@@ -242,6 +242,17 @@ fn added_test_with_an_unknown_requirement_is_a_finding_and_a_valid_tag_is_not() 
 #[trace("FR-099-AC-13")]
 #[test]
 fn a_changed_tag_line_alone_is_checked() {
+    // Extraction gives the exported class a span that starts below its decorator.
+    let class = "@implementing(\"FR-009-AC-1\")\nexport class Parser {}\n";
+    let head = [("src/a.ts", class)];
+    let changes = head_lines("src/a.ts", 1, 1);
+    let report = run_with(verifies_forms(), &[], &head, changes, None);
+    assert_eq!(
+        unresolved(&report),
+        [("Parser", "FR-009-AC-1", RevisionSide::Head)]
+    );
+    assert!(report.unmapped_changes.is_empty());
+
     let source = "@pytest.mark.trace(\"FR-009-AC-1\")\ndef test_a():\n    assert True\n";
     let head = [("tests/test_a.py", source)];
     let report = run_with(
@@ -270,6 +281,14 @@ fn a_wrong_tag_that_the_change_corrects_or_deletes_is_not_a_finding() {
         assert_eq!(deleted.findings, []);
         assert_eq!(selected(&deleted), []);
     }
+    let computed =
+        "describe(\"suite\", () => {\n  it(title, () => {\n    trace(\"ID\");\n  });\n});\n";
+    let (wrong, valid) = (
+        computed.replace("ID", "FR-009-AC-1"),
+        computed.replace("ID", "FR-001-AC-1"),
+    );
+    let path = "tests/a.test.ts";
+    assert_eq!(unresolved(&run(&[(path, &wrong)], &[(path, &valid)])), []);
 }
 
 #[trace("FR-099-AC-13")]

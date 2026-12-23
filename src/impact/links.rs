@@ -87,11 +87,18 @@ pub(super) fn is_own(symbol: &Symbol, side: RevisionSide, edge: &ImplementsRelat
     }
 }
 
+/// The first line of `symbol` with everything attached to it. The decorators of an
+/// exported TypeScript class stand above the span that extraction gives it.
+pub(super) fn first_line(symbol: &Symbol) -> usize {
+    let attributes = symbol.attributes.iter().map(|attribute| attribute.line);
+    attributes.fold(symbol.leading_line, usize::min)
+}
+
 /// Whether `range` touches the declaration of `symbol` or the annotations above
 /// it: a change of a tag alone changes what the symbol claims.
 #[implements("FR-099-AC-1", "FR-099-AC-13")]
 pub(super) fn overlaps(symbol: &Symbol, range: LineRange) -> bool {
-    symbol.leading_line <= range.end && range.start <= symbol.end_line
+    first_line(symbol) <= range.end && range.start <= symbol.end_line
 }
 
 /// Whether `symbol` stands for a whole TypeScript or Python file.
@@ -239,18 +246,53 @@ impl<'a> FileLinks<'a> {
             .collect()
     }
 
+    /// Whether `mention` belongs to `symbol`, the innermost declared symbol that
+    /// holds its line, or to none of them.
+    fn is_owner(&self, symbol: Option<&Symbol>, mention: &Mention) -> bool {
+        let innermost = self
+            .symbols
+            .iter()
+            .filter(|outer| {
+                !is_file_symbol(outer)
+                    && (first_line(outer)..=outer.end_line).contains(&mention.line)
+            })
+            .max_by_key(|outer| (first_line(outer), outer.kind != SymbolKind::Container));
+        match (symbol, innermost) {
+            (Some(symbol), Some(innermost)) => {
+                symbol.id == innermost.id
+                    && (symbol.line, symbol.column) == (innermost.line, innermost.column)
+            }
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether `symbol` has a relation with `trace_id`.
+    fn binds(&self, symbol: &Symbol, trace_id: &str) -> bool {
+        let trace_id = normalized_trace_id(trace_id);
+        let verified = self.graph.verifies.iter();
+        let implemented = self.graph.implements.iter();
+        verified
+            .map(|edge| (&edge.symbol_id, edge.line, &edge.trace_id))
+            .chain(implemented.map(|edge| (&edge.symbol_id, edge.line, &edge.trace_id)))
+            .any(|(symbol_id, line, bound)| {
+                owns(symbol, symbol_id, line) && normalized_trace_id(bound) == trace_id
+            })
+    }
+
     /// Findings for the ids that `symbol` names without binding them. `linked`
     /// says whether it binds any id.
     #[implements("FR-099-AC-7", "FR-099-AC-13", "FR-099-AC-14", "FR-099-AC-19")]
     pub(super) fn unbound_id_findings(&self, symbol: &Symbol, linked: bool) -> Vec<ImpactFinding> {
         let is_test = symbol.kind.binds_trace_ids();
         let mut findings = Vec::new();
-        if is_test && self.side == RevisionSide::Base {
+        // On the base side the change removes or replaces the tags of test code.
+        if self.side == RevisionSide::Base && !self.is_production(symbol) {
             return findings;
         }
         for mention in self.mentions.iter().filter(|mention| {
-            mention.symbol.as_deref() == Some(symbol.qualified_name.as_str())
-                && (symbol.leading_line..=symbol.end_line).contains(&mention.line)
+            self.is_owner(Some(symbol), mention)
+                && !self.binds(symbol, &mention.trace_id)
                 && !only_in_title(symbol, mention)
         }) {
             let in_marker = self.in_marker_syntax(Some(symbol), mention);
@@ -285,8 +327,7 @@ impl<'a> FileLinks<'a> {
             return findings;
         };
         for mention in self.mentions.iter().filter(|mention| {
-            mention.symbol.as_deref() == Some(file.qualified_name.as_str())
-                && (range.start..=range.end).contains(&mention.line)
+            (range.start..=range.end).contains(&mention.line) && self.is_owner(None, mention)
         }) {
             let in_marker = self.in_marker_syntax(None, mention);
             if in_marker || self.is_quoted(mention) && self.spec.kinds.admits(&mention.trace_id) {

@@ -1306,7 +1306,7 @@ fn uncovered_ranges(changed: LineRange, symbols: &[&Symbol]) -> Vec<LineRange> {
     let mut covered: Vec<(usize, usize)> = symbols
         .iter()
         .filter_map(|symbol| {
-            let start = symbol.leading_line.max(changed.start);
+            let start = links::first_line(symbol).max(changed.start);
             let end = symbol.end_line.min(changed.end);
             (start <= end).then_some((start, end))
         })
