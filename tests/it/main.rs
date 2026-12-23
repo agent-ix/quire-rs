@@ -46,6 +46,7 @@ mod lean_symbols;
 mod legacy_implements_warning;
 mod located_findings;
 mod markdown_validation;
+mod module_files;
 #[cfg(unix)]
 mod mutation_target;
 mod no_hidden_recompile;
