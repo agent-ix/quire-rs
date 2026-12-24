@@ -1389,35 +1389,27 @@ fn a_changed_jsx_file_is_read_with_the_grammar_that_accepts_jsx() {
 #[trace("FR-099-AC-23", "FR-051-AC-95")]
 #[test]
 fn generated_javascript_opens_a_selection_only_when_changed_or_naming_an_id() {
-    let test =
-        |body: &str| format!("it(\"adds\", () => {{\n  trace(\"FR-001-AC-1\");\n  {body}\n}});\n");
-    let (base, head) = (test("add(1);"), test("add(2);"));
     let long = format!("const data = '{}';\n", "x".repeat(50_001));
     for (path, text) in [
         ("v/lib.min.js", "var a=1;\n"),
         ("v/bundle.js", long.as_str()),
     ] {
-        let tests = "t/a.test.ts";
-        let beside = run(
-            &[(tests, &base), (path, text)],
-            &[(tests, &head), (path, text)],
-        );
+        // The changed function implements an id, so the id is looked up.
+        let beside = run_beside(verifies_forms(), path, text);
         assert_eq!(beside.findings, [], "{path}");
         assert!(beside.selection_complete, "{path}: {beside:?}");
 
         let named = format!("{text}// FR-001-AC-1\n");
+        let naming = run_beside(verifies_forms(), path, &named);
         let changed = run(&[(path, text)], &[(path, &named)]);
-        let naming = run(
-            &[(tests, &base), (path, &named)],
-            &[(tests, &head), (path, &named)],
-        );
-        for report in [changed, naming] {
+        for report in [naming, changed] {
             assert!(!report.selection_complete, "{path}: {report:?}");
+            assert!(!report.findings.is_empty(), "{path}");
             assert!(
                 report.findings.iter().all(|finding| matches!(
                     finding,
                     ImpactFinding::ExtractionUnavailable { path: at, .. } if at == path
-                )) && !report.findings.is_empty(),
+                )),
                 "{path}: {report:?}"
             );
         }
