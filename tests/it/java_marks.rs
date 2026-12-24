@@ -221,10 +221,8 @@ mod with_adapter {
         let model = json!({"trace_tags": {"implements": [part]}});
         let graph = bind(&extraction, &serde_json::from_value(model).unwrap());
         assert!(graph.implements.is_empty());
-        let reasons = format!("{:?}", graph.diagnostics);
-        assert!(
-            reasons.contains("partial-implements-syntax-match"),
-            "{reasons}"
-        );
+        let partial = &graph.partial_syntax_matches;
+        assert_eq!(partial.len(), 1, "{partial:?}");
+        assert_eq!(partial[0].attribute, "@Implements(\"FR-1\")");
     }
 }

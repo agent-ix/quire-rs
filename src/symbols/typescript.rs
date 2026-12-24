@@ -637,6 +637,7 @@ fn method_decorators(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute>
 /// `ERROR` node in an otherwise valid type literal. The parser tree remains
 /// useful for symbol extraction, while malformed declarations must continue to
 /// produce the adapter's per-file diagnostic.
+#[implements("FR-051-AC-103")]
 fn is_recoverable_optional_abstract_property(
     root: Node,
     source: &str,
@@ -773,7 +774,7 @@ fn is_allowed_abstract_error(
             .is_ok_and(|text| text == "abstract?:")
 }
 
-/// Whether an object type holds the innermost node at `row` and `column`.
+/// Whether an object type or the body of an interface holds the innermost node at `row` and `column`.
 fn is_in_object_type(root: Node, row: usize, column: usize) -> bool {
     let at = (row, column);
     let holds = |node: &Node| {
@@ -782,7 +783,7 @@ fn is_in_object_type(root: Node, row: usize, column: usize) -> bool {
     };
     let mut current = Some(root).filter(holds);
     while let Some(node) = current {
-        if node.kind() == "object_type" {
+        if matches!(node.kind(), "object_type" | "interface_body") {
             return true;
         }
         let mut cursor = node.walk();

@@ -81,6 +81,8 @@ bumps; once 1.0 ships, semver is strict.
 - With the new parser revision, an error in the header or the members of an `enum` or an
   `interface` that is declared inside a TypeScript function makes that file unread. It was
   read without that declaration before.
+- A TypeScript interface with an optional property named `abstract` no longer makes its file
+  unread (FR-051-AC-103).
 
 ### Ada and SPARK source symbols (PLAT-2672)
 
