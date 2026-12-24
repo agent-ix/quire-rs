@@ -350,29 +350,54 @@ fn unattached_calls(root: Node, source: &str) -> Result<Vec<SourceAttribute>, St
         .collect())
 }
 
-/// The names that the file binds to a whole module: `import * as ns` and
-/// `import ns = require(...)`.
+/// The names that the file binds to a whole module: `import * as ns`,
+/// `import ns = require(...)` and a top-level `const ns = require("...")`.
+#[implements("FR-051-AC-76")]
 fn module_namespaces<'s>(root: Node, source: &'s str) -> BTreeSet<&'s str> {
     let mut names = BTreeSet::new();
     let mut cursor = root.walk();
-    for import in root
-        .named_children(&mut cursor)
-        .filter(|node| node.kind() == "import_statement")
-    {
-        descend(import, (), |place, ()| {
-            let node = place.node();
-            if matches!(node.kind(), "namespace_import" | "import_require_clause") {
-                let mut inner = node.walk();
-                let name = node
-                    .named_children(&mut inner)
-                    .find(|child| child.kind() == "identifier");
-                names.extend(name.map(|name| node_text(name, source)));
-                return Below::Nothing;
+    for statement in root.named_children(&mut cursor) {
+        match statement.kind() {
+            "import_statement" => descend(statement, (), |place, ()| {
+                let node = place.node();
+                if matches!(node.kind(), "namespace_import" | "import_require_clause") {
+                    let mut inner = node.walk();
+                    let name = node
+                        .named_children(&mut inner)
+                        .find(|child| child.kind() == "identifier");
+                    names.extend(name.map(|name| node_text(name, source)));
+                    return Below::Nothing;
+                }
+                Below::All(())
+            }),
+            "lexical_declaration" | "variable_declaration" => {
+                let mut inner = statement.walk();
+                names.extend(
+                    statement
+                        .named_children(&mut inner)
+                        .filter_map(|declarator| required_module_name(declarator, source)),
+                );
             }
-            Below::All(())
-        });
+            _ => {}
+        }
     }
     names
+}
+
+/// The name of a `name = require("...")` declarator.
+fn required_module_name<'s>(declarator: Node, source: &'s str) -> Option<&'s str> {
+    let name = declarator.child_by_field_name("name")?;
+    let value = declarator.child_by_field_name("value")?;
+    let function = value.child_by_field_name("function")?;
+    let arguments = value.child_by_field_name("arguments")?;
+    let is_require = name.kind() == "identifier"
+        && value.kind() == "call_expression"
+        && node_text(function, source) == "require"
+        && has_one_argument(arguments)
+        && arguments
+            .named_child(0)
+            .is_some_and(|argument| argument.kind() == "string");
+    is_require.then(|| node_text(name, source))
 }
 
 /// Whether `node` can be an argument of a marker: an id written out, or a name

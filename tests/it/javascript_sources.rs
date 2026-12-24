@@ -108,6 +108,54 @@ fn a_tag_in_each_extension_reaches_the_matrix_and_a_trace_query() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[trace("FR-051-AC-76", "FR-051-AC-94")]
+#[test]
+fn a_member_call_on_a_required_module_binds() {
+    let root = scope("require");
+    write(
+        &root,
+        "src/case.test.cjs",
+        "const ix = require('ix-trace');\nconst other = load('x');\n\
+         it('case', () => {\n  ix.trace('FR-001-AC-1');\n  other.trace('FR-001-AC-2');\n});\n",
+    );
+    let extraction = extract_tree(&root.join("src"));
+    let registry = module();
+    let model = registry.traceability().cloned().expect("model declared");
+    let graph = bind(&extraction, &model);
+    let ids: Vec<&str> = graph.verifies.iter().map(|v| v.trace_id.as_str()).collect();
+    assert_eq!(ids, ["FR-001-AC-1"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[trace("FR-051-AC-81", "FR-051-AC-95")]
+#[test]
+fn a_test_file_with_an_overlong_line_is_unread() {
+    let root = scope("overlong");
+    write(
+        &root,
+        "src/big.test.js",
+        &format!(
+            "it('case', () => {{\n  trace('FR-001-AC-1');\n  load('{}');\n}});\n",
+            "x".repeat(60_000)
+        ),
+    );
+    let registry = module();
+    let extraction = extract_tree(&root.join("src"));
+    let model = registry.traceability().cloned().expect("model declared");
+    let graph = bind(&extraction, &model);
+    let spec = Spec::from_path(&root.join("spec"));
+    let report = compute(&spec, &registry, &graph, &root).expect("coverage");
+
+    let unread: Vec<(&str, &str)> = report
+        .unread_sources
+        .iter()
+        .map(|u| (u.path.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(unread, [("big.test.js", "source-kind-not-read")]);
+    assert!(report.require_all_read().is_err());
+    let _ = fs::remove_dir_all(&root);
+}
+
 #[trace("FR-051-AC-95")]
 #[test]
 fn generated_javascript_is_named_and_yields_no_symbol() {

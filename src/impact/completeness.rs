@@ -22,7 +22,7 @@ use super::{
 };
 use crate::symbols::trace::{first_attached_line, normalized_trace_id, Mention};
 use crate::symbols::trace_search::{search, Query, SearchResult};
-use crate::symbols::{Symbol, SymbolKind};
+use crate::symbols::{Symbol, SymbolDiagnostic, SymbolKind};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
 /// Whether the report leaves nothing open.
@@ -58,6 +58,12 @@ pub(super) fn report_file(
             continue;
         }
         let file = files::analyze_file(path, tree, model);
+        let not_read = tree.parts(path).into_iter().flat_map(|p| &p.diagnostics);
+        report.findings.extend(
+            not_read
+                .filter(|diagnostic| files::is_kind_not_read(diagnostic))
+                .map(|diagnostic| kind_not_read(diagnostic, tree.side)),
+        );
         let is_mapped = changes
             .iter()
             .any(|change| lines_of(change, tree).is_some());
@@ -94,6 +100,15 @@ pub(super) fn report_file(
             });
         }
         report.changed_files.push(file);
+    }
+}
+
+/// The finding for a file that extraction left unread for its kind.
+fn kind_not_read(diagnostic: &SymbolDiagnostic, side: RevisionSide) -> ImpactFinding {
+    ImpactFinding::ExtractionUnavailable {
+        path: diagnostic.path.clone(),
+        side,
+        reason: diagnostic.reason.clone(),
     }
 }
 
@@ -254,6 +269,8 @@ pub(super) struct Lookup<'a> {
     /// The path and folded text of each file that the engine does not cover and that
     /// can hold a test.
     uncovered: Vec<(&'a str, String)>,
+    /// The diagnostic and folded text of each file left unread for its kind.
+    not_read: Vec<(&'a SymbolDiagnostic, String)>,
     /// The result of each id looked up so far, `None` where the search refused.
     results: BTreeMap<String, Option<SearchResult>>,
 }
@@ -284,6 +301,7 @@ impl<'a> Lookup<'a> {
             forms,
             mentions,
             uncovered: Vec::new(),
+            not_read: Vec::new(),
             links: BTreeMap::new(),
             results: BTreeMap::new(),
         }
@@ -300,6 +318,7 @@ impl<'a> Lookup<'a> {
         if !self.results.contains_key(&key) {
             if self.results.is_empty() {
                 self.uncovered = head_files_not_covered(self.head);
+                self.not_read = head_files_of_kinds_not_read(self.head);
                 findings.extend(self.unread_languages());
             }
             findings.extend(self.unread_tags(id, &key));
@@ -391,6 +410,12 @@ impl<'a> Lookup<'a> {
         findings.extend(naming.map(|(path, _)| ImpactFinding::UnsupportedSource {
             path: (*path).to_owned(),
         }));
+        let naming = self
+            .not_read
+            .iter()
+            .filter(|(_, text)| contains_upstream_item(text, &id));
+        findings
+            .extend(naming.map(|(diagnostic, _)| kind_not_read(diagnostic, RevisionSide::Head)));
         findings
     }
 }
@@ -400,6 +425,17 @@ fn head_files_not_covered<'a>(head: &Tree<'a>) -> Vec<(&'a str, String)> {
     files
         .filter(|(path, _)| files::covered_language(path).is_none() && !files::holds_no_tests(path))
         .map(|(path, source)| (path.as_str(), folded(source)))
+        .collect()
+}
+
+fn head_files_of_kinds_not_read<'a>(head: &Tree<'a>) -> Vec<(&'a SymbolDiagnostic, String)> {
+    let diagnostics = head.extraction.diagnostics.iter();
+    diagnostics
+        .filter(|diagnostic| files::is_kind_not_read(diagnostic))
+        .filter_map(|diagnostic| {
+            let source = head.snapshot.files.get(&diagnostic.path)?;
+            Some((diagnostic, folded(source)))
+        })
         .collect()
 }
 

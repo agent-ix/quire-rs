@@ -33,6 +33,9 @@ pub enum UnreadReason {
     UnreadableDirectory,
     /// The source file could not be parsed.
     Unparseable,
+    /// The source file is of a kind that extraction does not read, which is
+    /// generated JavaScript.
+    SourceKindNotRead,
     /// The file has a frontmatter block that cannot be read as one.
     MalformedFrontmatter,
     /// The file has no frontmatter block and states an artifact id that no
@@ -50,6 +53,7 @@ impl UnreadReason {
             Self::Unreadable => "unreadable",
             Self::UnreadableDirectory => "unreadable-directory",
             Self::Unparseable => "unparseable",
+            Self::SourceKindNotRead => "source-kind-not-read",
             Self::MalformedFrontmatter => "malformed-frontmatter",
             Self::NoFrontmatter => "no-frontmatter",
             Self::UnknownType => "unknown-type",

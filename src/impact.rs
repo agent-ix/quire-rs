@@ -999,8 +999,9 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     let mut related = BTreeSet::new();
     for tree in [&base_tree, &head_tree] {
         for diagnostic in tree.extraction.diagnostics.iter().filter(|diagnostic| {
-            files::covered_language(&diagnostic.path) == Some(SourceLanguage::Rust)
-                || !files::is_repeated_name(diagnostic)
+            !files::is_kind_not_read(diagnostic)
+                && (files::covered_language(&diagnostic.path) == Some(SourceLanguage::Rust)
+                    || !files::is_repeated_name(diagnostic))
         }) {
             report.findings.push(ImpactFinding::ExtractionUnavailable {
                 path: diagnostic.path.clone(),

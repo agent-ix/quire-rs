@@ -850,6 +850,7 @@ impl SymbolExtraction {
         "FR-051-AC-60",
         "FR-051-AC-61",
         "FR-051-AC-71",
+        "FR-051-AC-81",
         "FR-051-AC-95"
     )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
@@ -858,7 +859,7 @@ impl SymbolExtraction {
                 path: path.to_string(),
                 reason: format!("source-kind-not-read: {path} {cause}; it yields no symbol"),
                 severity: DiagnosticSeverity::Warning,
-                unread: None,
+                unread: Some(UnreadReason::SourceKindNotRead),
             });
             return;
         }

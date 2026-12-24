@@ -13,7 +13,10 @@ bumps; once 1.0 ships, semver is strict.
   TypeScript adapter, with language `typescript`, so trace tags in them bind
   (FR-051-AC-94).
 - Minified JavaScript (`*.min.js` and the like, or a line over 50,000 bytes) is
-  not read and is reported as `source-kind-not-read` (FR-051-AC-95).
+  not read and is reported as `source-kind-not-read` (FR-051-AC-95). It is
+  listed in `unread_sources`, and it leaves an impact selection incomplete only
+  when it changed or names a looked-up id.
+- `ix.trace(...)` binds where the file declares `const ix = require("...")`.
 
 ### A clause can be marked as not excludable (PLAT-2991)
 

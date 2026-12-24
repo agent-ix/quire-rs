@@ -92,7 +92,7 @@ the repository root, a `reason` and a `message`:
 - A source file or directory that the symbol extraction could not read
   ([FR-051](./FR-051-source-symbol-extraction.md), AC-81) has the same record, in a
   list `unread_sources` of its own, with the reasons `unreadable`,
-  `unreadable-directory` and `unparseable`.
+  `unreadable-directory`, `unparseable` and `source-kind-not-read`.
 - Whether an incomplete result passes is decided once, here: it does not. Each
   report that carries these lists SHALL offer one check that fails when one is
   not empty, so a strict consumer does not have to know the reasons.
