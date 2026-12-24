@@ -96,6 +96,11 @@ opener (`/// Trace: {ids}`). Other forms that changed:
   holds `path '<reference>' leaves the module root` (FR-013-AC-24 to AC-28).
 - A manifest key that is absolute, holds `..` or starts with a URL scheme is
   refused, also when it would end inside the root.
+- A `frontmatter_schema_ref` may still name a file of another module, such as
+  `../<module>/schemas/shared.json`, when that module is in the same load: below
+  one of its search roots, or in the same `load_module_set`. The file must end
+  inside that module after every link. `load_module` reads one module, so it
+  refuses the reference: use `load_module_set` with both (FR-013-AC-32, AC-33).
 - A directory with any entry named `manifest.yaml` is a module. A linked
   manifest that ends at nothing or at a directory, and a manifest that is a pipe
   or a directory, now fail the load where the module was reported as having no

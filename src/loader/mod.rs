@@ -195,7 +195,6 @@ pub fn load_modules(explicit: &[&Path]) -> LoadOutcome {
     let mut modules: Vec<LoadedModule> = Vec::new();
     let mut failures: Vec<ArchetypeLoadFailure> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut visited: Vec<PathBuf> = Vec::new();
     let mut manifest_errors: Vec<ManifestFailure> = Vec::new();
 
     // Surface path-resolution problems as diagnostics too (they were
@@ -219,16 +218,44 @@ pub fn load_modules(explicit: &[&Path]) -> LoadOutcome {
         }
     }
 
+    let mut visited: Vec<PathBuf> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for diag in &path_diagnostics {
         if let PathDiagnostic::Ok(root) = diag {
-            walk_search_root(
-                root,
-                &mut modules,
-                &mut failures,
-                &mut diagnostics,
-                &mut visited,
-                &mut manifest_errors,
-            );
+            walk_search_root(root, &mut found, &mut visited);
+        }
+    }
+    // Every module is known before the first is read: one may name a schema of
+    // another, whatever their order.
+    let installed: Vec<PathBuf> = found
+        .iter()
+        .filter_map(|found| match found {
+            Found::Module(root) => Some(root.clone()),
+            Found::Loop(_) | Found::Unlisted(_) => None,
+        })
+        .collect();
+    for found in found {
+        let root = match found {
+            Found::Module(root) => root,
+            Found::Loop(path) => {
+                diagnostics.push(Diagnostic::SymlinkLoop { path });
+                continue;
+            }
+            Found::Unlisted(error) => {
+                manifest_errors.push(error);
+                continue;
+            }
+        };
+        match load_one_module(&root, &installed, &mut diagnostics) {
+            Ok((module, mut per_module_failures)) => {
+                failures.append(&mut per_module_failures);
+                modules.push(module);
+            }
+            Err(fail) => {
+                let (failure, error) = fail.into_error();
+                failures.push(failure);
+                manifest_errors.push(error);
+            }
         }
     }
 
@@ -251,6 +278,13 @@ pub fn load_modules(explicit: &[&Path]) -> LoadOutcome {
 /// If `manifest.yaml` is absent, the returned `LoadOutcome` has zero
 /// modules and a single failure listing the missing manifest path.
 pub fn load_single_module(module_root: &Path) -> LoadOutcome {
+    load_named_module(module_root, &[])
+}
+
+/// [`load_single_module`] for one module of a load that reads the modules at the
+/// canonical roots `installed`.
+#[implements("FR-013-AC-32", "FR-013-AC-33")]
+fn load_named_module(module_root: &Path, installed: &[PathBuf]) -> LoadOutcome {
     let mut modules: Vec<LoadedModule> = Vec::new();
     let mut failures: Vec<ArchetypeLoadFailure> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
@@ -301,7 +335,7 @@ pub fn load_single_module(module_root: &Path) -> LoadOutcome {
         };
     }
 
-    match load_one_module(&canonical, &mut diagnostics) {
+    match load_one_module(&canonical, installed, &mut diagnostics) {
         Ok((module, mut per_module_failures)) => {
             if !per_module_failures.is_empty() {
                 failures.append(&mut per_module_failures);
@@ -348,12 +382,21 @@ pub fn load_single_module(module_root: &Path) -> LoadOutcome {
 /// a `DuplicateModuleName` diagnostic about the caller's own declaration.
 /// Two DIFFERENT directories declaring the same module name still collide and
 /// still diagnose: that is a real ambiguity in the declared set.
+///
+/// A `frontmatter_schema_ref` of one of these modules may name a file of another
+/// one of them (FR-013 "Files that a module names").
+#[implements("FR-013-AC-32", "FR-013-AC-33")]
 pub fn load_module_set(module_roots: &[&Path]) -> LoadOutcome {
     let mut manifest_errors: Vec<ManifestFailure> = Vec::new();
     let mut modules: Vec<LoadedModule> = Vec::new();
     let mut failures: Vec<ArchetypeLoadFailure> = Vec::new();
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut visited: Vec<PathBuf> = Vec::new();
+    let installed: Vec<PathBuf> = module_roots
+        .iter()
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter(|root| has_manifest_entry(root))
+        .collect();
 
     for root in module_roots {
         if let Ok(canonical) = std::fs::canonicalize(root) {
@@ -362,7 +405,7 @@ pub fn load_module_set(module_roots: &[&Path]) -> LoadOutcome {
             }
             visited.push(canonical);
         }
-        let mut outcome = load_single_module(root);
+        let mut outcome = load_named_module(root, &installed);
         modules.append(&mut outcome.modules);
         failures.append(&mut outcome.failures);
         diagnostics.append(&mut outcome.diagnostics);
@@ -725,17 +768,20 @@ pub fn load_from_default() -> LoadOutcome {
     }
 }
 
+/// What the walk of a search root comes upon.
+enum Found {
+    /// The canonical root of a module.
+    Module(PathBuf),
+    /// A directory that the walk has already been to.
+    Loop(PathBuf),
+    /// A directory that hides whether it is or has a module.
+    Unlisted(ManifestFailure),
+}
+
 /// Walk one search-path root looking for module sub-directories
 /// (each containing a `manifest.yaml`).
 #[implements("FR-013-AC-22")]
-fn walk_search_root(
-    root: &Path,
-    modules: &mut Vec<LoadedModule>,
-    failures: &mut Vec<ArchetypeLoadFailure>,
-    diagnostics: &mut Vec<Diagnostic>,
-    visited: &mut Vec<PathBuf>,
-    manifest_errors: &mut Vec<ManifestFailure>,
-) {
+fn walk_search_root(root: &Path, found: &mut Vec<Found>, visited: &mut Vec<PathBuf>) {
     let unlisted = |path: &Path, error: std::io::Error| ManifestFailure {
         path: path.to_path_buf(),
         message: format!(
@@ -746,12 +792,12 @@ fn walk_search_root(
     let canonical = match std::fs::canonicalize(root) {
         Ok(p) => p,
         Err(error) => {
-            manifest_errors.push(unlisted(root, error));
+            found.push(Found::Unlisted(unlisted(root, error)));
             return;
         }
     };
     if visited.iter().any(|p| p == &canonical) {
-        diagnostics.push(Diagnostic::SymlinkLoop { path: canonical });
+        found.push(Found::Loop(canonical));
         return; // FR-013-AC-7: symlink-loop guard
     }
     visited.push(canonical.clone());
@@ -761,7 +807,7 @@ fn walk_search_root(
     let entries = match listed {
         Ok(entries) => entries,
         Err(error) => {
-            manifest_errors.push(unlisted(root, error));
+            found.push(Found::Unlisted(unlisted(root, error)));
             return;
         }
     };
@@ -779,7 +825,7 @@ fn walk_search_root(
             Ok(metadata) if metadata.is_dir() => {}
             // A root that can be listed and not entered hides what each entry is.
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                manifest_errors.push(unlisted(&candidate, error));
+                found.push(Found::Unlisted(unlisted(&candidate, error)));
                 continue;
             }
             _ => continue,
@@ -789,7 +835,7 @@ fn walk_search_root(
             Err(_) => continue,
         };
         if visited.iter().any(|p| p == &canon) {
-            diagnostics.push(Diagnostic::SymlinkLoop { path: canon });
+            found.push(Found::Loop(canon));
             continue; // already loaded via another search path
         }
         visited.push(canon.clone());
@@ -797,19 +843,7 @@ fn walk_search_root(
         if !has_manifest_entry(&canon) {
             continue; // not a module root
         }
-        match load_one_module(&canon, diagnostics) {
-            Ok((module, mut per_module_failures)) => {
-                if !per_module_failures.is_empty() {
-                    failures.append(&mut per_module_failures);
-                }
-                modules.push(module);
-            }
-            Err(fail) => {
-                let (failure, error) = fail.into_error();
-                failures.push(failure);
-                manifest_errors.push(error);
-            }
-        }
+        found.push(Found::Module(canon));
     }
 }
 
@@ -830,10 +864,11 @@ pub(crate) fn has_manifest_entry(path: &Path) -> bool {
 /// Load a single module directory: parse manifest, compile every
 /// declared archetype. Per-archetype failures don't abort the module —
 /// they're returned alongside the partial module so the loader can
-/// aggregate them.
+/// aggregate them. `installed` has the roots of all modules of the load.
 #[implements("FR-069-AC-48")]
 fn load_one_module(
     module_root: &Path,
+    installed: &[PathBuf],
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(LoadedModule, Vec<ArchetypeLoadFailure>), ManifestLoadFailure> {
     let (manifest, origins): (Manifest, ManifestOrigins) = load_manifest_with_origins(module_root)
@@ -929,7 +964,10 @@ fn load_one_module(
     for at in manifest.all_archetypes() {
         match compile_archetype(
             &module_name,
-            module_root,
+            ModulePlace {
+                root: module_root,
+                installed,
+            },
             at,
             &manifest,
             semantic.as_ref(),
@@ -995,6 +1033,12 @@ fn load_one_module(
     ))
 }
 
+/// The canonical root of a module, among those of all modules of the load.
+struct ModulePlace<'a> {
+    root: &'a Path,
+    installed: &'a [PathBuf],
+}
+
 /// Compile one unified archetype (FR-031). Resolves the optional
 /// frontmatter schema + data_schema, validates the `body_extraction`
 /// DSL and `assert` facets, and rejects the retired
@@ -1003,7 +1047,10 @@ fn load_one_module(
 #[implements("FR-069-AC-50")]
 fn compile_archetype(
     module: &str,
-    module_root: &Path,
+    ModulePlace {
+        root: module_root,
+        installed,
+    }: ModulePlace<'_>,
     a: &Archetype,
     manifest: &Manifest,
     semantic: Option<&crate::semantic::SemanticModule>,
@@ -1031,15 +1078,17 @@ fn compile_archetype(
         Some(rel) => {
             let schema_path = module_root.join(rel);
             let relative_path = rel.to_string_lossy().to_string();
-            let raw = module_files::read_module_file(module_root, &relative_path)
-                .map_err(|e| e.to_string())
-                .and_then(|bytes| parse_schema(&schema_path, bytes))
-                .map_err(|r| failure(module, &a.name, schema_path.clone(), r))?;
+            let refused = |reason| failure(module, &a.name, schema_path.clone(), reason);
+            let file = module_files::read_schema_file(module_root, installed, &relative_path)
+                .map_err(|e| refused(e.to_string()))?;
+            let raw = parse_schema(&schema_path, file.bytes).map_err(refused)?;
+            // The files that the schema names are those of the module that has it.
+            let beside = crate::semantic::SchemaSource::Filesystem {
+                module_root: file.root,
+            };
             let (documents, ref_error) =
                 match crate::semantic::resolver::frontmatter_schema_documents(
-                    source,
-                    &relative_path,
-                    &raw,
+                    &beside, &file.path, &raw,
                 ) {
                     Ok(documents) => (Some(Arc::new(documents)), None),
                     Err(error) => (None, Some(format!("{}: {}", error.path, error.message))),

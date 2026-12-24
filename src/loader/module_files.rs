@@ -1,7 +1,9 @@
 //! The files that a module names (FR-013 "Files that a module names").
 //!
 //! Every path that a manifest or a schema of a module names is read through
-//! [`read_below`], which refuses one that ends outside the module root.
+//! [`read_below`], which refuses one that ends outside the module root. Only a
+//! `frontmatter_schema_ref` can name a file of another module, and
+//! [`read_schema_file`] then reads it below the root of that module.
 
 use std::fs::File;
 use std::io::{self, Read};
@@ -72,6 +74,70 @@ pub(crate) fn open_module_file(
 ) -> Result<ModuleFile, ModuleFileError> {
     check_relative(reference)?;
     read_below(root, Path::new(reference), reference)
+}
+
+/// A frontmatter schema file, and the module that has it.
+pub(crate) struct SchemaFile<'a> {
+    pub(crate) bytes: Vec<u8>,
+    /// The root of the module that has the file.
+    pub(crate) root: &'a Path,
+    /// The path of the file, relative to that root.
+    pub(crate) path: String,
+}
+
+/// Read the file that a `frontmatter_schema_ref` of the module at the canonical
+/// `root` names, in that module or in another one of `installed`, the canonical
+/// roots of the modules of the load.
+#[implements("FR-013-AC-32", "FR-013-AC-33")]
+pub(crate) fn read_schema_file<'a>(
+    root: &'a Path,
+    installed: &'a [PathBuf],
+    reference: &str,
+) -> Result<SchemaFile<'a>, ModuleFileError> {
+    let (root, path) = match in_other_module(root, installed, reference) {
+        Some(found) => found,
+        None => {
+            check_relative(reference)?;
+            (root, reference.to_string())
+        }
+    };
+    let file = read_below(root, Path::new(&path), reference)?;
+    Ok(SchemaFile {
+        bytes: file.bytes,
+        root,
+        path,
+    })
+}
+
+/// The other installed module that `reference` leads into from `root`, and the
+/// path below its root. This looks only at which folder is which module: that
+/// the path stays inside the module is for [`read_below`] to say.
+#[implements("FR-013-AC-32", "FR-013-AC-33")]
+fn in_other_module<'a>(
+    root: &Path,
+    installed: &'a [PathBuf],
+    reference: &str,
+) -> Option<(&'a Path, String)> {
+    let parts: Vec<&str> = reference.split('/').collect();
+    let up = parts.iter().take_while(|part| **part == "..").count();
+    let (_, down) = parts.split_at(up);
+    let plain = |part: &&str| !matches!(*part, "" | "." | "..") && !part.contains(['\\', ':']);
+    if up == 0 || !down.iter().all(plain) {
+        return None;
+    }
+    let start = root.ancestors().nth(up)?;
+    // The last part is the file, so it is never the folder of a module.
+    let (module, below) = (0..down.len()).find_map(|taken| {
+        let (folders, below) = down.split_at(taken);
+        let folder = folders
+            .iter()
+            .fold(start.to_path_buf(), |folder, name| folder.join(name))
+            .canonicalize()
+            .ok()?;
+        let module = installed.iter().find(|module| **module == folder)?;
+        Some((module.as_path(), below))
+    })?;
+    (module != root).then(|| (module, below.join("/")))
 }
 
 /// Read the file at `path`, relative to the module root or absolute, when it

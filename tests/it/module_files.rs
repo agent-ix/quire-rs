@@ -51,7 +51,12 @@ fn copy_dir(from: &Path, to: &Path) {
 /// A module at `<tmp>/mod` that loads without a failure: `module-ok` with a
 /// frontmatter schema, a clause set and a second archetype that names no file.
 fn module(tmp: &TempDir) -> PathBuf {
-    let root = tmp.path().join("mod");
+    module_in(tmp.path())
+}
+
+/// The module of [`module`] at `<folder>/mod`.
+fn module_in(folder: &Path) -> PathBuf {
+    let root = folder.join("mod");
     copy_dir(&quire_fixtures::module_ok_dir(), &root);
     fs::write(
         root.join("schemas/front.json"),
@@ -603,4 +608,231 @@ fn a_schema_with_no_module_root_reads_no_file() {
     .unwrap();
     let text = format!("{:?}", extract_filament_core(input));
     assert!(text.contains(&url) && !text.contains(SECRET), "{text}");
+}
+
+/// A module at `<folder>/<name>` that declares no archetype.
+fn neighbour(folder: &Path, name: &str) -> PathBuf {
+    let root = folder.join(name);
+    fs::create_dir_all(root.join("schemas")).unwrap();
+    fs::write(
+        root.join("manifest.yaml"),
+        format!("name: {name}\nversion: 0.1.0\n"),
+    )
+    .unwrap();
+    root
+}
+
+/// Every load that has both modules in it, in both orders for a closed set.
+fn loads_of_both(folder: &Path, root: &Path, other: &Path) -> Vec<(&'static str, Registry)> {
+    vec![
+        ("search root", Registry::load_from(&[folder]).unwrap()),
+        (
+            "closed set",
+            Registry::load_module_set(&[root, other]).unwrap(),
+        ),
+        (
+            "closed set, other first",
+            Registry::load_module_set(&[other, root]).unwrap(),
+        ),
+    ]
+}
+
+#[trace("FR-013-AC-32")]
+#[test]
+fn a_frontmatter_schema_of_another_module_of_the_load_is_used() {
+    // The search reads the modules by name: one is before `mod` and one after.
+    for name in ["base", "widgets"] {
+        let tmp = TempDir::new().unwrap();
+        let folder = tmp.path().join("modules");
+        let root = module_in(&folder);
+        let other = neighbour(&folder, name);
+        let row = |root: &Path, kind: &str| {
+            let schema = json!({ "type": kind }).to_string();
+            fs::write(root.join("schemas/Row.json"), schema).unwrap();
+        };
+        // The schema means the file beside it and not the one of `mod`.
+        row(&other, "string");
+        row(&root, "integer");
+        let shared = json!({
+            "$id": format!("{BASE}/shared.json"), "type": "object", "required": ["row"],
+            "properties": {"row": {"$ref": format!("{BASE}/Row.json")}}
+        });
+        fs::write(other.join("schemas/shared.json"), shared.to_string()).unwrap();
+        symlink("shared.json", other.join("schemas/link.json")).unwrap();
+        // The two modules name each other's files.
+        fs::write(
+            other.join("manifest.yaml"),
+            format!(
+                "name: {name}\nversion: 0.1.0\nartifact_types:\n- name: back\n  \
+                 frontmatter_schema_ref: ../mod/schemas/front.json\n"
+            ),
+        )
+        .unwrap();
+
+        let check = |file: &str| {
+            let reference = format!("../{name}/schemas/{file}");
+            name_file(&root, "frontmatter_schema_ref", &reference);
+            for (load, registry) in loads_of_both(&folder, &root, &other) {
+                let at = format!("{load}: {reference}: {:?}", reasons(&registry));
+                assert!(registry.failures().is_empty(), "{at}");
+                let entity = registry.archetype("entity").expect(&at);
+                let validator = entity.frontmatter_validator.as_ref().expect(&at);
+                assert!(validator.is_valid(&json!({"row": "text"})), "{at}");
+                assert!(!validator.is_valid(&json!({"row": 1})), "{at}");
+                assert!(!validator.is_valid(&json!({})), "{at}");
+                assert!(registry.archetype("back").is_some(), "{at}");
+            }
+        };
+        check("shared.json");
+        check("link.json");
+
+        // The folder of the other module is a link to where it is.
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::rename(&other, &elsewhere).unwrap();
+        symlink(&elsewhere, &other).unwrap();
+        // Its own reference is followed from there, where no `mod` is.
+        fs::write(
+            other.join("manifest.yaml"),
+            format!(
+                "name: {name}\nversion: 0.1.0\nartifact_types:\n- name: back\n  \
+                 frontmatter_schema_ref: schemas/Row.json\n"
+            ),
+        )
+        .unwrap();
+        check("shared.json");
+        check("link.json");
+
+        let absent = format!("../{name}/schemas/absent.json");
+        name_file(&root, "frontmatter_schema_ref", &absent);
+        for (load, registry) in loads_of_both(&folder, &root, &other) {
+            let reasons = reasons(&registry);
+            assert_eq!(reasons.len(), 1, "{load}: {reasons:?}");
+            assert!(reasons[0].contains(&absent), "{load}: {reasons:?}");
+            assert!(!reasons[0].contains("leaves"), "{load}: {reasons:?}");
+            assert!(registry.archetype("entity").is_none(), "{load}");
+        }
+    }
+}
+
+#[trace("FR-013-AC-33")]
+#[test]
+fn a_reference_that_leads_up_reaches_only_a_named_file_of_a_module_of_the_load() {
+    const SHARED: &str = "../other/schemas/shared.json";
+    const OWN_LINK: &str = "schemas/to-other.json";
+    let mut problems = Vec::new();
+    for content in outside_contents() {
+        let tmp = TempDir::new().unwrap();
+        let folder = tmp.path().join("modules");
+        let root = module_in(&folder);
+        let other = neighbour(&folder, "other");
+        let third = neighbour(&folder, "third");
+        // In no load, although it looks like a module.
+        let outside = neighbour(tmp.path(), "outside");
+        fs::create_dir(folder.join("plain")).unwrap();
+        for file in [
+            other.join("schemas/shared.json"),
+            third.join("secret.json"),
+            outside.join("secret.json"),
+            folder.join("plain/secret.json"),
+            folder.join("secret.json"),
+        ] {
+            fs::write(file, &content).unwrap();
+        }
+        symlink(
+            outside.join("secret.json"),
+            other.join("schemas/outside.json"),
+        )
+        .unwrap();
+        symlink("../../third/secret.json", other.join("schemas/third.json")).unwrap();
+        symlink(
+            "../../mod/schemas/front.json",
+            other.join("schemas/back.json"),
+        )
+        .unwrap();
+        symlink("../third", other.join("linked")).unwrap();
+        symlink("../../other/schemas/shared.json", root.join(OWN_LINK)).unwrap();
+
+        let mut judge = |key: &str, reference: &str, load: &str, registry: &Registry| {
+            let reasons = reasons(registry);
+            let expected = format!("path '{reference}' leaves the module root");
+            if reasons.len() != 1 || !reasons[0].contains(&expected) {
+                problems.push(format!("{load}: {key}: {reference}: {reasons:?}"));
+            }
+            if report(registry).contains(SECRET) {
+                problems.push(format!("{load}: {key}: {reference}: shows the content"));
+            }
+        };
+        let all = [root.as_path(), &other, &third];
+        for reference in [
+            "../secret.json",
+            "../../outside/secret.json",
+            "../plain/secret.json",
+            "../absent/secret.json",
+            "../mod/schemas/front.json",
+            "../other",
+            "../other/../third/secret.json",
+            "../other/../../outside/secret.json",
+            "../other/schemas/outside.json",
+            "../other/schemas/third.json",
+            "../other/schemas/back.json",
+            "../other/linked/secret.json",
+            "schemas/../../other/schemas/shared.json",
+            "./../other/schemas/shared.json",
+            "..//other/schemas/shared.json",
+            "../other/./schemas/shared.json",
+            "..\\other\\schemas\\shared.json",
+            OWN_LINK,
+        ] {
+            let key = "frontmatter_schema_ref";
+            name_file(&root, key, reference);
+            let registry = Registry::load_from(&[&folder]).unwrap();
+            judge(key, reference, "search root", &registry);
+            let registry = Registry::load_module_set(&all).unwrap();
+            judge(key, reference, "closed set", &registry);
+        }
+
+        // A module beside this one that the load does not have.
+        name_file(&root, "frontmatter_schema_ref", SHARED);
+        let registry = Registry::load_module(&root).unwrap();
+        judge("frontmatter_schema_ref", SHARED, "one module", &registry);
+        let registry = Registry::load_module_set(&[&root, &third]).unwrap();
+        judge(
+            "frontmatter_schema_ref",
+            SHARED,
+            "set without it",
+            &registry,
+        );
+        name_file(&root, "frontmatter_schema_ref", "schemas/front.json");
+
+        for key in ["data_schema", "record_validation", "clause_sets"] {
+            let manifest = fs::read(root.join("manifest.yaml")).unwrap();
+            for reference in [SHARED, OWN_LINK] {
+                name_file(&root, key, reference);
+                let registry = Registry::load_module_set(&all).unwrap();
+                judge(key, reference, "closed set", &registry);
+            }
+            fs::write(root.join("manifest.yaml"), manifest).unwrap();
+        }
+
+        // What a schema of the other module names is confined to that module.
+        name_file(
+            &root,
+            "frontmatter_schema_ref",
+            "../other/schemas/refs.json",
+        );
+        for named in [
+            "outside.json",
+            "third.json",
+            "../../outside/secret.json",
+            "../../third/secret.json",
+            "../../mod/schemas/front.json",
+        ] {
+            let written = format!("{BASE}/{named}");
+            let schema = json!({"$id": format!("{BASE}/refs.json"), "$ref": written});
+            fs::write(other.join("schemas/refs.json"), schema.to_string()).unwrap();
+            let registry = Registry::load_module_set(&all).unwrap();
+            judge("$ref", &written, "closed set", &registry);
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
 }
