@@ -944,7 +944,7 @@ fn a_commented_out_or_quoted_marker_backs_no_criterion() {
 #[trace("FR-051-AC-78", "FR-051-AC-79")]
 #[test]
 fn a_python_comment_above_the_first_statement_of_a_block_is_read() {
-    let one: &[(&str, &str)] = &[("TestA::test_first", "FR-001-AC-1")];
+    let one: &[(&str, &str)] = &[("TestA.test_first", "FR-001-AC-1")];
     let cases: &[Case] = &[
         (
             "first method of a class",

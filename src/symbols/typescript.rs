@@ -882,7 +882,11 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
             {
                 inside.test = None
             }
-            "pair" if binds_a_function_or_class(node, "value") => inside.test = None,
+            "pair" | "required_parameter" | "optional_parameter"
+                if binds_a_function_or_class(node, "value") =>
+            {
+                inside.test = None
+            }
             "method_definition" => {
                 inside.test = None;
                 if let Some(name) = method_name(node, source).filter(|n| n != "constructor") {
