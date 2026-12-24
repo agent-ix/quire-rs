@@ -297,18 +297,103 @@ mod with_extractors {
         assert!(!report.selection_complete);
     }
 
+    const FIXTURE: &str = "#include \"unity_fixture.h\"\n\nTEST_GROUP(Cart);\n\nTEST_SETUP(Cart)\n{\n  reset();\n}\n\nTEST_TEAR_DOWN(Cart)\n{\n}\n\n// trace: FR-001-AC-1\nTEST(Cart, Works)\n{\n  TEST_ASSERT_TRUE(1);\n}\n\n// trace: FR-009-AC-1\nTEST(Cart, Other) { TEST_ASSERT(1); }\n\n// trace: FR-001-AC-1\nIGNORE_TEST(Cart, Later)\n{\n}\n";
+    const FIXTURE_RUNNER: &str = "#include \"unity_fixture.h\"\n\nTEST_GROUP_RUNNER(Cart)\n{\n  RUN_TEST_CASE(Cart, Works);\n  RUN_TEST_CASE(Cart, Other);\n}\n";
+
+    #[trace("FR-099-AC-28")]
+    #[test]
+    fn a_unity_fixture_test_is_selected_by_its_id() {
+        let source = "#include \"unity_fixture.h\"\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n";
+        let report = run_beside(verifies_forms(), "t/a.c", source);
+        assert_eq!(selected(&report), [("t/a.c", "Cart.Works")]);
+        assert_eq!(report.selected_tests[0].filter, TestFilter::Inexpressible);
+        assert!(report.selection_complete, "{:?}", report.findings);
+    }
+
+    #[trace("FR-099-AC-28", "FR-099-AC-19")]
+    #[test]
+    fn a_unity_fixture_file_is_read_in_full() {
+        let files = [("t/cart.c", FIXTURE), ("t/cart_runner.c", FIXTURE_RUNNER)];
+        let report = run_beside(verifies_forms(), "t/cart.c", FIXTURE);
+        assert_eq!(
+            selected(&report),
+            [("t/cart.c", "Cart.Later"), ("t/cart.c", "Cart.Works")]
+        );
+        assert!(report.selection_complete, "{:?}", report.findings);
+
+        let report = run(&[], &files);
+        assert_eq!(
+            unresolved(&report),
+            [("Cart.Other", "FR-009-AC-1", RevisionSide::Head)]
+        );
+        for path in ["t/cart.c", "t/cart_runner.c"] {
+            assert_eq!(status(&report, path), FileAnalysisStatus::Analyzed);
+        }
+        assert_eq!(unlinked(&report), Vec::<&str>::new());
+    }
+
+    #[trace("FR-099-AC-28")]
+    #[test]
+    fn a_change_of_a_fixture_hook_selects_the_tests_of_its_group() {
+        let head = [("t/cart.c", FIXTURE), ("t/cart_runner.c", FIXTURE_RUNNER)];
+        for (path, line, hook) in [
+            ("t/cart.c", 7, "Cart.TEST_SETUP"),
+            ("t/cart_runner.c", 5, "Cart.TEST_GROUP_RUNNER"),
+        ] {
+            let changes = head_lines(path, line, line);
+            let report = run_with(verifies_forms(), &[], &head, changes, None);
+            assert_eq!(
+                selected(&report),
+                [
+                    ("t/cart.c", "Cart.Later"),
+                    ("t/cart.c", "Cart.Other"),
+                    ("t/cart.c", "Cart.Works")
+                ],
+                "{path}"
+            );
+            assert_eq!(shared(&report), [hook]);
+            assert_eq!(unlinked(&report), Vec::<&str>::new());
+            assert!(!report.selection_complete);
+        }
+        assert_eq!(
+            open_after("t/cart.c", 3, FIXTURE),
+            [LineRange { start: 3, end: 3 }]
+        );
+    }
+
+    #[trace("FR-099-AC-28", "FR-099-AC-23")]
+    #[test]
+    fn a_fixture_test_that_is_not_counted_leaves_the_selection_incomplete() {
+        let conditional =
+            "#include \"unity_fixture.h\"\n#ifdef SLOW\nTEST(Cart, Slow) {}\n#endif\n";
+        let redefined = "#include \"unity_fixture.h\"\n#define TEST(g, n) void g##n(void)\nTEST(Cart, Own) {}\n";
+        for source in [conditional, redefined] {
+            let report = run_beside(verifies_forms(), "t/a.c", source);
+            assert_eq!(selected(&report), []);
+            assert_eq!(
+                status(&report, "t/a.c"),
+                FileAnalysisStatus::PartlyAnalyzed,
+                "{source}"
+            );
+        }
+        let broken = "#include \"unity_fixture.h\"\n// trace: FR-001-AC-1\nTEST(Cart, Broken) {\n  int x = ;\n}\n";
+        let report = run_beside(verifies_forms(), "t/a.c", broken);
+        assert_eq!(unread_test_tags(&report), [("Cart.Broken", 2)]);
+        assert!(!report.selection_complete);
+    }
+
     #[trace("FR-099-AC-25", "FR-099-AC-23")]
     #[test]
     fn a_test_that_was_not_read_in_an_unchanged_file_makes_the_selection_incomplete() {
         let broken =
             format!("{GTEST}// trace: FR-001-AC-1\nTEST(Cart, Broken) {{\n  int x = ;\n}}\n");
         let good = format!("{GTEST}// trace: FR-001-AC-1\nTEST(Cart, Works) {{}}\n");
-        let fixture = "#include \"unity_fixture.h\"\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n";
+        let fixture = "// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n";
         let report = run_beside(verifies_forms(), "t/a.cpp", &broken);
         assert_eq!(unread_test_tags(&report), [("Cart.Broken", 2)]);
         let report = run_beside(verifies_forms(), "t/a.c", fixture);
         assert_eq!(selected(&report), []);
-        // The C grammar does not follow this macro, so nothing of the file is read.
+        // Without the include the macro is not read, and neither is the file.
         assert!(
             report.findings.iter().any(|finding| matches!(
                 finding,

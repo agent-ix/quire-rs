@@ -56,6 +56,8 @@ pub(crate) mod macro_marks;
 mod macro_names;
 #[cfg(feature = "python-symbols")]
 pub mod python;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+pub(crate) mod unity_fixture;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
 // tree-sitter grammar with a C build script that cannot cross-compile for

@@ -10,6 +10,7 @@ use quire_code_extraction::{parse_file, Language, ParsedFile};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
 use super::macro_marks::{self, Mark, Marks};
+use super::unity_fixture::{self, Fixture};
 use super::{macro_names, RawSymbol, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
@@ -152,6 +153,11 @@ fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parse
     let family = if cpp { Family::Cpp } else { Family::C };
     let marks = macro_marks::find(text);
     let text = &*marks.blank(text);
+    let (text, fixtures) = match family {
+        Family::C => unity_fixture::find(text),
+        Family::Cpp => (text.into(), BTreeMap::new()),
+    };
+    let text = &*text;
     let direct = parse_text(text, language)?;
     let guards = direct.diagnostic().and_then(|_| blank_linkage_guards(text));
     // Blanking keeps every byte offset, so the nodes of either tree index `source`.
@@ -189,6 +195,7 @@ fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parse
         includes: &includes,
         unity: &unity,
         marks: &marks,
+        fixtures: &fixtures,
     };
     reading.walk(root, &mut out)?;
     Ok(out)
@@ -462,6 +469,7 @@ fn compact(text: &str) -> String {
 
 struct Includes {
     unity: bool,
+    unity_fixture: bool,
     gtest: bool,
     cpputest: bool,
     /// Each macro that the file defines or undefines, with the line of the
@@ -473,6 +481,7 @@ impl Includes {
     fn from_tree(root: Node<'_>, source: &str) -> Self {
         let mut includes = Self {
             unity: false,
+            unity_fixture: false,
             gtest: false,
             cpputest: false,
             redefined: BTreeMap::new(),
@@ -487,6 +496,7 @@ impl Includes {
                     if let Some(path) = node.child_by_field_name("path") {
                         let path = node_text(path, source).trim_matches(['<', '>', '"']);
                         includes.unity |= path == "unity.h";
+                        includes.unity_fixture |= path == "unity_fixture.h";
                         includes.gtest |= path == "gtest/gtest.h";
                         includes.cpputest |= path == "CppUTest/TestHarness.h";
                     }
@@ -536,6 +546,8 @@ struct Reading<'a> {
     includes: &'a Includes,
     unity: &'a BTreeSet<String>,
     marks: &'a Marks,
+    /// The definitions that a Unity fixture macro heads, by their first byte.
+    fixtures: &'a BTreeMap<usize, Fixture>,
 }
 
 impl Reading<'_> {
@@ -600,7 +612,13 @@ impl Reading<'_> {
         }
 
         let mut group = None;
-        if node.kind() == "function_definition" && !is_pure_virtual(node) {
+        if let Some(fixture) = self
+            .fixtures
+            .get(&node.start_byte())
+            .filter(|_| node.kind() == "function_definition")
+        {
+            self.visit_fixture(place, fixture, container, out);
+        } else if node.kind() == "function_definition" && !is_pure_virtual(node) {
             let in_body = is_in_body(place, scopes, source);
             let untyped = node.child_by_field_name("type").is_none();
             let test_macro = node
@@ -689,6 +707,44 @@ impl Reading<'_> {
             container: nested.map(Rc::from).or_else(|| here.container.clone()),
             depth: here.depth + usize::from(mints),
         }))
+    }
+
+    /// The symbol of the definition that the fixture macro `fixture` heads.
+    #[implements("FR-051-AC-100")]
+    fn visit_fixture(
+        &self,
+        place: Place<'_, '_>,
+        fixture: &Fixture,
+        container: Option<&str>,
+        out: &mut Parsed,
+    ) {
+        let node = place.node();
+        let macro_name = fixture.macro_name;
+        let cause = if self.includes.redefined.contains_key(macro_name) {
+            "this file defines or undefines the macro itself"
+        } else if !self.includes.unity_fixture || !is_scope_level_definition(place) {
+            "it needs a place at file level, outside any conditional, after an include \
+             of unity_fixture.h"
+        } else {
+            let (kind, name, ignored) = match &fixture.name {
+                Some(name) => (
+                    SymbolKind::TestFunction,
+                    format!("{}.{name}", fixture.group),
+                    macro_name == "IGNORE_TEST",
+                ),
+                None => (
+                    SymbolKind::Function,
+                    format!("{}.{macro_name}", fixture.group),
+                    false,
+                ),
+            };
+            let drops_claims = kind == SymbolKind::TestFunction && has_error(node);
+            out.symbols
+                .push(self.symbol(place, name, kind, container, ignored, drops_claims));
+            return;
+        };
+        let text = format!("{macro_name} counts as no test here: {cause}");
+        out.report(node, "uncounted-test", text);
     }
 
     /// The symbol of the definition at `place`, with the comments and marks above

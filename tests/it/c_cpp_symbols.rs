@@ -3626,3 +3626,35 @@ fn a_class_behind_a_macro_is_read_in_a_deep_header() {
         .join()
         .expect("each header is read");
 }
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-100")]
+#[test]
+fn unity_fixture_macros_are_read_without_expansion() {
+    let source = "#include <unity_fixture.h>\nTEST_GROUP(Cart);\nTEST_SETUP(Cart) {}\nTEST_TEAR_DOWN(Cart) {}\nTEST(Cart,\n     Works)\n{\n}\nIGNORE_TEST(Cart, Later) {}\nTEST_GROUP_RUNNER(Cart) { RUN_TEST_CASE(Cart, Works); }\n";
+    let extraction = extract_file("t/a.c", SourceLanguage::C, source);
+    assert!(
+        extraction.diagnostics.is_empty(),
+        "{:?}",
+        extraction.diagnostics
+    );
+    let symbols: Vec<_> = extraction
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.as_str(), s.kind, s.line))
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            ("Cart.TEST_SETUP", SymbolKind::Function, 3),
+            ("Cart.TEST_TEAR_DOWN", SymbolKind::Function, 4),
+            ("Cart.Works", SymbolKind::TestFunction, 5),
+            ("Cart.Later", SymbolKind::TestFunction, 9),
+            ("Cart.TEST_GROUP_RUNNER", SymbolKind::Function, 10),
+        ]
+    );
+    // Without the include the file is unreadable, as before.
+    let bare = extract_file("t/a.c", SourceLanguage::C, "TEST(Cart, Works) {}\n");
+    assert!(bare.symbols.is_empty());
+    assert!(!bare.diagnostics.is_empty());
+}
