@@ -3150,6 +3150,26 @@ fn a_passing_inspection_row_is_a_record_and_not_backing() {
     );
     assert_eq!(report.unbacked_rows.len(), unbacked);
     let _ = fs::remove_dir_all(&root);
+
+    // A `Fail` row excludes in either order; a `Waived` row does not.
+    for (rows, expected) in [
+        (["Pass", "Fail"], Untagged),
+        (["Fail", "Pass"], Untagged),
+        (["Pass", "Waived"], InspectionRecord),
+    ] {
+        let (root, report) = inspected(&format!(
+            "| INSP-1 | NFR-012-AC-1 | a | abc | {} |\n\
+             | INSP-2 | NFR-012-AC-1 | a | abc | {} |\n",
+            rows[0], rows[1]
+        ));
+        assert_eq!(statuses(&report)[0].1, expected, "{rows:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // Another repository's criterion is not this one.
+    let (root, report) = inspected("| INSP-1 | other-repo/NFR-012-AC-1 | a | abc | Pass |\n");
+    assert_eq!(statuses(&report)[0].1, Untagged);
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[trace("FR-049-AC-36")]
@@ -3172,5 +3192,39 @@ fn a_reference_to_a_metric_row_is_not_dangling() {
         .collect();
     assert_eq!(dangling.len(), 1, "{dangling:?}");
     assert!(dangling[0].contains("NFR-012-M-7"), "{dangling:?}");
+
+    // A declaration that reads test cases alone resolves neither an id another
+    // target mints nor a metric row of a document it does not read.
+    let narrow = INSPECTED_MODULE
+        .replace("- name: NFR\n", "- name: NFR\n- name: TestMatrix\n")
+        .replace(
+            "  document_references:\n",
+            "  - name: test-case\n    archetype: TestMatrix\n    section: Test Cases\n    \
+             id_column: ID\n  document_references:\n",
+        )
+        .replace(
+            "targets: [acceptance-criterion]\n",
+            "targets: [test-case]\n",
+        );
+    write(&root, "narrow/manifest.yaml", &narrow);
+    write(
+        &root,
+        "spec/inspections.md",
+        "---\nid: INS-001\ntype: Inspections\ntitle: Record\n---\n\n## Inspections\n\n\
+         | ID | Obligation | Who | Commit | Verdict |\n|----|----|----|----|----|\n\
+         | INSP-1 | NFR-012-M-1 | a | abc | Pass |\n| INSP-2 | NFR-012-AC-1 | a | abc | Pass |\n",
+    );
+    let registry = Registry::load_module(&root.join("narrow")).expect("load module");
+    let report = quire_rs::validate_bundle_at(
+        &root.join("spec"),
+        &registry,
+        quire_rs::BundlePosture::Strict,
+    );
+    let dangling = report
+        .errors
+        .iter()
+        .filter(|finding| finding.reason == "dangling-trace-reference")
+        .count();
+    assert_eq!(dangling, 2, "{:?}", report.errors);
     let _ = fs::remove_dir_all(&root);
 }

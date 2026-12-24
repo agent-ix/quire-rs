@@ -172,6 +172,9 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
     Ok(repeated)
 }
 
+/// The line breaks of the reader that the event parser does not count.
+const OTHER_BREAKS: [char; 3] = ['\u{85}', '\u{2028}', '\u{2029}'];
+
 /// The repeated keys of a text in the eyes of its reader. A text the event
 /// parser cannot read, or whose lines it counts otherwise, is walked with the
 /// reader's parser, so that a text which was not checked never reads as one
@@ -182,14 +185,26 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
 /// Returns why the keys could not be checked, for a text the reader accepts.
 #[implements("FR-006-AC-8")]
 pub(crate) fn checked_keys(yaml: &str, first_line: usize) -> Result<Vec<RepeatedKey>, String> {
+    let unfit = |line| format!("the key on line {line} does not fit its tag");
     // Line breaks to the reader, and ordinary characters to the event parser.
-    if !yaml.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
+    if !yaml.contains(OTHER_BREAKS) {
         match repeated_keys(yaml, first_line) {
             Ok(found) => return Ok(found),
-            Err(KeyError::Unfit(line)) => {
-                return Err(format!("the key on line {line} does not fit its tag"))
-            }
+            Err(KeyError::Unfit(line)) => return Err(unfit(line)),
             Err(KeyError::Scan) => {}
+        }
+    }
+    // The walk sees no core tag, so the tags are read from a copy that the
+    // event parser can take: the same nodes on the same lines.
+    let readable = yaml.replace(OTHER_BREAKS, "\n").replace('\t', " ");
+    match repeated_keys(&readable, first_line) {
+        Ok(_) => {}
+        Err(KeyError::Unfit(line)) => return Err(unfit(line)),
+        Err(KeyError::Scan) => {
+            let has_core_tag = yaml.contains("!!") || yaml.contains("tag:yaml.org");
+            if has_core_tag && serde_yaml::from_str::<Value>(yaml).is_ok() {
+                return Err("the tags of its keys could not be checked".to_string());
+            }
         }
     }
     match walk::repeated_keys(yaml, first_line) {
@@ -553,6 +568,7 @@ fn is_plain_word(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::{extract_frontmatter, FrontmatterStatus};
     use ix_trace_rs::trace;
 
     /// `(path, first line, line)` of each repeated key.
@@ -627,6 +643,10 @@ mod tests {
         }
     }
 
+    fn status(yaml: &str) -> FrontmatterStatus {
+        extract_frontmatter(&format!("---\n{yaml}---\nbody\n")).status
+    }
+
     #[trace("FR-006-AC-11")]
     #[test]
     fn a_key_that_does_not_fit_its_tag_is_refused() {
@@ -638,14 +658,27 @@ mod tests {
                 "{yaml}"
             );
         }
+        // Blocks the event parser rejects: a tab after a colon, a U+2028.
+        for key in ["!!binary x", "!!foo x"] {
+            for yaml in [
+                format!("a:\t1\n{key}: 1\n"),
+                format!("a: 1\u{2028}{key}: 1\n"),
+            ] {
+                assert_eq!(status(&yaml), FrontmatterStatus::Malformed, "{yaml}");
+            }
+        }
         for yaml in [
             "!!int 1: a\n",
             "!!str x: 1\n",
             "!own x: 1\n",
-            "a: !!int x\n",
+            "a: !!int 1\n",
+            "a: !!str x\n",
+            "a:\t1\n!!str x: 1\n",
         ] {
-            assert_eq!(checked_keys(yaml, 1), Ok(Vec::new()), "{yaml}");
+            assert_eq!(status(yaml), FrontmatterStatus::Present, "{yaml}");
         }
+        assert_eq!(status("a: !!int x\n"), FrontmatterStatus::Malformed);
+        assert_eq!(checked_keys("a: !!int x\n", 1), Ok(Vec::new()));
     }
 
     #[trace("FR-006-AC-9")]

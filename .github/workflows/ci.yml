@@ -281,16 +281,21 @@ jobs:
           npm_registry_token: ${{ secrets.REGISTRY_TOKEN }}
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
+      # A run dispatched with `seed_baseline` restores none, so that it
+      # measures afresh.
       - name: Restore stored criterion baseline (`main`)
-        uses: actions/cache@v4
+        if: ${{ !inputs.seed_baseline }}
+        uses: actions/cache/restore@v4
         with:
           path: target/criterion
-          key: criterion-baseline-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          key: criterion-baseline-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            criterion-baseline-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
             criterion-baseline-${{ runner.os }}-
       # The benches are compared with the stored `main` baseline, and one that
       # has none fails the job (NFR-002-AC-2). A run dispatched with
-      # `seed_baseline` saves a new one and compares nothing.
+      # `seed_baseline` saves a new one and compares nothing: the gate is
+      # skipped and the measurements are stored below.
       - name: Run benches against stored baseline
         run: >-
           cargo bench --locked --bench parse --bench load --bench load_repo --
@@ -302,9 +307,16 @@ jobs:
       # lane (see NFR-002 "Cross-runner policy"). Catches gross
       # regressions without flaking on runner variance.
       - name: Enforce regression band (Ubuntu CI +50% per NFR cross-runner policy)
+        if: ${{ !inputs.seed_baseline }}
         env:
           QUIRE_PERF_BAND: "0.50"
         run: cargo run --locked -p quire-bench --bin quire-perf-gate
+      - name: Save the seeded criterion baseline
+        if: ${{ inputs.seed_baseline }}
+        uses: actions/cache/save@v4
+        with:
+          path: target/criterion
+          key: criterion-baseline-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   audit-static:
     name: Static Audits

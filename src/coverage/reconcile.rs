@@ -1291,14 +1291,16 @@ fn required_reference_diagnostics(
     diagnostics
 }
 
-/// The ids a passing inspection row names: every reference declared for the
-/// archetype `Inspections`, read off the rows whose `Verdict` is `Pass`.
+/// The ids an inspection record is kept for: named by a row whose `Verdict` is
+/// `Pass`, and by none whose `Verdict` is `Fail`, in any reference declared for
+/// the archetype `Inspections`.
 #[implements("FR-050-AC-85")]
 fn inspected_ids(
     model: &TraceabilityModel,
     reference_rows: &[Option<Vec<declared_tables::ScannedRow>>],
 ) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
+    let mut passed = BTreeSet::new();
+    let mut failed = BTreeSet::new();
     for (declaration, rows) in model.document_references.iter().zip(reference_rows) {
         if declaration.archetype != "Inspections" {
             continue;
@@ -1307,9 +1309,11 @@ fn inspected_ids(
             continue;
         };
         for row in rows.iter().flatten() {
-            if row.cell("Verdict").map(str::trim) != Some("Pass") {
-                continue;
-            }
+            let ids = match row.cell("Verdict").map(str::trim) {
+                Some("Pass") => &mut passed,
+                Some("Fail") => &mut failed,
+                _ => continue,
+            };
             let Some(cell) = row.cell(&declaration.column) else {
                 continue;
             };
@@ -1322,11 +1326,13 @@ fn inspected_ids(
                 pattern
                     .captures_iter(&cell)
                     .filter_map(|captures| captures.get(1))
+                    // After a `/` the id is another bundle's.
+                    .filter(|id| !cell[..id.start()].ends_with('/'))
                     .map(|id| id.as_str().trim().to_string()),
             );
         }
     }
-    ids
+    &passed - &failed
 }
 
 /// Build `coverage_matrix` (CR-187, FR-050-AC-47..49): the derived obligation

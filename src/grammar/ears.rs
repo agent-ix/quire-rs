@@ -297,16 +297,25 @@ fn prose_statements(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
     let mut out = Vec::new();
     let mut paragraph = Paragraph::default();
     let mut in_fence = false;
-    for (rel, raw_line) in section.content.lines().enumerate() {
+    let mut in_table = false;
+    let mut lines = section.content.lines().enumerate().peekable();
+    while let Some((rel, raw_line)) = lines.next() {
         let trimmed = raw_line.trim();
         let is_fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
         if is_fence || in_fence || trimmed.is_empty() || trimmed.starts_with(['>', '#']) {
             paragraph.end(&mut out);
             in_fence ^= is_fence;
+            in_table = false;
             continue;
         }
-        let line = strip_list_marker(trimmed);
-        let is_row = trimmed.starts_with('|');
+        let line = strip_item_marker(trimmed);
+        // A table without outer pipes is known by the delimiter row under its
+        // header, and runs to the next block.
+        in_table = line == trimmed
+            && (in_table
+                || (trimmed.contains('|')
+                    && lines.peek().is_some_and(|(_, next)| is_delimiter_row(next))));
+        let is_row = in_table || trimmed.starts_with('|');
         if is_row || line != trimmed {
             paragraph.end(&mut out);
         }
@@ -317,6 +326,31 @@ fn prose_statements(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
     }
     paragraph.end(&mut out);
     out
+}
+
+/// [`strip_list_marker`], and the `+ ` and `1)` items it leaves in place.
+fn strip_item_marker(line: &str) -> &str {
+    if let Some(rest) = line.strip_prefix("+ ") {
+        return rest;
+    }
+    match line.split_once(") ") {
+        Some((number, rest))
+            if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            rest
+        }
+        _ => strip_list_marker(line),
+    }
+}
+
+/// True for the row of dashes under the header of a table.
+fn is_delimiter_row(line: &str) -> bool {
+    let line = line.trim();
+    line.contains('|')
+        && line.contains('-')
+        && line
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
 /// The joined lines of a paragraph, and where each of them starts in it.
@@ -915,6 +949,28 @@ mod tests {
                 "{body}: {lines:?}"
             );
         }
+        // Every list marker ends a statement, as `- ` does.
+        let items = |marks: [&str; 2]| {
+            findings(&format!(
+                "{} The parser SHALL handle input\n{} The parser SHALL handle output",
+                marks[0], marks[1]
+            ))
+        };
+        let dashed = items(["-", "-"]);
+        assert!(dashed.len() >= 2, "{dashed:?}");
+        assert_eq!(items(["+", "+"]), dashed);
+        assert_eq!(items(["1)", "2)"]), dashed);
+        // So does every row of a table without outer pipes.
+        let piped = findings(
+            "| Rule | By |\n|---|---|\n| The parser SHALL handle input | a |\n\
+             | The parser SHALL handle output | b |",
+        );
+        let bare = findings(
+            "Rule | By\n---|---\nThe parser SHALL handle input | a\n\
+             The parser SHALL handle output | b",
+        );
+        assert!(piped.len() >= 2, "{piped:?}");
+        assert_eq!(bare, piped);
     }
 }
 
