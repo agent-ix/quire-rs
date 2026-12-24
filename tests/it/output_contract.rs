@@ -149,8 +149,13 @@ fn c_family_languages_are_admitted_by_published_output_schemas() {
         );
     }
 
+    assert!(
+        assurance_languages.iter().any(|value| value == "ada"),
+        "assurance schema rejects the ada language"
+    );
+
     let schema = compile("coverage-v1.schema.json");
-    for language in ["c", "cpp"] {
+    for language in ["c", "cpp", "ada"] {
         let mut payload = baseline();
         let census = payload["binding_census"]
             .as_array_mut()

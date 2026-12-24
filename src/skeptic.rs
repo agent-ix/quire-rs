@@ -131,7 +131,8 @@ fn assertions_for(language: SourceLanguage) -> &'static [&'static str] {
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => &[],
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => &[],
     }
 }
 
@@ -170,7 +171,8 @@ fn narrowing_guards_for(language: SourceLanguage) -> &'static [&'static str] {
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => NO_MEASURED_GUARDS,
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => NO_MEASURED_GUARDS,
     }
 }
 
@@ -252,6 +254,7 @@ fn strip_comment(line: &str, language: SourceLanguage) -> &str {
         | SourceLanguage::Typescript
         | SourceLanguage::C
         | SourceLanguage::Cpp => "//",
+        SourceLanguage::Ada => "--",
         SourceLanguage::Python | SourceLanguage::Shell => "#",
         SourceLanguage::Qsl => "//",
         SourceLanguage::Lean => "--",
@@ -684,7 +687,8 @@ fn oracle_candidate_counting_scans(
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => return None,
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => return None,
     };
     let assertion_re = match language {
         SourceLanguage::Rust => RUST_ASSERTION.get_or_init(|| {
@@ -705,7 +709,8 @@ fn oracle_candidate_counting_scans(
             )
             .expect("Python oracle-assertion pattern compiles")
         }),
-        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean | SourceLanguage::C | SourceLanguage::Cpp => return None,
+        SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean | SourceLanguage::C | SourceLanguage::Cpp
+        | SourceLanguage::Ada => return None,
     };
 
     // PLAT-182: scan assertions at most once per binding name (`expected` /
@@ -803,7 +808,8 @@ fn implementation_expression(span: &str, language: SourceLanguage) -> Option<Str
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => None,
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => None,
         SourceLanguage::Rust => {
             let body = span.split_once('{')?.1.rsplit_once('}')?.0.trim();
             if let Some(returned) = body.strip_prefix("return ") {
@@ -823,7 +829,8 @@ fn implementation_expression(span: &str, language: SourceLanguage) -> Option<Str
                 | SourceLanguage::Qsl
                 | SourceLanguage::Lean
                 | SourceLanguage::C
-                | SourceLanguage::Cpp => return None,
+                | SourceLanguage::Cpp
+                | SourceLanguage::Ada => return None,
             };
             let returns: Vec<&str> = body
                 .lines()

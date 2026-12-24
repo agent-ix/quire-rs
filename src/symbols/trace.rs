@@ -1602,7 +1602,7 @@ fn generic_id_pattern() -> &'static Regex {
 #[implements("FR-051-AC-19", "FR-051-AC-61")]
 fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let pattern = generic_id_pattern();
-    if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) {
+    if reads_comments_only(symbol.language) {
         return symbol
             .tag_comments
             .iter()
@@ -1643,6 +1643,15 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
         }));
     }
     tags
+}
+
+/// The languages whose tags are read from the symbol's comment nodes and never
+/// from its source text.
+fn reads_comments_only(language: SourceLanguage) -> bool {
+    matches!(
+        language,
+        SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Ada
+    )
 }
 
 /// Every declared marker form the binder consults for `language`
@@ -1711,7 +1720,7 @@ fn bind_implements(
                 }
             }
             Some(crate::traceability::TraceMarkerSyntax::Comment)
-                if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) =>
+                if reads_comments_only(symbol.language) =>
             {
                 symbol
                     .tag_comments
@@ -1722,6 +1731,13 @@ fn bind_implements(
             None if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) => {
                 Vec::new()
             }
+            // An Ada comment form needs no declared syntax; the source text,
+            // strings included, is never a candidate (FR-051-AC-85).
+            None if symbol.language == SourceLanguage::Ada => symbol
+                .tag_comments
+                .iter()
+                .map(|comment| (comment.text.as_str(), comment.line))
+                .collect(),
             None | Some(crate::traceability::TraceMarkerSyntax::Comment) => {
                 vec![(span.as_str(), symbol.leading_line)]
             }
@@ -1735,6 +1751,16 @@ fn bind_implements(
                     })
                 {
                     partial = true;
+                    continue;
+                }
+                // An Ada tag stands at the opener of its comment.
+                if symbol.language == SourceLanguage::Ada
+                    && marker.syntax.is_none()
+                    && !caps.get(0).is_some_and(|found| {
+                        let template_opens = writes_a_comment(marker, symbol.language);
+                        opens_comment_line(candidate, found, symbol.language, template_opens)
+                    })
+                {
                     continue;
                 }
                 let Some(args) = caps.get(1) else { continue };
@@ -2347,7 +2373,8 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => None,
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => None,
     }
 }
 
@@ -2364,7 +2391,8 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         | SourceLanguage::Qsl
         | SourceLanguage::Lean
         | SourceLanguage::C
-        | SourceLanguage::Cpp => span.to_string(),
+        | SourceLanguage::Cpp
+        | SourceLanguage::Ada => span.to_string(),
     }
 }
 
@@ -2507,13 +2535,20 @@ fn opens_comment_line(
     }
     let found = found.as_str().trim_start();
     let python = language == SourceLanguage::Python;
-    let named = if python {
+    let ada = language == SourceLanguage::Ada;
+    let named = if ada {
+        found.starts_with("--")
+    } else if python {
         found.starts_with('#')
     } else {
         found.starts_with("//") || found.starts_with("/*") || (block && found.starts_with('*'))
     };
     if named {
-        let fill = if python { '#' } else { '/' };
+        let fill = match language {
+            SourceLanguage::Python => '#',
+            SourceLanguage::Ada => '-',
+            _ => '/',
+        };
         return lead.chars().all(|c| c == fill);
     }
     if !template_opens {
@@ -2531,6 +2566,9 @@ fn opens_comment_line(
         lead.strip_prefix(opener)
             .is_some_and(|rest: &str| rest.chars().all(|c| c == fill || c == '!'))
     };
+    if ada {
+        return rest("--", '-');
+    }
     rest("//", '/') || rest("/*", '*') || (later_line && lead == "*")
 }
 
@@ -2538,6 +2576,7 @@ fn opens_comment_line(
 fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool {
     let openers: &[&str] = match language {
         SourceLanguage::Python => &["#"],
+        SourceLanguage::Ada => &["--"],
         _ => &["//", "/*"],
     };
     let template = marker.template.as_deref().unwrap_or_default().trim_start();
@@ -2593,6 +2632,7 @@ fn marker_candidates<'a>(
         {
             symbol.tag_comments.iter().map(of(Place::Text)).collect()
         }
+        SourceLanguage::Ada => symbol.tag_comments.iter().map(of(Place::Comment)).collect(),
         _ => vec![Candidate {
             text: Cow::Borrowed(span),
             line: symbol.leading_line,
