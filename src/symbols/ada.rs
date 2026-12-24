@@ -18,7 +18,7 @@
 //! Ada has no test syntax. A procedure body is a test where its name is `Test`
 //! or `Run_Test` (the body AUnit's `Simple_Test_Cases` runs) or starts with
 //! `Test_`, in any case, or where the same file registers it with AUnit
-//! (`Register_Routine` or a test caller's `Create`).
+//! (`Register_Routine` or a test caller's `Create`, see [`Registrations`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -94,8 +94,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     let mut found: Vec<Found> = Vec::new();
     // Own-line comments by line.
     let mut comments: BTreeMap<usize, &str> = BTreeMap::new();
-    let mut registrations: Vec<Range<usize>> = Vec::new();
-    let mut registered: BTreeSet<String> = BTreeSet::new();
+    let mut registrations = Registrations::default();
     let mut failure: Option<String> = None;
     let start = Scope {
         prefix: None,
@@ -116,16 +115,12 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
                     );
                 }
             }
-            "function_call" | "procedure_call_statement" if registers_tests(node, source) => {
-                registrations.push(node.byte_range());
-            }
-            "tick"
-                if registrations
-                    .iter()
-                    .any(|range| range.contains(&node.start_byte())) =>
-            {
+            "function_call" | "procedure_call_statement" => registrations.call(node, source),
+            "generic_instantiation" => registrations.instantiation(node, source),
+            "use_clause" => registrations.use_clause(node, source),
+            "tick" => {
                 if let Some(name) = accessed_name(place, source) {
-                    registered.insert(name);
+                    registrations.accessed.push((node.start_byte(), name));
                 }
             }
             "subunit" => {
@@ -182,6 +177,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     if let Some(reason) = failure {
         return Err(reason);
     }
+    let registered = registrations.routines();
 
     Ok(found
         .into_iter()
@@ -359,21 +355,94 @@ fn child_of_kind<'t>(node: Node<'t>, kinds: &[&str]) -> Option<Node<'t>> {
     found
 }
 
-/// Whether a call registers AUnit test routines.
-fn registers_tests(node: Node<'_>, source: &str) -> bool {
-    let call = text_of(node, source);
-    let callee = call.split('(').next().unwrap_or_default().to_lowercase();
-    let callee: String = callee.split_whitespace().collect();
-    let simple = callee.rsplit('.').next().unwrap_or_default();
-    simple == "register_routine" || (simple == "create" && callee.contains("caller."))
+/// What a file says about the routines it registers with AUnit. Calls are
+/// judged once the whole file is read, so no rule depends on the order of the
+/// walk.
+#[derive(Default)]
+struct Registrations {
+    /// Each `Register_Routine` or `Create` call: its bytes and folded callee.
+    calls: Vec<(Range<usize>, String)>,
+    /// The folded names of the instances of `AUnit.Test_Caller` declared here.
+    callers: BTreeSet<String>,
+    /// The folded simple names that a `use` clause names.
+    used: BTreeSet<String>,
+    /// Where each `X'Access` stands, with the folded simple name of `X`.
+    accessed: Vec<(usize, String)>,
 }
 
-/// The simple name, folded, of `X` in `X'Access` at this tick.
+impl Registrations {
+    fn call(&mut self, node: Node<'_>, source: &str) {
+        let call = text_of(node, source);
+        let callee = folded(call.split('(').next().unwrap_or_default());
+        if matches!(simple_name(&callee), "register_routine" | "create") {
+            self.calls.push((node.byte_range(), callee));
+        }
+    }
+
+    fn instantiation(&mut self, node: Node<'_>, source: &str) {
+        let generic = node.child_by_field_name("generic_name");
+        let generic = folded(generic.map_or("", |name| text_of(name, source)));
+        let generic = generic.split('(').next().unwrap_or_default();
+        if simple_name(generic) == "test_caller" {
+            if let Some(name) = node.child_by_field_name("name") {
+                let name = folded(text_of(name, source));
+                self.callers.insert(simple_name(&name).to_owned());
+            }
+        }
+    }
+
+    fn use_clause(&mut self, node: Node<'_>, source: &str) {
+        let mut cursor = node.walk();
+        for name in node.named_children(&mut cursor) {
+            let name = folded(text_of(name, source));
+            self.used.insert(simple_name(&name).to_owned());
+        }
+    }
+
+    /// The folded simple names of the registered routines.
+    fn routines(&self) -> BTreeSet<String> {
+        let plain_create = !self.callers.is_disjoint(&self.used);
+        let registers = |callee: &str| match callee.rsplit_once('.') {
+            _ if simple_name(callee) == "register_routine" => true,
+            Some((prefix, _)) => {
+                prefix.ends_with("caller") || self.callers.contains(simple_name(prefix))
+            }
+            None => plain_create,
+        };
+        let ranges: Vec<&Range<usize>> = self
+            .calls
+            .iter()
+            .filter(|(_, callee)| registers(callee))
+            .map(|(range, _)| range)
+            .collect();
+        self.accessed
+            .iter()
+            .filter(|(at, _)| ranges.iter().any(|range| range.contains(at)))
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+}
+
+/// A name without white space, in lower case: Ada does not tell cases apart.
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<String>().to_lowercase()
+}
+
+fn simple_name(dotted: &str) -> &str {
+    dotted.rsplit('.').next().unwrap_or_default()
+}
+
+/// The simple name, folded, of `X` in `X'Access` (or an unchecked or
+/// unrestricted access) at this tick.
 fn accessed_name(tick: Place<'_, '_>, source: &str) -> Option<String> {
     let designator = tick.after().first()?;
-    if !text_of(*designator, source).eq_ignore_ascii_case("access") {
+    let attribute = folded(text_of(*designator, source));
+    if !matches!(
+        attribute.as_str(),
+        "access" | "unchecked_access" | "unrestricted_access"
+    ) {
         return None;
     }
-    let prefix = written_name(*tick.before().last()?, source).to_lowercase();
-    prefix.rsplit('.').next().map(str::to_owned)
+    let prefix = folded(text_of(*tick.before().last()?, source));
+    Some(simple_name(&prefix).to_owned())
 }
