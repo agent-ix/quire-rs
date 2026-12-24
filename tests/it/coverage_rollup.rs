@@ -1079,6 +1079,46 @@ fn declared_ids_hold_each_stated_id_and_no_cited_or_unknown_one() {
     }
 }
 
+/// `CHK-001` is the row id of a declared reference row that no trace target
+/// mints.
+#[trace("FR-050-AC-86")]
+#[test]
+fn declared_ids_hold_a_reference_row_id_no_target_mints() {
+    let bundle = iso_bundle("declared-unminted-row", &[], &["CHK-001"]);
+    let fr = bundle.scope.join("FR-001.md");
+    let mut document = fs::read_to_string(&fr).expect("read FR-001");
+    document
+        .push_str("\n## Checks\n\n| ID | Covers |\n|----|--------|\n| CHK-001 | FR-001-AC-1 |\n");
+    write(&bundle.scope, "FR-001.md", &document);
+
+    let manifest = fs::read_to_string(fixture_module("reference-only").join("manifest.yaml"))
+        .expect("read reference-only fixture module");
+    let manifest = manifest.replace(
+        "  trace_tags:\n",
+        "  - name: checks\n    archetype: FR\n    section: Checks\n    column: Covers\n    row_id_column: ID\n    pattern: '(FR-\\d+-AC-\\d+)'\n    targets: [acceptance-criterion]\n  trace_tags:\n",
+    );
+    let module = bundle.scope.with_file_name("module");
+    write(&module, "manifest.yaml", &manifest);
+
+    let registry = Registry::load_module(&module).expect("load fixture model");
+    let model = registry.traceability().expect("traceability model");
+    let graph = trace::bind(&extract_tree(&bundle.source), model);
+    let (report, declared_ids) = compute_with_declared_ids(
+        &Spec::from_path(&bundle.scope),
+        &registry,
+        &graph,
+        &bundle.scope,
+    )
+    .expect("coverage report");
+
+    assert!(declared_ids.contains("CHK-001"), "{declared_ids:?}");
+    assert!(
+        report.untracked_symbols.is_empty(),
+        "{:#?}",
+        report.untracked_symbols
+    );
+}
+
 #[trace("FR-050-AC-6")]
 // per-minting-document counts, summing to the totals.
 #[test]
