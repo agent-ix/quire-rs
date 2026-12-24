@@ -57,6 +57,10 @@ as it does today.
 
 > **CR-431 note (PLAT-1445, PLAT-1562):** A data-schema property may carry the Quire extension `x-quire-property-field-reference: true`. After ordinary schema validation, Quire requires each present marked member in the composed declaration record to be a string equal to a `name` in that record's typed `fields` array. A non-string value or missing row is a `semantic.record-invalid` finding naming the member. This is an opt-in schema contract; it does not infer references from member names or specialize validation to an object type. The value `"list"` asks the same and also requires the named row to hold a list. Any other value refuses the archetype at load, and so does any value in a schema position the check does not read, so neither a misspelling nor a misplaced marker can turn the check off. The Filament extraction API applies the same check and the same refusals. Affected criteria: FR-069-AC-52 to FR-069-AC-56.
 
+> **CR (2026-12-23, PLAT-2562):** which references `semantic.data-schema-escape`
+> refuses is stated once, in FR-013 "Files that a module names". This file listed
+> only `..` and symlinks. Amends FR-069-AC-4 and AC-11; behavior is unchanged.
+
 ## Inputs
 
 - `manifest.yaml` and the files under the module root (filesystem loader,
@@ -137,7 +141,8 @@ Refusals, in evaluation order:
   the schema-error mapping would build from the schema path, so the loader
   maps these refusals specially.
 - For a reference-form `data_schema`, the loader SHALL resolve `schema`
-  inside the module root (a `..` segment or a symlink leaving the root is
+  inside the module root (a reference that
+  [FR-013](./FR-013-archetype-loader.md) "Files that a module names" refuses is
   `semantic.data-schema-escape`), read the bytes (absent:
   `semantic.data-schema-missing`), parse JSON
   (`semantic.data-schema-not-json`), and require `$schema`
@@ -594,13 +599,13 @@ stricter of the two.
 | FR-069-AC-1 | A module with a valid `semantic` block and a reference-form `data_schema` loads with a `SemanticModule` record and a resolved schema, and `validate_document` over an artifact of that type validates the extracted record against the resolved schema; a declared-import `$ref` in that schema is an opaque accept-any subschema. | Test |
 | FR-069-AC-2 | `contract_version: 2.0.0` fails every archetype of the module with a reason starting `semantic.unsupported-contract-version` and no other `semantic.*` reason. | Test |
 | FR-069-AC-3 | An unknown block key, an export of a type undeclared across `artifact_types`, `object_types`, and `archetypes`, `package: ix://agent-ix/x`, and `targets: [go]` each fail with their named code and value; an export declared under `artifact_types` loads. | Test |
-| FR-069-AC-4 | A missing file, a non-JSON file, a file without `$schema`, a `..` escape, and a symlink escape each fail with their named code, path, and reason; `{ schema, type }` fails with `semantic.data-schema-ambiguous`. | Test |
+| FR-069-AC-4 | A missing file, a non-JSON file, a file without `$schema`, and each form of reference that FR-013-AC-24 refuses each fail with their named code, path, and reason, a refused reference with `semantic.data-schema-escape`; `{ schema, type }` fails with `semantic.data-schema-ambiguous`. | Test |
 | FR-069-AC-5 | A `$ref` to semantic-core `0.2.0` resolves to the embedded bundle's file with no version refusal; a `$ref` to an unshipped sibling, an `https://` `$ref` outside both bundles, and a two-file `$ref` cycle each fail naming the `$ref`; a `$ref` to the schema's own `$id` fragment loads cleanly; the same cases pass under `--no-default-features --features wasm`. | Test |
 | FR-069-AC-6 | An inline `data_schema` on a type under a `semantic` block loads with the warning `semantic.inline-data-schema`; the same manifest without the block loads with no semantic diagnostic. | Test |
 | FR-069-AC-7 | A Filament snapshot whose `data_schema` is the reference form is refused with `semantic.data-schema-unresolved-reference` and yields no node; the same snapshot with the schema inline and a `semantic` context extracts. | Test |
 | FR-069-AC-8 | The embedded semantic-core bundle is complete and made of valid JSON Schema documents, sourced from the published `@agent-ix/semantic-core` package. | Test |
 | FR-069-AC-10 | Two loaded modules with one `semantic.package` fail the later sorted root with `semantic.duplicate-package` naming both; an import no loaded module provides warns `semantic.import-unresolved` and still loads; a two-module import cycle fails both with `semantic.import-cycle`. | Test |
-| FR-069-AC-11 | `Registry::from_inline_parts` with a reference-form `data_schema` resolves the file from the `schemas` map, applies the same escape and `$ref` rules, and refuses a key with a `..` segment. | Test |
+| FR-069-AC-11 | `Registry::from_inline_parts` with a reference-form `data_schema` resolves the file from the `schemas` map, applies the same `$ref` rules, and refuses with `semantic.data-schema-escape` a key that is not a plain relative path under [FR-013](./FR-013-archetype-loader.md) "Files that a module names". | Test |
 | FR-069-AC-12 | A module whose `semantic` block lists `mappings` loads with those tokens recorded on its `SemanticModule`, in order; a block without `mappings` records an empty list. | Test |
 | FR-069-AC-13 | A module naming `relationships` whose `process` type declares a `table_row` locator keyed `emits` (a typed relation key of its `data_schema`), under `yield_pattern.match` or `yield_pattern.per_match`, is refused: every archetype of the module fails with a reason starting `semantic.duplicate-authority` and naming the module, `process` and `emits`; the same module with the locator removed loads; a locator keyed `emits` on a type whose schema has no `emits`, and the same locator in a module not naming `relationships`, load. | Test |
 | FR-069-AC-14 | Every `semantic.*` refusal reason has the form `<code>: <path>: <message>`, where `<path>` is the refusal's manifest locus and appears once (the message does not repeat it), or `<code>: <message>` when the refusal has no manifest locus (empty path). Covered kinds: an unknown block key names `semantic`, an undeclared export names `semantic.exports.<type>`, a mixed `data_schema` and a reference-form `data_schema` without a `semantic` block name `<section>[<type>].data_schema`, a missing schema file names `<section>[<type>].data_schema.schema`, and `semantic.duplicate-authority` names `<section>[<type>].body_extraction`. | Test |

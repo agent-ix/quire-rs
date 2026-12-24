@@ -179,10 +179,22 @@ relative path SHALL be refused in the same way: absolute, starting with a URL
 scheme and `:` (with or without `//`, so also a drive letter), starting with
 `\`, or holding a `..` segment with either separator.
 
+A directory is a module directory when it has an entry named `manifest.yaml`,
+whatever that entry is or ends at. The manifest is then read by the rules of this
+section, so a link to a directory or to nothing is judged like any other, and the
+module is not passed over.
+
+A path that ends inside the root at something that is not a regular file (a
+directory, a pipe, a socket or a device) SHALL NOT be read. What names it fails,
+as for a file that cannot be read, and the load does not wait for the other end
+of a pipe.
+
 A module `$ref` under the module's own schema base is a URL. What follows the
 base is joined to the directory of the schema file that the manifest names, and
 the joined path SHALL be refused in the same way when it is absolute (a `/`
-follows the base) or holds a `..` segment with either separator. A scheme or a
+follows the base) or holds a `..` segment with either separator. The refusal of
+a `$ref` under the base quotes the `$ref` as the module wrote it, fragment
+included, and not the joined path. A scheme or a
 leading `\` after the base is refused that way only when that schema file is at
 the module root. In a directory below it, both are part of a file name, and a
 name that is no file there is refused under
@@ -192,10 +204,12 @@ A `$ref` URL under no schema base of the module is not a module path and is
 refused under FR-069, naming the URL. The exception is a `file:` URL that the
 validator reads for an inline `data_schema`: its path SHALL be refused, with the
 same message, only when it ends outside the module root, and one that ends inside
-is read.
+is read. The reference that such a refusal quotes is the URL that the validator
+resolved, which for a relative reference under a `file:` `$id` is the joined URL.
 
 A refusal SHALL NOT show, and SHALL NOT depend on, what is at the target, also
-when a file of the module becomes a link while it is read. A link that ends
+when a file of the module, or a directory on its path, becomes a link while it is
+read. A link that ends
 inside the root, with a relative or an absolute target, and a module root that
 is itself a link, load as before. The extension of the file that a clause set
 link ends at selects its parser.
@@ -281,6 +295,13 @@ unreachable, and an unreachable target is one nobody acts on.
 
 ## Change Records
 
+> **CR (2026-12-23, PLAT-2562, review findings):** defines a module directory by
+> the presence of a `manifest.yaml` entry, states what a `$ref` and a `file:` URL
+> refusal quote, extends the race rule to directories, states what happens to an
+> entry that is not a regular file, amends AC-25 and AC-26 and adds AC-30 and
+> AC-31. A linked manifest that ended at nothing or at a directory was passed
+> over.
+
 > **CR (2026-12-23, PLAT-2562):** adds "Files that a module names" and
 > AC-24 to AC-29. The loader followed a manifest reference, a linked file and a
 > `file:` URL in a schema to any file of the machine, and put its content in the
@@ -319,11 +340,13 @@ unreachable, and an unreachable target is one nobody acts on.
 | FR-013-AC-21 | An `archetypes:` entry that declares no quire-owned key is a presentation row and is not registered: `Registry::archetype` returns `None` for its name, exactly as for an undeclared name, while a real `artifact_types` entry of the same module still validates documents. The quire-owned keys are the validation parts (`frontmatter_schema_ref`, `data_schema`, `body_extraction`, `grammar_ref`), the FR-031 carry-over keys (`allowed_links`, `roles`, `defaults.id_pattern`, `has_plugin`, `construct`) and the retired fields (`required_sections`, `variants`, `template_ref`). An entry that declares any of them stays registered as before, and one with a retired field is still refused with an `ArchetypeLoadFailure` (FR-031-AC-5). | Test |
 | FR-013-AC-22 | A search root that exists and cannot be listed or entered, and a module directory below it whose permissions hide whether it has a `manifest.yaml`, make every search-root `Registry` constructor return an error that names the directory. A module is never passed over in silence. A search root that does not exist is reported as before. | Test |
 | FR-013-AC-24 | For each of `frontmatter_schema_ref`, `data_schema.schema`, `record_validation.schema` and `clause_sets`, a reference that is absolute, starts with a URL scheme and `:` (`file:///x`, `file:/x`, `file:x`, `http:x`, a drive letter), has a `..` segment or a leading `\`, or is a link, a chain of links or a linked directory that ends outside the module root, gives one failure that names `path '<reference>' leaves the module root`. No failure or diagnostic holds anything of the target, the archetype or clause set does not load, and the module's other archetypes load. | Test |
-| FR-013-AC-25 | A `$ref` or `$dynamicRef` that reaches outside the module root (a `file:` URL, a relative reference under a `file:` `$id`, a linked sibling file) fails the archetype and names the reference. The failure is the same whatever the target holds, and, for a URL, when there is no target. | Test |
-| FR-013-AC-26 | A `manifest.yaml` that is a link ending outside the module root fails the load with `QuireError::ManifestError` holding `path 'manifest.yaml' leaves the module root`, and nothing of the target. | Test |
+| FR-013-AC-25 | A `$ref` or `$dynamicRef` that reaches outside the module root (a `file:` URL, a relative reference under a `file:` `$id`, a linked sibling file) fails the archetype and names the reference. The failure is the same whatever the target holds, and, for a URL, when there is no target. The refusal of a `$ref` under the module's schema base holds `path '<$ref>' leaves the module root`, quoting the `$ref` as written. | Test |
+| FR-013-AC-26 | A `manifest.yaml` that is a link ending outside the module root (at a file, at a directory or at nothing) fails the load with `QuireError::ManifestError` holding `path 'manifest.yaml' leaves the module root`, and nothing of the target, both for `Registry::load_module` and for a search-root load. A `manifest.yaml` that is a link to nothing or to a directory inside the root fails the load with a `QuireError::ManifestError` too. | Test |
 | FR-013-AC-27 | A module loads when its manifest, a schema, a schema directory, a clause set and a `$ref` target are links that end inside the root, with relative and absolute targets, and when the module root is a link. A clause set link is parsed by the extension of its target. | Test |
 | FR-013-AC-28 | A module schema file that is replaced by a link to a file outside the root while the module loads never gives a registry that holds the content of that file. | Test |
 | FR-013-AC-29 | A `file:` URL in the `data_schema` of an inline module, or of an object type handed to the extraction API, is not read: the load or the extraction reports a failure that holds nothing of the file. | Test |
+| FR-013-AC-30 | A directory on the path of a module file that is replaced by a link to a directory outside the root, while the module loads or between the check of a path and its open, never gives the content of a file outside. | Test |
+| FR-013-AC-31 | Where a manifest key or a `$ref` names a pipe, a socket or a directory in the module, or a link to one inside the root, the load returns without waiting on it, what names it fails, and the module's other archetypes load. A `manifest.yaml` that is a pipe or a directory fails the load with a `QuireError::ManifestError`. | Test |
 
 ## Dependencies
 
