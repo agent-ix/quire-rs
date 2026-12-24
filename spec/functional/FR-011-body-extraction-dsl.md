@@ -147,6 +147,20 @@ Each `body_extraction.yield_pattern` is one of:
   - `iterate_over: { section_path: Vec<String>, kind: heading|list_item|table_row, depth: Option<u8> }`
   - `per_match: HashMap<String, Locator>` evaluated against each iteration unit's local scope
 
+### Where a `section_body` ends (PLAT-2902)
+
+The value of a `section_body` locator is the authored text of its section: every
+byte from the line after the heading to the next heading of the same or a higher
+level, or to the end of the document, trimmed. A deeper heading and its content
+are part of the value, as written. For a section with no deeper heading the value
+is its `content` ([FR-008](./FR-008-byte-exact-slicing.md)). A locator that names
+a deeper section reads that section and what is under it, so an archetype that
+declares a section and one of its subsections holds the subsection's text under
+both keys.
+
+> **PLAT-2902 note:** the value ended at the first deeper heading, so an authored
+> `###` subsection was absent from the extraction record, with no diagnostic.
+
 ### Required vs optional locators
 
 Each locator has an implicit or explicit `required: bool`. When `required: true` and the locator fails to find a value, the evaluator returns `QuireError::MissingField { key, locator }`. When `required: false`, the key is omitted (single-yield) or the iteration unit is skipped (multi-yield, only if the iteration locator itself fails).
@@ -257,6 +271,8 @@ Single-yield DSLs return `records.len() <= 1`; multi-yield returns one record pe
 | FR-011-AC-21 | (CR-006) A locator with `multiple: true` yields every resolved value as a JSON array, in document order — a `code_block(mermaid under Workflow)` locator against a section holding two mermaid blocks yields both. Without the flag the same locator yields only the first (unchanged first-wins contract). In a fallback chain the flag is read from the hit primitive; under multi-yield each iteration unit keeps its own full list. | Test |
 | FR-011-AC-22 | (CR-004a) A `code_block` locator resolves a fence nested in an ordered list item and in a nested bullet, measured from the item content column, and its `at` line is the opening fence line. | Test |
 | FR-011-AC-23 | (PLAT-2873) A `table_row` locator with `under_section` yields the rows of every selected table, in document order and each with the line of its row, from a second table, a table under a deeper heading and a second section with the same heading; two locators with different `assert.columns` under one heading each yield the rows of their own tables; `iterate_over` with the kind `table_row` yields a unit for each of these rows. | Test |
+
+| FR-011-AC-24 | (PLAT-2902) A `section_body` value holds the deeper headings of its section and their content as authored, CRLF line endings kept, and ends at the next heading of the same or a higher level: for `## Assessment` with text, a `### Triage` with a `#### Notes` under it, and a following `## Scope`, the value of `Assessment` runs from its first line through the last line of `Notes` and holds nothing of `Scope`; a locator naming `Triage` yields its text and `Notes`; and a `###` unit of `iterate_over` reads its own subsections and not those of the next unit. | Test |
 
 ## Dependencies
 
