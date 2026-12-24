@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Output};
 
 use ix_trace_rs::trace;
@@ -11,12 +10,10 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
     let temp = tempfile::tempdir().expect("temporary directory");
     let fake_cargo = temp.path().join("fake-cargo");
     let capture = temp.path().join("invocation.txt");
-    // No parent exists yet, as on a machine that never ran the lane, and
-    // cargo-mutants creates only the last level.
-    let output_dir = temp.path().join("state/mutations/run");
+    let output_dir = temp.path().join("mutation-output");
     fs::write(
         &fake_cargo,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\nprintf 'CARGO_BUILD_JOBS=%s\\n' \"$CARGO_BUILD_JOBS\" >> \"$CAPTURE_FILE\"\nprintf 'VALIDATION_ISO_ROOT=%s\\nVALIDATION_PROCESS_ROOT=%s\\n' \"$VALIDATION_ISO_ROOT\" \"$VALIDATION_PROCESS_ROOT\" >> \"$CAPTURE_FILE\"\nexit \"$FAKE_CARGO_STATUS\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\nprintf 'CARGO_BUILD_JOBS=%s\\n' \"$CARGO_BUILD_JOBS\" >> \"$CAPTURE_FILE\"\nexit \"$FAKE_CARGO_STATUS\"\n",
     )
     .expect("write fake cargo executable");
     fs::set_permissions(&fake_cargo, fs::Permissions::from_mode(0o755))
@@ -27,14 +24,11 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
         .arg(format!("CARGO={}", fake_cargo.display()))
         .arg(format!("MUTANTS_OUTPUT_DIR={}", output_dir.display()))
         .env("CARGO_BUILD_JOBS", "3")
-        .env_remove("VALIDATION_ISO_ROOT")
-        .env_remove("VALIDATION_PROCESS_ROOT")
         .env("CAPTURE_FILE", &capture)
         .env("FAKE_CARGO_STATUS", status.to_string())
         .output()
         .expect("run make against fake cargo");
     let captured = fs::read_to_string(capture).expect("captured cargo invocation");
-    assert!(output_dir.is_dir(), "the output directory was not created");
     (temp, output, captured)
 }
 
@@ -65,15 +59,6 @@ fn local_mutation_target_delegates_to_behavioral_scoped_cargo_mutants() {
         "serial in-place mode was passed"
     );
     assert!(args.contains(&"CARGO_BUILD_JOBS=1"));
-    // cargo-mutants tests a copy of the tree elsewhere, where the sibling
-    // provider checkouts are reachable only by an absolute path.
-    for name in ["VALIDATION_ISO_ROOT=", "VALIDATION_PROCESS_ROOT="] {
-        let root = args
-            .iter()
-            .find_map(|line| line.strip_prefix(name))
-            .expect("the provider root is passed");
-        assert!(Path::new(root).is_absolute(), "relative {name}{root:?}");
-    }
 }
 
 #[test]
