@@ -15,6 +15,13 @@ bumps; once 1.0 ships, semver is strict.
 - A Python comment above the first statement of a class or block, or trailing a decorator, is read as part of that declaration.
 - The `trace-id-outside-marker` finding writes a comment template with bare ids, and names the trace marker on a function that a `fuzz_target!` calls.
 
+### Authoring skeleton renamed to authoring template (PLAT-3109)
+
+- **Breaking:** `InputContract::skeleton()` is `InputContract::template()`, and
+  the Python binding `quire.input_skeleton` is `quire.input_template`. The
+  emitted comment reads "authoring template"; nothing else in the output
+  changes.
+
 ### Declared ids for library consumers (PLAT-2726)
 
 - `compute_coverage_with_declared_ids` returns the coverage report and every id

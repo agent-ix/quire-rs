@@ -1051,7 +1051,7 @@ fn skip_if_spec_objects_architecture_unavailable() -> bool {
 
 #[trace("FR-075-AC-13")]
 #[test]
-fn spec_objects_architecture_systems_skeletons_validate_with_zero_errors() {
+fn spec_objects_architecture_systems_templates_validate_with_zero_errors() {
     if skip_if_spec_objects_architecture_unavailable() {
         return;
     }
@@ -1067,7 +1067,7 @@ fn spec_objects_architecture_systems_skeletons_validate_with_zero_errors() {
     ];
     for (kind, record_keys) in keys {
         let text = fs::read_to_string(
-            spec_objects_architecture_fixture::module_dir().join(format!("skeletons/{kind}.md")),
+            spec_objects_architecture_fixture::module_dir().join(format!("templates/{kind}.md")),
         )
         .unwrap();
         let arch = registry.archetype(kind).unwrap();
@@ -1081,7 +1081,7 @@ fn spec_objects_architecture_systems_skeletons_validate_with_zero_errors() {
                 .semantic_module("spec-objects-architecture")
                 .unwrap()
                 .clone(),
-            format!("skeletons/{kind}.md"),
+            format!("templates/{kind}.md"),
             quire_rs::semantic::BundleIndex::default(),
         );
         ctx = ctx.with_body_extraction(arch.body_extraction().unwrap());

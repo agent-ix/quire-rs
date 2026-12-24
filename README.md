@@ -64,7 +64,7 @@ and as **WebAssembly**.
 
 **Authoring contracts**
 - `input_contract_for` derives a per-archetype input contract (JSON for tools) plus a
-  Markdown authoring skeleton from the schemas + body-extraction asserts.
+  Markdown authoring template from the schemas + body-extraction asserts.
 
 **Corpus**
 - `load_repo` / `load_repo_with` — parallel, gitignore-aware directory walk (rayon, no shared
@@ -90,7 +90,7 @@ and as **WebAssembly**.
 **Bindings**
 - **Python** (`--features python`): a maturin-built `quire` wheel exposing `parse_document`,
   `load_repo`, `validate`, `validate_document`, `extract`, `extract_frontmatter`,
-  `harvest_edges`, `input_contract`, `input_skeleton`, `validate_manifest`, plus `Spec`,
+  `harvest_edges`, `input_contract`, `input_template`, `validate_manifest`, plus `Spec`,
   `Registry`, and `ExtractionContext` classes and a `QuireBaseError` exception hierarchy.
   The GIL is released on heavy Rust work; first-party binding code is `unsafe`-free.
 - **WASM** (`--features wasm`): a filesystem-free `wasm32` build using in-memory schemas via

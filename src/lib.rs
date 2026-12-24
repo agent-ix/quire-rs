@@ -100,7 +100,7 @@ pub use validate_document::{
 // Base concept frontmatter contract (OKF: required `type` + optional
 // `description`/`tags`), validated before archetype routing.
 pub use concept::{base_concept_schema, validate_base_concept, validate_concept_shape};
-// Archetype input contract + authoring skeleton (FR-029 recast).
+// Archetype input contract + authoring template (FR-029 recast).
 pub use contract::{
     input_contract_for, input_contract_for_object, ContractRelationship, ContractSection,
     InputContract,

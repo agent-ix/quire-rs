@@ -1,15 +1,15 @@
-//! Archetype input contract + authoring skeleton (FR-029, recast by
+//! Archetype input contract + authoring template (FR-029, recast by
 //! ADR 0004).
 //!
 //! With direct-markdown authoring there is no required render template,
-//! so the per-archetype input contract is a **skeleton/example** derived
+//! so the per-archetype input contract is an **authoring template/example** derived
 //! from the `frontmatter_schema_ref` + the `body_extraction` asserts
 //! (FR-033) — the structure an author fills and `validate_document`
 //! (FR-032) checks. The contract is derived from the **loaded module**
 //! (manifest + schema), never inferred from rendered markdown.
 //!
 //! [`input_contract_for`] returns deterministic, JSON-serializable data;
-//! [`InputContract::skeleton`] emits a markdown scaffold for an authoring
+//! [`InputContract::template`] emits a markdown scaffold for an authoring
 //! agent (`/specify`).
 
 use serde::Serialize;
@@ -106,12 +106,12 @@ impl InputContract {
         serde_json::to_value(self).expect("InputContract is always serializable")
     }
 
-    /// Emit a markdown authoring skeleton (heading scaffold + literal
+    /// Emit a markdown authoring template (heading scaffold + literal
     /// table headers + contract comments + placeholders) derived from the
     /// same contract (FR-029, ADR 0004). Deterministic.
-    pub fn skeleton(&self) -> String {
+    pub fn template(&self) -> String {
         let mut out = String::new();
-        out.push_str(&format!("<!-- {} authoring skeleton -->\n", self.archetype));
+        out.push_str(&format!("<!-- {} authoring template -->\n", self.archetype));
         out.push_str("<!-- Fill every section below; `quire validate` checks the structure. -->\n");
         out.push_str(
             "---\n# frontmatter: populate per the archetype's frontmatter schema\n---\n\n",
@@ -312,7 +312,7 @@ fn contract_section(
         // mapping with an actionable diagnostic.
         diagnostics.push(format!(
             "[{archetype}] required '{key}' ({}) does not address a concrete section heading; \
-             the authoring skeleton cannot scaffold it",
+             the authoring template cannot scaffold it",
             primitive.describe()
         ));
     }
@@ -354,7 +354,7 @@ fn section_name(primitive: &LocatorPrimitive) -> Option<String> {
 }
 
 /// The locator kinds that address a body section by name (used by the
-/// skeleton emitter to decide scaffolding).
+/// template emitter to decide scaffolding).
 pub fn addresses_section(kind: LocatorKind) -> bool {
     matches!(
         kind,
@@ -561,7 +561,7 @@ edge_types:
     // category + description + targets; without object, only the artifact
     // vocabulary is listed.
     #[test]
-    fn tc645_skeleton_renders_relationships_block() {
+    fn tc645_template_renders_relationships_block() {
         let r = rel_registry();
         // With object: union of FR (references) + aggregate_root (emits,
         // aggregates).
@@ -576,7 +576,7 @@ edge_types:
             vec!["aggregates", "emits", "references"],
             "verb-sorted union"
         );
-        let sk = composed.skeleton();
+        let sk = composed.template();
         assert!(sk.contains("FR + object:aggregate_root"));
         assert!(
             sk.contains("emits → event (dataflow) — emits a domain event"),
@@ -593,24 +593,24 @@ edge_types:
             .collect();
         assert_eq!(verbs2, vec!["references"]);
         assert!(artifact_only.object.is_none());
-        let sk2 = artifact_only.skeleton();
+        let sk2 = artifact_only.template();
         assert!(
             !sk2.contains("emits"),
             "no object verbs without object: {sk2}"
         );
     }
 
-    // The skeleton emitter scaffolds headings + literal table headers,
+    // The template emitter scaffolds headings + literal table headers,
     // is deterministic, and never emits friendly defaults like TODO.
     #[test]
-    fn skeleton_scaffolds_headings_and_tables() {
+    fn template_scaffolds_headings_and_tables() {
         let r = fixture_registry();
         let c = input_contract_for(&r, "FR").unwrap();
-        let s1 = c.skeleton();
-        let s2 = c.skeleton();
-        assert_eq!(s1, s2, "skeleton must be deterministic");
+        let s1 = c.template();
+        let s2 = c.template();
+        assert_eq!(s1, s2, "template must be deterministic");
         assert!(s1.contains("## Description"));
         assert!(s1.contains("## Specification"));
-        assert!(!s1.contains("TODO"), "skeleton must not seed TODO defaults");
+        assert!(!s1.contains("TODO"), "template must not seed TODO defaults");
     }
 }

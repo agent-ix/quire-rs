@@ -110,7 +110,7 @@ const ID_COLUMN: &str = "ID";
 /// **`US` and `IT` are absent, and that is the point.** CR-014 bound `ac` to
 /// FR/NFR/US/StR/IT on a cell census, but a census measures what authors wrote,
 /// not what the contract declares. A user story's `Acceptance Examples
-/// (Illustrative)` are non-binding by design — its skeleton says so outright —
+/// (Illustrative)` are non-binding by design — its template says so outright —
 /// so reading them as criteria treats discovery context as verification
 /// criteria and inflates every number that counts them. `IT` declares no
 /// criteria table at all. A `## Acceptance Criteria` heading on a `US` is a

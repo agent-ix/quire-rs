@@ -13,12 +13,18 @@ relationships:
 
 > **CR note (recast by ADR 0004):** The input contract is no longer derived from a
 > render template's variables. With direct-markdown authoring (ADR 0004) there is no
-> required render template; the per-archetype contract is a **skeleton/example**
+> required render template; the per-archetype contract is an **authoring template/example**
 > derived from `frontmatter_schema_ref` + the `body_extraction` asserts ([FR-033](./FR-033-locator-assert-facet.md)) — the
 > structure an author fills and `validate_document` ([FR-032](./FR-032-validate-document.md)) checks. Below, "template
 > variables" and "required-section → variable mapping" are superseded by "asserts →
 > required structure"; the contract still SHALL be derived from the loaded module
 > (manifest + schema), never inferred from rendered markdown. See ADR 0004.
+>
+> **CR-434 note (PLAT-3109):** what this note and FR-040 called the authoring
+> *skeleton* is now the authoring **template**: `InputContract::template()` and
+> `quire.input_template`. It is the file an author fills in. It is not the
+> retired render template that a manifest's `template_ref` named, which
+> [FR-013](./FR-013-archetype-loader.md) still rejects.
 
 ## Description
 

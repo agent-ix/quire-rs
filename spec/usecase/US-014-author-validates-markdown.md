@@ -23,7 +23,7 @@ relationships:
 ## Story
 
 As an **LLM agent** authoring a new spec artifact, I want to write the artifact
-**directly as markdown** (filling the archetype's skeleton) and call
+**directly as markdown** (filling the archetype's template) and call
 `validate_document(archetype, doc_text)` to confirm it conforms — required
 sections at the right level, tables with the right columns, ids prefixed with the
 document's own id — **without a render/template step**, so that hand-authored
@@ -50,6 +50,6 @@ declaration.
 
 **Round trips:** 1 (author writes markdown → `validate_document` → pass/fail).
 
-**LLM context cost:** the per-archetype skeleton + asserts ([FR-029](../functional/FR-029-archetype-input-contract.md) recast) — a
+**LLM context cost:** the per-archetype template + asserts ([FR-029](../functional/FR-029-archetype-input-contract.md) recast) — a
 fixed per-archetype read that amortizes across many artifacts in one task; no
 per-artifact JSON-context serialization.

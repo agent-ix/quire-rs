@@ -3,7 +3,7 @@
 //! build time instead of vendored into this repository.
 //!
 //! `build.rs` fetches the package via `npm pack` and unpacks its
-//! `manifest.yaml`, `schemas/`, and `skeletons/` into `OUT_DIR/module/`.
+//! `manifest.yaml`, `schemas/`, and `templates/` into `OUT_DIR/module/`.
 //! `module_dir()` just points at that directory — no bytes here are
 //! authored or copied, so the tests that load this module assert against
 //! the real thing, not a stand-in built to match the tool's own output.
@@ -25,7 +25,8 @@ use std::path::Path;
 pub const VERSION: &str = env!("SPEC_OBJECTS_ARCHITECTURE_VERSION");
 
 /// Directory containing the fetched module's `manifest.yaml`, `schemas/`,
-/// and `skeletons/`, laid out exactly as the npm package publishes them.
+/// and `templates/`. The files are the published ones; a package that still
+/// ships its authoring templates under `skeletons/` has them placed here.
 ///
 /// Populated only when [`is_available`] is `true` — check that first.
 pub fn module_dir() -> &'static Path {
