@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use super::suites::is_csharp_base;
+use super::suites::is_base_class;
 use super::tree::Tree;
 use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -36,6 +36,8 @@ pub enum TestFilter {
     CpputestArguments(String),
     /// The value of `--filter` of `dotnet test`. It can match further tests.
     DotnetTestFilter(String),
+    /// `package.Class#method`, the value of `-Dtest` of Maven Surefire.
+    JavaMethod(String),
     /// No filter selects this test; only its whole file or program can be run.
     Inexpressible,
 }
@@ -50,14 +52,21 @@ impl TestFilter {
             | Self::GoogleTestName(text)
             | Self::DisabledGoogleTestName(text)
             | Self::CpputestArguments(text)
-            | Self::DotnetTestFilter(text) => Some(text),
+            | Self::DotnetTestFilter(text)
+            | Self::JavaMethod(text) => Some(text),
             Self::Inexpressible => None,
         }
     }
 }
 
 /// The filter of the test `name` in `path`.
-#[implements("FR-099-AC-3", "FR-099-AC-15", "FR-099-AC-21", "FR-099-AC-27")]
+#[implements(
+    "FR-099-AC-3",
+    "FR-099-AC-15",
+    "FR-099-AC-21",
+    "FR-099-AC-27",
+    "FR-099-AC-28"
+)]
 pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
     let mut tests = tree
         .named(path, name)
@@ -80,6 +89,9 @@ pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
         Some(SourceLanguage::Csharp) => tests
             .find_map(|test| csharp_filter(tree, test))
             .unwrap_or(TestFilter::Inexpressible),
+        Some(SourceLanguage::Java) => tests
+            .find_map(|test| java_filter(tree, test))
+            .unwrap_or(TestFilter::Inexpressible),
         _ => TestFilter::Inexpressible,
     }
 }
@@ -99,7 +111,7 @@ fn csharp_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
     let holders: Vec<&Symbol> = tree.named(&test.path, container).collect();
     let is_renamed = holders
         .iter()
-        .any(|holder| has_fixture_arguments(holder) || is_csharp_base(tree, holder));
+        .any(|holder| has_fixture_arguments(holder) || is_base_class(tree, holder));
     let is_generic = holders.iter().any(|holder| {
         let head = tree.declaration(holder).split(['{', ';', ':']).next();
         let after = head.and_then(|head| head.split_once(class));
@@ -130,6 +142,39 @@ fn has_fixture_arguments(class: &Symbol) -> bool {
         matches!(name, "TestFixture" | "TestFixtureSource")
             && !arguments.trim_start().starts_with(')')
     })
+}
+
+/// The filter of a Java test, with the binary name of its class: `$` joins nested
+/// classes. A test in an abstract class or an interface, also in a class nested in
+/// one, runs only in the classes based on that type, so no filter names it.
+fn java_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
+    let holder_of = |symbol: &Symbol| {
+        let mut holders = tree.named(&test.path, symbol.container.as_deref()?);
+        holders.find(|holder| holder.kind == SymbolKind::Container)
+    };
+    let class = holder_of(test)?;
+    let (_, method) = test.qualified_name.rsplit_once('.')?;
+    let is_inherited = |class: &Symbol| {
+        tree.declaration(class)
+            .split_whitespace()
+            .take_while(|word| !matches!(*word, "class" | "record" | "enum"))
+            .any(|word| matches!(word, "abstract" | "interface"))
+    };
+    let mut nested = String::new();
+    let mut at = class;
+    loop {
+        if is_inherited(at) {
+            return None;
+        }
+        if at.container.is_none() {
+            break;
+        }
+        let (_, name) = at.qualified_name.rsplit_once('.')?;
+        nested = format!("${name}{nested}");
+        at = holder_of(at)?;
+    }
+    let outer = &at.qualified_name;
+    Some(TestFilter::JavaMethod(format!("{outer}{nested}#{method}")))
 }
 
 /// The filter of a GoogleTest or CppUTest test, read off the macro that declares

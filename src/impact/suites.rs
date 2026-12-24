@@ -126,7 +126,7 @@ fn encloses(outer: &Symbol, inner: &Symbol) -> bool {
 /// Which classes of one revision extend which others, read once.
 #[derive(Default)]
 pub(super) struct Classes<'a> {
-    /// The C++, C# and Python classes whose head names each word after their own name, as
+    /// The C++, C#, Java and Python classes whose head names each word after their own name, as
     /// path and position in the symbols of the file.
     by_base: BTreeMap<&'a str, Vec<(&'a str, usize)>>,
     /// The Python test classes that something besides their declaration names, and
@@ -146,7 +146,10 @@ impl<'a> Classes<'a> {
                 .filter(|(file, _)| {
                     matches!(
                         file.language,
-                        SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Python
+                        SourceLanguage::Cpp
+                            | SourceLanguage::Csharp
+                            | SourceLanguage::Java
+                            | SourceLanguage::Python
                     )
                 })
         };
@@ -204,17 +207,17 @@ fn alias_target(line: &str) -> Option<&str> {
     (!alias.trim().contains(char::is_whitespace)).then_some(target)
 }
 
-/// Whether another class can run the tests of the C# class `class`: it is abstract,
-/// another class names it as a base, or an alias stands for it.
-#[implements("FR-099-AC-27")]
-pub(super) fn is_csharp_base(tree: &Tree, class: &Symbol) -> bool {
+/// Whether another class can run the tests of the C# or Java class `class`: it is
+/// abstract or an interface, another class names it as a base, or an alias stands for it.
+#[implements("FR-099-AC-27", "FR-099-AC-28")]
+pub(super) fn is_base_class(tree: &Tree, class: &Symbol) -> bool {
     let head = tree.declaration(class).split(['{', ';', ':']).next();
     let name = class.bare_name();
-    head.is_some_and(|head| words(head).any(|word| word == "abstract"))
+    head.is_some_and(|head| words(head).any(|word| matches!(word, "abstract" | "interface")))
         || tree.classes().is_named(name)
         || tree.classes().extending(name).iter().any(|&(path, at)| {
             let other = tree.symbols(path)[at];
-            other.language == SourceLanguage::Csharp
+            other.language == class.language
                 && (other.path != class.path || other.qualified_name != class.qualified_name)
         })
 }
@@ -228,7 +231,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// the source from the class on.
 fn bases<'s>(declaration: &'s str, symbol: &Symbol) -> &'s str {
     let ends: &[char] = match symbol.language {
-        SourceLanguage::Cpp | SourceLanguage::Csharp => &['{', ';'],
+        SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Java => &['{', ';'],
         _ => &[':'],
     };
     declaration
@@ -254,7 +257,10 @@ pub(super) fn tests_of_suite<'a>(
     let mut tests = own_tests(tree, path, nesting, at);
     if !matches!(
         suite.language,
-        SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Python
+        SourceLanguage::Cpp
+            | SourceLanguage::Csharp
+            | SourceLanguage::Java
+            | SourceLanguage::Python
     ) {
         return tests;
     }

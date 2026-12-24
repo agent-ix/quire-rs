@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 mod c_family;
 mod csharp;
+mod java;
 
 /// Quoted ids, as the published module declares them.
 const IDS: &str = r#"((?:\s*"[^"]*"\s*,?)+)"#;
@@ -38,6 +39,8 @@ fn verifies_forms() -> Vec<Value> {
         comment_form("cpp", "trace"),
         json!({"name": "csharp-trace", "language": "csharp", "syntax": "csharp_attribute",
             "pattern": format!(r"Trace\({IDS}\)"), "template": "[Trace({ids})]"}),
+        json!({"name": "java-trace", "language": "java", "syntax": "java_annotation",
+            "pattern": format!(r"@Trace\({IDS}\)"), "template": "@Trace({ {ids} })"}),
     ]
 }
 
@@ -61,6 +64,8 @@ fn registry(dir: &std::path::Path, markers: Vec<Value>) -> Registry {
         comment_form("cpp", "implements"),
         {"name": "csharp-implements", "language": "csharp", "syntax": "csharp_attribute",
             "pattern": format!(r"Implements\({IDS}\)"), "template": "[Implements({ids})]"},
+        {"name": "java-implements", "language": "java", "syntax": "java_annotation",
+            "pattern": format!(r"@Implements\({IDS}\)"), "template": "@Implements({ {ids} })"},
     ]);
     let manifest = json!({
         "name": "impact-languages", "version": "0.1.0", "artifact_types": [],
@@ -1114,7 +1119,7 @@ fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
         "t/a.zsh",
         "t/run-tests",
         "t/cart_test.go",
-        "t/CartTest.java",
+        "t/CartTest.kt",
         "t/CartTests.vb",
         "t/a.c++",
         "T/A.CPP",

@@ -62,6 +62,8 @@ pub enum SourceLanguage {
     Ada,
     /// C# source (`.cs`), when the C# adapter feature is enabled.
     Csharp,
+    /// Java source (`.java`), when the Java adapter feature is enabled.
+    Java,
 }
 
 impl SourceLanguage {
@@ -78,6 +80,7 @@ impl SourceLanguage {
             Self::Lean => "lean",
             Self::Ada => "ada",
             Self::Csharp => "csharp",
+            Self::Java => "java",
         }
     }
 }
@@ -1816,6 +1819,9 @@ pub enum TraceMarkerSyntax {
     /// One attribute of a C# declaration, name and arguments without the brackets
     /// (FR-051-AC-97).
     CsharpAttribute,
+    /// One annotation of a Java declaration, as written with its `@`
+    /// (FR-051-AC-101).
+    JavaAnnotation,
     /// A standalone comment in a supported source file.
     Comment,
 }
@@ -1830,6 +1836,7 @@ impl TraceMarkerSyntax {
             Self::TypescriptWrapper => "typescript_wrapper",
             Self::CMacro => "c_macro",
             Self::CsharpAttribute => "csharp_attribute",
+            Self::JavaAnnotation => "java_annotation",
             Self::Comment => "comment",
         }
     }
@@ -1901,6 +1908,12 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                     && wire.language == SourceLanguage::Csharp =>
             {
                 Some(TraceMarkerSyntax::CsharpAttribute)
+            }
+            Some(value)
+                if value.as_str() == Some("java_annotation")
+                    && wire.language == SourceLanguage::Java =>
+            {
+                Some(TraceMarkerSyntax::JavaAnnotation)
             }
             Some(value) => {
                 return Err(serde::de::Error::custom(format!(

@@ -70,6 +70,20 @@ bumps; once 1.0 ships, semver is strict.
   compiles binds nothing (FR-051-AC-98), and a file that is not read whole is listed as
   unread (FR-051-AC-99). Impact analysis covers C# (FR-099-AC-27).
 
+### Java source symbols (PLAT-2995)
+
+- The opt-in `java-symbols` feature reads `.java` files: types, methods, constructors and
+  the tests of JUnit 4, JUnit 5 and TestNG (FR-051-AC-100). A `trace_tags` form for `java`
+  declares `syntax: java_annotation` and matches one annotation (FR-051-AC-101). A file with
+  a syntax error anywhere is listed as unread; Java 25 `import module` lines are read, but
+  statements before `super(...)` still count as an error (FR-051-AC-102). Impact analysis
+  covers Java (FR-099-AC-28).
+- With the new parser revision, an error in the header or the members of an `enum` or an
+  `interface` that is declared inside a TypeScript function makes that file unread. It was
+  read without that declaration before.
+- A TypeScript interface with an optional property named `abstract` no longer makes its file
+  unread (FR-051-AC-103).
+
 ### Ada and SPARK source symbols (PLAT-2672)
 
 - The opt-in `ada-symbols` feature reads `.ads` and `.adb` files: packages, subprograms
