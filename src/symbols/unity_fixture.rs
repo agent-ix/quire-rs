@@ -1,4 +1,4 @@
-//! The macros of the Unity fixture extension (FR-051-AC-100).
+//! The macros of the Unity fixture extension (FR-051-AC-104).
 //!
 //! The C grammar reads no `TEST(group, name) { }`, so each such head is replaced
 //! by the head of a function of the same length before the parse. No macro is
@@ -37,7 +37,7 @@ pub(super) struct Fixture {
 /// Read `text`, a C file, where it includes `unity_fixture.h`: the text to parse,
 /// and the definitions by the byte at which each starts. Every byte keeps its
 /// place.
-#[implements("FR-051-AC-100")]
+#[implements("FR-051-AC-104")]
 pub(super) fn find(text: &str) -> (Cow<'_, str>, BTreeMap<usize, Fixture>) {
     let mut fixtures = BTreeMap::new();
     if !text.contains("unity_fixture.h") {

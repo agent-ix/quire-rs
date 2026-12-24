@@ -333,12 +333,14 @@ pub struct FieldDecl {
     pub constraints: Option<Vec<Constraint>>,
 }
 
-/// The nine kernel scalars (filament-core-data#35).
+/// The kernel scalars: the members of semantic-core's `KernelScalar` (FR-070-AC-15).
 pub const KERNEL_SCALARS: &[&str] = &[
     "UUID",
     "Boolean",
     "Integer",
     "Decimal",
+    "Float32",
+    "Float64",
     "String",
     "Timestamp",
     "Duration",
@@ -347,7 +349,7 @@ pub const KERNEL_SCALARS: &[&str] = &[
 ];
 
 /// Kernel scalars a `unit` may qualify.
-pub const UNIT_TARGETS: &[&str] = &["Integer", "Decimal", "Duration"];
+pub const UNIT_TARGETS: &[&str] = &["Integer", "Decimal", "Float32", "Float64", "Duration"];
 
 pub fn is_identifier(token: &str) -> bool {
     let mut chars = token.chars();

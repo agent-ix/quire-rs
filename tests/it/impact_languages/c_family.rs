@@ -300,7 +300,7 @@ mod with_extractors {
     const FIXTURE: &str = "#include \"unity_fixture.h\"\n\nTEST_GROUP(Cart);\n\nTEST_SETUP(Cart)\n{\n  reset();\n}\n\nTEST_TEAR_DOWN(Cart)\n{\n}\n\n// trace: FR-001-AC-1\nTEST(Cart, Works)\n{\n  TEST_ASSERT_TRUE(1);\n}\n\n// trace: FR-009-AC-1\nTEST(Cart, Other) { TEST_ASSERT(1); }\n\n// trace: FR-001-AC-1\nIGNORE_TEST(Cart, Later)\n{\n}\n";
     const FIXTURE_RUNNER: &str = "#include \"unity_fixture.h\"\n\nTEST_GROUP_RUNNER(Cart)\n{\n  RUN_TEST_CASE(Cart, Works);\n  RUN_TEST_CASE(Cart, Other);\n}\n";
 
-    #[trace("FR-099-AC-28")]
+    #[trace("FR-099-AC-29")]
     #[test]
     fn a_unity_fixture_test_is_selected_by_its_id() {
         let source = "#include \"unity_fixture.h\"\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n";
@@ -310,7 +310,7 @@ mod with_extractors {
         assert!(report.selection_complete, "{:?}", report.findings);
     }
 
-    #[trace("FR-099-AC-28", "FR-051-AC-68")]
+    #[trace("FR-099-AC-29", "FR-051-AC-68")]
     #[test]
     fn a_unity_fixture_test_inside_a_linkage_guard_is_selected() {
         let source = "#include \"unity_fixture.h\"\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n#ifdef __cplusplus\n}\n#endif\n";
@@ -341,7 +341,7 @@ mod with_extractors {
         }
     }
 
-    #[trace("FR-099-AC-28", "FR-099-AC-19")]
+    #[trace("FR-099-AC-29", "FR-099-AC-19")]
     #[test]
     fn a_unity_fixture_file_is_read_in_full() {
         let files = [("t/cart.c", FIXTURE), ("t/cart_runner.c", FIXTURE_RUNNER)];
@@ -363,7 +363,7 @@ mod with_extractors {
         assert_eq!(unlinked(&report), Vec::<&str>::new());
     }
 
-    #[trace("FR-099-AC-28")]
+    #[trace("FR-099-AC-29")]
     #[test]
     fn a_change_of_a_fixture_hook_selects_the_tests_of_its_group() {
         let head = [("t/cart.c", FIXTURE), ("t/cart_runner.c", FIXTURE_RUNNER)];
@@ -392,7 +392,7 @@ mod with_extractors {
         );
     }
 
-    #[trace("FR-099-AC-28", "FR-099-AC-23")]
+    #[trace("FR-099-AC-29", "FR-099-AC-23")]
     #[test]
     fn a_fixture_test_that_is_not_counted_leaves_the_selection_incomplete() {
         let conditional =

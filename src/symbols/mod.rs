@@ -47,9 +47,12 @@ mod csharp_branches;
     feature = "c-symbols",
     feature = "cpp-symbols",
     feature = "ada-symbols",
-    feature = "csharp-symbols"
+    feature = "csharp-symbols",
+    feature = "java-symbols"
 ))]
 pub(crate) mod descent;
+#[cfg(feature = "java-symbols")]
+pub(crate) mod java;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 pub(crate) mod macro_marks;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -183,14 +186,15 @@ pub struct Symbol {
     /// Syntax-node candidates owned by this declaration, in source order: the
     /// outer Rust attributes, the Python or TypeScript decorators attached to it,
     /// the callee calls of a TypeScript wrapper chain (FR-062), the macro marks
-    /// above a C or C++ definition (FR-051-AC-91), or the C# attributes on it
-    /// (FR-051-AC-97).
+    /// above a C or C++ definition (FR-051-AC-91), or the C# attributes or Java
+    /// annotations on it (FR-051-AC-97, FR-051-AC-101).
     pub attributes: Vec<SourceAttribute>,
     /// The structural `implements` syntax this declaration's position admits
     /// (FR-062): `python_decorator` for a Python `def` or `class`,
     /// `typescript_decorator` for a class or method, `typescript_wrapper` for a
     /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition,
-    /// `csharp_attribute` for a C# declaration other than a namespace. `None` where the language declares no
+    /// `csharp_attribute` for a C# declaration other than a namespace, `java_annotation` for a Java
+    /// declaration. `None` where the language declares no
     /// structural position (a TypeScript `function` declaration, a `describe` suite,
     /// the file's module container, Rust).
     pub position: Option<TraceMarkerSyntax>,
@@ -279,6 +283,7 @@ impl Symbol {
             | SourceLanguage::C
             | SourceLanguage::Cpp
             | SourceLanguage::Csharp
+            | SourceLanguage::Java
             | SourceLanguage::Ada => ".",
             // A shell function is named by its own name alone, and the name
             // may itself contain `.` (FR-051-AC-35).
@@ -349,7 +354,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` / `csharp-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` / `csharp-symbols` / `java-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -442,7 +447,8 @@ pub(crate) struct RawSymbol {
     "FR-051-AC-58",
     "FR-051-AC-60",
     "FR-051-AC-94",
-    "FR-051-AC-96"
+    "FR-051-AC-96",
+    "FR-051-AC-100"
 )]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
@@ -460,6 +466,7 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         Some("lean") => Some(SourceLanguage::Lean),
         Some("ads" | "adb") => Some(SourceLanguage::Ada),
         Some("cs") => Some(SourceLanguage::Csharp),
+        Some("java") => Some(SourceLanguage::Java),
         _ => None,
     }
 }
@@ -852,7 +859,8 @@ impl SymbolExtraction {
         not(feature = "c-symbols"),
         not(feature = "cpp-symbols"),
         not(feature = "ada-symbols"),
-        not(feature = "csharp-symbols")
+        not(feature = "csharp-symbols"),
+        not(feature = "java-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -1001,6 +1009,13 @@ impl SymbolExtraction {
             })),
             #[cfg(not(feature = "csharp-symbols"))]
             SourceLanguage::Csharp => {
+                self.record_unavailable(language);
+                None
+            }
+            #[cfg(feature = "java-symbols")]
+            SourceLanguage::Java => Some(java::parse(&source)),
+            #[cfg(not(feature = "java-symbols"))]
+            SourceLanguage::Java => {
                 self.record_unavailable(language);
                 None
             }

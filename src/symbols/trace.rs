@@ -1705,7 +1705,11 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
 fn reads_attached_nodes(language: SourceLanguage) -> bool {
     matches!(
         language,
-        SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Ada
+        SourceLanguage::C
+            | SourceLanguage::Cpp
+            | SourceLanguage::Csharp
+            | SourceLanguage::Java
+            | SourceLanguage::Ada
     )
 }
 
@@ -1764,7 +1768,8 @@ fn bind_implements(
                 | crate::traceability::TraceMarkerSyntax::TypescriptDecorator
                 | crate::traceability::TraceMarkerSyntax::TypescriptWrapper
                 | crate::traceability::TraceMarkerSyntax::CMacro
-                | crate::traceability::TraceMarkerSyntax::CsharpAttribute),
+                | crate::traceability::TraceMarkerSyntax::CsharpAttribute
+                | crate::traceability::TraceMarkerSyntax::JavaAnnotation),
             ) => {
                 if symbol.position == Some(structural) {
                     symbol
@@ -1787,7 +1792,10 @@ fn bind_implements(
             }
             None if matches!(
                 symbol.language,
-                SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Csharp
+                SourceLanguage::C
+                    | SourceLanguage::Cpp
+                    | SourceLanguage::Csharp
+                    | SourceLanguage::Java
             ) =>
             {
                 Vec::new()
@@ -2436,6 +2444,7 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         | SourceLanguage::C
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
+        | SourceLanguage::Java
         | SourceLanguage::Ada => None,
     }
 }
@@ -2455,6 +2464,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         | SourceLanguage::C
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
+        | SourceLanguage::Java
         | SourceLanguage::Ada => span.to_string(),
     }
 }
@@ -2658,7 +2668,8 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
     "FR-051-AC-78",
     "FR-051-AC-82",
     "FR-051-AC-91",
-    "FR-051-AC-97"
+    "FR-051-AC-97",
+    "FR-051-AC-101"
 )]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
@@ -2705,7 +2716,9 @@ fn marker_candidates<'a>(
             symbol.tag_comments.iter().map(of(Place::Text)).collect()
         }
         SourceLanguage::Ada => symbol.tag_comments.iter().map(of(Place::Comment)).collect(),
-        SourceLanguage::Csharp => symbol.attributes.iter().map(of(Place::Whole)).collect(),
+        SourceLanguage::Csharp | SourceLanguage::Java => {
+            symbol.attributes.iter().map(of(Place::Whole)).collect()
+        }
         SourceLanguage::C | SourceLanguage::Cpp
             if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro) =>
         {

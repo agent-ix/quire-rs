@@ -275,6 +275,42 @@ fn optional_abstract_property_preserves_typescript_matrix_binding() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[trace("FR-051-AC-103")]
+// The body of an interface is an object type, also inside a function.
+#[test]
+fn an_optional_abstract_property_of_an_interface_keeps_the_file() {
+    for source in [
+        "interface A { abstract?: boolean }\nfunction after() {}\n",
+        "function f() { interface A { abstract?: boolean } }\nfunction after() {}\n",
+        "interface A { abstract?: boolean }\ninterface B { abstract?: boolean }\nfunction after() {}\n",
+        "type A = { abstract?: boolean; b: { abstract?: string } };\nfunction after() {}\n",
+    ] {
+        let language = quire_rs::traceability::SourceLanguage::Typescript;
+        let extraction = quire_rs::symbols::extract_file("src/a.ts", language, source);
+        let mut symbols = extraction.symbols.iter();
+        assert!(
+            symbols.any(|s| s.qualified_name.ends_with("after")),
+            "{source}"
+        );
+    }
+}
+
+#[trace("FR-051-AC-103")]
+// The recovery of `abstract?:` hides no other error of an enum or an interface.
+#[test]
+fn a_second_error_beside_an_abstract_property_is_unread() {
+    for source in [
+        "function f() { interface A { abstract?: boolean } enum E { A, , B } }\n",
+        "function f() { interface A { abstract?: boolean } interface B { ??? } }\n",
+        "interface A { abstract?: boolean }\ninterface B { abstract?: : boolean }\n",
+    ] {
+        let language = quire_rs::traceability::SourceLanguage::Typescript;
+        let extraction = quire_rs::symbols::extract_file("src/a.ts", language, source);
+        assert_eq!(extraction.symbols.len(), 0, "{source}");
+        assert_eq!(extraction.diagnostics.len(), 1, "{source}");
+    }
+}
+
 #[trace("FR-050-AC-48")]
 // A malformed optional property must keep the parser diagnostic even when
 // the first diagnostic points at the otherwise recoverable `abstract?` token.

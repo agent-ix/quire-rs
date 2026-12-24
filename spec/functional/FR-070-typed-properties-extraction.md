@@ -108,12 +108,13 @@ Form recognition:
 
 Type cells, resolved in this precedence:
 
-1. A kernel scalar name (`UUID`, `Boolean`, `Integer`, `Decimal`, `String`,
-   `Timestamp`, `Duration`, `Bytes`, `JsonObject`) maps to that target;
+1. A kernel scalar name (`UUID`, `Boolean`, `Integer`, `Decimal`, `Float32`,
+   `Float64`, `String`, `Timestamp`, `Duration`, `Bytes`, `JsonObject`; the
+   closed set of the embedded `KernelScalar` schema) maps to that target;
    `Decimal(p,s)` adds `decimal: { precision, scale }`; bare `Decimal` is the
    error `agent-ix.semantic-core.MISSING_DECIMAL_POLICY`; `<Name> [<unit>]`
    adds `unit` and is `agent-ix.semantic-core.UNIT_NOT_ALLOWED` when the
-   target is not `Integer`, `Decimal`, or `Duration`.
+   target is not `Integer`, `Decimal`, `Float32`, `Float64`, or `Duration`.
 2. A bundle object whose `id` equals the token.
 3. A bundle object one of whose `names` equals the token; two objects
    matching is the error `semantic.ambiguous-type` naming both.
@@ -286,6 +287,7 @@ with `semantic.internal-invalid-decl`, never be dropped.
 | FR-070-AC-12 | Under a bundle whose artifact `ms` has `object: unit` and whose artifact `Span` has `object: entity`, a `Type` cell `Quantity<ms>` yields the target `ix://<org>/<repo>/type/ms`; a unit artifact whose title is `Millisecond` resolves from `Quantity<Millisecond>` to the same target; `Quantity<hour>` (no artifact), `Quantity<Span>` (an entity) and `Quantity<ms>` under an empty index yield the placeholder `ix://<org>/<repo>/unresolved/hour`, `.../Span` and `.../ms` with `semantic.unresolved-type` reasons `unknown-token`, `unknown-token` and `no-bundle-index`; two unit artifacts both named `Millisecond` yield `semantic.ambiguous-type` naming both; a bare `Quantity` cell resolves by steps 2..5. | Test |
 | FR-070-AC-13 | Each of these `Type` cells yields exactly the stated verdict at the row, with `fields` `unavailable` (`row-errors`): `Quantity<>`, `Quantity< ms >`, `Quantity<m-s>`, `Quantity<Quantity<ms>>`, `Quantity<ms>x`, `Quantity<ms>(1,2)`, `Quantity<a::b::c>`, `Quantity<::ms>`, `Quantity<acme::ms>` and `Quantity<acme/rpc::>` yield `semantic.invalid-type-token`; `Quantity<ms> [s]` yields `agent-ix.semantic-core.UNIT_NOT_ALLOWED`; a `ref item r : Clock` and a `ref item r : Quantity<ms>` yield `semantic.sysml-outside-subset` at the fence line; the resolution reads only the `BundleIndex`, with no filesystem or network read. | Test |
 | FR-070-AC-14 | Under a module whose `imports` name `acme/time-units` and `acme/other-units`, and a `BundleIndex` whose `importedArtifacts` hold unit `ms` of package `acme/time-units` (title `Millisecond`), unit `ms` of package `acme/other-units`, and dimension `Time` of `acme/time-units`, and whose own bundle holds unit `s`: `Quantity<s>` yields `ix://<org>/<repo>/type/s`; `Quantity<Millisecond>` yields `ix://acme/time-units/type/ms`; `Quantity<acme/time-units::ms>` yields `ix://acme/time-units/type/ms` and `Quantity<acme/other-units::ms>` yields `ix://acme/other-units/type/ms`; the bare `Quantity<ms>` yields `semantic.ambiguous-type` naming both packages; once the own bundle also holds a unit `ms`, bare `Quantity<ms>` yields the own identity; `Quantity<acme/time-units::Time>` (a dimension) and `Quantity<acme/none::ms>` (package not in `imports`) yield the placeholder with `unknown-token`, and a package in `imports` (for example `acme/missing`) that no corpus provides yields `import-unresolved`; a dimension token `Time` yields `ix://acme/time-units/type/Time`, and a dimension `Time` also held by the own bundle yields the own identity, distinct from the imported one in the same record; with `importedArtifacts` absent and a non-empty own bundle, `Quantity<acme/time-units::ms>` yields the placeholder with `import-unresolved`; under an entirely empty index every unresolved token, qualified or bare, has the single reason `no-bundle-index`: `Quantity<acme/time-units::ms>` (package in `imports`), `Quantity<acme/none::ms>` (package not in `imports`) and `Quantity<ms>` each yield the placeholder with `no-bundle-index` and never `unknown-token` or `import-unresolved`. | Test |
+| FR-070-AC-15 | The engine's kernel scalar names are exactly the members of the `enum` in the embedded semantic-core `KernelScalar` schema. A `Float32` or `Float64` `Type` cell, with or without a unit, and an operation parameter or `Returns:` of either, resolves to that `KernelScalar` with no diagnostic; `Float65` is `semantic.unresolved-type`. | Test |
 
 ## Dependencies
 

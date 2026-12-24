@@ -211,6 +211,8 @@ shell-symbols = ["dep:quire-code-extraction", "quire-code-extraction/bash"]
 ada-symbols = ["dep:quire-code-extraction", "quire-code-extraction/ada"]
 # The C# adapter (FR-051-AC-96), opt-in like C and C++.
 csharp-symbols = ["dep:quire-code-extraction", "quire-code-extraction/csharp"]
+# The Java adapter (FR-051-AC-100), opt-in like C and C++.
+java-symbols = ["dep:quire-code-extraction", "quire-code-extraction/java"]
 # Keep the Lean grammar off the filesystem-free wasm build.
 # Measurement-only. Re-enables the `ac:no-observable-outcome` check CR-014
 # retired, so it can be re-measured over the corpus with the mechanical fixes

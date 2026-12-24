@@ -710,7 +710,7 @@ impl Reading<'_> {
     }
 
     /// The symbol of the definition that the fixture macro `fixture` heads.
-    #[implements("FR-051-AC-100")]
+    #[implements("FR-051-AC-104")]
     fn visit_fixture(
         &self,
         place: Place<'_, '_>,

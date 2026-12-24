@@ -637,80 +637,43 @@ fn method_decorators(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute>
 /// `ERROR` node in an otherwise valid type literal. The parser tree remains
 /// useful for symbol extraction, while malformed declarations must continue to
 /// produce the adapter's per-file diagnostic.
+/// Whether the parser diagnostic at `line` and `column` points at such a
+/// property and every other declaration-structure error is one too.
+///
+/// `ParsedFile::diagnostic` reports only the first structural error. Requiring
+/// every other structural error to be such a property keeps a later malformed
+/// declaration from being hidden by the recovery for this token. Errors inside
+/// executable function bodies retain the parser crate's existing per-file
+/// tolerance.
+#[implements("FR-051-AC-75", "FR-051-AC-103")]
 fn is_recoverable_optional_abstract_property(
     root: Node,
     source: &str,
     line: u32,
     column: u32,
 ) -> bool {
-    let row = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
-    let column = usize::try_from(column).unwrap_or(usize::MAX);
-    let Some(line_text) = source.lines().nth(row) else {
-        return false;
-    };
-    let property_start = line_text.match_indices("abstract?").find_map(|(start, _)| {
-        (start <= column && column < start + "abstract?".len()).then_some(start)
-    });
-    let Some(property_start) = property_start else {
-        return false;
-    };
-    if property_start > 0
-        && matches!(
-            line_text.as_bytes()[property_start - 1],
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$'
-        )
-    {
-        return false;
-    }
-    let property_tail = line_text[property_start + "abstract?".len()..].trim_start();
-    let Some(type_start) = property_tail.strip_prefix(':').map(str::trim_start) else {
-        return false;
-    };
-    if type_start.is_empty() || matches!(type_start.as_bytes()[0], b':' | b';' | b'}' | b',' | b'=')
-    {
-        return false;
-    }
-
-    if !is_in_object_type(root, row, column) {
-        return false;
-    }
-
-    // Tree-sitter includes the colon in this recoverable ERROR node.
-    let property_end = property_start + "abstract?:".len();
-    !has_other_declaration_structure_error(root, source, row, property_start, property_end)
-}
-
-/// Whether a declaration-structure error exists outside the one parser error
-/// caused by TypeScript's reserved `abstract` property token.
-///
-/// `ParsedFile::diagnostic` reports only the first structural error. Requiring
-/// every other structural error to be absent keeps a later malformed
-/// declaration from being hidden by the recovery for this one token. Errors
-/// inside executable function bodies retain the parser crate's existing
-/// per-file tolerance.
-#[implements("FR-051-AC-75")]
-fn has_other_declaration_structure_error(
-    root: Node,
-    source: &str,
-    allowed_row: usize,
-    allowed_start: usize,
-    allowed_end: usize,
-) -> bool {
     /// Which children stand inside an executable body.
+    #[derive(Clone, Copy)]
     enum InBody<'t> {
         All(bool),
         Only(Option<Node<'t>>),
     }
+    let row = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+    let column = usize::try_from(column).unwrap_or(usize::MAX);
+    let mut pointed_at = false;
     let mut found = false;
-    descend(root, InBody::All(false), |place, here| {
+    descend(root, (InBody::All(false), false), |place, here| {
         let node = place.node();
         if !node.has_error() {
             return Below::Nothing;
         }
-        let inside_executable_body = match here {
-            InBody::All(inside) => *inside,
-            InBody::Only(body) => *body == Some(node),
+        let (body, in_object_type) = *here;
+        let inside_executable_body = match body {
+            InBody::All(inside) => inside,
+            InBody::Only(body) => body == Some(node),
         };
+        let in_object_type =
+            in_object_type || matches!(node.kind(), "object_type" | "interface_body");
 
         let is_executable = matches!(
             node.kind(),
@@ -724,72 +687,58 @@ fn has_other_declaration_structure_error(
         let is_declaration = is_executable
             || matches!(
                 node.kind(),
-                "class_declaration" | "class" | "internal_module"
+                "class_declaration"
+                    | "class"
+                    | "internal_module"
+                    | "enum_declaration"
+                    | "interface_declaration"
             );
         if is_declaration || !inside_executable_body {
             let mut cursor = node.walk();
-            found = node.children(&mut cursor).any(|child| {
-                (child.is_error() || child.is_missing())
-                    && !is_allowed_abstract_error(
-                        child,
-                        source,
-                        allowed_row,
-                        allowed_start,
-                        allowed_end,
-                    )
-            });
-            if found {
-                return Below::Stop;
+            for child in node.children(&mut cursor) {
+                if !child.is_error() && !child.is_missing() {
+                    continue;
+                }
+                if !in_object_type || !is_abstract_property_error(child, source) {
+                    found = true;
+                    return Below::Stop;
+                }
+                let start = child.start_position();
+                pointed_at |= start.row == row
+                    && (start.column..start.column + "abstract?".len()).contains(&column);
             }
         }
-        Below::All(if is_declaration {
-            let body = node.child_by_field_name("body");
-            InBody::Only(body.filter(|_| is_executable))
-        } else {
-            InBody::All(inside_executable_body)
-        })
+        Below::All((
+            if is_declaration {
+                let body = node.child_by_field_name("body");
+                InBody::Only(body.filter(|_| is_executable))
+            } else {
+                InBody::All(inside_executable_body)
+            },
+            in_object_type,
+        ))
     });
-    found
+    pointed_at && !found
 }
 
-fn is_allowed_abstract_error(
-    node: Node,
-    source: &str,
-    allowed_row: usize,
-    allowed_start: usize,
-    allowed_end: usize,
-) -> bool {
-    if !node.is_error() {
+/// Whether `node` is the error that the grammar reports for a property
+/// `abstract?:` with a type after it.
+fn is_abstract_property_error(node: Node, source: &str) -> bool {
+    if !node.is_error() || node.utf8_text(source.as_bytes()) != Ok("abstract?:") {
         return false;
     }
-    let start = node.start_position();
-    let end = node.end_position();
-    start.row == allowed_row
-        && end.row == allowed_row
-        && start.column >= allowed_start
-        && end.column <= allowed_end
-        && node
-            .utf8_text(source.as_bytes())
-            .is_ok_and(|text| text == "abstract?:")
-}
-
-/// Whether an object type holds the innermost node at `row` and `column`.
-fn is_in_object_type(root: Node, row: usize, column: usize) -> bool {
-    let at = (row, column);
-    let holds = |node: &Node| {
-        let (start, end) = (node.start_position(), node.end_position());
-        at >= (start.row, start.column) && at < (end.row, end.column)
-    };
-    let mut current = Some(root).filter(holds);
-    while let Some(node) = current {
-        if node.kind() == "object_type" {
-            return true;
-        }
-        let mut cursor = node.walk();
-        let inner = node.children(&mut cursor).find(holds);
-        current = inner;
-    }
-    false
+    let is_part_of_a_word = source[..node.start_byte()]
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    let type_start = source[node.end_byte()..]
+        .split('\n')
+        .next()
+        .unwrap_or_default()
+        .trim_start();
+    !is_part_of_a_word
+        && !type_start.is_empty()
+        && !type_start.starts_with([':', ';', '}', ',', '='])
 }
 
 /// The lexical scope of a place: what groups its declarations, and what names
