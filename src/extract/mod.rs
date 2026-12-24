@@ -363,6 +363,7 @@ fn walk_children_at_level(
     }
 }
 
+#[implements("FR-011-AC-24")]
 fn push_heading_unit(
     parent_doc: &QuireDocument,
     section: &QuireSection,
@@ -375,7 +376,11 @@ fn push_heading_unit(
     );
     m.insert(
         "content".to_string(),
-        Value::String(section.content.trim().to_string()),
+        Value::String(
+            locator::section_text(parent_doc, section)
+                .trim()
+                .to_string(),
+        ),
     );
     out.push(UnitContext {
         fields: m,

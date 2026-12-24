@@ -21,6 +21,9 @@ bumps; once 1.0 ships, semver is strict.
   (FR-011-AC-24). It stopped at the first deeper heading, so an authored subsection was
   absent from the extraction record with no diagnostic. A section with no deeper
   heading reads as before.
+- The `content` of a `heading` iteration unit holds the unit's subsections the same way.
+- A value is a `{{…}}` placeholder only when it is markers and whitespace alone. One that
+  began with a marker and ended with another was dropped with the text between them.
 - The wider value is what `extract`, the record checks and the `matches`, `choices`,
   `id_pattern` and `regex` rules of that locator see.
 - A required section whose text is all under deeper headings now passes. One that holds

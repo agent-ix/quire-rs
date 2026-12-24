@@ -1,8 +1,9 @@
 //! A `section_body` value is the whole authored section: it ends at the next
-//! heading of its own level or above (FR-011-AC-24), and its heading lines are
-//! not content (FR-032-AC-15).
+//! heading of its own level or above, and its heading lines are
+//! not content.
 
 use std::fs;
+use std::path::Path;
 
 use ix_trace_rs::trace;
 use quire_rs::{
@@ -70,21 +71,35 @@ fn an_iteration_unit_reads_its_own_subsections_only() {
     );
     let details: Vec<&Value> = found.iter().map(|record| &record["detail"]).collect();
     assert_eq!(details, ["first\n\n##### More\n\nmore", "second"]);
+    let contents: Vec<&Value> = found.iter().map(|record| &record["content"]).collect();
+    assert_eq!(
+        contents,
+        [
+            "#### Detail\n\nfirst\n\n##### More\n\nmore",
+            "#### Detail\n\nsecond"
+        ]
+    );
+}
+
+/// The module whose `plan` requires an `Assessment` section.
+fn plan_module(root: &Path) -> Registry {
+    fs::write(
+        root.join("manifest.yaml"),
+        "name: section-bodies\nversion: 0.1.0\nartifact_types:\n- name: plan\n\
+         \x20 data_schema: {type: object}\n  body_extraction:\n    yield_pattern:\n      match:\n\
+         \x20       assessment: {from: section_body, after_heading: Assessment, required: true}\n",
+    )
+    .expect("write");
+    let registry = Registry::load_module(root).expect("module loads");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    registry
 }
 
 #[trace("FR-032-AC-15")]
 #[test]
 fn heading_lines_alone_do_not_fill_a_required_section() {
     let dir = tempfile::tempdir().expect("tempdir");
-    fs::write(
-        dir.path().join("manifest.yaml"),
-        "name: section-bodies\nversion: 0.1.0\nartifact_types:\n- name: plan\n\
-         \x20 data_schema: {type: object}\n  body_extraction:\n    yield_pattern:\n      match:\n\
-         \x20       assessment: {from: section_body, after_heading: Assessment, required: true}\n",
-    )
-    .expect("write");
-    let registry = Registry::load_module(dir.path()).expect("module loads");
-    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    let registry = plan_module(dir.path());
     let plan = registry.archetype("plan").expect("plan");
 
     for (section, expected) in [
@@ -108,5 +123,41 @@ fn heading_lines_alone_do_not_fill_a_required_section() {
             .map(|error| error.reason)
             .collect();
         assert_eq!(found, Vec::from_iter(expected), "{section:?}");
+    }
+}
+
+#[trace("FR-011-AC-17", "FR-032-AC-7")]
+#[test]
+fn a_value_that_starts_and_ends_with_a_marker_keeps_the_text_between_them() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let registry = plan_module(dir.path());
+    let plan = registry.archetype("plan").expect("plan");
+    for (section, kept) in [
+        (
+            "{{owner}} decides.\n\n### Templates\n\nEvery form ends with {{notice}}",
+            true,
+        ),
+        ("{{owner}} decides, then {{deputy}}", true),
+        ("{{assessment}}", false),
+        ("{{owner}}\n\n{{deputy}}", false),
+    ] {
+        let text = format!("---\nid: PLN-001\ntype: plan\n---\n\n## Assessment\n\n{section}\n");
+        let found = records(
+            "yield_pattern:\n  match:\n    id: {from: frontmatter_field, path: [id]}\n\
+             \x20   assessment: {from: section_body, after_heading: Assessment}\n",
+            &text,
+        );
+        assert_eq!(
+            found[0].get("assessment"),
+            kept.then(|| json!(section)).as_ref(),
+            "{section:?}"
+        );
+        let reasons: Vec<ValidationReason> = validate_document(plan, &text)
+            .errors
+            .iter()
+            .map(|error| error.reason)
+            .collect();
+        let expected = (!kept).then_some(ValidationReason::Placeholder);
+        assert_eq!(reasons, Vec::from_iter(expected), "{section:?}");
     }
 }

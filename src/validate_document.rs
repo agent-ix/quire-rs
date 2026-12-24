@@ -1650,9 +1650,8 @@ fn is_placeholder(text: &str) -> bool {
     if WHOLE_VALUE_SENTINELS.contains(&lower.as_str()) {
         return true;
     }
-    // Unresolved Jinja mustache: the whole content is one `{{...}}`.
-    let stripped = lower.trim();
-    if stripped.starts_with("{{") && stripped.ends_with("}}") {
+    // Unresolved Jinja mustache: the content is `{{...}}` markers alone.
+    if crate::extract::locator::is_whole_value_mustache(text) {
         return true;
     }
     // A value whose content begins with a sentinel keyword (e.g.

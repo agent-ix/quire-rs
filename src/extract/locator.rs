@@ -676,15 +676,25 @@ fn eval_unfiltered<'a>(
     }
 }
 
-/// FR-011-AC-17 / FR-032: a resolved value whose trimmed content is a
-/// single unresolved `{{ … }}` template marker is a placeholder. On the
+/// FR-011-AC-17 / FR-032: a resolved value whose trimmed content is unresolved
+/// `{{ … }}` template markers and whitespace alone is a placeholder. On the
 /// **extract** path it contributes no value (the key is omitted); at
-/// **validate** time it surfaces as reason `placeholder`. A `{{…}}` token
-/// embedded inside otherwise substantive content does NOT trigger the
-/// rule — only a whole-value marker does. Shared so both postures agree.
+/// **validate** time it surfaces as reason `placeholder`. A value with any
+/// other text is content, a marker at its start and its end included. Shared so
+/// both postures agree.
+#[implements("FR-011-AC-17")]
 pub fn is_whole_value_mustache(s: &str) -> bool {
-    let t = s.trim();
-    t.starts_with("{{") && t.ends_with("}}") && t.len() >= 4
+    let mut rest = s.trim();
+    if rest.is_empty() {
+        return false;
+    }
+    while let Some(marker) = rest.strip_prefix("{{") {
+        let Some((_, after)) = marker.split_once("}}") else {
+            return false;
+        };
+        rest = after.trim_start_matches('}').trim_start();
+    }
+    rest.is_empty()
 }
 
 fn apply_regex(values: Vec<Located>, pattern: Option<&str>) -> Vec<Located> {
@@ -754,7 +764,7 @@ fn eval_section_body(doc: &QuireDocument, heading: &str) -> Vec<Located> {
 /// the next heading of its level or above, deeper headings included. A
 /// [`QuireSection::content`] ends at the next heading of any level.
 #[implements("FR-011-AC-24")]
-fn section_text<'d>(doc: &'d QuireDocument, section: &'d QuireSection) -> &'d str {
+pub(super) fn section_text<'d>(doc: &'d QuireDocument, section: &'d QuireSection) -> &'d str {
     if section.children.is_empty() {
         return &section.content;
     }
