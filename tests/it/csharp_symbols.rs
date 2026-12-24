@@ -11,7 +11,7 @@ fn form(name: &str) -> Value {
         "[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9]+)*-[A-Za-z0-9]*[0-9][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*";
     json!({"name": format!("csharp-{name}"), "language": "csharp", "syntax": "csharp_attribute",
         "pattern": format!(
-            r#"\A(?:(?:global::)?IxTrace\.)?{name}(?:Attribute)?\s*\(\s*("{id}"(?:\s*,\s*"{id}")*)\s*\)\z"#),
+            r#"\A(?:(?:global::)?Marks\.)?{name}(?:Attribute)?\s*\(\s*("{id}"(?:\s*,\s*"{id}")*)\s*\)\z"#),
         "template": format!("[{name}({{ids}})]")})
 }
 
@@ -237,7 +237,7 @@ static class Extra { extension(string s) { public int Size() => 1; } }
         let source = r#"namespace Plant;
 [Implements("FR-1-AC-1"), Serializable]
 // between
-[global::IxTrace.ImplementsAttribute("FR-1-AC-2")]
+[global::Marks.ImplementsAttribute("FR-1-AC-2")]
 public class Pump
 {
     [Implements("FR-2")] public Pump() { }
@@ -248,7 +248,7 @@ public class Pump
     public void Start() { [Implements("FR-7")] int Half() => 1; }
     [Fact, Trace("FR-8")] public void Starts() { }
     [Trace("FR-9")]
-    [IxTrace.Trace("TC-1")]
+    [Marks.Trace("TC-1")]
     [TestCase<int>(1)]
     public void Stops() { }
 }

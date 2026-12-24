@@ -230,6 +230,15 @@ fn both(a: Option<bool>, b: Option<bool>) -> Option<bool> {
     }
 }
 
+/// Whether every value is true, where `None` is not decided.
+fn all(values: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+    let mut all = Some(true);
+    for value in values {
+        all = both(all, value);
+    }
+    all
+}
+
 /// The value of a condition that is the same in every build. Parentheses around more
 /// than one operand, `==` and `!=` leave it undecided.
 #[implements("FR-051-AC-96")]
@@ -247,11 +256,8 @@ fn decide(condition: &str, names: &BTreeMap<&str, Option<bool>>) -> Option<bool>
         let negated = text.matches('!').count() % 2 == 1;
         value.map(|value| value != negated)
     };
-    let none_holds = condition.split("||").fold(Some(true), |none, term| {
-        let holds = term.split("&&").map(operand).fold(Some(true), both);
-        both(none, holds.map(|holds| !holds))
-    });
-    none_holds.map(|none| !none)
+    let fails = |term: &str| all(term.split("&&").map(operand)).map(|holds| !holds);
+    all(condition.split("||").map(fails)).map(|none_holds| !none_holds)
 }
 
 /// The end of the line of code at `at`, after every string and comment that starts on

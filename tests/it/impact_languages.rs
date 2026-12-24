@@ -1111,7 +1111,7 @@ fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
         "t/run-tests",
         "t/cart_test.go",
         "t/CartTest.java",
-        "t/CartTests.cs",
+        "t/CartTests.vb",
         "t/a.c++",
         "T/A.CPP",
         "t/a.unknown",

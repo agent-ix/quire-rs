@@ -42,7 +42,8 @@ mod with_extractor {
             report.selected_tests[0].filter,
             TestFilter::DotnetTestFilter("FullyQualifiedName~PumpTests.Starts".into())
         );
-        assert_eq!(unlinked(&report), [""; 0]);
+        // The class has no mark of its own; the namespace needs none.
+        assert_eq!(unlinked(&report), ["Plant.Pump"]);
     }
 
     #[trace("FR-099-AC-27")]
