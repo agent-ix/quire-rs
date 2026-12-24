@@ -14,6 +14,11 @@ relationships:
 
 ## Description
 
+> **CR note (2026-12-23, PLAT-2752):** not built. The engine loads no crosswalk
+> set file and refuses the manifest key `crosswalk_sets`; only the crosswalks
+> written inside a clause set exist. The criteria below have no test until it is
+> built.
+
 A **crosswalk set** is a module file that maps the clauses of one clause set to
 the clauses of another. It has its own key `authority/id@version`, its own
 `rights` and its own provenance, so a mapping can be authored, versioned and

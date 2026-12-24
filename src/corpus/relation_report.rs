@@ -649,7 +649,9 @@ fn standing_of(member: &RelationReportMember<'_>) -> BTreeMap<String, Criteria> 
                 CoverageMatrixStatus::Tagged | CoverageMatrixStatus::QualifiedRecord => {
                     counts.backed += 1;
                 }
-                CoverageMatrixStatus::Untagged | CoverageMatrixStatus::TaggedByIgnoredTest => {
+                CoverageMatrixStatus::Untagged
+                | CoverageMatrixStatus::TaggedByIgnoredTest
+                | CoverageMatrixStatus::InspectionRecord => {
                     counts.unbacked += 1;
                 }
             }

@@ -203,14 +203,9 @@ directory, so a path of several modules is selected with `IX_FILAMENT_MODULES_PA
 non-ecosystem case binding one module uses `--module`, and the runner reads whichever
 shape the case declares.
 
-**Why from the root and not from inside `input/`.** The first draft of this requirement
-documented `cd input && … --module ../../../../modules/ecosystem`, which **the CLI
-rejects**: `--module` refuses a path containing `..` under
-[FR-005](./FR-005-parse-document-api.md) path safety, and the refusal is correct — a module
-argument that can climb out of the tree it was given is the traversal that guard exists
-for. Written that way, no case could bind a shared module at all, AC-16 was unreachable
-by construction rather than deferred, and the shared declaration was decorative. Found
-by running it.
+Cases run from the corpus root. `--module` refuses a path that contains `..` under
+[FR-005](./FR-005-parse-document-api.md) path safety, so an invocation run from inside
+`input/` could not name a corpus module.
 
 ## Inputs
 
@@ -222,7 +217,7 @@ by running it.
 - The ecosystem declaration: the real `spec-artifacts-process` and `spec-artifacts-iso`
   modules, supplied by the consumer from the provider repositories and **never held by
   the corpus** (FR-065-AC-49). `modules/variants/<id>/`: intentionally varied declarations.
-- `labels/`, `config/metrics.json`, `baselines/{quire-rs,quoin}.json`: ground truth,
+- `labels/`, `config/metrics.json`, `baselines/quire-rs.json`: ground truth,
   the metric dictionary, and per-runner baselines, versioned with the corpus.
 
 ## Outputs

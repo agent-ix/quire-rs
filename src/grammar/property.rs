@@ -740,6 +740,16 @@ enum Strength {
 /// One predicate marker: `(start, end, strength)` into the masked statement.
 type Marker = (usize, usize, Strength);
 
+/// True when `at` is inside an aside set off by two em dashes in one sentence.
+fn in_dash_aside(masked: &str, at: usize) -> bool {
+    let sentence = masked[..at].rfind(". ").map_or(0, |found| found + 2);
+    masked[sentence..at].matches('—').count() % 2 == 1
+        && masked[at..]
+            .split(". ")
+            .next()
+            .is_some_and(|rest| rest.contains('—'))
+}
+
 /// Every predicate marker in `masked`, ascending by start.
 ///
 /// No new vocabulary: the Strong markers are `ac`'s existing
@@ -766,6 +776,11 @@ fn predicate_markers(masked: &str) -> Vec<Marker> {
             continue;
         }
         if re_modifier_context().is_match(&masked[..m.start()]) {
+            continue;
+        }
+        // `an engine predating ...` set off by dashes describes the noun
+        // before it (FR-052-AC-22).
+        if m.as_str().ends_with("ing") && in_dash_aside(masked, m.start()) {
             continue;
         }
         // A word boundary also exists after `-`, but the suffix of a compound
@@ -873,7 +888,7 @@ fn decompose(
 /// original. Refusing the span there is the honest outcome; panicking is not.
 fn span_of(statement: &str, start: usize, end: usize) -> Option<Span> {
     let slice = statement.get(start..end)?;
-    let trim = |c: char| c.is_whitespace() || c == ',' || c == ';';
+    let trim = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '—' | '–');
     let lead = slice.len() - slice.trim_start_matches(trim).len();
     let tail = slice.len() - slice.trim_end_matches(trim).len();
     let (start, end) = (start + lead, end - tail);
@@ -2190,5 +2205,23 @@ mod tests {
         assert!(!c.extractable, "CON-4: the boolean must not move");
         assert_eq!(c.property, PropertyShape::RoundTrip);
         assert_eq!(c.extraction, Extraction::Candidate);
+    }
+
+    #[trace("FR-052-AC-22")]
+    #[test]
+    fn an_ing_word_in_a_dash_aside_does_not_open_the_oracle() {
+        let statement = "A payload whose `uncatalogued-verification-method` diagnostics carry \
+                         no `value` — an engine predating quire-rs CR-091 — sets `degraded` and \
+                         classifies no value as uncatalogued, degrading the advisor to the two-state \
+                         behaviour rather than misclassifying; a payload carrying no such \
+                         diagnostics at all is not degraded.";
+        let classified = classify_property(statement, &idioms());
+        let spans = classified.spans.expect("spans");
+        assert_eq!(
+            spans.precondition.expect("precondition").text,
+            "whose `uncatalogued-verification-method` diagnostics carry no `value` — an engine \
+             predating quire-rs CR-091"
+        );
+        assert!(spans.oracle.text.starts_with("sets `degraded`"));
     }
 }

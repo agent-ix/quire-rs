@@ -24,5 +24,18 @@
       "diagnostics": [],
       "absent_diagnostic_reasons": ["repeated-frontmatter-key"]
     }
+  },
+  {
+    "name": "number-keys-of-one-value",
+    "issue_ref": "PLAT-2901",
+    "tags": ["FR-006-AC-10", "FR-050-AC-83"],
+    "input": {
+      "document": "---\nid: FR-001\ntype: FR\ntitle: Stop\n1: a\n1.0: b\n---\n\n# Stop\n\n## Acceptance Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | The rotor stops. |\n"
+    },
+    "expect": {
+      "criteria": [["FR-001-AC-1", 15]],
+      "diagnostics": [["repeated-frontmatter-key", "1", 6]],
+      "absent_diagnostic_reasons": []
+    }
   }
 ]
