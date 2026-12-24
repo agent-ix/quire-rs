@@ -58,7 +58,7 @@ is never judged by a later one:
    reported (AC-54). A dangling link, a link to a file and a link to a directory are one
    case. A path removed by an earlier rule is not also reported as a symlink.
 
-Only languages the extractor supports (Rust, Python, TypeScript, C, C++, shell, QSL) are in scope:
+Only languages the extractor supports (Rust, Python, TypeScript with JavaScript (AC-94), C, C++, shell, QSL) are in scope:
 an unsupported extension is not reported file by file, and a supported language the build
 cannot read is recorded as unavailable (AC-29). What rule 3 removes is made visible in
 aggregate (AC-55); what rule 4 removes is reported per path.
@@ -328,6 +328,8 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-91 | A `trace_tags.markers` or `trace_tags.implements` form for C or C++ can declare `syntax: c_macro`. It reads **marks**: a macro invocation `NAME("id", …);` that stands where a declaration can start, which includes the line after a name or a call that has no semicolon. `NAME` has no lower-case letter; the arguments are 1 to 16 plain string literals, each on one line, not empty, without a prefix, an escape or a second literal beside it; the semicolon belongs to the mark. The engine knows no macro name: the declared `pattern` decides which marks are a form's, and it must match the whole mark from the name through the semicolon. Spacing and line breaks inside the mark stay in the matched text and a comment inside it reads as spaces, so an id in that comment binds nothing. The same text in a comment (a line comment that ends in a backslash continues on the next line), a string or a macro definition, a mark without its semicolon or with any other argument, and one inside parentheses bind nothing under such a form, and a comment form reads no mark. A `markers` form binds a mark to a test and an `implements` form binds it to a production symbol; a pattern that matches only a part of a mark binds nothing, and under `implements` it yields the `partial-implements-syntax-match` warning of FR-062-AC-25. Module load rejects `c_macro` on a form of another language, naming the form. | Test |
 | FR-051-AC-92 | A mark binds to the one definition that starts at the next code after it: a function, a method inside or outside its class body, a class, struct, union, enum or namespace, a type that a `typedef` names (AC-60), or a Unity, GoogleTest or CppUTest test or group. Stacked marks all bind to that definition; blank lines and comments between a mark and the definition change nothing. The definition starts where its `template`, `typedef`, `extern "C"`, `friend` or variable declaration starts. A mark directly above a declaration without a body, an access specifier, a preprocessor directive, an `extern "C" { … }` block or a type that gets no name binds nothing, and never the definition after that. A mark binds neither the members nor the container of its definition. The marks above a test whose body has an ERROR or MISSING node bind nothing, as its comments do (AC-64). | Test |
 | FR-051-AC-93 | Marks do not change how the rest of a C or C++ file is read. The file is parsed with each mark replaced by spaces of the same length, except that its semicolon stays where the text before the mark ends in a name, a call or the body of a type, so a mark in a C++ class body leaves the class, its members and their names, lines and columns as they are in the file with blank lines in place of the marks, a mark is no fault under AC-71, and the change impact analysis (FR-099) reads the file as extraction does. A comment block reads through each mark of its definition that a declared `c_macro` form reads: a comment form binds a comment that stands directly above, below or between them. A macro call that no such form reads ends the block, as other code does. A file without a mark yields what it yields without this rule. | Test |
+| FR-051-AC-94 | The TypeScript adapter reads `.js`, `.mjs`, `.cjs` and `.jsx` with the grammar that accepts JSX, and `.mts` and `.cts` with the TypeScript grammar. Their symbols, tests, claims and mentions are those the same text gives in a `.tsx` or `.ts` file, with the language `typescript`, so the declared `typescript` tag forms bind in them, and coverage, the matrix and a trace query report those bindings. The module symbol is named by the path without its extension. Limit: a function that is only assigned to a member (`exports.run = function () { }`) yields no symbol, as in TypeScript. Limit: a `node_modules` directory is read as any other directory, unless an ignore file (AC-55) or `source_exclude` removes it. | Test |
+| FR-051-AC-95 | Generated JavaScript is not read. A file named `*.min.js`, `*.min.jsx`, `*.min.mjs` or `*.min.cjs`, and a `.js`, `.jsx`, `.mjs` or `.cjs` file with a line longer than 50,000 bytes, yields no symbol and one diagnostic, reason `source-kind-not-read`, at severity `warning`, naming the file and which of the two it is. | Test |
 
 > **CR note (PLAT-2537):** AC-73 and AC-74 are new, and AC-67 refers to them. An
 > export macro in a class head, `Q_OBJECT` in a class body, or an attribute macro
@@ -433,6 +435,13 @@ byte-identical JSON ordering and stable record ids.
 > is code. Neither grammar can read it in a C++ class body, where it made the
 > class unreadable, so the adapters take the marks out of the text before the
 > parse. The comment forms stay; which forms a repository has is module data.
+
+> **CR note (PLAT-1667, 2026-12-23):** AC-94 and AC-95 are new. JavaScript
+> keeps the language `typescript`, as `.tsx` does: the label names the adapter.
+> The reported language decides which tag forms apply, so a language of its own
+> would leave every tag unread until each module declared its forms again.
+> Generated JavaScript is left out because a bundler writes a whole library on
+> one line, and a span is whole lines.
 
 > **CR note (PLAT-2832, 2026-12-23):** An unnamed struct, union or enum that a
 > `typedef` defines is a container under the typedef name (AC-60), so a comment
