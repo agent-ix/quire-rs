@@ -593,6 +593,18 @@ fn tc857_emitted_criteria_conform() {
             "an emitted criterion violates the published contract:\n{errs:#?}\n{value:#?}",
         );
     }
+
+    // The obligation's one optional key: no row of this fixture declares a
+    // parameter, so one is added to an emitted record.
+    let mut carrying = records[0].clone();
+    let obligation = carrying.obligation.as_mut().expect("an obligation");
+    obligation
+        .parameters
+        .insert("threshold".into(), "< 8ms".into());
+    let value = carrying.to_record();
+    assert_eq!(value["obligation"]["parameters"]["threshold"], "< 8ms");
+    let errs = errors(&compiled, &value);
+    assert!(errs.is_empty(), "{errs:#?}\n{value:#?}");
 }
 
 /// The statement quantifies over findings and says what none of them does, so
