@@ -1,11 +1,14 @@
 //! CR-187 `coverage_matrix` (FR-050-AC-47..51) and the range-in-trace-tag
 //! finding (FR-050-AC-50, FR-051-AC-28).
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
-use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport, EvidenceCoverageMode};
+use quire_rs::coverage::{
+    compute, compute_with_declared_ids, CoverageMatrixStatus, CoverageReport, EvidenceCoverageMode,
+};
 use quire_rs::symbols::{extract_tree, trace as sym_trace};
 use quire_rs::{Registry, Spec};
 
@@ -41,12 +44,17 @@ fn write(root: &Path, rel: &str, body: &str) {
 }
 
 fn report_over(scope: &Path, module: &str) -> CoverageReport {
+    declared_over(scope, module).0
+}
+
+/// The report of [`report_over`] with the declared ids.
+fn declared_over(scope: &Path, module: &str) -> (CoverageReport, BTreeSet<String>) {
     let registry = Registry::load_module(&fixture_module(module)).expect("load module");
     let spec = Spec::from_path(&scope.join("spec"));
     let extraction = extract_tree(&scope.join("src"));
     let model = registry.traceability().cloned().unwrap_or_default();
     let graph = sym_trace::bind(&extraction, &model);
-    compute(&spec, &registry, &graph, scope).expect("model declared")
+    compute_with_declared_ids(&spec, &registry, &graph, scope).expect("model declared")
 }
 
 #[trace("FR-050-AC-47")]
@@ -671,7 +679,7 @@ fn tc1938_determinism_and_zero_population_omission() {
     let _ = fs::remove_dir_all(&root);
 }
 
-#[trace("FR-050-AC-47", "FR-050-AC-5", "FR-078-CON-3")]
+#[trace("FR-050-AC-47", "FR-050-AC-5", "FR-050-AC-86", "FR-078-CON-3")]
 // `#[trace("NFR-012-M-1")]` on a test function, where
 // `NFR-012-M-1` is minted only as a derived NFR-metric obligation with no
 // corresponding trace target, resolves against the obligation population and
@@ -696,7 +704,7 @@ fn tc1942_an_obligation_only_id_is_not_untracked() {
         "//! fixture\n\n#[cfg(test)]\nmod tests {\n    \
          #[trace(\"NFR-012-M-1\")]\n    #[test]\n    fn covers_metric() {\n        let _ = 1;\n    }\n}\n",
     );
-    let report = report_over(&root, "obligations-nfr-tagged");
+    let (report, declared_ids) = declared_over(&root, "obligations-nfr-tagged");
 
     assert!(
         report.obligations.iter().any(|o| o.id == "NFR-012-M-1"),
@@ -711,6 +719,7 @@ fn tc1942_an_obligation_only_id_is_not_untracked() {
         "an obligation-only id must not be untracked: {:?}",
         report.untracked_symbols
     );
+    assert!(declared_ids.contains("NFR-012-M-1"));
     let criterion = report
         .coverage_matrix
         .iter()

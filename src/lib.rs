@@ -137,7 +137,10 @@ pub use validate_document::classify_document_criteria;
 // Writeback (FR-022) — byte-splice section/block edit.
 pub use writeback::{update_block, update_section};
 // Declarative coverage computation (FR-050) + source-symbol extraction (FR-051).
-pub use coverage::{compute as compute_coverage, CoverageError, CoverageReport};
+pub use coverage::{
+    compute as compute_coverage, compute_with_declared_ids as compute_coverage_with_declared_ids,
+    CoverageError, CoverageReport,
+};
 pub use symbol_table::{build as build_symbol_table, SymbolTableReport};
 // Corpus: parallel repo walk (FR-024) + Spec corpus (FR-025); resolution/query in FR-026..027.
 pub use corpus::walk::{load_repo, load_repo_with, LoadedDocument, RepoLoad, WalkOptions};

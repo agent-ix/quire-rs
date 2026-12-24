@@ -232,6 +232,7 @@ pub(super) fn resolve_formalizes(
     "FR-050-AC-72",
     "FR-050-AC-74",
     "FR-050-AC-76",
+    "FR-050-AC-86",
     "FR-078-AC-8"
 )]
 pub(super) fn reconcile(
@@ -241,7 +242,11 @@ pub(super) fn reconcile(
     root: &Path,
     registry: &Registry,
     evidence: Option<&crate::evidence::ReconciledEvidence<'_>>,
-) -> (CoverageReport, declared_tables::MintingCensus) {
+) -> (
+    CoverageReport,
+    declared_tables::MintingCensus,
+    BTreeSet<String>,
+) {
     // FR-053: derived here, ahead of the untracked-symbols reconciliation
     // below, because CR-187 R2 makes an obligation's own id count as
     // declared — a tag naming one must not land in `untracked_symbols`, and
@@ -573,20 +578,21 @@ pub(super) fn reconcile(
     }
     let strict_exempt_unbacked = unbacked_rows.iter().filter(|row| row.strict_exempt).count();
 
+    // CR-187 R2: an obligation's own id — including one minted only as an
+    // obligation (an NFR-metric id, a combinatorial source's rendered id) —
+    // is declared exactly like a minted trace target's id.
+    let mut stated_ids = declared_ids.clone();
+    stated_ids.extend(row_ids);
+    stated_ids.extend(obligation_ids.iter().map(|id| (*id).to_string()));
+
     // ── Untracked symbols: a trace tag pointing at nothing declared ──
     let mut untracked_symbols: Vec<UntrackedSymbol> = graph
         .verifies
         .iter()
         .filter(|relation| {
             !qualification.is_qualified(&relation.trace_id)
-                && !declared_ids.contains(&relation.trace_id)
+                && !stated_ids.contains(&relation.trace_id)
                 && !referenced_ids.contains(&relation.trace_id)
-                && !row_ids.contains(&relation.trace_id)
-                // CR-187 R2: an obligation's own id — including one minted
-                // only as an obligation (an NFR-metric id, a combinatorial
-                // source's rendered id) — counts as declared exactly like a
-                // minted trace target's id already does.
-                && !obligation_ids.contains(relation.trace_id.as_str())
         })
         .map(|relation| UntrackedSymbol {
             path: relation.path.clone(),
@@ -1076,7 +1082,7 @@ pub(super) fn reconcile(
         unread_sources: graph.unread_sources.clone(),
         totals,
     };
-    (report, minting_census)
+    (report, minting_census, stated_ids)
 }
 
 fn scan_reference_rows(
