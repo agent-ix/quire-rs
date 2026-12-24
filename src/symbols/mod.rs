@@ -7,7 +7,7 @@
 //!
 //! Adapters work at **syntax level** — no build, no type resolution, no
 //! dependency installation, and never any execution of the extracted code
-//! (FR-051-CON-1, amended by PLAT-842). The Rust (PLAT-843), Python
+//! (FR-051-CON-1, amended by PLAT-842). The Ada, Rust (PLAT-843), Python
 //! (PLAT-868), TypeScript (PLAT-882), and C/C++ adapters all parse over a
 //! tree-sitter syntax tree, through `quire-code-extraction` ->
 //! `quire-code-parse` — CON-1's grammar-driven-parser clause now covers
@@ -27,6 +27,8 @@ pub(crate) mod qsl;
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
 // tree-sitter grammar with a C build script that cannot cross-compile for
 // `wasm32-unknown-unknown` here (PLAT-843, widened to Python by PLAT-868).
+#[cfg(feature = "ada-symbols")]
+pub mod ada;
 #[cfg(feature = "c-symbols")]
 pub mod c;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -39,7 +41,8 @@ pub mod cpp;
     feature = "typescript-symbols",
     feature = "shell-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "ada-symbols"
 ))]
 pub(crate) mod descent;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -262,7 +265,8 @@ impl Symbol {
             SourceLanguage::Python
             | SourceLanguage::Typescript
             | SourceLanguage::C
-            | SourceLanguage::Cpp => ".",
+            | SourceLanguage::Cpp
+            | SourceLanguage::Ada => ".",
             // A shell function is named by its own name alone, and the name
             // may itself contain `.` (FR-051-AC-35).
             SourceLanguage::Shell => return self.qualified_name.as_str(),
@@ -332,7 +336,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -433,6 +437,7 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         Some("sh") => Some(SourceLanguage::Shell),
         Some("native" | "qsl") => Some(SourceLanguage::Qsl),
         Some("lean") => Some(SourceLanguage::Lean),
+        Some("ads" | "adb") => Some(SourceLanguage::Ada),
         _ => None,
     }
 }
@@ -782,7 +787,8 @@ impl SymbolExtraction {
         not(feature = "typescript-symbols"),
         not(feature = "shell-symbols"),
         not(feature = "c-symbols"),
-        not(feature = "cpp-symbols")
+        not(feature = "cpp-symbols"),
+        not(feature = "ada-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -899,6 +905,13 @@ impl SymbolExtraction {
             })),
             #[cfg(not(feature = "cpp-symbols"))]
             SourceLanguage::Cpp => {
+                self.record_unavailable(language);
+                None
+            }
+            #[cfg(feature = "ada-symbols")]
+            SourceLanguage::Ada => Some(ada::parse(&source)),
+            #[cfg(not(feature = "ada-symbols"))]
+            SourceLanguage::Ada => {
                 self.record_unavailable(language);
                 None
             }

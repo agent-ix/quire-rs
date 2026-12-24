@@ -88,8 +88,9 @@ aggregate (AC-55); what rule 4 removes is reported per path.
 > Authority: [Python unittest loading](https://docs.python.org/3/library/unittest.html#unittest.TestLoader.loadTestsFromTestCase).
 
 The extractor SHALL ship per-language adapters for Rust, Python,
-TypeScript, C, C++ and shell, each behind its own Cargo feature (`rust-symbols`,
-`python-symbols`, `typescript-symbols`, `c-symbols`, `cpp-symbols`, `shell-symbols`); a build without a feature SHALL record that language as
+TypeScript, C, C++, Ada and shell, each behind its own Cargo feature (`rust-symbols`,
+`python-symbols`, `typescript-symbols`, `c-symbols`, `cpp-symbols`, `ada-symbols`,
+`shell-symbols`); a build without a feature SHALL record that language as
 unavailable when the tree holds source in it, and every consumer of the
 extraction SHALL refuse rather than report on a tree it only partly read
 (AC-29, AC-30). Each adapter SHALL parse its file to a syntax tree with that
@@ -321,6 +322,9 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-81 | The extraction and the symbol graph list as unread each source file that cannot be opened or is not UTF-8 (`unreadable`), each that its adapter cannot parse (`unparseable`, AC-9), and each directory of AC-80 (`unreadable-directory`), with the path and the message of its diagnostic. No other diagnostic gives an entry: a file of which a part was not read, a symlink (AC-54) and a language without an adapter (AC-29) are not unread files. | Test |
 | FR-051-AC-82 | A Rust outer attribute written with a path (`#[ix_trace_rs::trace("FR-001-AC-1")]`, with or without a leading `::`) is read by a `trace_tags.markers` form for its last segment (`#[trace(...)]`) as the short spelling is, and binds the same ids. A form that spells the path itself still matches the attribute as written. | Test |
 | FR-051-AC-83 | A `#define` or `#undef` of `RUN_TEST`, `UNITY_BEGIN` or `UNITY_END` anywhere in a C file outside a branch that AC-70 disables, one inside any other condition included, means the file holds no Unity test. Each registration of the manual runner then yields one diagnostic, reason `unbound-registration`, at severity `warning`, naming the file, the line of the registration, the macro and the line that defines or undefines it. A file that defines none of the three is read as without this rule. | Test |
+| FR-051-AC-84 | With the `ada-symbols` feature, an Ada or SPARK file (`.ads`, `.adb`) yields a `container` for each package, protected unit and task, and a `function` for each subprogram and entry (specification, body, stub, renaming, instantiation), named by the dotted path of the units around it; a subunit is named under its parent. A procedure body named `Test` or `Run_Test` (AUnit `Simple_Test_Cases`) or starting `Test_`, in any case, or registered in the same file by `Register_Routine` or a test caller's `Create`, is a `test_function`. A registration names the routine by `'Access`, `'Unchecked_Access` or `'Unrestricted_Access`. A test caller is an instance of `AUnit.Test_Caller` that the file declares, whatever its name, called as `Name.Create` or, where a `use` clause names it, as `Create`; an instance declared in another file is read only where its name ends `Caller` and the call writes it; a specification alone never is. A build without the feature records Ada as unavailable (AC-29) | Test |
+| FR-051-AC-85 | An Ada trace tag binds only from the comment block directly above its declaration (own-line `--` comments, ended by a blank line or by code), at the comment's own opener; `verifies` forms bind on a test and `implements` forms on a package or subprogram. A tag in a string, in a trailing comment, in the middle of a comment sentence, after the declaration or above a blank line binds nothing | Test |
+| FR-051-AC-86 | An Ada file that is not read whole yields no symbol and no binding and is listed as unread (AC-81): one with any syntax error, preprocessor line, merge conflict marker, string that runs over a line or statement outside every library unit, or one that is not UTF-8 | Test |
 
 > **CR note (PLAT-2537):** AC-73 and AC-74 are new, and AC-67 refers to them. An
 > export macro in a class head, `Q_OBJECT` in a class body, or an attribute macro
