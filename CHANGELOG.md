@@ -13,6 +13,11 @@ bumps; once 1.0 ships, semver is strict.
   the corpus states as its own, the set that `untracked_symbols` is decided by
   (FR-050-AC-86). The `quire coverage --json` payload is unchanged.
 
+### A unit is accepted on `Timestamp` (PLAT-3104)
+
+- `Timestamp [<unit>]` is no longer `UNIT_NOT_ALLOWED` (FR-070-AC-16), matching
+  filament-core-data FR-032. The diagnostic message lists `Timestamp`.
+
 ### JavaScript source is read (PLAT-1667)
 
 - `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts` and `.cts` files are read by the
