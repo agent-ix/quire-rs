@@ -2658,7 +2658,7 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
     "FR-051-AC-78",
     "FR-051-AC-82",
     "FR-051-AC-91",
-    "FR-051-AC-95"
+    "FR-051-AC-97"
 )]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,

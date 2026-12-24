@@ -1,4 +1,4 @@
-//! The `#if` branches of a C# file (FR-051-AC-96).
+//! The `#if` branches of a C# file (FR-051-AC-98).
 //!
 //! The grammar reads the first branch of each `#if` as code, whatever its
 //! condition, and passes over the others. So the branches are chosen here, and
@@ -59,7 +59,7 @@ pub(super) struct Branches {
 
 impl Branches {
     /// Find the branches of `source`, or say why it cannot be read whole.
-    #[implements("FR-051-AC-96", "FR-051-AC-97")]
+    #[implements("FR-051-AC-98", "FR-051-AC-99")]
     pub(super) fn read(source: &str) -> Result<Self, String> {
         let mut found = Self::default();
         let mut open: Vec<Open> = Vec::new();
@@ -241,7 +241,7 @@ fn all(values: impl Iterator<Item = Option<bool>>) -> Option<bool> {
 
 /// The value of a condition that is the same in every build. Parentheses around more
 /// than one operand, `==` and `!=` leave it undecided.
-#[implements("FR-051-AC-96")]
+#[implements("FR-051-AC-98")]
 fn decide(condition: &str, names: &BTreeMap<&str, Option<bool>>) -> Option<bool> {
     if condition.contains('(') && condition.contains(['&', '|']) {
         return None;
@@ -280,7 +280,7 @@ struct Hole {
 /// The end of the line of code at `at`, after every string and comment that starts on
 /// it: a line inside one of them holds no directive. The holes of an interpolated
 /// string are read as code, on a stack of their own however deep they nest.
-#[implements("FR-051-AC-96")]
+#[implements("FR-051-AC-98")]
 fn end_of_code(source: &str, mut at: usize) -> usize {
     let bytes = source.as_bytes();
     let after = |from: usize, text: &str| {

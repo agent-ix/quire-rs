@@ -111,7 +111,7 @@ traceability, and Python binding output.
 
 ```toml
 [dependencies]
-quire = { git = "https://github.com/agent-ix/quire-rs" }
+quire-rs = { git = "https://github.com/agent-ix/quire-rs" }
 ```
 
 **Build-time requirement (PLAT-948):** the embedded semantic-core and module-manifest JSON
@@ -161,13 +161,13 @@ build and install the binding, see
 Rust — validate a Markdown document against a module loaded from the environment:
 
 ```rust
-use quire::Registry;
+use quire_rs::Registry;
 
 let registry = Registry::from_env()?;
 let archetype = registry.archetype("FR").expect("FR archetype loaded");
 
 let doc = std::fs::read_to_string("spec/FR-001.md")?;
-let result = quire::validate_document_in_registry(&registry, archetype, &doc);
+let result = quire_rs::validate_document_in_registry(&registry, archetype, &doc);
 
 if !result.is_valid {
     for e in &result.errors {

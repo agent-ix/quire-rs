@@ -62,6 +62,7 @@ mod implements_relation;
 mod implements_structural;
 mod integration;
 mod inverse_edges;
+mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;

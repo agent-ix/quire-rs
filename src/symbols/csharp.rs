@@ -1,4 +1,4 @@
-//! C# source adapter (FR-051 AC-94 to AC-97).
+//! C# source adapter (FR-051 AC-96 to AC-99).
 //!
 //! Parses a `.cs` file with the `tree-sitter-c-sharp` grammar through the
 //! dependency-boundary crate `quire-code-extraction` (the `csharp-symbols`
@@ -37,7 +37,7 @@ const TEST_ATTRIBUTES: [&str; 7] = [
 /// What one file yields.
 pub(crate) struct Parsed {
     pub(crate) symbols: Vec<RawSymbol>,
-    /// The branches left out: line, reason and text (FR-051-AC-96).
+    /// The branches left out: line, reason and text (FR-051-AC-98).
     pub(crate) unread: Vec<(usize, &'static str, String)>,
     /// The text that the symbols come from: the source with what was not read as
     /// spaces.
@@ -69,7 +69,7 @@ struct Attributes {
 }
 
 /// Read the symbols of one file, or say why it cannot be read whole.
-#[implements("FR-051-AC-94", "FR-051-AC-96", "FR-051-AC-97")]
+#[implements("FR-051-AC-96", "FR-051-AC-98", "FR-051-AC-99")]
 pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
     let branches = Branches::read(source)?;
     let text = branches.text(source, true);
@@ -173,7 +173,7 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
 }
 
 /// The declaration `node` is, as its name, where that name stands, and its kind.
-#[implements("FR-051-AC-94")]
+#[implements("FR-051-AC-96")]
 fn declaration(node: Node<'_>, text: &str) -> Option<(String, usize, SymbolKind)> {
     use SymbolKind::{Container, Function};
     let field = |field: &str| node.child_by_field_name(field);
@@ -227,7 +227,7 @@ fn declared_at(node: Node<'_>) -> Node<'_> {
 }
 
 /// The attributes directly on `node`, without those that name a target.
-#[implements("FR-051-AC-94", "FR-051-AC-95")]
+#[implements("FR-051-AC-96", "FR-051-AC-97")]
 fn attributes(node: Node<'_>, text: &str) -> Attributes {
     let mut found = Attributes::default();
     let (mut lists, mut members) = (node.walk(), node.walk());

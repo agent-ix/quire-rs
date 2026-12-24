@@ -1,4 +1,4 @@
-//! C# symbols and attribute marks (FR-051-AC-94 to AC-97).
+//! C# symbols and attribute marks (FR-051-AC-96 to AC-99).
 
 use ix_trace_rs::trace;
 use quire_rs::symbols::extract_file;
@@ -22,7 +22,7 @@ fn model(markers: Vec<Value>, implements: Vec<Value>) -> TraceabilityModel {
     .expect("the model deserializes")
 }
 
-#[trace("FR-051-AC-95")]
+#[trace("FR-051-AC-97")]
 #[test]
 fn an_attribute_form_loads_for_csharp_only_and_csharp_takes_no_other() {
     let loaded = model(vec![form("Trace")], vec![form("Implements")]);
@@ -56,7 +56,7 @@ fn an_attribute_form_loads_for_csharp_only_and_csharp_takes_no_other() {
 }
 
 #[cfg(not(feature = "csharp-symbols"))]
-#[trace("FR-051-AC-94", "FR-051-AC-29")]
+#[trace("FR-051-AC-96", "FR-051-AC-29")]
 #[test]
 fn a_build_without_the_feature_records_csharp_as_unavailable() {
     let extraction = extract_file("src/P.cs", SourceLanguage::Csharp, "class P { }\n");
@@ -105,7 +105,7 @@ mod with_adapter {
         extraction.unread_sources().len()
     }
 
-    #[trace("FR-051-AC-94")]
+    #[trace("FR-051-AC-96")]
     #[test]
     fn each_declaration_is_a_symbol_under_the_names_around_it() {
         let source = r#"using System;
@@ -168,7 +168,7 @@ static class Extra { extension(string s) { public int Size() => 1; } }
         assert_eq!(nested.symbols[2].qualified_name, "A.B.C.D");
     }
 
-    #[trace("FR-051-AC-94")]
+    #[trace("FR-051-AC-96")]
     #[test]
     fn a_method_with_a_test_attribute_and_nothing_else_is_a_test() {
         let kind = |attribute: &str, member: &str| {
@@ -211,7 +211,7 @@ static class Extra { extension(string s) { public int Size() => 1; } }
         assert!(!kind("[Test]", "class M { }"));
     }
 
-    #[trace("FR-051-AC-94", "FR-051-AC-27")]
+    #[trace("FR-051-AC-96", "FR-051-AC-27")]
     #[test]
     fn a_test_that_no_run_starts_is_ignored() {
         let ignored = |outer: &str, attribute: &str| {
@@ -231,7 +231,7 @@ static class Extra { extension(string s) { public int Size() => 1; } }
         assert!(backed.verifies[0].ignored);
     }
 
-    #[trace("FR-051-AC-95")]
+    #[trace("FR-051-AC-97")]
     #[test]
     fn a_mark_binds_the_declaration_that_carries_it() {
         let source = r#"namespace Plant;
@@ -273,7 +273,7 @@ public class Pump
         );
     }
 
-    #[trace("FR-051-AC-95")]
+    #[trace("FR-051-AC-97")]
     #[test]
     fn a_mark_on_the_other_kind_or_in_another_place_binds_nothing() {
         let none: [&str; 0] = [];
@@ -313,7 +313,7 @@ public class Pump
         }
     }
 
-    #[trace("FR-051-AC-95", "FR-062-AC-25")]
+    #[trace("FR-051-AC-97", "FR-062-AC-25")]
     #[test]
     fn a_pattern_must_match_the_whole_attribute() {
         let open = |name: &str| {
@@ -331,7 +331,7 @@ public class Pump
         assert_eq!(graph.partial_syntax_matches[0].symbol, "P.N");
     }
 
-    #[trace("FR-051-AC-96")]
+    #[trace("FR-051-AC-98")]
     #[test]
     fn a_branch_that_no_build_compiles_binds_nothing() {
         let test = |id: &str| format!("[Fact, Trace(\"{id}\")] void T{}() {{ }}\n", &id[3..]);
@@ -374,7 +374,7 @@ public class Pump
         assert_eq!(bound("", text), ["FR-1"]);
     }
 
-    #[trace("FR-051-AC-96")]
+    #[trace("FR-051-AC-98")]
     #[test]
     fn a_hole_of_an_interpolated_string_hides_no_directive() {
         let dead = "#if false\n[Implements(\"FR-1\")] void Dead() { }\n#else\n[Implements(\"FR-2\")] void Live() { }\n#endif\n";
@@ -393,7 +393,7 @@ public class Pump
         }
     }
 
-    #[trace("FR-051-AC-96")]
+    #[trace("FR-051-AC-98")]
     #[test]
     fn branches_that_do_not_form_one_text_are_read_up_to_the_first_and_reported() {
         let warnings = |source: &str| -> Vec<String> {
@@ -422,7 +422,7 @@ public class Pump
         assert_eq!(warnings(marks), [""; 0]);
     }
 
-    #[trace("FR-051-AC-97", "FR-051-AC-81")]
+    #[trace("FR-051-AC-99", "FR-051-AC-81")]
     #[test]
     fn a_file_that_is_not_read_whole_yields_nothing_and_is_unread() {
         for broken in [

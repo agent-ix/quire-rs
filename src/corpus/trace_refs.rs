@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::declared_tables;
@@ -22,7 +23,7 @@ use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
-use crate::traceability::{DocumentReference, TraceTarget, TraceTargetEvidence};
+use crate::traceability::{DocumentReference, TraceTarget, TraceTargetEvidence, TraceabilityModel};
 
 /// One referencing row found in a declared reference column.
 struct ReferencingRow {
@@ -80,6 +81,8 @@ pub(crate) fn validate_trace_references(
     // bundle, not of the walk (FR-049-AC-8).
     // Ordered by (path, id, reason, message, line) (FR-049-AC-17, AC-21).
     let mut findings: Vec<(PathBuf, String, &'static str, String, usize)> = Vec::new();
+    // Read only when a reference names no id of its targets.
+    let mut obligation_archetypes: Option<BTreeMap<String, BTreeSet<String>>> = None;
     for declaration in &model.document_references {
         let Ok(pattern) = Regex::new(&declaration.pattern) else {
             continue; // patterns are validated at module load
@@ -108,7 +111,24 @@ pub(crate) fn validate_trace_references(
                     .as_deref()
                     .map(|r| format!(" (row '{r}')"))
                     .unwrap_or_default();
-                if resolvable.iter().any(|known| known.as_str() == id) {
+                let is_resolvable = resolvable.iter().any(|known| known.as_str() == id);
+                // An obligation id that no target mints, such as a metric
+                // row's, resolves for a declaration that reads its document.
+                if !is_resolvable
+                    && !resolution.values().any(|ids| ids.contains(id))
+                    && obligation_archetypes
+                        .get_or_insert_with(|| declared_obligation_archetypes(spec, root, model))
+                        .get(id)
+                        .is_some_and(|archetypes| {
+                            model.trace_targets.iter().any(|target| {
+                                declaration.targets.contains(&target.name)
+                                    && archetypes.contains(&target.archetype)
+                            })
+                        })
+                {
+                    continue;
+                }
+                if is_resolvable {
                     if let (Some(subset), Some(kind)) = (kind_subset, row.kind.as_deref()) {
                         let in_subset = subset.iter().any(|name| {
                             resolution
@@ -183,6 +203,34 @@ pub(crate) fn validate_trace_references(
             BundleFinding::in_pack(pack::TRACE, reason, path, message).at_line(Some(line)),
         );
     }
+}
+
+/// The ids the module's obligation sources give, a metric row's included (they
+/// are declared ids, FR-050-AC-47), each with the archetypes of the documents
+/// that state it.
+#[implements("FR-049-AC-36")]
+fn declared_obligation_archetypes(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let archetypes: BTreeMap<String, &str> = spec
+        .documents()
+        .iter()
+        .filter_map(|document| {
+            let path = declared_tables::relative_path(root, &document.path);
+            Some((path, document.concept_type()?))
+        })
+        .collect();
+    let mut ids: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for obligation in crate::obligation::derive(spec, root, model).0 {
+        if let Some(archetype) = archetypes.get(&obligation.document) {
+            ids.entry(obligation.id)
+                .or_default()
+                .insert((*archetype).to_string());
+        }
+    }
+    ids
 }
 
 /// The ids a declared target mints: from bundle documents of the declared

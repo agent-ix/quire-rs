@@ -1293,7 +1293,8 @@
         "tagged",
         "untagged",
         "tagged-by-ignored-test",
-        "method-without-symbol"
+        "method-without-symbol",
+        "inspection-record"
       ],
       "description": "CR-187, FR-050-AC-49: the criterion's computed static status."
     },
@@ -1552,7 +1553,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`, and `unparseable` for a source file. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
+          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`, and `unparseable` or `source-kind-not-read` for a source file. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
         },
         "message": {
           "type": "string",

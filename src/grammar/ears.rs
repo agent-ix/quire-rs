@@ -288,36 +288,108 @@ fn non_canonical_trigger(statement: &str) -> Option<String> {
 
 // ─── Statement extraction ───────────────────────────────────────────────────
 
-/// Segment a prose section into normative statements. v1 is line-based: each
-/// kept line is split on sentence boundaries and fragments bearing a modal verb
-/// become statements. A statement wrapped across multiple source lines is
-/// therefore segmented at its first line — this can *under*-count (a second
-/// `shall` or vague verb on a continuation line is missed), never over-flag a
-/// continuation line (those carry no `shall`). Conservative for an advisory
-/// check; paragraph-joining is a planned refinement.
+/// Segment a prose section into normative statements. Wrapped lines are joined
+/// into one paragraph, which a list marker, a blank line, a table row, a
+/// heading, a blockquote or a fence ends; each sentence of it that bears a modal
+/// verb is a statement, at the line it starts on.
+#[implements("FR-042-AC-12")]
 fn prose_statements(section: &QuireSection, line_offset: usize) -> Vec<Stmt> {
     let mut out = Vec::new();
+    let mut paragraph = Paragraph::default();
     let mut in_fence = false;
-    for (rel, raw_line) in section.content.lines().enumerate() {
-        let trimmed = raw_line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+    let mut in_table = false;
+    let mut lines = section.content.lines().enumerate().peekable();
+    while let Some((rel, raw_line)) = lines.next() {
+        let trimmed = raw_line.trim();
+        let is_fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+        if is_fence || in_fence || trimmed.is_empty() || trimmed.starts_with(['>', '#']) {
+            paragraph.end(&mut out);
+            in_fence ^= is_fence;
+            in_table = false;
             continue;
         }
-        if in_fence || trimmed.starts_with('>') || trimmed.starts_with('#') {
-            continue;
+        let line = strip_item_marker(trimmed);
+        // A table without outer pipes is known by the delimiter row under its
+        // header, and runs to the next block.
+        in_table = line == trimmed
+            && (in_table
+                || (trimmed.contains('|')
+                    && lines.peek().is_some_and(|(_, next)| is_delimiter_row(next))));
+        let is_row = in_table || trimmed.starts_with('|');
+        if is_row || line != trimmed {
+            paragraph.end(&mut out);
         }
-        let line = strip_list_marker(trimmed);
-        for fragment in line.split(". ") {
-            if contains_shall(&fragment.to_lowercase()) {
-                out.push(Stmt {
-                    text: fragment.trim().to_string(),
-                    line: Some(abs_line(section, rel, line_offset)),
-                });
-            }
+        paragraph.push(line, abs_line(section, rel, line_offset));
+        if is_row {
+            paragraph.end(&mut out);
         }
     }
+    paragraph.end(&mut out);
     out
+}
+
+/// [`strip_list_marker`], and the `+ ` and `1)` items it leaves in place.
+fn strip_item_marker(line: &str) -> &str {
+    if let Some(rest) = line.strip_prefix("+ ") {
+        return rest;
+    }
+    match line.split_once(") ") {
+        Some((number, rest))
+            if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            rest
+        }
+        _ => strip_list_marker(line),
+    }
+}
+
+/// True for the row of dashes under the header of a table.
+fn is_delimiter_row(line: &str) -> bool {
+    let line = line.trim();
+    line.contains('|')
+        && line.contains('-')
+        && line
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// The joined lines of a paragraph, and where each of them starts in it.
+#[derive(Default)]
+struct Paragraph {
+    text: String,
+    starts: Vec<(usize, usize)>,
+}
+
+impl Paragraph {
+    fn push(&mut self, line: &str, number: usize) {
+        if !self.text.is_empty() {
+            self.text.push(' ');
+        }
+        self.starts.push((self.text.len(), number));
+        self.text.push_str(line);
+    }
+
+    /// Add the statements of the paragraph to `out` and start the next one.
+    fn end(&mut self, out: &mut Vec<Stmt>) {
+        let mut at = 0;
+        for fragment in self.text.split(". ") {
+            if contains_shall(&fragment.to_lowercase()) {
+                let start = at + fragment.len() - fragment.trim_start().len();
+                out.push(Stmt {
+                    text: fragment.trim().to_string(),
+                    line: self
+                        .starts
+                        .iter()
+                        .take_while(|(offset, _)| *offset <= start)
+                        .last()
+                        .map(|(_, number)| *number),
+                });
+            }
+            at += fragment.len() + 2;
+        }
+        self.text.clear();
+        self.starts.clear();
+    }
 }
 
 #[implements("FR-042-AC-11")]
@@ -849,6 +921,56 @@ mod tests {
     fn tc665_skips() {
         let d = doc("---\ntype: FR\n---\n## Description\n\n```\nThe system shall support publishing.\n```\n\n> The system shall support quoting.\n");
         assert!(check("FR", &d, 0, &empty()).is_empty());
+    }
+
+    #[trace("FR-042-AC-12")]
+    #[test]
+    fn a_wrapped_statement_reads_as_the_unwrapped_one() {
+        let findings = |body: &str| {
+            let d = doc(&format!("---\ntype: FR\n---\n## Description\n\n{body}\n"));
+            check("FR", &d, 0, &empty())
+                .into_iter()
+                .map(|v| (v.pattern, v.line))
+                .collect::<Vec<_>>()
+        };
+        let wrapped = "- `quire-rs`\n  SHALL reject the input.";
+        assert_eq!(findings("- `quire-rs` SHALL reject the input."), []);
+        assert_eq!(findings(wrapped), []);
+        // A sentence keeps the line it starts on: "It" is on the first line of
+        // the body (3 with no frontmatter offset), or opens the second (4).
+        for (body, line) in [
+            ("The parser SHALL stop. It\nshall support it.", 3),
+            ("The parser SHALL stop.\nIt shall support it.", 4),
+        ] {
+            let lines: Vec<_> = findings(body).into_iter().map(|(_, line)| line).collect();
+            assert!(!lines.is_empty(), "{body}");
+            assert!(
+                lines.iter().all(|at| *at == Some(line)),
+                "{body}: {lines:?}"
+            );
+        }
+        // Every list marker ends a statement, as `- ` does.
+        let items = |marks: [&str; 2]| {
+            findings(&format!(
+                "{} The parser SHALL handle input\n{} The parser SHALL handle output",
+                marks[0], marks[1]
+            ))
+        };
+        let dashed = items(["-", "-"]);
+        assert!(dashed.len() >= 2, "{dashed:?}");
+        assert_eq!(items(["+", "+"]), dashed);
+        assert_eq!(items(["1)", "2)"]), dashed);
+        // So does every row of a table without outer pipes.
+        let piped = findings(
+            "| Rule | By |\n|---|---|\n| The parser SHALL handle input | a |\n\
+             | The parser SHALL handle output | b |",
+        );
+        let bare = findings(
+            "Rule | By\n---|---\nThe parser SHALL handle input | a\n\
+             The parser SHALL handle output | b",
+        );
+        assert!(piped.len() >= 2, "{piped:?}");
+        assert_eq!(bare, piped);
     }
 }
 

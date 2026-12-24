@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use super::tree::{FileParts, Tree};
 use super::RevisionSide;
+use crate::corpus::UnreadReason;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 use crate::symbols::macro_marks::without_marks;
 use crate::symbols::{language_of, DiagnosticSeverity, SourceFile, SymbolDiagnostic, SymbolKind};
@@ -116,6 +117,14 @@ pub(super) fn has_attached_tags(language: SourceLanguage) -> bool {
 pub(super) fn is_repeated_name(diagnostic: &SymbolDiagnostic) -> bool {
     diagnostic.severity == DiagnosticSeverity::Warning
         && diagnostic.reason.starts_with("symbol-id-collision")
+}
+
+/// Whether extraction left the file unread for its kind, as it does generated
+/// JavaScript. Such a file is committed on purpose, so it leaves a selection open
+/// only when it changed or names a looked-up id.
+#[implements("FR-099-AC-23")]
+pub(super) fn is_kind_not_read(diagnostic: &SymbolDiagnostic) -> bool {
+    diagnostic.unread == Some(UnreadReason::SourceKindNotRead)
 }
 
 /// Decide the status of `path` in one revision.
@@ -237,7 +246,9 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
         #[cfg(feature = "python-symbols")]
         SourceLanguage::Python => Language::Python,
         #[cfg(feature = "typescript-symbols")]
-        SourceLanguage::Typescript if file.path.ends_with(".tsx") => Language::Tsx,
+        SourceLanguage::Typescript if crate::symbols::holds_jsx(Path::new(&file.path)) => {
+            Language::Tsx
+        }
         #[cfg(feature = "typescript-symbols")]
         SourceLanguage::Typescript => Language::TypeScript,
         #[cfg(feature = "c-symbols")]

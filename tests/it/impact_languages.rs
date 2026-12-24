@@ -729,7 +729,12 @@ fn a_file_that_was_not_analyzed_is_told_apart_from_one_without_findings() {
             UncoveredLanguage,
             Some("shell"),
         ),
-        ("src/a.js", Some("const a = 1;\n"), UncoveredLanguage, None),
+        (
+            "src/a.js",
+            Some("const a = 1;\n"),
+            Analyzed,
+            Some("typescript"),
+        ),
         (
             "src/b.py",
             Some("def broken(:\n    pass\n"),
@@ -830,7 +835,7 @@ fn tags_of_a_language_without_a_declared_form_are_reported_as_unread() {
 #[test]
 fn a_caller_can_ask_which_files_are_covered() {
     assert_eq!(covered_language("a.sh"), None);
-    assert_eq!(covered_language("a.js"), None);
+    assert_eq!(covered_language("a.js"), Some(SourceLanguage::Typescript));
     assert_eq!(covered_language("a.h"), Some(SourceLanguage::C));
     assert_eq!(covered_language("a.tsx"), Some(SourceLanguage::Typescript));
 }
@@ -1104,7 +1109,6 @@ fn a_language_whose_test_tags_cannot_be_read_makes_the_selection_incomplete() {
 fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
     // No list of languages that hold tests can be complete.
     for path in [
-        "t/a.test.js",
         "t/a.sh",
         "t/a.bash",
         "t/a.zsh",
@@ -1356,5 +1360,63 @@ fn a_line_that_a_test_shares_with_code_that_was_not_read_is_open() {
         let changes = head_lines(path, 1, 1);
         let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
         assert!(report.selection_complete, "{source}: {report:?}");
+    }
+}
+
+#[trace("FR-051-AC-94")]
+#[test]
+fn a_changed_jsx_file_is_read_with_the_grammar_that_accepts_jsx() {
+    let test = |text: &str| {
+        format!("it('renders', () => {{\n  trace('FR-001-AC-1');\n  render(<p>{text}</p>);\n}});\n")
+    };
+    let (base, head) = (test("one"), test("two"));
+    let report = run(
+        &[("tests/view.test.js", &base)],
+        &[("tests/view.test.js", &head)],
+    );
+    assert_eq!(
+        statuses(&report),
+        [
+            (
+                "tests/view.test.js",
+                RevisionSide::Base,
+                FileAnalysisStatus::Analyzed
+            ),
+            (
+                "tests/view.test.js",
+                RevisionSide::Head,
+                FileAnalysisStatus::Analyzed
+            ),
+        ]
+    );
+}
+
+#[trace("FR-099-AC-23", "FR-051-AC-95")]
+#[test]
+fn generated_javascript_opens_a_selection_only_when_changed_or_naming_an_id() {
+    let long = format!("const data = '{}';\n", "x".repeat(50_001));
+    for (path, text) in [
+        ("v/lib.min.js", "var a=1;\n"),
+        ("v/bundle.js", long.as_str()),
+    ] {
+        // The changed function implements an id, so the id is looked up.
+        let beside = run_beside(verifies_forms(), path, text);
+        assert_eq!(beside.findings, [], "{path}");
+        assert!(beside.selection_complete, "{path}: {beside:?}");
+
+        let named = format!("{text}// FR-001-AC-1\n");
+        let naming = run_beside(verifies_forms(), path, &named);
+        let changed = run(&[(path, text)], &[(path, &named)]);
+        for report in [naming, changed] {
+            assert!(!report.selection_complete, "{path}: {report:?}");
+            assert!(!report.findings.is_empty(), "{path}");
+            assert!(
+                report.findings.iter().all(|finding| matches!(
+                    finding,
+                    ImpactFinding::ExtractionUnavailable { path: at, .. } if at == path
+                )),
+                "{path}: {report:?}"
+            );
+        }
     }
 }

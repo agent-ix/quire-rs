@@ -1814,7 +1814,7 @@ pub enum TraceMarkerSyntax {
     /// definition (FR-051-AC-91).
     CMacro,
     /// One attribute of a C# declaration, name and arguments without the brackets
-    /// (FR-051-AC-95).
+    /// (FR-051-AC-97).
     CsharpAttribute,
     /// A standalone comment in a supported source file.
     Comment,

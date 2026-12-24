@@ -1286,7 +1286,7 @@ fn is_c_family_syntax(syntax: Option<TraceMarkerSyntax>) -> bool {
 }
 
 /// A C# form reads attributes and nothing else.
-#[implements("FR-051-AC-95")]
+#[implements("FR-051-AC-97")]
 fn check_csharp_syntax(section: &str, marker: &TraceMarkerForm) -> Result<(), String> {
     let is_csharp = marker.language == SourceLanguage::Csharp;
     if is_csharp == (marker.syntax == Some(TraceMarkerSyntax::CsharpAttribute)) {
