@@ -64,6 +64,8 @@ pub enum SourceLanguage {
     Csharp,
     /// Java source (`.java`), when the Java adapter feature is enabled.
     Java,
+    /// Go source (`.go`), when the Go adapter feature is enabled.
+    Go,
 }
 
 impl SourceLanguage {
@@ -81,6 +83,7 @@ impl SourceLanguage {
             Self::Ada => "ada",
             Self::Csharp => "csharp",
             Self::Java => "java",
+            Self::Go => "go",
         }
     }
 }
@@ -1822,6 +1825,9 @@ pub enum TraceMarkerSyntax {
     /// One annotation of a Java declaration, as written with its `@`
     /// (FR-051-AC-101).
     JavaAnnotation,
+    /// One call statement in the body of a Go test, written in one line
+    /// (FR-051-AC-107).
+    GoCall,
     /// A standalone comment in a supported source file.
     Comment,
 }
@@ -1837,6 +1843,7 @@ impl TraceMarkerSyntax {
             Self::CMacro => "c_macro",
             Self::CsharpAttribute => "csharp_attribute",
             Self::JavaAnnotation => "java_annotation",
+            Self::GoCall => "go_call",
             Self::Comment => "comment",
         }
     }
@@ -1869,6 +1876,7 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                             | SourceLanguage::C
                             | SourceLanguage::Cpp
                             | SourceLanguage::Ada
+                            | SourceLanguage::Go
                     ) =>
             {
                 Some(TraceMarkerSyntax::Comment)
@@ -1914,6 +1922,11 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                     && wire.language == SourceLanguage::Java =>
             {
                 Some(TraceMarkerSyntax::JavaAnnotation)
+            }
+            Some(value)
+                if value.as_str() == Some("go_call") && wire.language == SourceLanguage::Go =>
+            {
+                Some(TraceMarkerSyntax::GoCall)
             }
             Some(value) => {
                 return Err(serde::de::Error::custom(format!(

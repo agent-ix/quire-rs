@@ -134,6 +134,7 @@ fn assertions_for(language: SourceLanguage) -> &'static [&'static str] {
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => &[],
     }
 }
@@ -176,6 +177,7 @@ fn narrowing_guards_for(language: SourceLanguage) -> &'static [&'static str] {
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => NO_MEASURED_GUARDS,
     }
 }
@@ -259,7 +261,8 @@ fn strip_comment(line: &str, language: SourceLanguage) -> &str {
         | SourceLanguage::C
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
-        | SourceLanguage::Java => "//",
+        | SourceLanguage::Java
+        | SourceLanguage::Go => "//",
         SourceLanguage::Ada => "--",
         SourceLanguage::Python | SourceLanguage::Shell => "#",
         SourceLanguage::Qsl => "//",
@@ -696,6 +699,7 @@ fn oracle_candidate_counting_scans(
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => return None,
     };
     let assertion_re = match language {
@@ -720,6 +724,7 @@ fn oracle_candidate_counting_scans(
         SourceLanguage::Shell | SourceLanguage::Qsl | SourceLanguage::Lean | SourceLanguage::C | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => return None,
     };
 
@@ -821,6 +826,7 @@ fn implementation_expression(span: &str, language: SourceLanguage) -> Option<Str
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => None,
         SourceLanguage::Rust => {
             let body = span.split_once('{')?.1.rsplit_once('}')?.0.trim();
@@ -844,6 +850,7 @@ fn implementation_expression(span: &str, language: SourceLanguage) -> Option<Str
                 | SourceLanguage::Cpp
                 | SourceLanguage::Csharp
                 | SourceLanguage::Java
+                | SourceLanguage::Go
                 | SourceLanguage::Ada => return None,
             };
             let returns: Vec<&str> = body

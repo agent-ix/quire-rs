@@ -658,6 +658,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "implements-syntax-unattached",
     "legacy-implements-form",
     "low-symbol-binding",
+    "marker-id-not-literal",
     "model-mints-nothing",
     "no-symbol-bound",
     "not-in-tag-channel",

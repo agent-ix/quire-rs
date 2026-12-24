@@ -21,6 +21,7 @@
 //! every id unchanged (FR-051-AC-2). The current line is carried as a
 //! non-identity attribute, alongside the span the trace-tag binder reads.
 
+pub mod call_marks;
 pub mod lean_bindings;
 pub(crate) mod qsl;
 // Gated by `python-symbols` (on by default; off under `wasm` — see that
@@ -48,9 +49,12 @@ mod csharp_branches;
     feature = "cpp-symbols",
     feature = "ada-symbols",
     feature = "csharp-symbols",
-    feature = "java-symbols"
+    feature = "java-symbols",
+    feature = "go-symbols"
 ))]
 pub(crate) mod descent;
+#[cfg(feature = "go-symbols")]
+pub(crate) mod go;
 #[cfg(feature = "java-symbols")]
 pub(crate) mod java;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -223,7 +227,8 @@ pub struct Symbol {
     /// Python and TypeScript those of a test's annotation block.
     pub tag_comments: Vec<SourceAttribute>,
     /// The calls in the body of a TypeScript test that can be its marker
-    /// (FR-051-AC-76). Kept apart from [`Self::attributes`]: a call in a body
+    /// (FR-051-AC-76), or those in a Go function that a `go_call` form can read, each in
+    /// one line (FR-051-AC-107). Kept apart from [`Self::attributes`]: a call in a body
     /// is marker syntax only where a declared form reads it.
     pub body_calls: Vec<SourceAttribute>,
     /// The identity itself (FR-045 record-id convention): language, path,
@@ -284,6 +289,7 @@ impl Symbol {
             | SourceLanguage::Cpp
             | SourceLanguage::Csharp
             | SourceLanguage::Java
+            | SourceLanguage::Go
             | SourceLanguage::Ada => ".",
             // A shell function is named by its own name alone, and the name
             // may itself contain `.` (FR-051-AC-35).
@@ -297,6 +303,22 @@ impl Symbol {
             None => self.qualified_name.as_str(),
         }
     }
+}
+
+/// A call through a name in a Go file that no `go_call` form can read, because of an
+/// argument or of the statement around it (FR-051-AC-108).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadCall {
+    /// The name called, plain or dotted.
+    pub callee: String,
+    /// The first line of the argument or statement that cannot be read.
+    pub cause: String,
+    /// 1-based line of the statement.
+    pub line: usize,
+    /// The function or method around the call.
+    pub function: Option<String>,
+    /// Whether that function is a test, a benchmark or a fuzz target.
+    pub is_in_test: bool,
 }
 
 /// One source file the extractor read, retained so downstream trace binding
@@ -315,9 +337,12 @@ pub struct SourceFile {
     pub comments: Vec<SourceAttribute>,
     /// Curried calls of a TypeScript file that no wrapper chain attaches to a
     /// declarator, as the callee call of each (FR-062). The binder alone decides
-    /// which of them a declared `typescript_wrapper` form names. Empty for other
-    /// languages.
+    /// which of them a declared `typescript_wrapper` form names. In a Go file, the calls
+    /// outside every function (FR-051-AC-108). Empty for other languages.
     pub unattached_calls: Vec<SourceAttribute>,
+    /// The calls of a Go file that no `go_call` form can read (FR-051-AC-108). Empty for
+    /// other languages.
+    pub unread_calls: Vec<UnreadCall>,
     /// A `.native` file whose braces do not balance (FR-094-AC-16): it mints no
     /// symbol and binds no `formalizes` marker. `false` for other languages.
     pub unbalanced_braces: bool,
@@ -354,7 +379,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` / `csharp-symbols` / `java-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` / `csharp-symbols` / `java-symbols` / `go-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -375,10 +400,10 @@ pub struct SymbolExtraction {
     pub diagnostics: Vec<SymbolDiagnostic>,
     /// Regular Lean files surviving the scope's exclusions and ignores.
     pub lean_source_paths: std::collections::BTreeSet<String>,
-    /// Source files a declared `source_exclude` glob removed from the walk
-    /// (FR-050-AC-24, #215). A count, not a listing: what the operator needs
-    /// is to notice that an over-broad glob subtracted real backing — which
-    /// otherwise reads exactly like tests that were never written.
+    /// Source files a declared `source_exclude` glob removed from the walk, with the Go
+    /// files that the `go` command ignores (FR-050-AC-24, FR-051-AC-110). A count, not a
+    /// listing: what the operator needs is to notice that an over-broad glob subtracted
+    /// real backing, which otherwise reads exactly like tests that were never written.
     pub excluded_source_files: usize,
     /// Supported-extension, non-hidden source entries a repository ignore file
     /// removed from the walk (FR-051-AC-55, FR-050-AC-69), those under an
@@ -448,7 +473,8 @@ pub(crate) struct RawSymbol {
     "FR-051-AC-60",
     "FR-051-AC-94",
     "FR-051-AC-96",
-    "FR-051-AC-100"
+    "FR-051-AC-100",
+    "FR-051-AC-105"
 )]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
@@ -467,6 +493,7 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         Some("ads" | "adb") => Some(SourceLanguage::Ada),
         Some("cs") => Some(SourceLanguage::Csharp),
         Some("java") => Some(SourceLanguage::Java),
+        Some("go") => Some(SourceLanguage::Go),
         _ => None,
     }
 }
@@ -510,6 +537,16 @@ fn generated_javascript(path: &Path, source: &str) -> Option<&'static str> {
         .lines()
         .any(|line| line.len() > LONGEST_WRITTEN_LINE)
         .then_some("has a line longer than 50,000 bytes and is taken to be generated")
+}
+
+/// Whether the `go` command ignores the Go file at `relative` by a folder or by its
+/// name: `vendor`, `testdata` or a leading `_`.
+#[implements("FR-051-AC-110")]
+fn is_ignored_go(relative: &str) -> bool {
+    language_of(Path::new(relative)) == Some(SourceLanguage::Go)
+        && relative
+            .split('/')
+            .any(|part| matches!(part, "vendor" | "testdata") || part.starts_with('_'))
 }
 
 /// Count the entries under a pruned template tree whose name carries a
@@ -758,7 +795,7 @@ pub fn extract_tree_scoped(
     let mut pending: Vec<(String, Pending)> = Vec::new();
     for entry in surviving {
         let language = language_of(&entry.path);
-        if !globs.is_empty() && globs.matches(&entry.relative) {
+        if is_ignored_go(&entry.relative) || (!globs.is_empty() && globs.matches(&entry.relative)) {
             if language.is_some() {
                 excluded_source_files += 1;
             }
@@ -860,7 +897,8 @@ impl SymbolExtraction {
         not(feature = "cpp-symbols"),
         not(feature = "ada-symbols"),
         not(feature = "csharp-symbols"),
-        not(feature = "java-symbols")
+        not(feature = "java-symbols"),
+        not(feature = "go-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -903,8 +941,13 @@ impl SymbolExtraction {
         // diagnostic (AC-9's channel) and never as a silent zero.
         #[cfg_attr(not(feature = "shell-symbols"), allow(unused_mut))]
         let mut file_comments: Vec<SourceAttribute> = Vec::new();
-        #[cfg_attr(not(feature = "typescript-symbols"), allow(unused_mut))]
+        #[cfg_attr(
+            not(any(feature = "typescript-symbols", feature = "go-symbols")),
+            allow(unused_mut)
+        )]
         let mut unattached_calls: Vec<SourceAttribute> = Vec::new();
+        #[cfg_attr(not(feature = "go-symbols"), allow(unused_mut))]
+        let mut unread_calls: Vec<UnreadCall> = Vec::new();
         #[cfg_attr(
             not(any(
                 feature = "c-symbols",
@@ -1019,6 +1062,17 @@ impl SymbolExtraction {
                 self.record_unavailable(language);
                 None
             }
+            #[cfg(feature = "go-symbols")]
+            SourceLanguage::Go => Some(go::parse(path, &source).map(|parsed| {
+                unattached_calls = parsed.outside_calls;
+                unread_calls = parsed.unread_calls;
+                parsed.symbols
+            })),
+            #[cfg(not(feature = "go-symbols"))]
+            SourceLanguage::Go => {
+                self.record_unavailable(language);
+                None
+            }
             SourceLanguage::Lean => {
                 self.lean_source_paths.insert(path.to_string());
                 None
@@ -1080,6 +1134,7 @@ impl SymbolExtraction {
             source,
             comments: file_comments,
             unattached_calls,
+            unread_calls,
             unbalanced_braces,
         });
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1091,6 +1146,8 @@ impl SymbolExtraction {
 /// Identity is left alone: the ids stay identical, and the collision is
 /// reported rather than silently collapsed (CR-206, PLAT-877). Typical cause:
 /// two `#[cfg]`-gated variants of one Rust item.
+/// Go allows several `init` functions in a file, and nothing can name one.
+#[implements("FR-051-AC-31", "FR-051-AC-105")]
 fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnostic> {
     let mut groups: std::collections::BTreeMap<&str, Vec<&Symbol>> = Default::default();
     for s in symbols {
@@ -1098,7 +1155,7 @@ fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnos
     }
     let mut out: Vec<SymbolDiagnostic> = groups
         .into_values()
-        .filter(|g| g.len() > 1)
+        .filter(|g| g.len() > 1 && !is_go_init(g[0]))
         .map(|mut g| {
             g.sort_by_key(|s| (s.line, s.column));
             let decls = g
@@ -1135,6 +1192,12 @@ fn id_collision_diagnostics(path: &str, symbols: &[Symbol]) -> Vec<SymbolDiagnos
         .collect();
     out.sort_by(|a, b| a.reason.cmp(&b.reason));
     out
+}
+
+fn is_go_init(symbol: &Symbol) -> bool {
+    symbol.language == SourceLanguage::Go
+        && symbol.kind == SymbolKind::Function
+        && symbol.qualified_name == "init"
 }
 
 /// True for a `#[cfg(...)]` / `#[cfg_attr(...)]` outer attribute.

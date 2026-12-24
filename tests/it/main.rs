@@ -49,6 +49,11 @@ mod filament_core_fixtures;
 mod flow_rules;
 mod formalizes_relation;
 mod frontmatter_owned_keys;
+mod go_marks;
+#[cfg(feature = "go-symbols")]
+mod go_symbols;
+#[cfg(not(feature = "go-symbols"))]
+mod go_unavailable;
 mod hardening_properties;
 mod id_column_lists;
 #[cfg(all(

@@ -70,6 +70,22 @@ bumps; once 1.0 ships, semver is strict.
   compiles binds nothing (FR-051-AC-98), and a file that is not read whole is listed as
   unread (FR-051-AC-99). Impact analysis covers C# (FR-099-AC-27).
 
+### Go source symbols (PLAT-2648)
+
+- The opt-in `go-symbols` feature reads `.go` files: functions, methods, package-level
+  types, and the tests, benchmarks and fuzz targets that the `go` command runs
+  (FR-051-AC-105, AC-106). A `trace_tags.markers` form for `go` declares `syntax: go_call`
+  and matches one call in the body of a test (FR-051-AC-107); a call with an id that is no
+  string literal binds nothing and is reported as `marker-id-not-literal` (FR-051-AC-108).
+  An `implements` form declares `syntax: comment` and matches one `//` line above the
+  declaration (FR-051-AC-109).
+- Go files under `vendor`, `testdata` or a name that starts with `_` are not read and are
+  counted in `excluded_source_files` (FR-051-AC-110). A file with a syntax error anywhere
+  is listed as unread. That holds for Go 1.26 `new(value)` and Go 1.27 generic methods too,
+  which the grammar does not know (FR-051-AC-111).
+- `SourceLanguage` and `TraceMarkerSyntax` have new values, `SourceFile` the new field
+  `unread_calls` and `SymbolGraph` the new field `call_findings`.
+
 ### Java source symbols (PLAT-2995)
 
 - The opt-in `java-symbols` feature reads `.java` files: types, methods, constructors and

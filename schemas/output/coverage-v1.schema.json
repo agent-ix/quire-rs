@@ -158,7 +158,7 @@
     "excluded_source_files": {
       "type": "integer",
       "minimum": 1,
-      "description": "FR-050-AC-24 (#215): source files a declared `source_exclude` glob removed from the symbol walk. ABSENT \u2014 never 0 \u2014 for a model declaring no `source_exclude` or one whose globs match nothing, which is what keeps FR-050-AC-7 byte-identity. Additive under FR-055-CON-3. Without it an over-broad glob silently drops legitimate backing and the report reads as a coverage regression."
+      "description": "FR-050-AC-24 (#215): source files that a declared `source_exclude` glob, a template tree or the Go rule of FR-051-AC-110 removed from the symbol walk. ABSENT \u2014 never 0 \u2014 when nothing was removed, which is what keeps FR-050-AC-7 byte-identity. Additive under FR-055-CON-3. Without it an over-broad glob silently drops legitimate backing and the report reads as a coverage regression."
     },
     "ignored_source_files": {
       "type": "integer",
@@ -543,7 +543,8 @@
             "cpp",
             "ada",
             "csharp",
-            "java"
+            "java",
+            "go"
           ],
           "description": "The stable language label the symbol identities use."
         },
@@ -587,7 +588,7 @@
         "trace_id": {"type": "string", "minLength": 1},
         "language": {
           "type": "string",
-          "enum": ["rust", "python", "typescript", "c", "cpp", "ada", "csharp", "java"]
+          "enum": ["rust", "python", "typescript", "c", "cpp", "ada", "csharp", "java", "go"]
         },
         "path": {"type": "string", "minLength": 1},
         "line": {"type": "integer", "minimum": 1},
