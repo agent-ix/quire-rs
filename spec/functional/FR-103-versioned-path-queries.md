@@ -167,9 +167,11 @@ entry, its row or the document's own id cannot be read. Each
 emits one `partial_source` with the path in `reference`, in place of the one
 without a `reference`. The path of an unread input is relative to the member's
 repository root, the nearest directory at or above the walk root (at or above
-the unread entry when no document was loaded) that holds `.git`, and the walk
-root where there is none, so the model's `exclude` globs, which are written
-from that root, apply to it. The caller of `load_documents` SHALL add a diagnostic for
+the unread entry when no document was loaded and the entry is absolute) that
+holds `.git`, so the model's `exclude` globs, which are written from that root,
+apply to it. Where no `.git` is found, the path is relative to the walk root,
+and when no document was loaded it is the path as the load gave it, as it also
+is for every relative entry of a member without a walked document. The caller of `load_documents` SHALL add a diagnostic for
 every document of the snapshot that it does not hand over. Known paths
 from such snapshots remain visible, with the corresponding gaps. With an
 absent corpus, the engine validates request shape, policy, steps and seed

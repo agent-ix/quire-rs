@@ -873,6 +873,36 @@ fn a_typescript_call_in_a_nested_declaration_binds_nothing() {
             &[],
         ),
         (
+            "in parentheses",
+            "it(\"a\", () => { const h = (() => { trace(\"FR-001-AC-1\"); }); });\n",
+            &[],
+        ),
+        (
+            "cast",
+            "it(\"a\", () => { const h = (() => { trace(\"FR-001-AC-1\"); }) as unknown as Handler; });\n",
+            &[],
+        ),
+        (
+            "satisfies",
+            "it(\"a\", () => { const h = (() => { trace(\"FR-001-AC-1\"); }) satisfies Handler; });\n",
+            &[],
+        ),
+        (
+            "non-null",
+            "it(\"a\", () => { const h = (() => { trace(\"FR-001-AC-1\"); })!; });\n",
+            &[],
+        ),
+        (
+            "type assertion",
+            "it(\"a\", () => { const h = <Handler>(() => { trace(\"FR-001-AC-1\"); }); });\n",
+            &[],
+        ),
+        (
+            "wrapped class",
+            "it(\"a\", () => { const h = (class { m() { trace(\"FR-001-AC-1\"); } }) as Handler; });\n",
+            &[],
+        ),
+        (
             "callback",
             "it(\"a\", () => { run(() => trace(\"FR-001-AC-1\")); });\n",
             &[("a", "FR-001-AC-1")],
@@ -973,6 +1003,23 @@ fn a_python_comment_above_the_first_statement_of_a_block_is_read() {
         ),
     ];
     assert_claims(comment_forms, "tests/test_a.py", cases);
+    // A bound id yields no advisory, and a marker that is only quoted in that
+    // comment yields one (AC-79).
+    for (label, source, expected) in cases {
+        if !expected.is_empty() {
+            let found = graph(comment_forms(), "tests/test_a.py", source).outside_marker;
+            assert!(found.is_empty(), "{label}: {found:?}");
+        }
+    }
+    let quoted = "class TestA:\n    # @pytest.mark.trace(\"FR-001-AC-1\")\n    def test_first(self):\n        pass\n";
+    let found = graph(quoted_forms(), "tests/test_a.py", quoted);
+    assert!(claims(&found).is_empty(), "{:?}", found.verifies);
+    let advised: Vec<(usize, &str)> = found
+        .outside_marker
+        .iter()
+        .map(|found| (found.line, found.trace_id.as_str()))
+        .collect();
+    assert_eq!(advised, [(2, "FR-001-AC-1")]);
 }
 
 #[trace("FR-051-AC-22", "FR-051-AC-49")]

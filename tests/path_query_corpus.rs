@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use ix_trace_rs::trace;
 use quire_rs::corpus::walk::{load_documents, load_repo};
@@ -699,55 +700,125 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
     }
 }
 
-#[test]
-#[trace("FR-103-AC-11")]
-fn unread_paths_of_a_walk_below_the_repository_root_are_written_from_it() {
+/// The paths that a path query names as partial for a member walked from `walk`.
+fn partial_paths(walk: &Path) -> Vec<String> {
     let manifest = MANIFEST.replace(
         "traceability:\n",
         "traceability:\n  exclude: ['spec/fixtures/**']\n",
     );
     let registry = registry(&manifest);
     let modules = PathQueryModules::from_registry(&registry);
-    let gaps = |files: &[(&str, &str)]| {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join(".git")).unwrap();
-        for (path, text) in files {
-            let path = dir.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        let spec = Spec::from_members(vec![CorpusMember {
-            identity: Some("acme/turbine".to_owned()),
-            load: load_repo(&dir.path().join("spec")),
-        }])
+    let spec = Spec::from_members(vec![CorpusMember {
+        identity: Some("acme/turbine".to_owned()),
+        load: load_repo(walk),
+    }])
+    .unwrap();
+    let snapshots = [SnapshotMember {
+        repo: "acme/turbine".to_owned(),
+        revision: "production-2".to_owned(),
+        coverage: Coverage::Complete,
+    }];
+    let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+    let mut input = request_body();
+    input["members"][0]["revision"] = json!("production-2");
+    input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+    input["steps"] = json!([]);
+    let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+    report
+        .gaps
+        .into_iter()
+        .filter(|gap| gap.code == GapCode::PartialSource)
+        .map(|gap| gap.reference.unwrap_or_default())
+        .collect()
+}
+
+const NODE_FILE: (&str, &str) = (
+    "spec/node.md",
+    "---\nid: NODE\nobject: node\ntype: node\n---\n",
+);
+const BROKEN: &str = "---\nid: LOST\n";
+const EXCLUDED_FILE: (&str, &str) = ("spec/fixtures/broken.md", BROKEN);
+const KEPT_FILE: (&str, &str) = ("spec/broken.md", BROKEN);
+
+fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in files {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    dir
+}
+
+/// Run one test of this binary again with `directory` as the working directory,
+/// which a test cannot change for itself beside others.
+fn rerun_in(test: &str, directory: &Path, variables: &[(&str, &str)]) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([test, "--exact"])
+        .envs(variables.iter().copied())
+        .current_dir(directory)
+        .output()
         .unwrap();
-        let snapshots = [SnapshotMember {
-            repo: "acme/turbine".to_owned(),
-            revision: "production-2".to_owned(),
-            coverage: Coverage::Complete,
-        }];
-        let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
-        let mut input = request_body();
-        input["members"][0]["revision"] = json!("production-2");
-        input["seeds"] = json!(["ix://acme/turbine/NODE"]);
-        input["steps"] = json!([]);
-        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
-        report
-            .gaps
-            .into_iter()
-            .filter(|gap| gap.code == GapCode::PartialSource)
-            .map(|gap| gap.reference.unwrap_or_default())
-            .collect::<Vec<_>>()
-    };
-    let node = (
-        "spec/node.md",
-        "---\nid: NODE\nobject: node\ntype: node\n---\n",
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "in {}:\n{stdout}",
+        directory.display()
     );
-    let broken = "---\nid: LOST\n";
-    let excluded = ("spec/fixtures/broken.md", broken);
-    let kept = ("spec/broken.md", broken);
-    assert_eq!(gaps(&[node, excluded]), Vec::<String>::new());
-    assert_eq!(gaps(&[node, excluded, kept]), ["spec/broken.md"]);
+}
+
+#[test]
+#[trace("FR-103-AC-11")]
+fn unread_paths_of_a_walk_below_the_repository_root_are_written_from_it() {
+    let gaps = |files: &[(&str, &str)]| {
+        let dir = tree(files);
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        partial_paths(&dir.path().join("spec"))
+    };
+    assert_eq!(gaps(&[NODE_FILE, EXCLUDED_FILE]), Vec::<String>::new());
+    assert_eq!(
+        gaps(&[NODE_FILE, EXCLUDED_FILE, KEPT_FILE]),
+        ["spec/broken.md"]
+    );
     // With no document loaded the path is still written from the repository.
-    assert_eq!(gaps(&[excluded, kept]), ["spec/broken.md"]);
+    assert_eq!(gaps(&[EXCLUDED_FILE, KEPT_FILE]), ["spec/broken.md"]);
+}
+
+/// With no document and no `.git` nothing says where the walk or the repository
+/// began, so the path is the one the loader gave.
+#[test]
+#[trace("FR-103-AC-11")]
+fn an_unread_path_outside_a_repository_with_no_document_is_kept_as_given() {
+    let dir = tree(&[KEPT_FILE]);
+    let spec = dir.path().join("spec");
+    assert_eq!(
+        partial_paths(&spec),
+        [spec.join("broken.md").to_str().unwrap()]
+    );
+}
+
+#[test]
+#[trace("FR-103-AC-11")]
+fn unread_paths_of_a_relative_walk_root_are_written_from_the_repository() {
+    const WALK: &str = "QUIRE_TEST_RELATIVE_WALK";
+    if let Ok(walk) = std::env::var(WALK) {
+        assert_eq!(partial_paths(Path::new(&walk)), ["spec/broken.md"]);
+        return;
+    }
+    let dir = tree(&[NODE_FILE, EXCLUDED_FILE, KEPT_FILE]);
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    let name = "unread_paths_of_a_relative_walk_root_are_written_from_the_repository";
+    rerun_in(name, &dir.path().join("spec"), &[(WALK, ".")]);
+    rerun_in(name, &dir.path().join("spec/fixtures"), &[(WALK, "..")]);
+}
+
+/// Supplied documents have repository-relative paths, so what the process runs
+/// in says nothing about them.
+#[test]
+#[trace("FR-103-AC-11")]
+fn supplied_unread_paths_do_not_depend_on_the_working_directory() {
+    let dir = tree(&[("src/x", "")]);
+    let name = "a_member_with_an_unread_document_is_partial_and_names_it";
+    rerun_in(name, dir.path(), &[]);
+    rerun_in(name, &dir.path().join("src"), &[]);
 }
