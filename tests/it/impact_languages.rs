@@ -17,6 +17,7 @@ use quire_rs::Registry;
 use serde_json::{json, Value};
 
 mod c_family;
+mod csharp;
 
 /// Quoted ids, as the published module declares them.
 const IDS: &str = r#"((?:\s*"[^"]*"\s*,?)+)"#;
@@ -35,6 +36,8 @@ fn verifies_forms() -> Vec<Value> {
             "pattern": format!(r"\btrace\({IDS}\)"), "template": "trace({ids})"}),
         comment_form("c", "trace"),
         comment_form("cpp", "trace"),
+        json!({"name": "csharp-trace", "language": "csharp", "syntax": "csharp_attribute",
+            "pattern": format!(r"Trace\({IDS}\)"), "template": "[Trace({ids})]"}),
     ]
 }
 
@@ -56,6 +59,8 @@ fn registry(dir: &std::path::Path, markers: Vec<Value>) -> Registry {
             "pattern": format!(r"\Aimplementing\({IDS}\)"), "template": "implementing({ids})"},
         comment_form("c", "implements"),
         comment_form("cpp", "implements"),
+        {"name": "csharp-implements", "language": "csharp", "syntax": "csharp_attribute",
+            "pattern": format!(r"Implements\({IDS}\)"), "template": "[Implements({ids})]"},
     ]);
     let manifest = json!({
         "name": "impact-languages", "version": "0.1.0", "artifact_types": [],

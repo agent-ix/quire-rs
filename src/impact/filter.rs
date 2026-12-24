@@ -33,6 +33,8 @@ pub enum TestFilter {
     DisabledGoogleTestName(String),
     /// Command-line arguments of a CppUTest program, separated by spaces.
     CpputestArguments(String),
+    /// The value of `--filter` of `dotnet test`. It can match further tests.
+    DotnetTestFilter(String),
     /// No filter selects this test; only its whole file or program can be run.
     Inexpressible,
 }
@@ -46,14 +48,15 @@ impl TestFilter {
             | Self::TitlePattern(text)
             | Self::GoogleTestName(text)
             | Self::DisabledGoogleTestName(text)
-            | Self::CpputestArguments(text) => Some(text),
+            | Self::CpputestArguments(text)
+            | Self::DotnetTestFilter(text) => Some(text),
             Self::Inexpressible => None,
         }
     }
 }
 
 /// The filter of the test `name` in `path`.
-#[implements("FR-099-AC-3", "FR-099-AC-15", "FR-099-AC-21")]
+#[implements("FR-099-AC-3", "FR-099-AC-15", "FR-099-AC-21", "FR-099-AC-27")]
 pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
     let mut tests = tree
         .named(path, name)
@@ -73,8 +76,28 @@ pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
         Some(SourceLanguage::Cpp) => tests
             .find_map(|test| cpp_filter(tree, test))
             .unwrap_or(TestFilter::Inexpressible),
+        Some(SourceLanguage::Csharp) => tests
+            .find_map(|test| csharp_filter(tree, test))
+            .unwrap_or(TestFilter::Inexpressible),
         _ => TestFilter::Inexpressible,
     }
+}
+
+/// The filter of a C# test. The full name joins nested classes with `+`, so it is
+/// matched by its last class. That of a generic class holds its number of type
+/// parameters, and that of an explicit implementation is written otherwise.
+fn csharp_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
+    let container = test.container.as_deref()?;
+    let class = container.rsplit('.').next()?;
+    let method = test.qualified_name.strip_prefix(container)?;
+    let mut holders = tree.named(&test.path, container);
+    let is_generic = holders.any(|holder| {
+        let head = tree.declaration(holder).split(['{', ';', ':']).next();
+        let after = head.and_then(|head| head.split_once(class));
+        after.is_some_and(|(_, rest)| rest.trim_start().starts_with('<'))
+    });
+    let is_plain = !is_generic && method.matches('.').count() == 1;
+    is_plain.then(|| TestFilter::DotnetTestFilter(format!("FullyQualifiedName~{class}{method}")))
 }
 
 /// The filter of a GoogleTest or CppUTest test, read off the macro that declares

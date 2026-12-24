@@ -227,6 +227,10 @@ test:
 test-c-family:
 	$(CARGO) test --locked --features c-symbols,cpp-symbols
 
+.PHONY: test-csharp
+test-csharp:
+	$(CARGO) test --locked --features csharp-symbols --test it -- csharp_symbols:: impact_languages::csharp::
+
 .PHONY: test-ada
 test-ada:
 	$(CARGO) test --locked --features ada-symbols --test it -- ada_symbols::
@@ -527,7 +531,7 @@ check-wasm:
 	CARGO_TARGET_DIR=target/wasm-check $(CARGO) check --locked --target wasm32-unknown-unknown --no-default-features --features wasm --quiet
 	$(CARGO) test --locked --no-default-features --features wasm --quiet --test it -- semantic_contract:: semantic_properties:: semantic_clauses:: semantic_surface:: semantic_relations::
 
-ci: release-evidence-preflight fmt-check lint check-python check-python-symbols check-typescript-symbols check-shell-symbols check-no-adapters check-wasm check-tools test test-c-family test-ada deny deny-grammars audit-property audit-static validate
+ci: release-evidence-preflight fmt-check lint check-python check-python-symbols check-typescript-symbols check-shell-symbols check-no-adapters check-wasm check-tools test test-c-family test-ada test-csharp deny deny-grammars audit-property audit-static validate
 
 # =============================================================================
 # Python wheel / sdist

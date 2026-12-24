@@ -1285,9 +1285,24 @@ fn is_c_family_syntax(syntax: Option<TraceMarkerSyntax>) -> bool {
     )
 }
 
+/// A C# form reads attributes and nothing else.
+#[implements("FR-051-AC-95")]
+fn check_csharp_syntax(section: &str, marker: &TraceMarkerForm) -> Result<(), String> {
+    let is_csharp = marker.language == SourceLanguage::Csharp;
+    if is_csharp == (marker.syntax == Some(TraceMarkerSyntax::CsharpAttribute)) {
+        return Ok(());
+    }
+    Err(format!(
+        "traceability: {section} form '{}': a csharp form, and no other, declares \
+         `syntax: csharp_attribute`",
+        marker.name
+    ))
+}
+
 #[implements("FR-051-AC-61", "FR-051-AC-91")]
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
+    check_csharp_syntax("trace_tags.markers", marker)?;
     check_not_formalizes_language("trace_tags.markers", marker)?;
     if let Some(
         syntax @ (TraceMarkerSyntax::RustAttribute
@@ -1350,6 +1365,7 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
             marker.name
         ));
     }
+    check_csharp_syntax("trace_tags.implements", marker)?;
     if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
         && !is_c_family_syntax(marker.syntax)
     {

@@ -8,7 +8,8 @@ use ix_trace_rs::implements;
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "csharp-symbols"
 ))]
 use quire_code_extraction::{parse_file, tree_sitter::Node, Language};
 use serde::Serialize;
@@ -69,7 +70,7 @@ pub enum TagRelation {
 
 /// The language of `path` when impact analysis covers it, whether or not this
 /// build can read it. By extension only: extraction can read a `.h` as C++.
-#[implements("FR-099-AC-12", "FR-099-AC-18")]
+#[implements("FR-099-AC-12", "FR-099-AC-18", "FR-099-AC-27")]
 pub fn covered_language(path: &str) -> Option<SourceLanguage> {
     language_of(Path::new(path)).filter(|language| {
         matches!(
@@ -79,6 +80,7 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
                 | SourceLanguage::Python
                 | SourceLanguage::C
                 | SourceLanguage::Cpp
+                | SourceLanguage::Csharp
         )
     })
 }
@@ -101,6 +103,12 @@ pub(super) fn holds_no_tests(path: &str) -> bool {
 /// Whether `language` is C or C++, whose tags are comments.
 pub(super) fn is_c_family(language: SourceLanguage) -> bool {
     matches!(language, SourceLanguage::C | SourceLanguage::Cpp)
+}
+
+/// Whether the tags of `language` are nodes that extraction attaches to a symbol:
+/// comments and marks in C and C++, attributes in C#.
+pub(super) fn has_attached_tags(language: SourceLanguage) -> bool {
+    is_c_family(language) || language == SourceLanguage::Csharp
 }
 
 /// Whether the diagnostic only says that a file declares a name more than once.
@@ -191,7 +199,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
         feature = "python-symbols",
         feature = "typescript-symbols",
         feature = "c-symbols",
-        feature = "cpp-symbols"
+        feature = "cpp-symbols",
+        feature = "csharp-symbols"
     ))]
     {
         // A Rust file is extracted in full or not at all.
@@ -202,7 +211,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
         feature = "python-symbols",
         feature = "typescript-symbols",
         feature = "c-symbols",
-        feature = "cpp-symbols"
+        feature = "cpp-symbols",
+        feature = "csharp-symbols"
     )))]
     {
         let _ = file;
@@ -217,7 +227,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "csharp-symbols"
 ))]
 pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) -> Option<T> {
     let grammar = match file.language {
@@ -233,6 +244,8 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
         SourceLanguage::C => Language::C,
         #[cfg(feature = "cpp-symbols")]
         SourceLanguage::Cpp => Language::Cpp,
+        #[cfg(feature = "csharp-symbols")]
+        SourceLanguage::Csharp => Language::CSharp,
         _ => return None,
     };
     let source = file.source.as_str();
@@ -240,6 +253,12 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
     let unmarked = is_c_family(file.language).then(|| without_marks(source));
     #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
     let source = unmarked.as_deref().unwrap_or(source);
+    #[cfg(feature = "csharp-symbols")]
+    let readable = (file.language == SourceLanguage::Csharp)
+        .then(|| crate::symbols::csharp::parse(source))
+        .and_then(Result::ok);
+    #[cfg(feature = "csharp-symbols")]
+    let source = readable.as_ref().map_or(source, |parsed| &parsed.text);
     let direct = parse_file(grammar, &file.path, source).ok()?;
     #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
     if is_c_family(file.language) && direct.diagnostic().is_some() {
@@ -256,7 +275,8 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "csharp-symbols"
 ))]
 pub(super) fn visit<'t>(root: Node<'t>, mut enter: impl FnMut(Node<'t>) -> bool) {
     let mut cursor = root.walk();

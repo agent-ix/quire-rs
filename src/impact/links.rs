@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
 use regex::Regex;
 
-use super::files::is_c_family;
+use super::files::{has_attached_tags, is_c_family};
 use super::layout::Layout;
 use super::suites::{tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
@@ -211,10 +211,12 @@ impl<'a> FileLinks<'a> {
                     || self.is_hook[at]))
     }
 
-    /// A C++ namespace, which names a scope and holds no behaviour of its own.
+    /// A C++ or C# namespace, which names a scope and holds no behaviour of its own.
     fn is_namespace(&self, symbol: &Symbol) -> bool {
-        symbol.language == SourceLanguage::Cpp
-            && symbol.kind == SymbolKind::Container
+        matches!(
+            symbol.language,
+            SourceLanguage::Cpp | SourceLanguage::Csharp
+        ) && symbol.kind == SymbolKind::Container
             && self
                 .lines
                 .get(symbol.line.saturating_sub(1))
@@ -352,7 +354,11 @@ impl<'a> FileLinks<'a> {
         }
         let linked = !bound.is_empty();
         let is_test = symbol.kind.binds_trace_ids();
-        if is_c_family(symbol.language) && mention.line < symbol.line {
+        if symbol.language == SourceLanguage::Csharp {
+            // Only an attribute declares an id, and it can hold one as data too.
+            self.in_marker_syntax(Some(symbol), mention)
+                && (!linked || self.is_written_as_bound(symbol, mention, bound))
+        } else if is_c_family(symbol.language) && mention.line < symbol.line {
             // A comment can also refer to a requirement that it does not claim.
             let is_unknown = self
                 .spec
@@ -458,8 +464,8 @@ impl<'a> FileLinks<'a> {
         let Some(file) = self.parts.file else {
             return false;
         };
-        if is_c_family(file.language) {
-            // The forms of these languages match one comment or one mark.
+        if has_attached_tags(file.language) {
+            // The forms of these languages match one comment, mark or attribute.
             let claims = owner.map(|at| self.symbol(at)).into_iter();
             let claims = claims
                 .flat_map(|symbol| symbol.tag_comments.iter().chain(&symbol.attributes))

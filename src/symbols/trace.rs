@@ -1656,7 +1656,7 @@ fn without_unread_comments<'a>(
 #[implements("FR-051-AC-19", "FR-051-AC-61")]
 fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let pattern = generic_id_pattern();
-    if reads_comments_only(symbol.language) {
+    if reads_attached_nodes(symbol.language) {
         return symbol
             .tag_comments
             .iter()
@@ -1700,12 +1700,12 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     tags
 }
 
-/// The languages whose tags are read from the symbol's comment nodes and never
-/// from its source text.
-fn reads_comments_only(language: SourceLanguage) -> bool {
+/// The languages whose tags are read from the nodes attached to the symbol, its
+/// comments and marks, and never from its source text.
+fn reads_attached_nodes(language: SourceLanguage) -> bool {
     matches!(
         language,
-        SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Ada
+        SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Ada
     )
 }
 
@@ -1763,7 +1763,8 @@ fn bind_implements(
                 structural @ (crate::traceability::TraceMarkerSyntax::PythonDecorator
                 | crate::traceability::TraceMarkerSyntax::TypescriptDecorator
                 | crate::traceability::TraceMarkerSyntax::TypescriptWrapper
-                | crate::traceability::TraceMarkerSyntax::CMacro),
+                | crate::traceability::TraceMarkerSyntax::CMacro
+                | crate::traceability::TraceMarkerSyntax::CsharpAttribute),
             ) => {
                 if symbol.position == Some(structural) {
                     symbol
@@ -1776,7 +1777,7 @@ fn bind_implements(
                 }
             }
             Some(crate::traceability::TraceMarkerSyntax::Comment)
-                if reads_comments_only(symbol.language) =>
+                if reads_attached_nodes(symbol.language) =>
             {
                 symbol
                     .tag_comments
@@ -1784,7 +1785,11 @@ fn bind_implements(
                     .map(|comment| (comment.text.as_str(), comment.line))
                     .collect()
             }
-            None if matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) => {
+            None if matches!(
+                symbol.language,
+                SourceLanguage::C | SourceLanguage::Cpp | SourceLanguage::Csharp
+            ) =>
+            {
                 Vec::new()
             }
             // An Ada comment form needs no declared syntax; the source text,
@@ -2430,6 +2435,7 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         | SourceLanguage::Lean
         | SourceLanguage::C
         | SourceLanguage::Cpp
+        | SourceLanguage::Csharp
         | SourceLanguage::Ada => None,
     }
 }
@@ -2448,6 +2454,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         | SourceLanguage::Lean
         | SourceLanguage::C
         | SourceLanguage::Cpp
+        | SourceLanguage::Csharp
         | SourceLanguage::Ada => span.to_string(),
     }
 }
@@ -2530,6 +2537,8 @@ enum Place {
     /// A node that the language makes a marker of the test: a form matches it
     /// from its start.
     Marker,
+    /// A marker node that a form must match from its start to its end.
+    Whole,
     /// A comment of the annotation block: a form matches it from the comment's
     /// own opener.
     Comment,
@@ -2562,6 +2571,7 @@ impl Candidate<'_> {
                 match self.place {
                     Place::Text => true,
                     Place::Marker => whole.start() == 0,
+                    Place::Whole => whole.range() == (0..text.len()),
                     Place::Comment => opens_comment_line(text, whole, language, template_opens),
                 }
             })
@@ -2643,7 +2653,13 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
 /// Python and TypeScript the adapter names the marker nodes and the comments of
 /// the annotation block, and the source text is read nowhere else. `span` is the
 /// attached source, which the other languages read.
-#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82", "FR-051-AC-91")]
+#[implements(
+    "FR-051-AC-76",
+    "FR-051-AC-78",
+    "FR-051-AC-82",
+    "FR-051-AC-91",
+    "FR-051-AC-95"
+)]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
     marker: &TraceMarkerForm,
@@ -2689,6 +2705,7 @@ fn marker_candidates<'a>(
             symbol.tag_comments.iter().map(of(Place::Text)).collect()
         }
         SourceLanguage::Ada => symbol.tag_comments.iter().map(of(Place::Comment)).collect(),
+        SourceLanguage::Csharp => symbol.attributes.iter().map(of(Place::Whole)).collect(),
         SourceLanguage::C | SourceLanguage::Cpp
             if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro) =>
         {

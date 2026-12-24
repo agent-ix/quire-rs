@@ -16,7 +16,8 @@ type Position = (usize, usize);
         feature = "python-symbols",
         feature = "typescript-symbols",
         feature = "c-symbols",
-        feature = "cpp-symbols"
+        feature = "cpp-symbols",
+        feature = "csharp-symbols"
     )),
     allow(dead_code)
 )]
@@ -85,7 +86,8 @@ impl Layout {
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "csharp-symbols"
 )))]
 impl Layout {
     pub(super) fn new(_: &crate::symbols::SourceFile, _: &[&Symbol]) -> Self {
@@ -98,7 +100,8 @@ impl Layout {
     feature = "python-symbols",
     feature = "typescript-symbols",
     feature = "c-symbols",
-    feature = "cpp-symbols"
+    feature = "cpp-symbols",
+    feature = "csharp-symbols"
 ))]
 mod syntax {
     use std::collections::{BTreeMap, BTreeSet};
