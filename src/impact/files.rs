@@ -226,7 +226,9 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
         #[cfg(feature = "python-symbols")]
         SourceLanguage::Python => Language::Python,
         #[cfg(feature = "typescript-symbols")]
-        SourceLanguage::Typescript if file.path.ends_with(".tsx") => Language::Tsx,
+        SourceLanguage::Typescript if crate::symbols::holds_jsx(Path::new(&file.path)) => {
+            Language::Tsx
+        }
         #[cfg(feature = "typescript-symbols")]
         SourceLanguage::Typescript => Language::TypeScript,
         #[cfg(feature = "c-symbols")]

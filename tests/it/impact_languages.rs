@@ -724,7 +724,7 @@ fn a_file_that_was_not_analyzed_is_told_apart_from_one_without_findings() {
             UncoveredLanguage,
             Some("shell"),
         ),
-        ("src/a.js", Some("const a = 1;\n"), UncoveredLanguage, None),
+        ("src/a.js", Some("const a = 1;\n"), Analyzed, Some("typescript")),
         (
             "src/b.py",
             Some("def broken(:\n    pass\n"),
@@ -825,7 +825,7 @@ fn tags_of_a_language_without_a_declared_form_are_reported_as_unread() {
 #[test]
 fn a_caller_can_ask_which_files_are_covered() {
     assert_eq!(covered_language("a.sh"), None);
-    assert_eq!(covered_language("a.js"), None);
+    assert_eq!(covered_language("a.js"), Some(SourceLanguage::Typescript));
     assert_eq!(covered_language("a.h"), Some(SourceLanguage::C));
     assert_eq!(covered_language("a.tsx"), Some(SourceLanguage::Typescript));
 }
@@ -1099,7 +1099,6 @@ fn a_language_whose_test_tags_cannot_be_read_makes_the_selection_incomplete() {
 fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
     // No list of languages that hold tests can be complete.
     for path in [
-        "t/a.test.js",
         "t/a.sh",
         "t/a.bash",
         "t/a.zsh",
@@ -1352,4 +1351,32 @@ fn a_line_that_a_test_shares_with_code_that_was_not_read_is_open() {
         let report = run_with(verifies_forms(), &[], &[(path, source)], changes, None);
         assert!(report.selection_complete, "{source}: {report:?}");
     }
+}
+
+#[trace("FR-051-AC-94")]
+#[test]
+fn a_changed_jsx_file_is_read_with_the_grammar_that_accepts_jsx() {
+    let test = |text: &str| {
+        format!("it('renders', () => {{\n  trace('FR-001-AC-1');\n  render(<p>{text}</p>);\n}});\n")
+    };
+    let (base, head) = (test("one"), test("two"));
+    let report = run(
+        &[("tests/view.test.js", &base)],
+        &[("tests/view.test.js", &head)],
+    );
+    assert_eq!(
+        statuses(&report),
+        [
+            (
+                "tests/view.test.js",
+                RevisionSide::Base,
+                FileAnalysisStatus::Analyzed
+            ),
+            (
+                "tests/view.test.js",
+                RevisionSide::Head,
+                FileAnalysisStatus::Analyzed
+            ),
+        ]
+    );
 }

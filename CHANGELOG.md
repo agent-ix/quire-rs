@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### JavaScript source is read (PLAT-1667)
+
+- `.js`, `.mjs`, `.cjs`, `.jsx`, `.mts` and `.cts` files are read by the
+  TypeScript adapter, with language `typescript`, so trace tags in them bind
+  (FR-051-AC-94).
+- Minified JavaScript (`*.min.js` and the like, or a line over 50,000 bytes) is
+  not read and is reported as `source-kind-not-read` (FR-051-AC-95).
+
 ### A clause can be marked as not excludable (PLAT-2991)
 
 - A clause may carry `notExcludable`, the reason nobody may exclude it

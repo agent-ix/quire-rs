@@ -425,14 +425,16 @@ pub(crate) struct RawSymbol {
 
 /// The language an extension binds to, or `None` for a file the extractor
 /// ignores. A `.h` is C here; [`extract_file`] can read it as C++ instead
-/// (FR-051-AC-71). QSL covers `.native` and `.qsl`; TypeScript covers `.ts`/`.tsx`;
-/// plain JavaScript is out of scope (FR-051 names Rust, Python, and TypeScript).
-#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60")]
+/// (FR-051-AC-71). QSL covers `.native` and `.qsl`. JavaScript is read by the
+/// TypeScript adapter and has its language.
+#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60", "FR-051-AC-94")]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("rs") => Some(SourceLanguage::Rust),
         Some("py") => Some(SourceLanguage::Python),
-        Some("ts") | Some("tsx") => Some(SourceLanguage::Typescript),
+        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs") => {
+            Some(SourceLanguage::Typescript)
+        }
         Some("c") | Some("h") => Some(SourceLanguage::C),
         Some("cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx") => Some(SourceLanguage::Cpp),
         // Only `.sh` (FR-051-AC-34): not `.bash`, and not an extension-less
@@ -443,6 +445,47 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         Some("ads" | "adb") => Some(SourceLanguage::Ada),
         _ => None,
     }
+}
+
+/// The extensions that hold plain JavaScript.
+const JAVASCRIPT: [&str; 4] = ["js", "jsx", "mjs", "cjs"];
+
+/// The longest line of JavaScript that a person is taken to have written, in
+/// bytes. A bundler writes a whole library on one line, and spans are whole
+/// lines, so each symbol of such a file would hold the text of all the others.
+const LONGEST_WRITTEN_LINE: usize = 50_000;
+
+fn is_javascript(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| JAVASCRIPT.contains(&extension))
+}
+
+/// Whether the file at `path` can hold JSX. The TypeScript grammar does not
+/// read JSX, and the TSX grammar does not read the cast `<T>value`, which is no
+/// JavaScript.
+#[cfg(feature = "typescript-symbols")]
+#[implements("FR-051-AC-94")]
+pub(crate) fn holds_jsx(path: &Path) -> bool {
+    is_javascript(path) || path.extension().is_some_and(|extension| extension == "tsx")
+}
+
+/// Why the file is taken to be generated JavaScript, which is not read.
+#[implements("FR-051-AC-95")]
+fn generated_javascript(path: &Path, source: &str) -> Option<&'static str> {
+    if !is_javascript(path) {
+        return None;
+    }
+    if path
+        .file_stem()
+        .is_some_and(|stem| Path::new(stem).extension().is_some_and(|e| e == "min"))
+    {
+        return Some("is minified JavaScript");
+    }
+    source
+        .lines()
+        .any(|line| line.len() > LONGEST_WRITTEN_LINE)
+        .then_some("has a line longer than 50,000 bytes and is taken to be generated")
 }
 
 /// Count the entries under a pruned template tree whose name carries a
@@ -806,9 +849,19 @@ impl SymbolExtraction {
         "FR-051-AC-59",
         "FR-051-AC-60",
         "FR-051-AC-61",
-        "FR-051-AC-71"
+        "FR-051-AC-71",
+        "FR-051-AC-95"
     )]
     fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
+        if let Some(cause) = generated_javascript(Path::new(path), &source) {
+            self.diagnostics.push(SymbolDiagnostic {
+                path: path.to_string(),
+                reason: format!("source-kind-not-read: {path} {cause}; it yields no symbol"),
+                severity: DiagnosticSeverity::Warning,
+                unread: None,
+            });
+            return;
+        }
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so
         // it is recorded once per language — never as a per-file diagnostic
