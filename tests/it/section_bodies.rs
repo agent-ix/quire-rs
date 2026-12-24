@@ -144,7 +144,7 @@ fn a_value_that_starts_and_ends_with_a_marker_keeps_the_text_between_them() {
         let text = format!("---\nid: PLN-001\ntype: plan\n---\n\n## Assessment\n\n{section}\n");
         let found = records(
             "yield_pattern:\n  match:\n    id: {from: frontmatter_field, path: [id]}\n\
-             \x20   assessment: {from: section_body, after_heading: Assessment}\n",
+             \x20   assessment: {from: section_body, after_heading: Assessment, required: false}\n",
             &text,
         );
         assert_eq!(
