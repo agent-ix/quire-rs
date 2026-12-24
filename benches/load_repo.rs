@@ -71,7 +71,14 @@ fn median(pool: &ThreadPool, run: impl Fn() -> RepoLoad + Sync) -> Duration {
     samples[MEDIAN_SAMPLES / 2]
 }
 
-#[trace("FR-024-AC-8", "NFR-015-AC-1", "NFR-015-M-1", "NFR-015-M-2")]
+#[trace(
+    "FR-024-AC-8",
+    "NFR-015-AC-1",
+    "NFR-015-AC-2",
+    "NFR-015-M-1",
+    "NFR-015-M-2",
+    "NFR-015-M-3"
+)]
 fn bench_load_repo(c: &mut Criterion) {
     let root = synthetic_corpus();
 
@@ -83,9 +90,11 @@ fn bench_load_repo(c: &mut Criterion) {
     });
     let [walk_1, walk_8] = pools.each_ref().map(|pool| median(pool, || walk(&root)));
     let speedup = walk_1.as_secs_f64() / walk_8.as_secs_f64();
+    // Reported, with no floor (NFR-015-AC-2).
     eprintln!(
         "load_repo {DOC_COUNT}-document median speedup: 1-thread={walk_1:?}, 8-thread={walk_8:?}, \
-         ratio={speedup:.3}x"
+         ratio={speedup:.3}x, efficiency={:.3}",
+        speedup / 8.0
     );
 
     // Header-tier walk only (the CR-047 lazy-body default).

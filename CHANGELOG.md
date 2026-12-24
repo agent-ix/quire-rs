@@ -16,7 +16,27 @@ bumps; once 1.0 ships, semver is strict.
   not read and is reported as `source-kind-not-read` (FR-051-AC-95). It is
   listed in `unread_sources`, and it leaves an impact selection incomplete only
   when it changed or names a looked-up id.
+  Strict checks (`require_all_read`, assurance export) refuse when a JavaScript
+  file is listed in `unread_sources`.
 - `ix.trace(...)` binds where the file declares `const ix = require("...")`.
+
+### Frontmatter keys, inspection records, wrapped statements (PLAT-2901, 3051, 1178, 1470, 2660, 2753)
+
+- `1:` beside `1.0:` is now reported as a repeated frontmatter key, as Quoin
+  does. A key whose text does not fit its tag, such as `!!int x`, makes the
+  block `Malformed` (FR-006-AC-10, AC-11).
+- `coverage_matrix` has a new status, `inspection-record`, for an untagged
+  criterion that a `Pass` row of an `Inspections` document names and no `Fail`
+  row does. It is not backing. A consumer that matches the status enum needs the new arm
+  (FR-050-AC-85).
+- A reference that names a metric row (`NFR-001-M-1`) is no longer reported as
+  dangling where its declaration reads that document's archetype (FR-049-AC-36).
+- An EARS statement wrapped over several lines is read as one (FR-042-AC-12).
+- An `-ing` word in an aside between em dashes no longer opens the oracle span,
+  and spans carry no leading or trailing dash (FR-052-AC-22).
+- The walk bench reports parallel efficiency and states no floor on it. The
+  perf job fails on a bench with no stored baseline; only a run dispatched with
+  `seed_baseline` saves one, without comparing (NFR-015-AC-2, NFR-002-AC-2).
 
 ### A clause can be marked as not excludable (PLAT-2991)
 

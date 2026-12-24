@@ -1292,7 +1292,8 @@
         "tagged",
         "untagged",
         "tagged-by-ignored-test",
-        "method-without-symbol"
+        "method-without-symbol",
+        "inspection-record"
       ],
       "description": "CR-187, FR-050-AC-49: the criterion's computed static status."
     },

@@ -926,6 +926,9 @@ pub enum CoverageMatrixStatus {
     /// A live criterion's declared `method` is in `no_source_symbol`;
     /// this takes precedence over its binder count.
     MethodWithoutSymbol,
+    /// No binder, and a passing row of an `Inspections` document names the
+    /// criterion (FR-050-AC-85). A kept record, not backing.
+    InspectionRecord,
 }
 
 impl CoverageReport {

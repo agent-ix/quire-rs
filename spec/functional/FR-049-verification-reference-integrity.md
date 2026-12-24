@@ -52,6 +52,13 @@ minted the reference. The finding SHALL be posture-degradable exactly like
 `dangling-reference`: an error under the `Strict` posture and a warning under
 `Okf`.
 
+(PLAT-3051) The id of a [FR-053](./FR-053-obligation-record.md) obligation, such
+as the `NFR-001-M-1` of a metric row, is a declared id (FR-050-AC-47). Where no
+trace target mints it, a reference that names it resolves when one of the
+declaration's targets reads the archetype of the document stating it, and yields
+no `dangling-trace-reference`. An id that a target mints is judged against the
+declaration's targets alone.
+
 When the active modules declare no traceability model, the check SHALL emit no
 findings.
 
@@ -227,6 +234,7 @@ without such repeats orders as before.
 | FR-049-AC-33 | (PLAT-2873) A table under a deeper heading of a declared section is read by every reader of AC-23 to AC-32: its ids are minted, its obligations derived and its references checked, with the lines of its rows. A deeper heading that is itself declared is read once, and a declared section whose tables all stand under deeper headings raises no `section-holds-no-table`. | Test |
 | FR-049-AC-34 | (PLAT-2873) A table of the declared section without the id column yields one `id-outside-id-column` finding for each cell that holds an id with the stem of a minted id of the document, or when the document mints none an id that begins with the id of the document, and that the target does not mint, a short criterion id (`AC-2`) being read as the one with the id of the document and emphasis, code marks and a link around an id not being part of it, with the id and the line of the row, in the coverage report and, where the bundle report checks references into the target, in the bundle report. A table that names only minted ids, and one with no such cell, yields none. A row of a declared section that stands in no table, outside fenced blocks and comments, is read for such ids as a table without the id column is; one without a leading pipe is read for the id in its first cell only. | Test |
 | FR-049-AC-35 | (PLAT-2873) A row with text in a table that has the id column or the statement column of an obligation source, and lacks the other, yields one `obligation-row-states-nothing` diagnostic with the line of the row and as its value the id, or the statement when the row gives no id, and one `UnusableRow` cause of the inventory (or the one `MissingColumn` cause of a section in which no table has both), unless another row of the section states that obligation. | Test |
+| FR-049-AC-36 | (PLAT-3051) A reference that names the id of a metric-row obligation yields no `dangling-trace-reference` when a target of its declaration reads the archetype of the document stating the row; a metric id that no row states, and one referenced by a declaration with no such target, still does. An id that some trace target mints is judged against the declaration's targets alone, also when it is an obligation id too. | Test |
 | FR-049-AC-14 | A target cell that matches no pattern (`-`, empty) extracts no id and yields no reference and no finding, whatever the row's kind; a multi-id cell classifies each id independently and reports only the mismatched ones. | Test |
 | FR-049-AC-15 | Module load rejects, naming the declaration and the field at fault and applying no part of it, each malformed kind declaration: `kind_column` without `kind_targets` or the reverse, an empty `kind_column`, `kind_column` equal to `column`, an empty map, an empty or duplicate kind key, an empty target list, and a listed target not in `targets`. | Test |
 | FR-049-AC-16 | A declaration without `kind_column` and `kind_targets` behaves exactly as before: the engine contains no kind name, and a fixture module declaring different kind values and column names is resolved by its own declaration. | Test |

@@ -27,6 +27,9 @@ relationships:
    - The merge key `<<` is an ordinary key: nothing is merged, and two are a repetition.
    - The same key in two different mappings is no repetition.
    - A line is the 1-based line of the file, where the opening `---` is line 1.
+   - A number key gives the text of its value, as Quoin's reader does: `1.0` and `1` are one key. The map holds each spelling.
+
+7. **Keys that do not fit their tag (PLAT-2901).** A plain key with a core-schema tag its text does not fit, such as `!!int x`, has no key text: Quoin refuses the document (its FR-291-AC-6), and Quire treats the block as `Malformed`, as it does a sequence used as a key.
 
 The parsed frontmatter is a `serde_json::Map<String, Value>` (JSON-compatible value tree), not a typed struct — typed deserialization is the consumer's responsibility.
 
@@ -43,6 +46,8 @@ The parsed frontmatter is a `serde_json::Map<String, Value>` (JSON-compatible va
 | FR-006-AC-7 | The result `status` (CR-011) classifies each branch: absent/unterminated → `Absent`; a valid mapping → `Present`; invalid YAML or a non-null non-mapping value (array/scalar) → `Malformed`; an empty/whitespace/comment-only block (YAML null) → `Absent` (not a parse failure). | Test |
 | FR-006-AC-8 | (PLAT-2901) A key given twice at the top level, in a nested mapping, in a mapping in a sequence, in a flow mapping and in an anchored value is listed in `repeated_keys` with its path and both lines, a key given three times twice; the status is `Present` and the value is the last one. A block without a repetition, also one with the same key in different mappings, lists none. A block that the event parser rejects and the reader accepts, such as one with a tab after a colon, lists the same keys and lines; a block whose keys cannot be checked is `Malformed`, never one without a repetition. | Test |
 | FR-006-AC-9 | (PLAT-2901) `1` beside `"1"`, `0x1` beside `1`, `true` beside `"true"`, `~` beside `null`, an alias beside the key it stands for, a tagged beside the untagged key, and a second `<<` are each listed; one `<<` is not. | Test |
+| FR-006-AC-10 | (PLAT-2901) `1:` beside `1.0:`, and `0.5:` beside `5e-1:`, are each listed as one repeated key; `1:` beside `1.5:` and `"1.0":` beside `1:` are not. | Test |
+| FR-006-AC-11 | (PLAT-2901) A block with `!!int x: 1`, `!!bool x: 1`, `!!float x: 1`, `!!null x: 1` or an unknown core tag on a key is `Malformed`; `!!int 1: a`, `!!str x: 1`, a local tag such as `!own x: 1`, and a value with a core tag its text fits (`a: !!int 1`, `a: !!str x`) are not. The key check does not judge values: `a: !!int x` is `Malformed` because the reader refuses it. The rule for keys holds also for a block that the event parser rejects, such as one with a tab after a colon or a U+2028; where its tags cannot be checked, a block with a core-schema tag is `Malformed`. | Test |
 
 ## Dependencies
 
