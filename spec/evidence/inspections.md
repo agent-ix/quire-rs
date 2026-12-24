@@ -19,4 +19,3 @@ type: Inspections
 | INSP-009 | NFR-004-M-1 | GitHub Actions, ci.yml run 49031979904 | c2e00cf8d67a37266934ccb2638a59f733d46d62 | Pass | The `License Check` job. |
 | INSP-010 | NFR-004-M-2 | GitHub Actions, ci.yml run 49031979904 | c2e00cf8d67a37266934ccb2638a59f733d46d62 | Pass | The `License Check` job. |
 | INSP-011 | NFR-014-M-1 | GitHub Actions, ci.yml run 49031979904 | c2e00cf8d67a37266934ccb2638a59f733d46d62 | Pass | The `Cargo Audit (RUSTSEC)` job succeeded. |
-| INSP-012 | NFR-009-AC-8 | GitHub Actions, ci.yml run 49031979904 | c2e00cf8d67a37266934ccb2638a59f733d46d62 | Pass | The `Lint`, `License Check` and `Cargo Audit (RUSTSEC)` results of this run, on the toolchain of `rust-toolchain.toml`. |
