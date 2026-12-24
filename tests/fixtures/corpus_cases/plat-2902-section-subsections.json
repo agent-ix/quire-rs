@@ -1,0 +1,30 @@
+[
+  {
+    "name": "section-with-a-subsection",
+    "issue_ref": "PLAT-2902",
+    "tags": ["FR-011-AC-24"],
+    "input": {
+      "document": "---\nid: PLN-001\ntype: plan\n---\n\n# Plan\n\n## Assessment\n\nScores are set on arrival.\n\n### Triage\n\nWithin one day.\n\n#### Notes\n\nWeekends included.\n\n## Scope\n\nAll products.\n"
+    },
+    "expect": {
+      "record": {
+        "assessment": "Scores are set on arrival.\n\n### Triage\n\nWithin one day.\n\n#### Notes\n\nWeekends included.",
+        "scope": "All products."
+      }
+    }
+  },
+  {
+    "name": "section-without-a-subsection-control",
+    "issue_ref": "PLAT-2902",
+    "tags": ["FR-011-AC-24"],
+    "input": {
+      "document": "---\nid: PLN-001\ntype: plan\n---\n\n# Plan\n\n## Assessment\n\nScores are set on arrival.\n\n## Scope\n\nAll products.\n"
+    },
+    "expect": {
+      "record": {
+        "assessment": "Scores are set on arrival.",
+        "scope": "All products."
+      }
+    }
+  }
+]

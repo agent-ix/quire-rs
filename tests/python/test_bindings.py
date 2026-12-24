@@ -699,7 +699,7 @@ def test_extraction_context_returns_rust_records_and_emitted_edges_without_regis
     )
     result = context.extract("event", {}, body)
     assert result["extraction"] == [
-        {"content": "", "heading": "One", "name": "One"},
+        {"content": "#### Ref\nFR-100", "heading": "One", "name": "One"},
         {"content": "(no ref child)", "heading": "Two", "name": "Two"},
     ]
     assert result["edges"] == [

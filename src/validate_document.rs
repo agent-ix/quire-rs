@@ -1371,7 +1371,7 @@ fn validate_required_locator(
     // apart (both yield zero values), so refine for these two kinds.
     let status = match table_or_list_status(doc, primitive, &values) {
         Some(s) => s,
-        None => content_status(&values),
+        None => own_text_status(doc, primitive, content_status(&values)),
     };
 
     // FR-032-AC-10: an optional locator that does not resolve runs no
@@ -1548,6 +1548,36 @@ fn value_to_text(v: &Value) -> String {
     }
 }
 
+/// A `section_body` value holds its deeper heading lines, and a heading line is
+/// not content: a value that reads as substantive is empty or placeholder when
+/// the sections of the subtree, each by its own text, are.
+#[implements("FR-032-AC-15")]
+fn own_text_status(
+    doc: &QuireDocument,
+    primitive: &LocatorPrimitive,
+    status: ContentStatus,
+) -> ContentStatus {
+    let LocatorPrimitive::SectionBody { after_heading, .. } = primitive else {
+        return status;
+    };
+    if status != ContentStatus::Substantive {
+        return status;
+    }
+    let Some(section) = crate::query::section(doc, after_heading) else {
+        return status;
+    };
+    if section.children.is_empty() {
+        return status;
+    }
+    let mut subtree = Vec::new();
+    collect(std::slice::from_ref(section), &mut subtree);
+    let own: Vec<Value> = subtree
+        .iter()
+        .map(|s| Value::String(s.content.trim().to_string()))
+        .collect();
+    content_status(&own)
+}
+
 /// Refine the status of a `table_row` / `list_item` locator (FR-032-AC-9).
 ///
 /// Returns `None` for any other locator kind (caller falls back to the
@@ -1620,9 +1650,8 @@ fn is_placeholder(text: &str) -> bool {
     if WHOLE_VALUE_SENTINELS.contains(&lower.as_str()) {
         return true;
     }
-    // Unresolved Jinja mustache: the whole content is one `{{...}}`.
-    let stripped = lower.trim();
-    if stripped.starts_with("{{") && stripped.ends_with("}}") {
+    // Unresolved Jinja mustache: the content is `{{...}}` markers alone.
+    if crate::extract::locator::is_whole_value_mustache(text) {
         return true;
     }
     // A value whose content begins with a sentinel keyword (e.g.

@@ -60,12 +60,17 @@ rules are:
 
 - `TODO` / `TBD` — case-insensitive, matched as a **prefix** (`starts-with`): a value
   that begins with `TODO`/`TBD` (e.g. `TODO: fill this in`) is placeholder.
-- `{{...}}` — an unresolved template marker matched as the **whole value**: the entire
-  trimmed value is a single `{{ … }}` expression. A `{{…}}` embedded in otherwise
-  substantive prose is NOT placeholder.
+- `{{...}}` — unresolved template markers matched as the **whole value**: the entire
+  trimmed value is `{{ … }}` expressions and whitespace alone. A `{{…}}` in
+  otherwise substantive prose, at its start or end included, is NOT placeholder.
 - `placeholder` — case-insensitive, whole-value.
 - `none specified` — case-insensitive, whole-value generic empty-state phrase.
 - empty value — a resolved locator whose trimmed content is the empty string.
+
+A heading line is not content (PLAT-2902). A `section_body` value holds the
+deeper headings of its section ([FR-011](./FR-011-body-extraction-dsl.md)); when
+no section of that subtree has text of its own the value is `empty`, and when
+every text that they have is placeholder it is `placeholder`.
 
 Empty/header-only **tables** and item-less **lists** are NOT reported as
 `placeholder`; they are reported as `empty` (a table with a header row but no data
@@ -97,6 +102,7 @@ wheel, and wasm surfaces call it without re-implementing logic.
 | FR-032-AC-12 | When a document carries a frontmatter `object:` naming an archetype the registry does not resolve, `validate_document_in_registry` emits exactly one warning (reason `unknown-object-type`, message `unknown object type '<x>' declared in frontmatter object`) into `ValidationResult::warnings` — not an error. `is_valid` remains `true` for an otherwise-conformant document (warnings are advisory and never fail validation). | Test |
 | FR-032-AC-13 | `ValidationResult` exposes both `errors: Vec<ValidationError>` and `warnings: Vec<ValidationWarning>`; `is_valid == errors.is_empty()` regardless of warnings. A document that is type-conformant and object-conformant returns no object errors; a document whose object archetype's required mermaid `diagram` body_extraction is missing returns an object error while the `type` portion still passes independently. | Test |
 | FR-032-AC-14 | (PLAT-2901) Each repeated frontmatter key ([FR-006](./FR-006-frontmatter-with-fallback.md), `repeated_keys`) is one error with reason `frontmatter` and the line of the repetition; the message names the key and the first line. The rest of the document is validated as without it. | Test |
+| FR-032-AC-15 | (PLAT-2902) A required `section_body` section whose text is all under a deeper heading is substantive and passes; one that holds only deeper headings fails with reason `empty`; one that holds only deeper headings and placeholder text fails with reason `placeholder`. | Test |
 
 ## Dependencies
 
