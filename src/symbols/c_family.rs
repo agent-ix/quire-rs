@@ -1218,7 +1218,23 @@ fn comments_above(place: Place<'_, '_>, source: &str, mut marks: &[Mark]) -> Vec
     let mut block = Vec::new();
     let row = place.node().start_position().row;
     let mut boundary_row = row;
-    for &comment in place.before().iter().rev() {
+    let mut siblings = place.before().iter().rev().copied();
+    let mut in_tree = false;
+    let mut next = siblings.next();
+    while let Some(comment) = next {
+        // A semicolon that a mark left in the text is part of that mark: what
+        // stands above it can be inside the node that it ends.
+        if let Some(semicolon) = marks
+            .iter()
+            .filter_map(|mark| mark.semicolon)
+            .find(|semicolon| comment.end_byte() == semicolon + 1)
+        {
+            next = comment
+                .descendant_for_byte_range(semicolon, semicolon + 1)
+                .and_then(preceding);
+            in_tree = true;
+            continue;
+        }
         let end_row = comment.end_position().row;
         while let [above @ .., mark] = marks {
             // Lines count from 1 and rows from 0.
@@ -1240,9 +1256,24 @@ fn comments_above(place: Place<'_, '_>, source: &str, mut marks: &[Mark]) -> Vec
             line: comment.start_position().row + 1,
         });
         boundary_row = end_row;
+        next = if in_tree {
+            preceding(comment)
+        } else {
+            siblings.next()
+        };
     }
     block.reverse();
     block
+}
+
+/// The node that ends before `node` starts, in the whole tree.
+fn preceding(mut node: Node<'_>) -> Option<Node<'_>> {
+    loop {
+        if let Some(previous) = node.prev_sibling() {
+            return Some(previous);
+        }
+        node = node.parent()?;
+    }
 }
 
 fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {

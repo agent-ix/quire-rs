@@ -22,6 +22,8 @@ pub(super) struct Mark {
     /// The mark from its name through its semicolon, each comment as spaces.
     pub attribute: SourceAttribute,
     pub end_line: usize,
+    /// The byte of the semicolon that stays in the parsed text.
+    pub semicolon: Option<usize>,
 }
 
 /// The marks of one text.
@@ -113,11 +115,8 @@ pub(super) fn find(text: &str) -> Marks {
         if let Some(length) = starts_here.then(|| mark_length(&tokens[at..])).flatten() {
             let mark = &tokens[at..at + length];
             // The semicolon stays where it can be the end of what stands before.
-            let blanked = if needs_semicolon(&tokens, &openers, at) {
-                &mark[..length - 1]
-            } else {
-                mark
-            };
+            let semicolon = needs_semicolon(&tokens, &openers, at).then(|| mark[length - 1].start);
+            let blanked = &mark[..length - usize::from(semicolon.is_some())];
             let range = token.start..mark[length - 1].end();
             open.push(Mark {
                 attribute: SourceAttribute {
@@ -125,6 +124,7 @@ pub(super) fn find(text: &str) -> Marks {
                     line: lines.of(range.start),
                 },
                 end_line: lines.of(range.end),
+                semicolon,
             });
             marks
                 .ranges

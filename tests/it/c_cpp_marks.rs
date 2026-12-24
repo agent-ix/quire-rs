@@ -310,6 +310,43 @@ mod with_adapters {
         }
     }
 
+    #[trace("FR-051-AC-93")]
+    #[test]
+    fn a_comment_above_a_mark_binds_whatever_stands_before_it() {
+        let claim = "// implements: FR-001-AC-2\n";
+        let f = "void f() { }\n";
+        for (before, after) in [
+            ("int g() { return 1; }\n", ""),
+            ("int A::g() const { return 1; }\n", ""),
+            ("void g() noexcept { }\n", ""),
+            ("namespace room { }\n", ""),
+            ("extern \"C\" {\nvoid g() { }\n}\n", ""),
+            ("DECLARE_THING(foo)\n", ""),
+            ("begin_decls\n", ""),
+            ("class A {\n  int g() const { return 1; }\n", "};\n"),
+            ("class A : B {\n  void g() override { }\n", "};\n"),
+            ("class A {\n  Q_OBJECT\n", "};\n"),
+        ] {
+            let source = format!("{before}{claim}{MARK}{f}{after}");
+            let symbol = if after.is_empty() { "f" } else { "A.f" };
+            assert_eq!(
+                implements("a.cpp", &source),
+                ["FR-001-AC-1", "FR-001-AC-2"].map(|id| format!("{symbol} {id}")),
+                "{source}"
+            );
+        }
+        for before in ["int g() const { return 1; }\n", "DECLARE_THING(foo)\n"] {
+            let source = format!(
+                "#include <gtest/gtest.h>\n{before}// trace: FR-001-AC-2\nIX_TRACE(\"FR-001-AC-1\");\nTEST(A, B) {{ }}\n"
+            );
+            assert_eq!(
+                verifies("t.cpp", &source),
+                ["A.B FR-001-AC-1", "A.B FR-001-AC-2"],
+                "{source}"
+            );
+        }
+    }
+
     #[trace("FR-051-AC-91", "FR-051-AC-93")]
     #[test]
     fn a_mark_after_a_line_without_a_semicolon_leaves_the_file_readable() {
