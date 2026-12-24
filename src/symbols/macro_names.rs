@@ -76,7 +76,7 @@ pub(super) fn tokens(source: &str) -> Vec<Token<'_>> {
             continue;
         }
         if rest.starts_with("//") {
-            at += rest.find('\n').unwrap_or(rest.len());
+            at += line_comment_length(rest);
             continue;
         }
         if rest.starts_with("/*") {
@@ -127,6 +127,22 @@ fn comment_length(text: &str) -> usize {
     text[2..].find("*/").map_or(text.len(), |end| end + 4)
 }
 
+/// The length of the line comment at the start of `text`, without its line end.
+/// A backslash at the end of a line continues the comment on the next one.
+fn line_comment_length(text: &str) -> usize {
+    let mut length = 0;
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        length += body.len();
+        let continues = body.strip_suffix('\r').unwrap_or(body).ends_with('\\');
+        if !continues || body.len() == line.len() {
+            break;
+        }
+        length += 1;
+    }
+    length
+}
+
 /// The length of the directive at the start of `text`, without its line end.
 fn directive_length(text: &str) -> usize {
     let bytes = text.as_bytes();
@@ -136,7 +152,7 @@ fn directive_length(text: &str) -> usize {
         if rest.starts_with(b"/*") {
             at += comment_length(&text[at..]);
         } else if rest.starts_with(b"//") {
-            return at + rest.iter().take_while(|&&byte| byte != b'\n').count();
+            return at + line_comment_length(&text[at..]);
         } else if rest.starts_with(b"\\\r\n") {
             at += 3;
         } else if rest.starts_with(b"\\\n") {
@@ -326,7 +342,7 @@ const OTHERS: [&str; 28] = [
     "delete",
 ];
 
-fn is_keyword(word: &str) -> bool {
+pub(super) fn is_keyword(word: &str) -> bool {
     TYPES.contains(&word)
         || MODIFIERS.contains(&word)
         || WITH_ARGUMENTS.contains(&word)

@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use ix_trace_rs::implements;
 
-use super::macro_names::{group_ends, tokens, Kind, Token};
+use super::macro_names::{group_ends, is_keyword, tokens, Kind, Token};
 use super::SourceAttribute;
 
 /// The most ids that one mark holds.
@@ -39,7 +39,7 @@ impl Marks {
     }
 
     /// `text`, in which these marks were found, without them. Every other byte
-    /// keeps its place.
+    /// keeps its place, and so does a semicolon that the text before can need.
     pub(super) fn blank<'a>(&self, text: &'a str) -> Cow<'a, str> {
         if self.ranges.is_empty() {
             return Cow::Borrowed(text);
@@ -74,8 +74,8 @@ fn push_spaces(out: &mut String, text: &str) {
 enum Place {
     /// After the end of a statement, declaration or label.
     Start,
-    /// After `}` or a macro without a semicolon: on a later line only, because on
-    /// the same line the word can belong to what stands before it.
+    /// After `}`, or a name or call without a semicolon: on a later line only,
+    /// because on the same line the word can belong to what stands before it.
     NextLine,
     /// Inside a statement or declaration.
     Inside,
@@ -86,6 +86,12 @@ enum Place {
 pub(super) fn find(text: &str) -> Marks {
     let tokens = tokens(text);
     let ends = group_ends(&tokens);
+    let mut openers = vec![None; tokens.len()];
+    for (open, end) in ends.iter().enumerate() {
+        if let Some(end) = *end {
+            openers[end] = Some(open);
+        }
+    }
     let mut marks = Marks::default();
     let mut open = Vec::new();
     let mut lines = Lines {
@@ -106,6 +112,12 @@ pub(super) fn find(text: &str) -> Marks {
         };
         if let Some(length) = starts_here.then(|| mark_length(&tokens[at..])).flatten() {
             let mark = &tokens[at..at + length];
+            // The semicolon stays where it can be the end of what stands before.
+            let blanked = if needs_semicolon(&tokens, &openers, at) {
+                &mark[..length - 1]
+            } else {
+                mark
+            };
             let range = token.start..mark[length - 1].end();
             open.push(Mark {
                 attribute: SourceAttribute {
@@ -114,7 +126,9 @@ pub(super) fn find(text: &str) -> Marks {
                 },
                 end_line: lines.of(range.end),
             });
-            marks.ranges.push(range);
+            marks
+                .ranges
+                .push(token.start..blanked[blanked.len() - 1].end());
             place = Place::Start;
             at += length;
             continue;
@@ -128,6 +142,7 @@ pub(super) fn find(text: &str) -> Marks {
             Kind::Mark(b'}') => Place::NextLine,
             Kind::Mark(b':') if previous.is_some_and(is_access) => Place::Start,
             Kind::Word if place != Place::Inside && is_macro_name(token.text) => Place::NextLine,
+            Kind::Word if starts_here && !is_keyword(token.text) => Place::NextLine,
             Kind::Mark(b'(')
                 if place == Place::NextLine
                     && previous.is_some_and(|before| before.kind == Kind::Word) =>
@@ -143,6 +158,25 @@ pub(super) fn find(text: &str) -> Marks {
         };
     }
     marks
+}
+
+/// Whether the text before the mark at `at` ends in a name, a call or the body
+/// of a type, which a semicolon can have to end.
+fn needs_semicolon(tokens: &[Token<'_>], openers: &[Option<usize>], at: usize) -> bool {
+    let Some(before) = tokens[..at]
+        .iter()
+        .rposition(|token| token.kind != Kind::Directive)
+    else {
+        return false;
+    };
+    match tokens[before].kind {
+        Kind::Word | Kind::Mark(b')') => true,
+        // The `{` of a function body follows the `)` of its parameters.
+        Kind::Mark(b'}') => openers[before]
+            .and_then(|open| open.checked_sub(1))
+            .is_some_and(|head| tokens[head].kind != Kind::Mark(b')')),
+        _ => false,
+    }
 }
 
 fn is_access(token: Token<'_>) -> bool {

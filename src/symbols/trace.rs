@@ -879,6 +879,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
                 symbol.path.clone(),
             ));
         }
+        let symbol = &*without_unread_comments(symbol, model, &patterns);
         // Shell reads comment nodes, not the attached source text (PLAT-362).
         if symbol.language == SourceLanguage::Shell {
             shell.bind_symbol(symbol, &mut graph);
@@ -1588,6 +1589,59 @@ fn generic_id_pattern() -> &'static Regex {
         Regex::new(r"(?i)\b[A-Z]{2,4}-[0-9]+(?:-[A-Z]+-[0-9]+)?\b")
             .expect("generic trace-id pattern compiles")
     })
+}
+
+/// `symbol` with the comments that a comment form can read. The comment block of
+/// a C or C++ definition reads through a mark only where a declared `c_macro`
+/// form reads that mark; any other macro call ends the block, as code does.
+#[implements("FR-051-AC-93")]
+fn without_unread_comments<'a>(
+    symbol: &'a Symbol,
+    model: &TraceabilityModel,
+    patterns: &CompiledTracePatterns,
+) -> Cow<'a, Symbol> {
+    if !matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) {
+        return Cow::Borrowed(symbol);
+    }
+    let tags = &model.trace_tags;
+    let forms = tags
+        .markers
+        .iter()
+        .filter_map(|form| Some((form, patterns.marker(&form.pattern)?)))
+        .chain(
+            tags.implements
+                .iter()
+                .filter_map(|form| Some((form, patterns.implements(&form.pattern)?))),
+        )
+        .filter(|(form, _)| {
+            form.language == symbol.language
+                && form.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro)
+        })
+        .collect::<Vec<_>>();
+    let is_read = |mark: &str| {
+        forms.iter().any(|(_, re)| {
+            re.find(mark)
+                .is_some_and(|found| found.start() == 0 && found.end() == mark.len())
+        })
+    };
+    let Some(unread) = symbol
+        .attributes
+        .iter()
+        .filter(|mark| !is_read(&mark.text))
+        .map(|mark| mark.line)
+        .max()
+    else {
+        return Cow::Borrowed(symbol);
+    };
+    let mut read = symbol.clone();
+    read.tag_comments.retain(|comment| comment.line > unread);
+    read.leading_line = read
+        .tag_comments
+        .iter()
+        .chain(&read.attributes)
+        .map(|claim| claim.line)
+        .fold(read.line, usize::min);
+    Cow::Owned(read)
 }
 
 /// Find every generic id-shaped token in the symbol's attached annotation

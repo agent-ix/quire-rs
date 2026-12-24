@@ -227,6 +227,9 @@ mod with_adapters {
             "const char *s = \"IX_IMPLEMENTS(\\\"FR-001-AC-1\\\");\";\n",
             "#define M IX_IMPLEMENTS(\"FR-001-AC-1\");\n",
             "#define M \\\nIX_IMPLEMENTS(\"FR-001-AC-1\");\n",
+            "// old \\\nIX_IMPLEMENTS(\"FR-001-AC-1\");\n",
+            "// old \\\r\nIX_IMPLEMENTS(\"FR-001-AC-1\");\n",
+            "#define X 1 // old \\\nIX_IMPLEMENTS(\"FR-001-AC-1\");\n",
             "IX_IMPLEMENTS(FR_001);\n",
             "IX_IMPLEMENTS(\"\");\n",
             "MY_IX_IMPLEMENTS(\"FR-001-AC-1\");\n",
@@ -286,7 +289,50 @@ mod with_adapters {
         }
         let only_comments = model(Vec::new(), comment_forms("implements"));
         let bound = bind(&extract("a.c", source), &only_comments).implements;
-        assert_eq!(bound.len(), 3);
+        assert_eq!(bound.len(), 2);
+        // A macro that no declared form reads ends the block as other code does.
+        for between in [
+            "MODULE_LICENSE(\"GPL\");\n",
+            "IX_IMPLEMENTS(\"FR-001-AC-2\");\nMODULE_LICENSE(\"GPL\");\n",
+        ] {
+            let source = format!("// implements: FR-001-AC-1\n{between}void f(void) {{ }}\n");
+            for path in ["a.c", "a.cpp"] {
+                assert!(
+                    !implements(path, &source).contains(&"f FR-001-AC-1".to_owned()),
+                    "{source}"
+                );
+            }
+            let source = source
+                .replace("implements:", "trace:")
+                .replace("void f(void)", "TEST(A, B)");
+            let source = format!("#include <gtest/gtest.h>\n{source}");
+            assert_eq!(verifies("t.cpp", &source), Vec::<String>::new(), "{source}");
+        }
+    }
+
+    #[trace("FR-051-AC-91", "FR-051-AC-93")]
+    #[test]
+    fn a_mark_after_a_line_without_a_semicolon_leaves_the_file_readable() {
+        for (path, before, after, symbol) in [
+            ("a.c", "module_init(foo)\n", "", "f"),
+            ("a.c", "begin_decls\n", "", "f"),
+            ("a.c", "MODULE_INIT(foo)\n", "", "f"),
+            ("a.h", "begin_decls\n", "", "f"),
+            ("a.cpp", "class A {\n  declare_thing(foo)\n", "};\n", "A.f"),
+        ] {
+            let definition = format!("void f(void) {{ }}\n{after}");
+            let marked = format!("{before}{MARK}{definition}");
+            let plain = format!("{before}\n{definition}");
+            assert_eq!(implements(path, &marked), [format!("{symbol} FR-001-AC-1")]);
+            let places = |source| {
+                extract(path, source)
+                    .symbols
+                    .iter()
+                    .map(|s| (s.id.clone(), s.line, s.column, s.end_line))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(places(&marked), places(&plain), "{marked}");
+        }
     }
 
     #[trace("FR-051-AC-93")]
@@ -308,6 +354,9 @@ mod with_adapters {
             "for (;; LOG(\"x\")) { }",
             "const char *s =\n    TEXT(\"x\");",
             "struct lamp { int on; } LAMP(\"x\");",
+            "IF_DEBUG\n  LOG(\"x\");",
+            "struct lamp { int on; }\n  LAMP(\"x\");",
+            "if (a) { } else\n    LOG(\"x\");",
         ] {
             let source = format!("#include <gtest/gtest.h>\nIX_TRACE(\"FR-001-AC-1\");\nTEST(A, B) {{\n  {body}\n}}\n");
             assert_eq!(verifies("t.cpp", &source), ["A.B FR-001-AC-1"], "{source}");
