@@ -10,7 +10,8 @@ name: python-bindings
 #
 # Every workflow in this repo is manual-dispatch by deliberate policy, so the
 # recurrence guard is local rather than a PR trigger: `make test` builds the
-# extension and runs this suite.
+# extension and runs this suite less its wall-clock tests, which
+# `make ci-python` includes.
 
 on:
   workflow_dispatch:

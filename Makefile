@@ -197,10 +197,15 @@ test-fr051-e10:
 
 # The PyO3 binding suite (FR-023) imports a built extension, so it installs one
 # into a private virtualenv. Its own CARGO_TARGET_DIR for the reason
-# `check-python` has one, and a release build because the suite asserts timings.
+# `check-python` has one, and a release build, as the wheel ships.
 PYTHON ?= python3
 BINDINGS_DIR ?= target/bindings
 BINDINGS_VENV = $(BINDINGS_DIR)/venv
+# These assert wall-clock timings and fail on a loaded host; `ci-python` runs them.
+WALL_CLOCK_TESTS = \
+	tests/python/test_bindings.py::test_new_module_functions_release_the_gil_under_concurrent_calls \
+	tests/python/test_fr023_gil.py::test_concurrent_load_repo_calls_release_the_gil \
+	tests/python/test_speedup.py::test_binding_load_beats_pure_python
 
 .PHONY: test-python
 test-python:
@@ -208,7 +213,7 @@ test-python:
 	$(BINDINGS_VENV)/bin/python -m pip install --quiet maturin==1.13.3 pytest==9.0.2 PyYAML==6.0.3
 	CARGO_TARGET_DIR=$(BINDINGS_DIR) VIRTUAL_ENV=$(abspath $(BINDINGS_VENV)) \
 		$(BINDINGS_VENV)/bin/maturin develop --locked --release
-	$(BINDINGS_VENV)/bin/python -m pytest tests/python -q
+	$(BINDINGS_VENV)/bin/python -m pytest tests/python -q $(WALL_CLOCK_TESTS:%=--deselect %)
 
 .PHONY: test
 # The binding suite runs second, so a failure there hides no Rust result.
@@ -536,8 +541,8 @@ sdist:
 pytest:
 	pytest tests/python/ -v
 
-# The binding suite against the release wheel as it is distributed. `make test`
-# runs the same suite against an extension built in place.
+# The binding suite against the release wheel as it is distributed, wall-clock
+# tests included. `make test` runs the rest against an extension built in place.
 .PHONY: ci-python
 ci-python: wheel
 	pip install --force-reinstall --no-deps --no-index --find-links dist quire
