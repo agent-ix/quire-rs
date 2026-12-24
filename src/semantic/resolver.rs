@@ -8,7 +8,7 @@
 //! runs under the `wasm` feature.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 
@@ -18,8 +18,9 @@ use serde_json::Value;
 use super::contract::{DataSchemaRef, SemanticFailure};
 use super::embedded;
 use super::ref_depth::{check_ref_depth, MAX_SCHEMA_FILES};
-use crate::loader::compile::{
-    check_number_range, schema_draft, schema_options, RetrievedDocuments,
+use crate::loader::compile::{check_number_range, schema_draft, schema_options, FileRefs};
+use crate::loader::module_files::{
+    check_relative, read_module_file as read_below_root, ModuleFileError,
 };
 
 /// Where a module's files come from.
@@ -31,6 +32,18 @@ pub enum SchemaSource<'a> {
     Inline {
         files: &'a BTreeMap<String, String>,
     },
+}
+
+impl SchemaSource<'_> {
+    /// The files that an inline schema of this module may read by URL: those
+    /// below the root, and none for a module that has no directory.
+    #[implements("FR-013-AC-29")]
+    pub(crate) fn file_refs(&self) -> FileRefs {
+        match self {
+            Self::Filesystem { module_root } => FileRefs::Below(module_root.to_path_buf()),
+            Self::Inline { .. } => FileRefs::Refused,
+        }
+    }
 }
 
 /// A resolved reference-form schema: the parsed document and the compiled
@@ -45,8 +58,6 @@ pub struct ResolvedSchema {
     pub path: String,
     /// Every declared-import `$ref` the schema's module files carry.
     pub import_refs: Vec<ImportRef>,
-    /// Each document the validator read besides `documents`.
-    pub(crate) retrieved: RetrievedDocuments,
 }
 
 /// A `$ref` under the schema base of a declared import (FR-069), admitted
@@ -107,42 +118,18 @@ fn without_import_refs(schema: &Value, imports: &[String]) -> Value {
     }
 }
 
-fn escapes(rel: &str) -> bool {
-    let p = Path::new(rel);
-    p.is_absolute()
-        || p.components().any(|c| {
-            matches!(
-                c,
-                Component::ParentDir | Component::Prefix(_) | Component::RootDir
-            )
-        })
-}
-
-fn read_module_file(source: &SchemaSource, rel: &str) -> Result<Option<Vec<u8>>, String> {
-    if escapes(rel) {
-        return Err("escape".to_string());
-    }
+/// The bytes of the module file `rel`, `None` when the module has none.
+fn read_module_file(source: &SchemaSource, rel: &str) -> Result<Option<Vec<u8>>, ModuleFileError> {
     match source {
-        SchemaSource::Inline { files } => Ok(files.get(rel).map(|s| s.as_bytes().to_vec())),
-        SchemaSource::Filesystem { module_root } => {
-            let path = module_root.join(rel);
-            if !path.exists() {
-                return Ok(None);
-            }
-            // A symlink that resolves outside the module root is an escape.
-            let root = module_root
-                .canonicalize()
-                .map_err(|e| format!("module root unreadable: {e}"))?;
-            let real = path
-                .canonicalize()
-                .map_err(|e| format!("unreadable: {e}"))?;
-            if !real.starts_with(&root) {
-                return Err("escape".to_string());
-            }
-            std::fs::read(&real)
-                .map(Some)
-                .map_err(|e| format!("unreadable: {e}"))
+        SchemaSource::Inline { files } => {
+            check_relative(rel)?;
+            Ok(files.get(rel).map(|s| s.as_bytes().to_vec()))
         }
+        SchemaSource::Filesystem { module_root } => match read_below_root(module_root, rel) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.is_missing() => Ok(None),
+            Err(error) => Err(error),
+        },
     }
 }
 
@@ -181,18 +168,18 @@ pub(crate) fn resolve_reference_at(
 ) -> Result<ResolvedSchema, SemanticFailure> {
     let rel = reference.schema.as_str();
     let bytes = match read_module_file(source, rel) {
-        Err(e) if e == "escape" => {
+        Err(e @ ModuleFileError::Leaves { .. }) => {
             return Err(SemanticFailure::error(
                 "semantic.data-schema-escape",
                 locus(section, object_type, field, "schema"),
-                format!("schema path {rel} leaves the module root"),
+                e.to_string(),
             ))
         }
-        Err(e) => {
+        Err(ModuleFileError::Unreadable { source, .. }) => {
             return Err(SemanticFailure::error(
                 "semantic.data-schema-missing",
                 locus(section, object_type, field, "schema"),
-                format!("schema file {rel} is {e}"),
+                format!("schema file {rel} is unreadable: {source}"),
             ))
         }
         Ok(None) => {
@@ -245,12 +232,12 @@ pub(crate) fn resolve_reference_at(
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let siblings = |name: &str| -> Option<Result<Value, String>> {
+    let siblings = |name: &str| -> Option<Result<Value, SiblingError>> {
         let sibling = dir.join(name).to_string_lossy().to_string();
         match read_module_file(source, &sibling) {
-            Ok(Some(bytes)) => Some(serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
+            Ok(Some(bytes)) => Some(parse_sibling(&bytes)),
             Ok(None) => None,
-            Err(_) => None,
+            Err(error) => Some(Err(SiblingError::File(error))),
         }
     };
     let relocate = |mut f: SemanticFailure| {
@@ -259,9 +246,7 @@ pub(crate) fn resolve_reference_at(
     };
     let (documents, mut import_refs) =
         walk_documents(&schema, &siblings, &module_base, imports).map_err(relocate)?;
-    let retrieved = RetrievedDocuments::default();
-    let validator =
-        compile_with_settings(&schema, &documents, imports, true, &retrieved).map_err(relocate)?;
+    let validator = compile_with_settings(&schema, &documents, imports, true).map_err(relocate)?;
     // The root document may carry no `$id`; its file name is the type then.
     let root_name = type_name_of(rel);
     for r in &mut import_refs {
@@ -275,8 +260,20 @@ pub(crate) fn resolve_reference_at(
         documents,
         path: rel.to_string(),
         import_refs,
-        retrieved,
     })
+}
+
+/// Why a sibling of a schema is there and cannot be used.
+enum SiblingError {
+    NotJson(String),
+    File(ModuleFileError),
+}
+
+/// What the walk of a schema's `$ref`s asks for a sibling file by name.
+type Siblings<'a> = dyn Fn(&str) -> Option<Result<Value, SiblingError>> + 'a;
+
+fn parse_sibling(bytes: &[u8]) -> Result<Value, SiblingError> {
+    serde_json::from_slice(bytes).map_err(|e| SiblingError::NotJson(e.to_string()))
 }
 
 fn collect_refs(value: &Value, out: &mut Vec<String>) {
@@ -307,7 +304,8 @@ pub fn module_schema_documents(
     siblings: &dyn Fn(&str) -> Option<Result<Value, String>>,
     module_base: &str,
 ) -> Result<BTreeMap<String, Value>, SemanticFailure> {
-    walk_documents(schema, siblings, module_base, &[]).map(|(documents, _)| documents)
+    let siblings = |name: &str| siblings(name).map(|r| r.map_err(SiblingError::NotJson));
+    walk_documents(schema, &siblings, module_base, &[]).map(|(documents, _)| documents)
 }
 
 /// Resolve the offline `$ref` documents reachable from a frontmatter schema.
@@ -327,22 +325,22 @@ pub(crate) fn frontmatter_schema_documents(
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let siblings = |name: &str| -> Option<Result<Value, String>> {
+    let siblings = |name: &str| -> Option<Result<Value, SiblingError>> {
         let sibling = dir.join(name).to_string_lossy().to_string();
         match read_module_file(source, &sibling) {
-            Ok(Some(bytes)) => Some(serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
+            Ok(Some(bytes)) => Some(parse_sibling(&bytes)),
             Ok(None) => None,
-            Err(error) => Some(Err(error)),
+            Err(error) => Some(Err(SiblingError::File(error))),
         }
     };
-    module_schema_documents(schema, &siblings, &module_base)
+    walk_documents(schema, &siblings, &module_base, &[]).map(|(documents, _)| documents)
 }
 
 /// [`module_schema_documents`] that also admits `$ref`s under the schema
 /// base of a package in `imports`, returning them without following them.
 fn walk_documents(
     schema: &Value,
-    siblings: &dyn Fn(&str) -> Option<Result<Value, String>>,
+    siblings: &Siblings<'_>,
     module_base: &str,
     imports: &[String],
 ) -> Result<(BTreeMap<String, Value>, Vec<ImportRef>), SemanticFailure> {
@@ -402,7 +400,7 @@ pub(crate) fn compile_frontmatter_documents(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, &[], false, &Default::default())
+    compile_with_settings(schema, documents, &[], false)
 }
 
 /// [`compile_documents`] where a `$ref` under the schema base of a package in
@@ -413,17 +411,16 @@ pub(crate) fn compile_with_imports(
     documents: &BTreeMap<String, Value>,
     imports: &[String],
 ) -> Result<Validator, SemanticFailure> {
-    compile_with_settings(schema, documents, imports, true, &Default::default())
+    compile_with_settings(schema, documents, imports, true)
 }
 
-/// Each document that the validator reads besides `documents` is added to
-/// `retrieved`.
+/// The validator reads no file: every document a `$ref` names is in
+/// `documents`.
 pub(crate) fn compile_with_settings(
     schema: &Value,
     documents: &BTreeMap<String, Value>,
     imports: &[String],
     validate_formats: bool,
-    retrieved: &RetrievedDocuments,
 ) -> Result<Validator, SemanticFailure> {
     let strip = |v: &Value| {
         if imports.is_empty() {
@@ -458,7 +455,8 @@ pub(crate) fn compile_with_settings(
         registry = registry.add(id, resource).map_err(|e| not_schema(&e))?;
     }
     let registry = registry.prepare().map_err(|e| not_schema(&e))?;
-    let options = schema_options(schema, retrieved).with_registry(&registry);
+    let options =
+        schema_options(schema, &FileRefs::Refused, &Default::default()).with_registry(&registry);
     if validate_formats {
         options
             .should_validate_formats(true)
@@ -471,7 +469,7 @@ pub(crate) fn compile_with_settings(
 
 /// What `walk` needs besides the document it is on.
 struct Walk<'a> {
-    siblings: &'a dyn Fn(&str) -> Option<Result<Value, String>>,
+    siblings: &'a Siblings<'a>,
     bundle: &'a [(&'a str, &'a str)],
     core_base: &'a str,
     module_base: &'a str,
@@ -577,12 +575,19 @@ fn walk(
                     let chain = walk(ctx, &child, url, documents, stack, import_refs, chains)?;
                     longest = longest.max(chain);
                 }
-                Some(Err(e)) => {
+                Some(Err(SiblingError::NotJson(e))) => {
                     return Err(SemanticFailure::error(
                         "semantic.data-schema-not-json",
                         "",
                         format!("referenced file {name} is not JSON: {e}"),
                     ))
+                }
+                Some(Err(SiblingError::File(e))) => {
+                    let code = match e {
+                        ModuleFileError::Leaves { .. } => "semantic.data-schema-escape",
+                        ModuleFileError::Unreadable { .. } => "semantic.data-schema-missing",
+                    };
+                    return Err(SemanticFailure::error(code, "", format!("$ref {url}: {e}")));
                 }
                 None => {
                     return Err(SemanticFailure::error(

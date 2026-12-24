@@ -7,6 +7,18 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A module reads only files below its own root (PLAT-2562)
+
+- A `frontmatter_schema_ref`, `data_schema`, `record_validation` or `clause_sets`
+  reference, a linked `manifest.yaml`, a linked sibling of a schema and a `file:`
+  URL in a schema can no longer reach a file outside the module root. The refusal
+  holds `path '<reference>' leaves the module root` (FR-013-AC-24 to AC-28).
+- A manifest key that is absolute, holds `..` or starts with a URL scheme is
+  refused, also when it would end inside the root.
+- An inline module and an object type handed to the extraction API read no
+  `file:` URL (FR-013-AC-29). `compile_schema`, for a caller's own schema, reads
+  them as before.
+
 ### Ada and SPARK source symbols (PLAT-2672)
 
 - The opt-in `ada-symbols` feature reads `.ads` and `.adb` files: packages, subprograms

@@ -1062,10 +1062,12 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
             .or_else(|| map.remove("data_schema"))
             .unwrap_or_else(|| serde_json::json!({"type": "object"}));
         let retrieved = Default::default();
-        let validator = crate::loader::compile::compile_schema_recording(&schema, &retrieved)
-            .map_err(|m| {
-                QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}"))
-            })?;
+        // The caller hands over object types and no module root.
+        let files = crate::loader::compile::FileRefs::Refused;
+        let validator = crate::loader::compile::compile_schema_recording(
+            &schema, &files, &retrieved,
+        )
+        .map_err(|m| QuireSchemaError::new_err(format!("{name}: schema compile failed: {m}")))?;
         let body_extraction = match map.remove("body_extraction") {
             Some(Value::Null) | None => None,
             Some(value) => {

@@ -71,6 +71,7 @@ mod markdown_validation;
     feature = "typescript-symbols"
 ))]
 mod marker_syntax;
+mod module_files;
 #[cfg(unix)]
 mod mutation_target;
 mod no_hidden_recompile;
