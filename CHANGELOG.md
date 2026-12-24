@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A clause can be marked as not excludable (PLAT-2991)
+
+- A clause may carry `notExcludable`, the reason nobody may exclude it
+  (FR-073-AC-14). Quire carries the text; a discharge consumer applies it. The
+  public `Clause` struct gains the field `not_excludable`.
+
 ### A module reads only files below its own root (PLAT-2562)
 
 - A `frontmatter_schema_ref`, `data_schema`, `record_validation` or `clause_sets`

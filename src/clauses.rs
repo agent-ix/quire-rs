@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
@@ -138,6 +138,20 @@ pub struct Clause {
     pub applicability: Option<ApplicabilityExpr>,
     #[serde(default)]
     pub expected_outputs: Vec<String>,
+    /// Why nobody may exclude this clause. Absent means it may be excluded.
+    /// Quire carries the text; a discharge consumer applies it.
+    // A present member is always `Some`, so a null or empty value reaches
+    // `validate` as a blank reason instead of reading as an absent member.
+    #[serde(
+        default,
+        deserialize_with = "present_reason",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub not_excludable: Option<String>,
+}
+
+fn present_reason<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(|reason| Some(reason.unwrap_or_default()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +209,7 @@ impl ClauseSet {
         }
     }
 
+    #[implements("FR-073-AC-14")]
     pub fn validate(&self) -> Result<(), ClauseSetError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(ClauseSetError::Invalid(format!(
@@ -307,6 +322,16 @@ impl ClauseSet {
                         clause.id
                     )));
                 }
+            }
+            if clause
+                .not_excludable
+                .as_deref()
+                .is_some_and(|reason| reason.trim().is_empty())
+            {
+                return Err(ClauseSetError::Invalid(format!(
+                    "clause {:?} notExcludable must give a reason",
+                    clause.id
+                )));
             }
             if let Some(expr) = &clause.applicability {
                 validate_expr(expr, &self.classification_dimensions)?;
@@ -927,8 +952,67 @@ mod tests {
                     value: "medium".into(),
                 }),
                 expected_outputs: vec!["test-result".into()],
+                not_excludable: None,
             }],
             crosswalks: Vec::new(),
+        }
+    }
+
+    #[test]
+    #[trace("FR-073-AC-14")]
+    fn a_clause_keeps_the_reason_it_cannot_be_excluded_and_a_blank_one_is_refused() {
+        let mut marked = set("1.0.0");
+        marked.clauses[0].not_excludable = Some("The source allows no exclusion".into());
+        marked.validate().unwrap();
+        let written = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            written["clauses"][0]["notExcludable"],
+            "The source allows no exclusion"
+        );
+        assert_eq!(
+            serde_json::from_value::<ClauseSet>(written).unwrap(),
+            marked
+        );
+        let unmarked = serde_json::to_value(set("1.0.0")).unwrap();
+        assert!(unmarked["clauses"][0].get("notExcludable").is_none());
+
+        let diff = diff_clause_sets(&set("1.0.0"), &{
+            let mut after = marked.clone();
+            after.version = "2.0.0".into();
+            after
+        })
+        .unwrap();
+        assert_eq!(diff.changed.len(), 1);
+        let schema: Value =
+            serde_json::from_str(include_str!("../schemas/output/clause-diff-v1.schema.json"))
+                .unwrap();
+        let validator = jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .build(&schema)
+            .unwrap();
+        assert!(validator
+            .validate(&serde_json::to_value(diff).unwrap())
+            .is_ok());
+
+        marked.clauses[0].not_excludable = Some("  ".into());
+        let error = marked.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("notExcludable") && error.contains("W-1"),
+            "{error}"
+        );
+
+        // A member that is present but null or empty is not an absent member.
+        let mut null = serde_json::to_value(set("1.0.0")).unwrap();
+        null["clauses"][0]["notExcludable"] = Value::Null;
+        let yaml = serde_yaml::to_string(&set("1.0.0")).unwrap();
+        let empty = yaml.replacen("  force:", "  notExcludable:\n  force:", 1);
+        assert_ne!(empty, yaml);
+        for loaded in [
+            serde_json::from_value::<ClauseSet>(null).unwrap(),
+            serde_yaml::from_str::<ClauseSet>(&empty).unwrap(),
+        ] {
+            let error = loaded.validate().unwrap_err().to_string();
+            assert!(error.contains("notExcludable"), "{error}");
         }
     }
 
@@ -1148,6 +1232,7 @@ mod tests {
             styles: BTreeMap::new(),
             applicability: None,
             expected_outputs: Vec::new(),
+            not_excludable: None,
         });
         let diff = diff_clause_sets(&before, &after).unwrap();
         assert_eq!(diff.added[0].id, "W-2");
