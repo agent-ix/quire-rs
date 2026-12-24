@@ -902,11 +902,11 @@ mod tests {
         let wrapped = "- `quire-rs`\n  SHALL reject the input.";
         assert_eq!(findings("- `quire-rs` SHALL reject the input."), []);
         assert_eq!(findings(wrapped), []);
-        // A sentence keeps the line it starts on: "It" is on line 6, and on
-        // line 7 when it opens the second line.
+        // A sentence keeps the line it starts on: "It" is on the first line of
+        // the body (3 with no frontmatter offset), or opens the second (4).
         for (body, line) in [
-            ("The parser SHALL stop. It\nshall support it.", 6),
-            ("The parser SHALL stop.\nIt shall support it.", 7),
+            ("The parser SHALL stop. It\nshall support it.", 3),
+            ("The parser SHALL stop.\nIt shall support it.", 4),
         ] {
             let lines: Vec<_> = findings(body).into_iter().map(|(_, line)| line).collect();
             assert!(!lines.is_empty(), "{body}");

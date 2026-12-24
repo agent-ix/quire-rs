@@ -2212,7 +2212,9 @@ mod tests {
     fn an_ing_word_in_a_dash_aside_does_not_open_the_oracle() {
         let statement = "A payload whose `uncatalogued-verification-method` diagnostics carry \
                          no `value` — an engine predating quire-rs CR-091 — sets `degraded` and \
-                         classifies no value as uncatalogued.";
+                         classifies no value as uncatalogued, degrading the advisor to the two-state \
+                         behaviour rather than misclassifying; a payload carrying no such \
+                         diagnostics at all is not degraded.";
         let classified = classify_property(statement, &idioms());
         let spans = classified.spans.expect("spans");
         assert_eq!(
