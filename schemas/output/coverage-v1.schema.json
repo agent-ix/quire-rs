@@ -541,7 +541,8 @@
             "typescript",
             "c",
             "cpp",
-            "ada"
+            "ada",
+            "csharp"
           ],
           "description": "The stable language label the symbol identities use."
         },
@@ -585,7 +586,7 @@
         "trace_id": {"type": "string", "minLength": 1},
         "language": {
           "type": "string",
-          "enum": ["rust", "python", "typescript", "c", "cpp", "ada"]
+          "enum": ["rust", "python", "typescript", "c", "cpp", "ada", "csharp"]
         },
         "path": {"type": "string", "minLength": 1},
         "line": {"type": "integer", "minimum": 1},

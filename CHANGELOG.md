@@ -62,6 +62,14 @@ bumps; once 1.0 ships, semver is strict.
   `file:` URL (FR-013-AC-29). `compile_schema`, for a caller's own schema, reads
   them as before.
 
+### C# source symbols (PLAT-2996)
+
+- The opt-in `csharp-symbols` feature reads `.cs` files: types, members and the tests of
+  xUnit, NUnit and MSTest (FR-051-AC-96). A `trace_tags` form for `csharp` declares
+  `syntax: csharp_attribute` and matches one attribute (FR-051-AC-97). Code that no build
+  compiles binds nothing (FR-051-AC-98), and a file that is not read whole is listed as
+  unread (FR-051-AC-99). Impact analysis covers C# (FR-099-AC-27).
+
 ### Ada and SPARK source symbols (PLAT-2672)
 
 - The opt-in `ada-symbols` feature reads `.ads` and `.adb` files: packages, subprograms

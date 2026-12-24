@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
 use regex::Regex;
 
-use super::files::is_c_family;
+use super::files::{has_attached_tags, is_c_family};
 use super::layout::Layout;
-use super::suites::{tests_of_hook, tests_of_suite, Nesting, TestKey};
+use super::suites::{is_csharp_base, tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
 use crate::symbols::trace::{
@@ -211,10 +211,12 @@ impl<'a> FileLinks<'a> {
                     || self.is_hook[at]))
     }
 
-    /// A C++ namespace, which names a scope and holds no behaviour of its own.
+    /// A C++ or C# namespace, which names a scope and holds no behaviour of its own.
     fn is_namespace(&self, symbol: &Symbol) -> bool {
-        symbol.language == SourceLanguage::Cpp
-            && symbol.kind == SymbolKind::Container
+        matches!(
+            symbol.language,
+            SourceLanguage::Cpp | SourceLanguage::Csharp
+        ) && symbol.kind == SymbolKind::Container
             && self
                 .lines
                 .get(symbol.line.saturating_sub(1))
@@ -244,15 +246,19 @@ impl<'a> FileLinks<'a> {
         }
     }
 
-    /// Whether another class can run the Python test at `at`, because something names
-    /// the class around it.
-    #[implements("FR-099-AC-25")]
+    /// Whether another class can run the Python or C# test at `at`, see
+    /// [`is_csharp_base`] and [`super::suites::Classes::is_named`].
+    #[implements("FR-099-AC-25", "FR-099-AC-27")]
     pub(super) fn is_inherited(&self, at: usize) -> bool {
-        self.symbol(at).language == SourceLanguage::Python
-            && self.nesting.suite_of(at).is_some_and(|suite| {
-                let class = self.symbol(suite).bare_name();
-                self.tree.classes().is_named(class)
-            })
+        let language = self.symbol(at).language;
+        self.nesting.suite_of(at).is_some_and(|suite| {
+            let class = self.symbol(suite);
+            match language {
+                SourceLanguage::Python => self.tree.classes().is_named(class.bare_name()),
+                SourceLanguage::Csharp => is_csharp_base(self.tree, class),
+                _ => false,
+            }
+        })
     }
 
     /// Whether `range` touches a line of the shared test code at `at` that is not
@@ -352,7 +358,11 @@ impl<'a> FileLinks<'a> {
         }
         let linked = !bound.is_empty();
         let is_test = symbol.kind.binds_trace_ids();
-        if is_c_family(symbol.language) && mention.line < symbol.line {
+        if symbol.language == SourceLanguage::Csharp {
+            // Only an attribute declares an id, and it can hold one as data too.
+            self.in_marker_syntax(Some(symbol), mention)
+                && (!linked || self.is_written_as_bound(symbol, mention, bound))
+        } else if is_c_family(symbol.language) && mention.line < symbol.line {
             // A comment can also refer to a requirement that it does not claim.
             let is_unknown = self
                 .spec
@@ -458,8 +468,8 @@ impl<'a> FileLinks<'a> {
         let Some(file) = self.parts.file else {
             return false;
         };
-        if is_c_family(file.language) {
-            // The forms of these languages match one comment or one mark.
+        if has_attached_tags(file.language) {
+            // The forms of these languages match one comment, mark or attribute.
             let claims = owner.map(|at| self.symbol(at)).into_iter();
             let claims = claims
                 .flat_map(|symbol| symbol.tag_comments.iter().chain(&symbol.attributes))

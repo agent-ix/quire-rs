@@ -73,7 +73,12 @@ impl Nesting {
             let mut outer = parent[at];
             while let Some(holder) = outer {
                 let symbol = symbols[holder];
-                if symbol.kind == SymbolKind::Container && symbol.language != SourceLanguage::Cpp {
+                let is_namespace =
+                    symbol.language == SourceLanguage::Csharp && symbol.position.is_none();
+                if symbol.kind == SymbolKind::Container
+                    && symbol.language != SourceLanguage::Cpp
+                    && !is_namespace
+                {
                     is_suite[holder] = true;
                 }
                 outer = parent[holder];
@@ -121,10 +126,11 @@ fn encloses(outer: &Symbol, inner: &Symbol) -> bool {
 /// Which classes of one revision extend which others, read once.
 #[derive(Default)]
 pub(super) struct Classes<'a> {
-    /// The C++ and Python classes whose head names each word after their own name, as
+    /// The C++, C# and Python classes whose head names each word after their own name, as
     /// path and position in the symbols of the file.
     by_base: BTreeMap<&'a str, Vec<(&'a str, usize)>>,
-    /// The Python test classes that something besides their declaration names.
+    /// The Python test classes that something besides their declaration names, and
+    /// the words that a C# `using` alias stands for.
     named: BTreeSet<&'a str>,
 }
 
@@ -138,7 +144,10 @@ impl<'a> Classes<'a> {
                 .values()
                 .filter_map(|parts| Some((parts.file?, parts)))
                 .filter(|(file, _)| {
-                    matches!(file.language, SourceLanguage::Cpp | SourceLanguage::Python)
+                    matches!(
+                        file.language,
+                        SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Python
+                    )
                 })
         };
         for (file, parts) in read() {
@@ -154,6 +163,11 @@ impl<'a> Classes<'a> {
                     *unnamed.entry(symbol.bare_name()).or_default() += 1;
                 }
             }
+        }
+        for (file, _) in read().filter(|(file, _)| file.language == SourceLanguage::Csharp) {
+            classes
+                .named
+                .extend(file.source.lines().filter_map(alias_target).flat_map(words));
         }
         for (file, _) in read().filter(|(file, _)| file.language == SourceLanguage::Python) {
             for word in words(&file.source) {
@@ -174,12 +188,35 @@ impl<'a> Classes<'a> {
         self.named.contains(name)
     }
 
-    fn extending(&self, base: &str) -> &[(&'a str, usize)] {
+    pub(super) fn extending(&self, base: &str) -> &[(&'a str, usize)] {
         self.by_base
             .get(base)
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+}
+
+/// What the C# line `using A = B;` gives the alias `A`.
+fn alias_target(line: &str) -> Option<&str> {
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let line = line.strip_prefix("global ").unwrap_or(line);
+    let (alias, target) = line.strip_prefix("using ")?.split_once('=')?;
+    (!alias.trim().contains(char::is_whitespace)).then_some(target)
+}
+
+/// Whether another class can run the tests of the C# class `class`: it is abstract,
+/// another class names it as a base, or an alias stands for it.
+#[implements("FR-099-AC-27")]
+pub(super) fn is_csharp_base(tree: &Tree, class: &Symbol) -> bool {
+    let head = tree.declaration(class).split(['{', ';', ':']).next();
+    let name = class.bare_name();
+    head.is_some_and(|head| words(head).any(|word| word == "abstract"))
+        || tree.classes().is_named(name)
+        || tree.classes().extending(name).iter().any(|&(path, at)| {
+            let other = tree.symbols(path)[at];
+            other.language == SourceLanguage::Csharp
+                && (other.path != class.path || other.qualified_name != class.qualified_name)
+        })
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -191,7 +228,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// the source from the class on.
 fn bases<'s>(declaration: &'s str, symbol: &Symbol) -> &'s str {
     let ends: &[char] = match symbol.language {
-        SourceLanguage::Cpp => &['{', ';'],
+        SourceLanguage::Cpp | SourceLanguage::Csharp => &['{', ';'],
         _ => &[':'],
     };
     declaration
@@ -215,7 +252,10 @@ pub(super) fn tests_of_suite<'a>(
     tests::SEARCHES.with(|searches| searches.set(searches.get() + 1));
     let suite = tree.symbols(path)[at];
     let mut tests = own_tests(tree, path, nesting, at);
-    if !matches!(suite.language, SourceLanguage::Cpp | SourceLanguage::Python) {
+    if !matches!(
+        suite.language,
+        SourceLanguage::Cpp | SourceLanguage::Csharp | SourceLanguage::Python
+    ) {
         return tests;
     }
     let mut known = BTreeSet::from([(path, at)]);

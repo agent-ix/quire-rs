@@ -35,6 +35,10 @@ pub mod c;
 mod c_family;
 #[cfg(feature = "cpp-symbols")]
 pub mod cpp;
+#[cfg(feature = "csharp-symbols")]
+pub(crate) mod csharp;
+#[cfg(feature = "csharp-symbols")]
+mod csharp_branches;
 #[cfg(any(
     feature = "rust-symbols",
     feature = "python-symbols",
@@ -42,7 +46,8 @@ pub mod cpp;
     feature = "shell-symbols",
     feature = "c-symbols",
     feature = "cpp-symbols",
-    feature = "ada-symbols"
+    feature = "ada-symbols",
+    feature = "csharp-symbols"
 ))]
 pub(crate) mod descent;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -175,13 +180,15 @@ pub struct SourceAttribute {
 pub struct Symbol {
     /// Syntax-node candidates owned by this declaration, in source order: the
     /// outer Rust attributes, the Python or TypeScript decorators attached to it,
-    /// the callee calls of a TypeScript wrapper chain (FR-062), or the macro marks
-    /// above a C or C++ definition (FR-051-AC-91).
+    /// the callee calls of a TypeScript wrapper chain (FR-062), the macro marks
+    /// above a C or C++ definition (FR-051-AC-91), or the C# attributes on it
+    /// (FR-051-AC-97).
     pub attributes: Vec<SourceAttribute>,
     /// The structural `implements` syntax this declaration's position admits
     /// (FR-062): `python_decorator` for a Python `def` or `class`,
     /// `typescript_decorator` for a class or method, `typescript_wrapper` for a
-    /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition. `None` where the language declares no
+    /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition,
+    /// `csharp_attribute` for a C# declaration other than a namespace. `None` where the language declares no
     /// structural position (a TypeScript `function` declaration, a `describe` suite,
     /// the file's module container, Rust).
     pub position: Option<TraceMarkerSyntax>,
@@ -269,6 +276,7 @@ impl Symbol {
             | SourceLanguage::Typescript
             | SourceLanguage::C
             | SourceLanguage::Cpp
+            | SourceLanguage::Csharp
             | SourceLanguage::Ada => ".",
             // A shell function is named by its own name alone, and the name
             // may itself contain `.` (FR-051-AC-35).
@@ -339,7 +347,7 @@ pub enum DiagnosticSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "this build cannot extract symbols for: {}; the result would silently omit those files \
-     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` \
+     (rebuild with the matching `rust-symbols` / `python-symbols` / `typescript-symbols` / `c-symbols` / `cpp-symbols` / `shell-symbols` / `ada-symbols` / `csharp-symbols` \
      Cargo feature)",
     languages.iter().map(|l| l.as_str()).collect::<Vec<_>>().join(", ")
 )]
@@ -427,7 +435,13 @@ pub(crate) struct RawSymbol {
 /// ignores. A `.h` is C here; [`extract_file`] can read it as C++ instead
 /// (FR-051-AC-71). QSL covers `.native` and `.qsl`. JavaScript is read by the
 /// TypeScript adapter and has its language.
-#[implements("FR-051-AC-52", "FR-051-AC-58", "FR-051-AC-60", "FR-051-AC-94")]
+#[implements(
+    "FR-051-AC-52",
+    "FR-051-AC-58",
+    "FR-051-AC-60",
+    "FR-051-AC-94",
+    "FR-051-AC-96"
+)]
 pub fn language_of(path: &Path) -> Option<SourceLanguage> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("rs") => Some(SourceLanguage::Rust),
@@ -443,6 +457,7 @@ pub fn language_of(path: &Path) -> Option<SourceLanguage> {
         Some("native" | "qsl") => Some(SourceLanguage::Qsl),
         Some("lean") => Some(SourceLanguage::Lean),
         Some("ads" | "adb") => Some(SourceLanguage::Ada),
+        Some("cs") => Some(SourceLanguage::Csharp),
         _ => None,
     }
 }
@@ -834,7 +849,8 @@ impl SymbolExtraction {
         not(feature = "shell-symbols"),
         not(feature = "c-symbols"),
         not(feature = "cpp-symbols"),
-        not(feature = "ada-symbols")
+        not(feature = "ada-symbols"),
+        not(feature = "csharp-symbols")
     ))]
     fn record_unavailable(&mut self, language: SourceLanguage) {
         if !self.unavailable_languages.contains(&language) {
@@ -880,7 +896,11 @@ impl SymbolExtraction {
         #[cfg_attr(not(feature = "typescript-symbols"), allow(unused_mut))]
         let mut unattached_calls: Vec<SourceAttribute> = Vec::new();
         #[cfg_attr(
-            not(any(feature = "c-symbols", feature = "cpp-symbols")),
+            not(any(
+                feature = "c-symbols",
+                feature = "cpp-symbols",
+                feature = "csharp-symbols"
+            )),
             allow(unused_mut)
         )]
         let mut unread: Vec<(usize, &str, String)> = Vec::new();
@@ -969,6 +989,16 @@ impl SymbolExtraction {
             SourceLanguage::Ada => Some(ada::parse(&source)),
             #[cfg(not(feature = "ada-symbols"))]
             SourceLanguage::Ada => {
+                self.record_unavailable(language);
+                None
+            }
+            #[cfg(feature = "csharp-symbols")]
+            SourceLanguage::Csharp => Some(csharp::parse(&source).map(|parsed| {
+                unread = parsed.unread;
+                parsed.symbols
+            })),
+            #[cfg(not(feature = "csharp-symbols"))]
+            SourceLanguage::Csharp => {
                 self.record_unavailable(language);
                 None
             }

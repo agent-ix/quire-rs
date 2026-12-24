@@ -60,6 +60,8 @@ pub enum SourceLanguage {
     /// Ada or SPARK source (`.ads`/`.adb`), when the Ada adapter feature is
     /// enabled.
     Ada,
+    /// C# source (`.cs`), when the C# adapter feature is enabled.
+    Csharp,
 }
 
 impl SourceLanguage {
@@ -75,6 +77,7 @@ impl SourceLanguage {
             Self::Qsl => "qsl",
             Self::Lean => "lean",
             Self::Ada => "ada",
+            Self::Csharp => "csharp",
         }
     }
 }
@@ -1810,6 +1813,9 @@ pub enum TraceMarkerSyntax {
     /// A macro invocation with plain strings and a semicolon above a C or C++
     /// definition (FR-051-AC-91).
     CMacro,
+    /// One attribute of a C# declaration, name and arguments without the brackets
+    /// (FR-051-AC-97).
+    CsharpAttribute,
     /// A standalone comment in a supported source file.
     Comment,
 }
@@ -1823,6 +1829,7 @@ impl TraceMarkerSyntax {
             Self::TypescriptDecorator => "typescript_decorator",
             Self::TypescriptWrapper => "typescript_wrapper",
             Self::CMacro => "c_macro",
+            Self::CsharpAttribute => "csharp_attribute",
             Self::Comment => "comment",
         }
     }
@@ -1888,6 +1895,12 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                     && matches!(wire.language, SourceLanguage::C | SourceLanguage::Cpp) =>
             {
                 Some(TraceMarkerSyntax::CMacro)
+            }
+            Some(value)
+                if value.as_str() == Some("csharp_attribute")
+                    && wire.language == SourceLanguage::Csharp =>
+            {
+                Some(TraceMarkerSyntax::CsharpAttribute)
             }
             Some(value) => {
                 return Err(serde::de::Error::custom(format!(
