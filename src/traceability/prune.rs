@@ -1305,10 +1305,40 @@ fn check_attached_syntax(section: &str, marker: &TraceMarkerForm) -> Result<(), 
     Ok(())
 }
 
+/// A Go marker reads a call, and names it in its template; a Go `implements` form reads a
+/// comment. No form of another language does the first.
+#[implements("FR-051-AC-107", "FR-051-AC-109")]
+fn check_go_syntax(
+    section: &str,
+    marker: &TraceMarkerForm,
+    required: TraceMarkerSyntax,
+) -> Result<(), String> {
+    let is_go = marker.language == SourceLanguage::Go;
+    if is_go && marker.syntax != Some(required) {
+        return Err(format!(
+            "traceability: {section} form '{}' is a Go form and must declare `syntax: {}`",
+            marker.name,
+            required.as_str()
+        ));
+    }
+    let template = marker.template.as_deref().unwrap_or_default();
+    if marker.syntax == Some(TraceMarkerSyntax::GoCall)
+        && crate::symbols::call_marks::callee(template).is_none()
+    {
+        return Err(format!(
+            "traceability: {section} form '{}' must declare a `template` that is a call, such as \
+             `name(t, {{ids}})`",
+            marker.name
+        ));
+    }
+    Ok(())
+}
+
 #[implements("FR-051-AC-61", "FR-051-AC-91")]
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
     check_attached_syntax("trace_tags.markers", marker)?;
+    check_go_syntax("trace_tags.markers", marker, TraceMarkerSyntax::GoCall)?;
     check_not_formalizes_language("trace_tags.markers", marker)?;
     if let Some(
         syntax @ (TraceMarkerSyntax::RustAttribute
@@ -1372,6 +1402,7 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
         ));
     }
     check_attached_syntax("trace_tags.implements", marker)?;
+    check_go_syntax("trace_tags.implements", marker, TraceMarkerSyntax::Comment)?;
     if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
         && !is_c_family_syntax(marker.syntax)
     {

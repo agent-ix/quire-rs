@@ -120,7 +120,7 @@
       "required": ["id", "language", "kind", "qualified_name", "container", "capabilities", "locator"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "language": { "enum": ["rust", "python", "typescript", "c", "cpp", "shell", "ada", "csharp", "java"] },
+        "language": { "enum": ["rust", "python", "typescript", "c", "cpp", "shell", "ada", "csharp", "java", "go"] },
         "kind": { "enum": ["function", "test_function", "container", "benchmark", "fuzz_target", "entry_point"] },
         "qualified_name": { "type": "string", "minLength": 1 },
         "container": { "type": ["string", "null"] },

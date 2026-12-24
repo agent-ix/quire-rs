@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 
+use crate::symbols::call_marks::{CallFinding, CallProblem};
 use crate::symbols::shell_trace::{ShellFinding, FUNCTION_NOT_EVIDENCE, OUTSIDE_ENTRY_PATHS};
 use crate::symbols::trace::{
     quoted_id_list, BindingCensus, FormalizesFindingKind, LegacyImplementsUse, OutsideMarkerId,
@@ -384,6 +385,51 @@ pub(super) fn shell_finding_diagnostics(findings: &[ShellFinding]) -> Vec<Covera
                 path: Some(finding.path.clone()),
                 line: Some(finding.line),
                 value: Some(finding.value.clone()),
+                guidance: None,
+            }
+        })
+        .collect()
+}
+
+/// One diagnostic per Go marker call that binds nothing (FR-051-AC-108).
+#[implements("FR-051-AC-108")]
+pub(super) fn call_finding_diagnostics(findings: &[CallFinding]) -> Vec<CoverageDiagnostic> {
+    findings
+        .iter()
+        .map(|finding| {
+            let place = format!("{}:{}", finding.path, finding.line);
+            let function = finding.function.as_deref();
+            let (reason, message) = match finding.problem {
+                CallProblem::NotLiteral => (
+                    "marker-id-not-literal",
+                    format!(
+                        "the `{}` call on `{}` at {place} binds none of its ids: `{}` is no id \
+                         written as a string literal in a call of its own",
+                        finding.form,
+                        function.unwrap_or_default(),
+                        finding.cause
+                    ),
+                ),
+                CallProblem::NotEvidence => (
+                    FUNCTION_NOT_EVIDENCE,
+                    format!(
+                        "the `{}` call `{}` at {place} stands {}, so it binds nothing",
+                        finding.form,
+                        finding.cause,
+                        function.map_or_else(
+                            || "outside every function".to_string(),
+                            |name| format!("in `{name}`, which is no test")
+                        )
+                    ),
+                ),
+            };
+            CoverageDiagnostic {
+                declaration: "traceability.trace_tags.markers".to_string(),
+                reason: reason.to_string(),
+                message,
+                path: Some(finding.path.clone()),
+                line: Some(finding.line),
+                value: Some(finding.cause.clone()),
                 guidance: None,
             }
         })

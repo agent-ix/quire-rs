@@ -60,9 +60,9 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             "name a requirement or criterion id that exists in the loaded corpus; a renamed or retired id needs the marker updated",
         ),
         "function-not-evidence" => FindingGuidance::remedy(
-            format!("trace id `{value}`"),
+            format!("trace marker `{value}`"),
             locus,
-            "move the marker to the header comment block of the script, whose entry point is the evidence; a shell function is production and binds no verifies",
+            "move the marker to the evidence: the header comment block of a shell script, or the body of a Go test function; any other function binds no verifies",
         ),
         "not-in-tag-channel" => FindingGuidance::remedy(
             format!("trace id `{value}`"),
@@ -98,6 +98,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             format!("{value} evidence-symbol binding"),
             locus,
             "inspect the unbound example and declared trace-tag forms to distinguish sparse tagging from a marker-form mismatch",
+        ),
+        "marker-id-not-literal" => FindingGuidance::remedy(
+            format!("argument `{value}`"),
+            locus,
+            "write each id as a string literal in the call itself, after the `t` of the test, in a statement of its own; the call binds none of its ids until then",
         ),
         "model-mints-nothing" => FindingGuidance::remedy(
             "the traceability model",

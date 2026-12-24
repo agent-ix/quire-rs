@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+use super::go;
 use super::suites::is_base_class;
 use super::tree::Tree;
 use crate::symbols::{Symbol, SymbolKind};
@@ -38,6 +39,8 @@ pub enum TestFilter {
     DotnetTestFilter(String),
     /// `package.Class#method`, the value of `-Dtest` of Maven Surefire.
     JavaMethod(String),
+    /// The arguments of `go test`, quoted for a shell.
+    GoTest(String),
     /// No filter selects this test; only its whole file or program can be run.
     Inexpressible,
 }
@@ -53,13 +56,27 @@ impl TestFilter {
             | Self::DisabledGoogleTestName(text)
             | Self::CpputestArguments(text)
             | Self::DotnetTestFilter(text)
-            | Self::JavaMethod(text) => Some(text),
+            | Self::JavaMethod(text)
+            | Self::GoTest(text) => Some(text),
             Self::Inexpressible => None,
         }
     }
 }
 
-/// The filter of the test `name` in `path`.
+/// The filter of the test `name` in `path`, and why a Go test has none.
+#[implements("FR-099-AC-31")]
+pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> (TestFilter, Option<String>) {
+    let mut tests = tree.named(path, name);
+    let go_test =
+        tests.find(|test| test.language == SourceLanguage::Go && test.kind.binds_trace_ids());
+    match go_test.map(|test| go::test_arguments(tree, test)) {
+        Some(Ok(arguments)) => (TestFilter::GoTest(arguments), None),
+        Some(Err(reason)) => (TestFilter::Inexpressible, Some(reason)),
+        None => (runner_filter(tree, path, name), None),
+    }
+}
+
+/// The filter of a test in a language other than Go.
 #[implements(
     "FR-099-AC-3",
     "FR-099-AC-15",
@@ -67,7 +84,7 @@ impl TestFilter {
     "FR-099-AC-27",
     "FR-099-AC-28"
 )]
-pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
+fn runner_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
     let mut tests = tree
         .named(path, name)
         .filter(|symbol| symbol.kind.binds_trace_ids())

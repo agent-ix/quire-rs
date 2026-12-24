@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 mod c_family;
 mod csharp;
+mod go;
 mod java;
 
 /// Quoted ids, as the published module declares them.
@@ -41,6 +42,9 @@ fn verifies_forms() -> Vec<Value> {
             "pattern": format!(r"Trace\({IDS}\)"), "template": "[Trace({ids})]"}),
         json!({"name": "java-trace", "language": "java", "syntax": "java_annotation",
             "pattern": format!(r"@Trace\({IDS}\)"), "template": "@Trace({ {ids} })"}),
+        json!({"name": "go-trace", "language": "go", "syntax": "go_call",
+            "pattern": r#"ixtrace\.Verifies\(\w+((?:, "[A-Z]+-[0-9]+-AC-[0-9]+")+)\)"#,
+            "template": "ixtrace.Verifies(t, {ids})"}),
     ]
 }
 
@@ -66,6 +70,9 @@ fn registry(dir: &std::path::Path, markers: Vec<Value>) -> Registry {
             "pattern": format!(r"Implements\({IDS}\)"), "template": "[Implements({ids})]"},
         {"name": "java-implements", "language": "java", "syntax": "java_annotation",
             "pattern": format!(r"@Implements\({IDS}\)"), "template": "@Implements({ {ids} })"},
+        {"name": "go-implements", "language": "go", "syntax": "comment",
+            "pattern": r"\A//ix:implements[ \t]+(FR-[0-9]+-AC-[0-9]+(?:,[ \t]*FR-[0-9]+-AC-[0-9]+)*)\z",
+            "template": "//ix:implements {ids}"},
     ]);
     let manifest = json!({
         "name": "impact-languages", "version": "0.1.0", "artifact_types": [],
@@ -1118,7 +1125,7 @@ fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
         "t/a.bash",
         "t/a.zsh",
         "t/run-tests",
-        "t/cart_test.go",
+        "t/cart_test.rb",
         "t/CartTest.kt",
         "t/CartTests.vb",
         "t/a.c++",

@@ -17,9 +17,9 @@ use crate::symbols::trace::{
 use crate::traceability::{ObligationSource, StatusClass, TraceTargetEvidence, TraceabilityModel};
 
 use super::binding_diagnostics::{
-    binding_diagnostics, formalizes_diagnostics, legacy_implements_diagnostics,
-    minted_child_diagnostics, near_miss_diagnostics, outside_marker_diagnostics,
-    shell_finding_diagnostics,
+    binding_diagnostics, call_finding_diagnostics, formalizes_diagnostics,
+    legacy_implements_diagnostics, minted_child_diagnostics, near_miss_diagnostics,
+    outside_marker_diagnostics, shell_finding_diagnostics,
 };
 use super::{
     relative, CoverageDiagnostic, CoverageMatrixClaimReason, CoverageMatrixUnbackedClaim,
@@ -811,6 +811,7 @@ pub(super) fn reconcile(
 
     // FR-051-AC-39, AC-44: a shell marker that matched and bound nothing.
     diagnostics.extend(shell_finding_diagnostics(&graph.shell_findings));
+    diagnostics.extend(call_finding_diagnostics(&graph.call_findings));
 
     // FR-094: a `formalizes` marker that bound nothing or names an absent id.
     // A graph `resolve_formalizes` already ran over holds only known ids; its

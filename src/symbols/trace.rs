@@ -537,6 +537,8 @@ pub struct SymbolGraph {
     /// Shell markers that matched a comment and bound nothing, and an
     /// `entry_paths` list that did not compile (FR-051-AC-39, AC-44).
     pub shell_findings: Vec<super::shell_trace::ShellFinding>,
+    /// Go marker calls that bind nothing (FR-051-AC-108).
+    pub call_findings: Vec<super::call_marks::CallFinding>,
 }
 
 /// What a comment or docstring id sits on, which decides what the advisory can
@@ -1001,6 +1003,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         .collect();
 
     shell.report_unbound(extraction, &mut graph);
+    graph.call_findings = super::call_marks::findings(extraction, model);
 
     graph.suspicions = crate::skeptic::vacuous_property_suites(extraction);
     graph
@@ -1709,6 +1712,7 @@ fn reads_attached_nodes(language: SourceLanguage) -> bool {
             | SourceLanguage::Cpp
             | SourceLanguage::Csharp
             | SourceLanguage::Java
+            | SourceLanguage::Go
             | SourceLanguage::Ada
     )
 }
@@ -1790,12 +1794,15 @@ fn bind_implements(
                     .map(|comment| (comment.text.as_str(), comment.line))
                     .collect()
             }
+            // A call marks a test alone; module load refuses it here.
+            Some(crate::traceability::TraceMarkerSyntax::GoCall) => Vec::new(),
             None if matches!(
                 symbol.language,
                 SourceLanguage::C
                     | SourceLanguage::Cpp
                     | SourceLanguage::Csharp
                     | SourceLanguage::Java
+                    | SourceLanguage::Go
             ) =>
             {
                 Vec::new()
@@ -2445,6 +2452,7 @@ fn annotation_channel(source: &str, language: SourceLanguage) -> Option<String> 
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => None,
     }
 }
@@ -2465,6 +2473,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
         | SourceLanguage::Cpp
         | SourceLanguage::Csharp
         | SourceLanguage::Java
+        | SourceLanguage::Go
         | SourceLanguage::Ada => span.to_string(),
     }
 }
@@ -2669,7 +2678,8 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
     "FR-051-AC-82",
     "FR-051-AC-91",
     "FR-051-AC-97",
-    "FR-051-AC-101"
+    "FR-051-AC-101",
+    "FR-051-AC-107"
 )]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
@@ -2719,6 +2729,7 @@ fn marker_candidates<'a>(
         SourceLanguage::Csharp | SourceLanguage::Java => {
             symbol.attributes.iter().map(of(Place::Whole)).collect()
         }
+        SourceLanguage::Go => symbol.body_calls.iter().map(of(Place::Whole)).collect(),
         SourceLanguage::C | SourceLanguage::Cpp
             if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro) =>
         {

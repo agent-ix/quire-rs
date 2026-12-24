@@ -142,7 +142,7 @@ fn c_family_languages_are_admitted_by_published_output_schemas() {
     let assurance_languages = assurance["$defs"]["symbol"]["properties"]["language"]["enum"]
         .as_array()
         .expect("assurance symbol language enum");
-    for language in ["c", "cpp", "csharp", "java"] {
+    for language in ["c", "cpp", "csharp", "java", "go"] {
         assert!(
             assurance_languages.iter().any(|value| value == language),
             "assurance schema rejects the {language} language"
@@ -155,7 +155,7 @@ fn c_family_languages_are_admitted_by_published_output_schemas() {
     );
 
     let schema = compile("coverage-v1.schema.json");
-    for language in ["c", "cpp", "ada", "csharp", "java"] {
+    for language in ["c", "cpp", "ada", "csharp", "java", "go"] {
         let mut payload = baseline();
         let census = payload["binding_census"]
             .as_array_mut()

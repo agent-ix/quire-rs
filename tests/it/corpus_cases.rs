@@ -1889,6 +1889,8 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
     // Registered by this engine ahead of the pinned corpus; covered by
     // `section_tables` and `repeated_keys`.
     const LEFT_OUT_REASONS: [&str; 2] = ["id-outside-id-column", "repeated-frontmatter-key"];
+    // Registered by this engine ahead of the pinned corpus; covered by `go_marks`.
+    const GO_MARKER_REASONS: [&str; 1] = ["marker-id-not-literal"];
     // SWM-247/248: these reasons require module-declared RoleSpec rows and are
     // covered by the dedicated integration contract, not qa-corpus fixtures.
     let registry = quire_rs::coverage::COVERAGE_DIAGNOSTIC_REASONS;
@@ -1898,6 +1900,7 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
         .chain(FORMALIZES_REASONS)
         .chain(QUALIFIED_TRACE_REASONS)
         .chain(LEFT_OUT_REASONS)
+        .chain(GO_MARKER_REASONS)
         .chain(MODULE_DECLARED_DIAGNOSTIC_REASONS)
         .collect();
     assert_eq!(
@@ -1905,6 +1908,7 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
             + FORMALIZES_REASONS.len()
             + QUALIFIED_TRACE_REASONS.len()
             + LEFT_OUT_REASONS.len()
+            + GO_MARKER_REASONS.len()
             + MODULE_DECLARED_DIAGNOSTIC_REASONS.len(),
         declared_and_engine_owned.len(),
         "corpus.yaml `emitted` must not already list an engine-ahead reason",

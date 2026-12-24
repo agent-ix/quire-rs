@@ -81,6 +81,35 @@ bumps; once 1.0 ships, semver is strict.
   compiles binds nothing (FR-051-AC-98), and a file that is not read whole is listed as
   unread (FR-051-AC-99). Impact analysis covers C# (FR-099-AC-27).
 
+### Go change impact (PLAT-2651)
+
+- `impact::analyze` covers `.go` files in a build with `go-symbols` (FR-099-AC-30): changed
+  symbols, the tests of their ids, unlinked symbols and wrong tags. Symbols of a generated
+  file are not reported as unlinked. A file that the `go` command ignores is not analyzed.
+- The new filter kind `go_test` holds the arguments of `go test` that run one test, with the
+  module folder and the build tags it needs (FR-099-AC-31). `SelectedTest` has the new field
+  `not_runnable`, which says why a Go test has no filter. A `SourceSnapshot` must hold the
+  `go.mod` files of the repository for this.
+- Caller following covers Go (FR-099-AC-32): plain calls, calls into another package of the
+  module, and method calls on a variable whose type the same function writes. Every other
+  call is listed as unresolved.
+
+### Go source symbols (PLAT-2648)
+
+- The opt-in `go-symbols` feature reads `.go` files: functions, methods, package-level
+  types, and the tests, benchmarks and fuzz targets that the `go` command runs
+  (FR-051-AC-105, AC-106). A `trace_tags.markers` form for `go` declares `syntax: go_call`
+  and matches one call in the body of a test (FR-051-AC-107); a call with an id that is no
+  string literal binds nothing and is reported as `marker-id-not-literal` (FR-051-AC-108).
+  An `implements` form declares `syntax: comment` and matches one `//` line above the
+  declaration (FR-051-AC-109).
+- Go files under `vendor`, `testdata` or a name that starts with `_` are not read and are
+  counted in `excluded_source_files` (FR-051-AC-110). A file with a syntax error anywhere
+  is listed as unread. That holds for Go 1.26 `new(value)` and Go 1.27 generic methods too,
+  which the grammar does not know (FR-051-AC-111).
+- `SourceLanguage` and `TraceMarkerSyntax` have new values, `SourceFile` the new field
+  `unread_calls` and `SymbolGraph` the new field `call_findings`.
+
 ### Java source symbols (PLAT-2995)
 
 - The opt-in `java-symbols` feature reads `.java` files: types, methods, constructors and

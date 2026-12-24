@@ -13,14 +13,21 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
+use crate::corpus::UnreadReason;
 #[cfg(feature = "rust-symbols")]
 use crate::symbols::descent::{descend, Below, Place};
-use crate::symbols::{extract_file, trace, trace_search, Symbol, SymbolExtraction, SymbolKind};
+use crate::symbols::{
+    extract_file, is_ignored_go, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
+    SymbolExtraction, SymbolKind,
+};
 use crate::traceability::{SourceLanguage, TraceabilityModel};
 
 mod completeness;
 mod files;
 mod filter;
+mod go;
+#[cfg(feature = "go-symbols")]
+mod go_calls;
 mod layout;
 mod links;
 mod suites;
@@ -49,7 +56,8 @@ pub struct LineRange {
 pub struct SourceSnapshot {
     /// Stable revision label.
     pub revision: String,
-    /// Repo-relative file contents.
+    /// Repo-relative file contents. Go tests get a filter, and calls between Go
+    /// packages are followed, only when the `go.mod` files are here too.
     pub files: BTreeMap<String, String>,
 }
 
@@ -169,6 +177,9 @@ pub struct SelectedTest {
     /// How to run this test alone.
     #[serde(flatten)]
     pub filter: TestFilter,
+    /// Why a Go test cannot be run as given, when it has no filter for that reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_runnable: Option<String>,
     /// Additive selection reasons.
     pub reasons: Vec<ImpactReason>,
 }
@@ -345,7 +356,7 @@ pub struct LinkedCaller {
     pub call_path: Vec<String>,
 }
 
-/// A call site that cannot be assigned to one extracted Rust symbol path.
+/// A call site that cannot be assigned to an extracted symbol of its language.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct UnresolvedCallSite {
     /// Source path containing the call.
@@ -997,6 +1008,8 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     };
     let mut selected: BTreeMap<(String, String), BTreeSet<ImpactReason>> = BTreeMap::new();
     let mut related = BTreeSet::new();
+    // Changed functions of generated files, which are not reported as unlinked.
+    let mut generated = BTreeSet::new();
     for tree in [&base_tree, &head_tree] {
         for diagnostic in tree.extraction.diagnostics.iter().filter(|diagnostic| {
             !files::is_kind_not_read(diagnostic)
@@ -1092,8 +1105,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             .or_default()
                             .insert(reason);
                     };
-                    let is_unlinked = ids.is_empty() && links.is_production(at);
-                    if symbol.kind == SymbolKind::TestFunction {
+                    if is_test(symbol) {
                         // On the base side the test can be deleted, which is an
                         // outcome too: there is nothing to run.
                         if head_tree.has_test(path, &symbol.qualified_name) {
@@ -1134,15 +1146,18 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                         }
                     } else if !ids.is_empty() {
                         settled.push(symbol);
-                    } else if is_unlinked {
+                    } else if links.is_production(at) {
                         report.findings.push(ImpactFinding::UnlinkedSymbol {
                             path: symbol.path.clone(),
                             symbol: symbol.qualified_name.clone(),
                             changed_lines: range,
                         });
                         settled.push(symbol);
+                    } else if links.is_behaviour(at) {
+                        // A generated function: callers are the only route to its tests.
+                        generated.insert((symbol.path.clone(), symbol.qualified_name.clone()));
                     }
-                    let had_link = symbol.kind == SymbolKind::TestFunction || !ids.is_empty();
+                    let had_link = is_test(symbol) || !ids.is_empty();
                     if let Some(rest) =
                         head_links.filter(|_| side == RevisionSide::Base && had_link)
                     {
@@ -1201,7 +1216,12 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         let caller_data = caller_call_graph(&head_extraction);
         #[cfg(not(feature = "rust-symbols"))]
         let caller_data = caller_call_graph_unavailable(&head_extraction);
-        let unlinked: BTreeSet<(String, String)> = report
+        #[cfg(feature = "go-symbols")]
+        let go_calls = go_calls::call_graph(&head_tree);
+        // Without the extractor there is no Go symbol to search for.
+        #[cfg(not(feature = "go-symbols"))]
+        let go_calls = CallerCallGraph::new(".");
+        let mut unlinked: BTreeSet<(String, String)> = report
             .findings
             .iter()
             .filter_map(|finding| match finding {
@@ -1211,6 +1231,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                 _ => None,
             })
             .collect();
+        unlinked.append(&mut generated);
         let mut searched = BTreeSet::new();
         // A function that the change only shortens is changed on the base side alone.
         let (in_head, in_base): (Vec<_>, Vec<_>) = report
@@ -1233,16 +1254,14 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             if !searched.insert((&changed.path, &changed.name)) {
                 continue;
             }
-            let search = if symbol.language == SourceLanguage::Rust {
-                search_callers(
-                    symbol,
-                    depth_limit,
-                    &caller_data.symbols_by_file,
-                    &head_graph,
-                    &caller_data,
-                )
-            } else {
-                callers_not_searched(symbol, depth_limit)
+            let calls = match symbol.language {
+                SourceLanguage::Rust => Some(&caller_data),
+                SourceLanguage::Go => Some(&go_calls),
+                _ => None,
+            };
+            let search = match calls {
+                Some(calls) => search_callers(symbol, depth_limit, &head_graph, calls),
+                None => callers_not_searched(symbol, depth_limit),
             };
             if search.status != CallerSearchStatus::Searched
                 || search.truncated
@@ -1302,11 +1321,15 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     }
     report.selected_tests = selected
         .into_iter()
-        .map(|((path, name), reasons)| SelectedTest {
-            filter: filter::test_filter(&head_tree, &path, &name),
-            path,
-            name,
-            reasons: reasons.into_iter().collect(),
+        .map(|((path, name), reasons)| {
+            let (filter, not_runnable) = filter::test_filter(&head_tree, &path, &name);
+            SelectedTest {
+                path,
+                name,
+                filter,
+                not_runnable,
+                reasons: reasons.into_iter().collect(),
+            }
         })
         .collect();
     report.related_implementations = related
@@ -1338,6 +1361,13 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
             .cmp(&(&right.changed_path, &right.changed_symbol))
     });
     Ok(report)
+}
+
+/// Whether a runner runs `symbol` itself. A Rust benchmark or fuzz target is a program
+/// of its own.
+fn is_test(symbol: &Symbol) -> bool {
+    symbol.kind == SymbolKind::TestFunction
+        || symbol.language == SourceLanguage::Go && symbol.kind.binds_trace_ids()
 }
 
 fn layout_of(tree: &Tree, path: &str) -> Layout {
@@ -1430,17 +1460,43 @@ struct UnresolvedCall<'a> {
     reason: &'static str,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct CallerCallGraph<'a> {
+    /// What parts the last name of a symbol from those before it.
+    separator: &'static str,
     callers_by_callee: BTreeMap<SymbolKey, Vec<CallerEdge>>,
     unresolved: Vec<UnresolvedCall<'a>>,
     symbols_by_file: BTreeMap<String, Vec<&'a Symbol>>,
 }
 
+impl CallerCallGraph<'_> {
+    fn new(separator: &'static str) -> Self {
+        Self {
+            separator,
+            callers_by_callee: BTreeMap::new(),
+            unresolved: Vec::new(),
+            symbols_by_file: BTreeMap::new(),
+        }
+    }
+
+    /// Order the callers of each function, each of them once.
+    fn sort_callers(&mut self) {
+        for callers in self.callers_by_callee.values_mut() {
+            callers.sort_by(|left, right| left.caller.cmp(&right.caller));
+            callers.dedup_by(|left, right| left.caller == right.caller);
+        }
+    }
+
+    /// The last name of a symbol, as a call writes it.
+    fn last_name<'n>(&self, name: &'n str) -> &'n str {
+        name.rsplit(self.separator).next().unwrap_or(name)
+    }
+}
+
 #[implements("FR-099-AC-9")]
 #[cfg(feature = "rust-symbols")]
 fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a> {
-    let mut graph = CallerCallGraph::default();
+    let mut graph = CallerCallGraph::new("::");
     let mut functions_by_path: BTreeMap<String, Vec<&Symbol>> = BTreeMap::new();
     for symbol in extraction
         .symbols
@@ -1525,10 +1581,7 @@ fn caller_call_graph<'a>(extraction: &'a SymbolExtraction) -> CallerCallGraph<'a
             }
         }
     }
-    for callers in graph.callers_by_callee.values_mut() {
-        callers.sort_by(|left, right| left.caller.cmp(&right.caller));
-        callers.dedup_by(|left, right| left.caller == right.caller);
-    }
+    graph.sort_callers();
     graph
 }
 
@@ -1538,7 +1591,7 @@ fn caller_call_graph_unavailable(_extraction: &SymbolExtraction) -> CallerCallGr
     // Rust extraction records its language as unavailable in this build. An
     // empty graph avoids guessing callers; `analyze` retains that incomplete
     // status through the extraction finding.
-    CallerCallGraph::default()
+    CallerCallGraph::new("::")
 }
 
 /// How many bytes of a file's callees that hold other calls are kept. In
@@ -1955,11 +2008,10 @@ fn callers_not_searched(changed: &Symbol, depth_limit: usize) -> CallerSearch {
     }
 }
 
-#[implements("FR-099-AC-9")]
+#[implements("FR-099-AC-9", "FR-099-AC-32")]
 fn search_callers(
     changed: &Symbol,
     depth_limit: usize,
-    symbols_by_file: &BTreeMap<String, Vec<&Symbol>>,
     graph: &crate::symbols::trace::SymbolGraph,
     calls: &CallerCallGraph,
 ) -> CallerSearch {
@@ -1971,11 +2023,7 @@ fn search_callers(
     let mut truncated = false;
 
     if depth_limit == 0 {
-        let target_name = start
-            .name
-            .rsplit("::")
-            .next()
-            .unwrap_or(start.name.as_str());
+        let target_name = calls.last_name(&start.name);
         for call in calls
             .unresolved
             .iter()
@@ -2009,11 +2057,7 @@ fn search_callers(
         let mut next_frontier = Vec::new();
         let mut linked_at_depth = Vec::new();
         for (target, path) in frontier {
-            let target_name = target
-                .name
-                .rsplit("::")
-                .next()
-                .unwrap_or(target.name.as_str());
+            let target_name = calls.last_name(&target.name);
             for call in calls
                 .unresolved
                 .iter()
@@ -2031,7 +2075,8 @@ fn search_callers(
                 if !visited.insert(edge.caller.clone()) {
                     continue;
                 }
-                let Some(caller_symbol) = symbols_by_file
+                let Some(caller_symbol) = calls
+                    .symbols_by_file
                     .get(&edge.caller.path)
                     .into_iter()
                     .flatten()
@@ -2108,6 +2153,16 @@ fn extract_snapshot(
         else {
             continue;
         };
+        if is_ignored_go(path) {
+            all.diagnostics.push(SymbolDiagnostic {
+                path: path.clone(),
+                reason: "the go command ignores `vendor`, `testdata` and names that start with `_`"
+                    .to_owned(),
+                severity: DiagnosticSeverity::Warning,
+                unread: Some(UnreadReason::SourceKindNotRead),
+            });
+            continue;
+        }
         let part = extract_file(path, language, source);
         all.symbols.extend(part.symbols);
         all.files.extend(part.files);
@@ -2913,20 +2968,17 @@ mod tests {
     fn unsupported_changed_source_marks_selection_incomplete() {
         let base = SourceSnapshot {
             revision: "base".into(),
-            files: BTreeMap::from([("src/lib.go".into(), "func changed() {}\n".into())]),
+            files: BTreeMap::from([("src/lib.rb".into(), "def changed; end\n".into())]),
         };
         let head = SourceSnapshot {
             revision: "head".into(),
-            files: BTreeMap::from([(
-                "src/lib.go".into(),
-                "func changed() int { return 1 }\n".into(),
-            )]),
+            files: BTreeMap::from([("src/lib.rb".into(), "def changed; 1; end\n".into())]),
         };
         let report = analyze(ImpactInput {
             base: Some(&base),
             head: Some(&head),
             changes: &[FileChange {
-                path: "src/lib.go".into(),
+                path: "src/lib.rb".into(),
                 base: Some(LineRange { start: 1, end: 1 }),
                 head: Some(LineRange { start: 1, end: 1 }),
             }],
@@ -2937,7 +2989,7 @@ mod tests {
         })
         .unwrap();
         assert!(report.findings.iter().any(
-            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.go")
+            |item| matches!(item, ImpactFinding::UnsupportedSource { path } if path == "src/lib.rb")
         ));
         assert!(!report.selection_complete);
         assert!(report.selected_tests.is_empty());

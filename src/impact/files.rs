@@ -10,7 +10,8 @@ use ix_trace_rs::implements;
     feature = "c-symbols",
     feature = "cpp-symbols",
     feature = "csharp-symbols",
-    feature = "java-symbols"
+    feature = "java-symbols",
+    feature = "go-symbols"
 ))]
 use quire_code_extraction::{parse_file, tree_sitter::Node, Language};
 use serde::Serialize;
@@ -72,7 +73,13 @@ pub enum TagRelation {
 
 /// The language of `path` when impact analysis covers it, whether or not this
 /// build can read it. By extension only: extraction can read a `.h` as C++.
-#[implements("FR-099-AC-12", "FR-099-AC-18", "FR-099-AC-27", "FR-099-AC-28")]
+#[implements(
+    "FR-099-AC-12",
+    "FR-099-AC-18",
+    "FR-099-AC-27",
+    "FR-099-AC-28",
+    "FR-099-AC-30"
+)]
 pub fn covered_language(path: &str) -> Option<SourceLanguage> {
     language_of(Path::new(path)).filter(|language| {
         matches!(
@@ -84,6 +91,7 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
                 | SourceLanguage::Cpp
                 | SourceLanguage::Csharp
                 | SourceLanguage::Java
+                | SourceLanguage::Go
         )
     })
 }
@@ -93,9 +101,9 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
 /// hold a test, so that a language nobody thought of is reported and not passed over.
 #[implements("FR-099-AC-23")]
 pub(super) fn holds_no_tests(path: &str) -> bool {
-    const KINDS: [&str; 13] = [
+    const KINDS: [&str; 14] = [
         "md", "markdown", "adoc", "rst", "txt", "json", "toml", "lock", "csv", "svg", "css", "qsl",
-        "native",
+        "native", "mod",
     ];
     Path::new(path)
         .extension()
@@ -122,7 +130,7 @@ pub(super) fn is_repeated_name(diagnostic: &SymbolDiagnostic) -> bool {
 }
 
 /// Whether extraction left the file unread for its kind, as it does generated
-/// JavaScript. Such a file is committed on purpose, so it leaves a selection open
+/// JavaScript and a Go file that the `go` command ignores. Such a file is committed on purpose, so it leaves a selection open
 /// only when it changed or names a looked-up id.
 #[implements("FR-099-AC-23")]
 pub(super) fn is_kind_not_read(diagnostic: &SymbolDiagnostic) -> bool {
@@ -212,7 +220,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
         feature = "c-symbols",
         feature = "cpp-symbols",
         feature = "csharp-symbols",
-        feature = "java-symbols"
+        feature = "java-symbols",
+        feature = "go-symbols"
     ))]
     {
         // A Rust file is extracted in full or not at all.
@@ -225,7 +234,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
         feature = "c-symbols",
         feature = "cpp-symbols",
         feature = "csharp-symbols",
-        feature = "java-symbols"
+        feature = "java-symbols",
+        feature = "go-symbols"
     )))]
     {
         let _ = file;
@@ -242,7 +252,8 @@ fn has_syntax_error(file: &SourceFile) -> bool {
     feature = "c-symbols",
     feature = "cpp-symbols",
     feature = "csharp-symbols",
-    feature = "java-symbols"
+    feature = "java-symbols",
+    feature = "go-symbols"
 ))]
 pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) -> Option<T> {
     let grammar = match file.language {
@@ -264,6 +275,8 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
         SourceLanguage::Csharp => Language::CSharp,
         #[cfg(feature = "java-symbols")]
         SourceLanguage::Java => Language::Java,
+        #[cfg(feature = "go-symbols")]
+        SourceLanguage::Go => Language::Go,
         _ => return None,
     };
     let source = file.source.as_str();
@@ -305,7 +318,8 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
     feature = "c-symbols",
     feature = "cpp-symbols",
     feature = "csharp-symbols",
-    feature = "java-symbols"
+    feature = "java-symbols",
+    feature = "go-symbols"
 ))]
 pub(super) fn visit<'t>(root: Node<'t>, mut enter: impl FnMut(Node<'t>) -> bool) {
     let mut cursor = root.walk();

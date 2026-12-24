@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::go::Modules;
 use super::suites::Classes;
 use super::unity::Runner;
 use super::{RevisionSide, SourceSnapshot};
+use crate::symbols::call_marks::CallFinding;
 use crate::symbols::trace::{Mention, RangeInTraceTag, SymbolGraph, UnattachedSyntax};
-use crate::symbols::{SourceFile, Symbol, SymbolDiagnostic, SymbolExtraction, SymbolKind};
+use crate::symbols::{SourceFile, Symbol, SymbolDiagnostic, SymbolExtraction};
 use crate::traceability::SourceLanguage;
 
 /// What one file of a revision holds.
@@ -21,6 +23,8 @@ pub(super) struct FileParts<'a> {
     pub(super) mentions: Vec<&'a Mention>,
     pub(super) diagnostics: Vec<&'a SymbolDiagnostic>,
     pub(super) unattached: Vec<&'a UnattachedSyntax>,
+    /// Marker calls of Go that bind nothing.
+    pub(super) unread_calls: Vec<&'a CallFinding>,
     /// Id ranges in tags, which bind nothing.
     pub(super) ranges: Vec<&'a RangeInTraceTag>,
 }
@@ -62,6 +66,7 @@ pub(super) struct Tree<'a> {
     /// The runners in each file, and those that register a test of it.
     runners: BTreeMap<&'a str, Vec<&'a Runner>>,
     classes: Classes<'a>,
+    go_modules: Modules<'a>,
     files: BTreeMap<&'a str, FileParts<'a>>,
     /// The declarations of each path and qualified name.
     names: BTreeMap<(&'a str, &'a str), Vec<&'a Symbol>>,
@@ -103,6 +108,10 @@ impl<'a> Tree<'a> {
         for call in &graph.unattached_syntax {
             files.entry(&call.path).or_default().unattached.push(call);
         }
+        for call in &graph.call_findings {
+            let parts = files.entry(&call.path).or_default();
+            parts.unread_calls.push(call);
+        }
         for range in &graph.range_diagnostics {
             files.entry(&range.path).or_default().ranges.push(range);
         }
@@ -131,6 +140,7 @@ impl<'a> Tree<'a> {
             unavailable,
             runners: runners_of,
             classes: Classes::new(&files),
+            go_modules: Modules::new(snapshot),
             files,
             names,
             verifies,
@@ -179,6 +189,11 @@ impl<'a> Tree<'a> {
         &self.classes
     }
 
+    /// The Go modules of the revision.
+    pub(super) fn go_modules(&self) -> &Modules<'a> {
+        &self.go_modules
+    }
+
     /// The source from the declaration of `symbol` on.
     pub(super) fn declaration(&self, symbol: &Symbol) -> &'a str {
         self.parts(&symbol.path)
@@ -187,8 +202,7 @@ impl<'a> Tree<'a> {
 
     /// Whether this revision holds the test `name` in `path`.
     pub(super) fn has_test(&self, path: &str, name: &str) -> bool {
-        self.named(path, name)
-            .any(|symbol| symbol.kind == SymbolKind::TestFunction)
+        self.named(path, name).any(super::is_test)
     }
 
     /// The ids that `symbol` implements.
