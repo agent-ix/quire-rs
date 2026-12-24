@@ -13,6 +13,7 @@ mod assurance_boundary;
 mod assurance_export;
 mod audit_table;
 mod bundle_validate;
+mod c_cpp_marks;
 mod c_cpp_symbols;
 mod clause_publishable;
 mod combinatorial;

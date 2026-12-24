@@ -12,7 +12,7 @@ use std::ops::Range;
 use ix_trace_rs::implements;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Word,
     /// One byte of punctuation.
     Mark(u8),
@@ -25,10 +25,16 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Token<'a> {
-    kind: Kind,
-    text: &'a str,
-    start: usize,
+pub(super) struct Token<'a> {
+    pub kind: Kind,
+    pub text: &'a str,
+    pub start: usize,
+}
+
+impl Token<'_> {
+    pub(super) fn end(self) -> usize {
+        self.start + self.text.len()
+    }
 }
 
 /// The macro names of `source`, each with its arguments, in order.
@@ -55,7 +61,7 @@ pub(crate) fn find(source: &str) -> Vec<Range<usize>> {
     scan.found
 }
 
-fn tokens(source: &str) -> Vec<Token<'_>> {
+pub(super) fn tokens(source: &str) -> Vec<Token<'_>> {
     let bytes = source.as_bytes();
     let is_word = |byte: u8| byte == b'_' || byte.is_ascii_alphanumeric() || !byte.is_ascii();
     let mut out: Vec<Token<'_>> = Vec::new();
@@ -70,7 +76,7 @@ fn tokens(source: &str) -> Vec<Token<'_>> {
             continue;
         }
         if rest.starts_with("//") {
-            at += rest.find('\n').unwrap_or(rest.len());
+            at += line_comment_length(rest);
             continue;
         }
         if rest.starts_with("/*") {
@@ -121,6 +127,22 @@ fn comment_length(text: &str) -> usize {
     text[2..].find("*/").map_or(text.len(), |end| end + 4)
 }
 
+/// The length of the line comment at the start of `text`, without its line end.
+/// A backslash at the end of a line continues the comment on the next one.
+fn line_comment_length(text: &str) -> usize {
+    let mut length = 0;
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        length += body.len();
+        let continues = body.strip_suffix('\r').unwrap_or(body).ends_with('\\');
+        if !continues || body.len() == line.len() {
+            break;
+        }
+        length += 1;
+    }
+    length
+}
+
 /// The length of the directive at the start of `text`, without its line end.
 fn directive_length(text: &str) -> usize {
     let bytes = text.as_bytes();
@@ -130,7 +152,7 @@ fn directive_length(text: &str) -> usize {
         if rest.starts_with(b"/*") {
             at += comment_length(&text[at..]);
         } else if rest.starts_with(b"//") {
-            return at + rest.iter().take_while(|&&byte| byte != b'\n').count();
+            return at + line_comment_length(&text[at..]);
         } else if rest.starts_with(b"\\\r\n") {
             at += 3;
         } else if rest.starts_with(b"\\\n") {
@@ -173,7 +195,7 @@ fn raw_string_length(text: &str) -> usize {
 
 /// For each opening bracket the index of its closing one. Each branch of a
 /// conditional starts with the brackets that were open before the conditional.
-fn group_ends(tokens: &[Token<'_>]) -> Vec<Option<usize>> {
+pub(super) fn group_ends(tokens: &[Token<'_>]) -> Vec<Option<usize>> {
     let mut ends = vec![None; tokens.len()];
     // For each opening bracket the one around it, so that a conditional can note
     // all open brackets by the innermost one.
@@ -320,7 +342,7 @@ const OTHERS: [&str; 28] = [
     "delete",
 ];
 
-fn is_keyword(word: &str) -> bool {
+pub(super) fn is_keyword(word: &str) -> bool {
     TYPES.contains(&word)
         || MODIFIERS.contains(&word)
         || WITH_ARGUMENTS.contains(&word)

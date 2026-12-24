@@ -46,6 +46,8 @@ pub mod cpp;
 ))]
 pub(crate) mod descent;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+pub(crate) mod macro_marks;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 mod macro_names;
 #[cfg(feature = "python-symbols")]
 pub mod python;
@@ -173,12 +175,13 @@ pub struct SourceAttribute {
 pub struct Symbol {
     /// Syntax-node candidates owned by this declaration, in source order: the
     /// outer Rust attributes, the Python or TypeScript decorators attached to it,
-    /// or the callee calls of a TypeScript wrapper chain (FR-062).
+    /// the callee calls of a TypeScript wrapper chain (FR-062), or the macro marks
+    /// above a C or C++ definition (FR-051-AC-91).
     pub attributes: Vec<SourceAttribute>,
     /// The structural `implements` syntax this declaration's position admits
     /// (FR-062): `python_decorator` for a Python `def` or `class`,
     /// `typescript_decorator` for a class or method, `typescript_wrapper` for a
-    /// `const`/`let`/`var`-bound function. `None` where the language declares no
+    /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition. `None` where the language declares no
     /// structural position (a TypeScript `function` declaration, a `describe` suite,
     /// the file's module container, Rust).
     pub position: Option<TraceMarkerSyntax>,

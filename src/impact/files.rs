@@ -15,6 +15,8 @@ use serde::Serialize;
 
 use super::tree::{FileParts, Tree};
 use super::RevisionSide;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+use crate::symbols::macro_marks::without_marks;
 use crate::symbols::{language_of, DiagnosticSeverity, SourceFile, SymbolDiagnostic, SymbolKind};
 use crate::traceability::{DeclarationKind, SourceLanguage, TraceabilityModel};
 
@@ -149,7 +151,7 @@ fn has_unread_part(file: &SourceFile, parts: &FileParts) -> bool {
     is_reported || drops_test_tag(file, parts) || has_syntax_error(file)
 }
 
-/// Whether a C or C++ test has a comment block above it that extraction did not
+/// Whether a C or C++ test has a comment block or a mark above it that extraction did not
 /// take, which it does for a test whose body has a syntax error (FR-051-AC-64).
 fn drops_test_tag(file: &SourceFile, parts: &FileParts) -> bool {
     is_c_family(file.language)
@@ -157,6 +159,7 @@ fn drops_test_tag(file: &SourceFile, parts: &FileParts) -> bool {
             symbol.kind == SymbolKind::TestFunction
                 && symbol.leading_line < symbol.line
                 && symbol.tag_comments.is_empty()
+                && symbol.attributes.is_empty()
         })
 }
 
@@ -232,10 +235,15 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
         SourceLanguage::Cpp => Language::Cpp,
         _ => return None,
     };
-    let direct = parse_file(grammar, &file.path, &file.source).ok()?;
+    let source = file.source.as_str();
+    #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+    let unmarked = is_c_family(file.language).then(|| without_marks(source));
+    #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+    let source = unmarked.as_deref().unwrap_or(source);
+    let direct = parse_file(grammar, &file.path, source).ok()?;
     #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
     if is_c_family(file.language) && direct.diagnostic().is_some() {
-        let text = without_linkage_guards(&file.source);
+        let text = without_linkage_guards(source);
         let blanked = parse_file(grammar, &file.path, &text).ok()?;
         return Some(read(blanked.root_node()));
     }

@@ -45,6 +45,25 @@ mod with_extractors {
         files.find(|file| file.path == path).unwrap().status
     }
 
+    #[trace("FR-051-AC-93")]
+    #[test]
+    fn a_macro_mark_in_a_class_body_leaves_the_file_analyzed() {
+        let source = "class Lamp {\npublic:\nIX_IMPLEMENTS(\"FR-001-AC-1\");\n  void press() { on = 1; }\n  int on;\n};\n";
+        let report = run(&[], &[("src/lamp.cpp", source)]);
+        assert_eq!(
+            status(&report, "src/lamp.cpp"),
+            FileAnalysisStatus::Analyzed
+        );
+        let broken = run(
+            &[],
+            &[("src/lamp.cpp", &source.replace(";\n  void", "\n  void"))],
+        );
+        assert_ne!(
+            status(&broken, "src/lamp.cpp"),
+            FileAnalysisStatus::Analyzed
+        );
+    }
+
     #[trace("FR-099-AC-13", "FR-099-AC-18", "FR-099-AC-19")]
     #[test]
     fn a_tag_with_an_unknown_requirement_is_a_finding_and_a_valid_tag_is_not() {

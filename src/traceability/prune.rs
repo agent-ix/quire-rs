@@ -1277,7 +1277,15 @@ fn check_vocabulary_coverage(coverage: &VocabularyCoverage) -> Result<(), String
     )
 }
 
-#[implements("FR-051-AC-61")]
+/// Whether a C or C++ form can declare `syntax`.
+fn is_c_family_syntax(syntax: Option<TraceMarkerSyntax>) -> bool {
+    matches!(
+        syntax,
+        Some(TraceMarkerSyntax::Comment | TraceMarkerSyntax::CMacro)
+    )
+}
+
+#[implements("FR-051-AC-61", "FR-051-AC-91")]
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
     check_not_formalizes_language("trace_tags.markers", marker)?;
@@ -1306,10 +1314,11 @@ fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
         ));
     }
     if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
-        && marker.syntax != Some(TraceMarkerSyntax::Comment)
+        && !is_c_family_syntax(marker.syntax)
     {
         return Err(format!(
-            "traceability: trace_tags.markers form '{}' is a C-family form and must declare `syntax: comment`",
+            "traceability: trace_tags.markers form '{}' is a C-family form and must declare \
+             `syntax: comment` or `syntax: c_macro`",
             marker.name
         ));
     }
@@ -1342,16 +1351,16 @@ fn check_implements(marker: &TraceMarkerForm) -> Result<(), String> {
         ));
     }
     if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp)
-        && marker.syntax != Some(TraceMarkerSyntax::Comment)
+        && !is_c_family_syntax(marker.syntax)
     {
         return Err(format!(
-            "trace_tags.implements form '{}' requires syntax: comment for {}",
+            "trace_tags.implements form '{}' requires syntax: comment or c_macro for {}",
             marker.name,
             marker.language.as_str()
         ));
     }
     let required = match marker.syntax {
-        Some(TraceMarkerSyntax::Comment)
+        Some(TraceMarkerSyntax::Comment | TraceMarkerSyntax::CMacro)
             if matches!(marker.language, SourceLanguage::C | SourceLanguage::Cpp) =>
         {
             Some(marker.language)

@@ -459,11 +459,14 @@ impl<'a> FileLinks<'a> {
             return false;
         };
         if is_c_family(file.language) {
-            // The forms of these languages match one comment.
-            let comments = owner.map_or(&[][..], |at| self.symbol(at).tag_comments.as_slice());
+            // The forms of these languages match one comment or one mark.
+            let claims = owner.map(|at| self.symbol(at)).into_iter();
+            let claims = claims
+                .flat_map(|symbol| symbol.tag_comments.iter().chain(&symbol.attributes))
+                .collect::<Vec<_>>();
             return forms.iter().any(|form| {
                 reads(form, &mention.excerpt)
-                    || comments.iter().any(|comment| {
+                    || claims.iter().any(|comment| {
                         covers(comment.line, &comment.text, mention) && reads(form, &comment.text)
                     })
             });

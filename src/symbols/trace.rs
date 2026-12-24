@@ -879,6 +879,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
                 symbol.path.clone(),
             ));
         }
+        let symbol = &*without_unread_comments(symbol, model, &patterns);
         // Shell reads comment nodes, not the attached source text (PLAT-362).
         if symbol.language == SourceLanguage::Shell {
             shell.bind_symbol(symbol, &mut graph);
@@ -1590,6 +1591,59 @@ fn generic_id_pattern() -> &'static Regex {
     })
 }
 
+/// `symbol` with the comments that a comment form can read. The comment block of
+/// a C or C++ definition reads through a mark only where a declared `c_macro`
+/// form reads that mark; any other macro call ends the block, as code does.
+#[implements("FR-051-AC-93")]
+fn without_unread_comments<'a>(
+    symbol: &'a Symbol,
+    model: &TraceabilityModel,
+    patterns: &CompiledTracePatterns,
+) -> Cow<'a, Symbol> {
+    if !matches!(symbol.language, SourceLanguage::C | SourceLanguage::Cpp) {
+        return Cow::Borrowed(symbol);
+    }
+    let tags = &model.trace_tags;
+    let forms = tags
+        .markers
+        .iter()
+        .filter_map(|form| Some((form, patterns.marker(&form.pattern)?)))
+        .chain(
+            tags.implements
+                .iter()
+                .filter_map(|form| Some((form, patterns.implements(&form.pattern)?))),
+        )
+        .filter(|(form, _)| {
+            form.language == symbol.language
+                && form.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro)
+        })
+        .collect::<Vec<_>>();
+    let is_read = |mark: &str| {
+        forms.iter().any(|(_, re)| {
+            re.find(mark)
+                .is_some_and(|found| found.start() == 0 && found.end() == mark.len())
+        })
+    };
+    let Some(unread) = symbol
+        .attributes
+        .iter()
+        .filter(|mark| !is_read(&mark.text))
+        .map(|mark| mark.line)
+        .max()
+    else {
+        return Cow::Borrowed(symbol);
+    };
+    let mut read = symbol.clone();
+    read.tag_comments.retain(|comment| comment.line > unread);
+    read.leading_line = read
+        .tag_comments
+        .iter()
+        .chain(&read.attributes)
+        .map(|claim| claim.line)
+        .fold(read.line, usize::min);
+    Cow::Owned(read)
+}
+
 /// Find every generic id-shaped token in the symbol's attached annotation
 /// block.
 ///
@@ -1606,6 +1660,7 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
         return symbol
             .tag_comments
             .iter()
+            .chain(&symbol.attributes)
             .filter(|comment| comment.line >= symbol.leading_line && comment.line <= symbol.line)
             .flat_map(|comment| {
                 pattern
@@ -1707,7 +1762,8 @@ fn bind_implements(
             Some(
                 structural @ (crate::traceability::TraceMarkerSyntax::PythonDecorator
                 | crate::traceability::TraceMarkerSyntax::TypescriptDecorator
-                | crate::traceability::TraceMarkerSyntax::TypescriptWrapper),
+                | crate::traceability::TraceMarkerSyntax::TypescriptWrapper
+                | crate::traceability::TraceMarkerSyntax::CMacro),
             ) => {
                 if symbol.position == Some(structural) {
                     symbol
@@ -2587,7 +2643,7 @@ fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool 
 /// Python and TypeScript the adapter names the marker nodes and the comments of
 /// the annotation block, and the source text is read nowhere else. `span` is the
 /// attached source, which the other languages read.
-#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82")]
+#[implements("FR-051-AC-76", "FR-051-AC-78", "FR-051-AC-82", "FR-051-AC-91")]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
     marker: &TraceMarkerForm,
@@ -2633,6 +2689,11 @@ fn marker_candidates<'a>(
             symbol.tag_comments.iter().map(of(Place::Text)).collect()
         }
         SourceLanguage::Ada => symbol.tag_comments.iter().map(of(Place::Comment)).collect(),
+        SourceLanguage::C | SourceLanguage::Cpp
+            if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::CMacro) =>
+        {
+            symbol.attributes.iter().map(of(Place::Marker)).collect()
+        }
         _ => vec![Candidate {
             text: Cow::Borrowed(span),
             line: symbol.leading_line,

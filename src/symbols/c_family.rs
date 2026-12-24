@@ -9,7 +9,9 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language, ParsedFile};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
+use super::macro_marks::{self, Mark, Marks};
 use super::{macro_names, RawSymbol, SourceAttribute, SymbolKind};
+use crate::traceability::TraceMarkerSyntax;
 
 #[derive(Clone, Copy)]
 enum Family {
@@ -86,7 +88,7 @@ pub(crate) fn read_macro_names(
     if !lacks_definition(&first) {
         return first;
     }
-    let macros = macro_names::find(source);
+    let macros = macro_names::find(&macro_marks::without_marks(source));
     if macros.is_empty() {
         return first;
     }
@@ -102,7 +104,7 @@ pub(crate) fn read_macro_names(
 }
 
 /// What a second reading must keep of a symbol: its name, its kind, whether it is
-/// ignored, and its comments.
+/// ignored, and its comments and marks.
 type Kept<'a> = (&'a str, &'a str, bool, Vec<(usize, &'a str)>);
 
 /// Whether each of `symbols` is in `others` too, with the same claims.
@@ -113,6 +115,7 @@ fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
             let comments = symbol
                 .tag_comments
                 .iter()
+                .chain(&symbol.attributes)
                 .map(|comment| (comment.line, comment.text.as_str()))
                 .collect::<Vec<_>>();
             let key = (
@@ -144,8 +147,11 @@ fn blank(source: &str, ranges: &[Range<usize>]) -> Option<String> {
 }
 
 /// Read `text`, which is `source` or a copy with some bytes replaced by spaces.
+#[implements("FR-051-AC-93")]
 fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
+    let marks = macro_marks::find(text);
+    let text = &*marks.blank(text);
     let direct = parse_text(text, language)?;
     let guards = direct.diagnostic().and_then(|_| blank_linkage_guards(text));
     // Blanking keeps every byte offset, so the nodes of either tree index `source`.
@@ -182,6 +188,7 @@ fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parse
         family,
         includes: &includes,
         unity: &unity,
+        marks: &marks,
     };
     reading.walk(root, &mut out)?;
     Ok(out)
@@ -528,6 +535,7 @@ struct Reading<'a> {
     family: Family,
     includes: &'a Includes,
     unity: &'a BTreeSet<String>,
+    marks: &'a Marks,
 }
 
 impl Reading<'_> {
@@ -555,6 +563,7 @@ impl Reading<'_> {
             family,
             includes,
             unity,
+            ..
         } = *self;
         if is_disabled(place, source) {
             return Ok(Below::Nothing);
@@ -580,9 +589,8 @@ impl Reading<'_> {
             .flatten()
             .map(|name| container.map_or(name.clone(), |c| format!("{c}.{name}")));
         if let Some(name) = &own_name {
-            out.symbols.push(make_symbol(
+            out.symbols.push(self.symbol(
                 place,
-                source,
                 name.clone(),
                 SymbolKind::Container,
                 container,
@@ -610,9 +618,8 @@ impl Reading<'_> {
                 let read = framework_definition(place, declarator, source, includes);
                 if let Some((kind, name, ignored)) = read.filter(|_| enabled) {
                     group = (kind == SymbolKind::Container).then(|| name.clone());
-                    out.symbols.push(make_symbol(
+                    out.symbols.push(self.symbol(
                         place,
-                        source,
                         name,
                         kind,
                         container,
@@ -641,9 +648,8 @@ impl Reading<'_> {
                 } else {
                     SymbolKind::Function
                 };
-                out.symbols.push(make_symbol(
+                out.symbols.push(self.symbol(
                     place,
-                    source,
                     container.map_or_else(|| identity.clone(), |c| format!("{c}.{identity}")),
                     kind,
                     container,
@@ -683,6 +689,51 @@ impl Reading<'_> {
             container: nested.map(Rc::from).or_else(|| here.container.clone()),
             depth: here.depth + usize::from(mints),
         }))
+    }
+
+    /// The symbol of the definition at `place`, with the comments and marks above
+    /// it, or without them where `drops_claims`.
+    #[implements("FR-051-AC-92", "FR-051-AC-93")]
+    fn symbol(
+        &self,
+        place: Place<'_, '_>,
+        qualified_name: String,
+        kind: SymbolKind,
+        container: Option<&str>,
+        ignored: bool,
+        drops_claims: bool,
+    ) -> RawSymbol {
+        let node = place.node();
+        let marks = marks_above(place, self.marks);
+        let mut comments = comments(place, self.source, marks);
+        let mut attributes = marks
+            .iter()
+            .map(|mark| mark.attribute.clone())
+            .collect::<Vec<_>>();
+        let line = node.start_position().row + 1;
+        let leading_line = [comments.first(), attributes.first()]
+            .into_iter()
+            .flatten()
+            .map(|claim| claim.line)
+            .fold(line, usize::min);
+        if drops_claims {
+            comments.clear();
+            attributes.clear();
+        }
+        RawSymbol {
+            attributes,
+            position: Some(TraceMarkerSyntax::CMacro),
+            qualified_name,
+            kind,
+            line,
+            column: node.start_position().column + 1,
+            leading_line,
+            end_line: node.end_position().row + 1,
+            container: container.map(str::to_owned),
+            tag_comments: comments,
+            body_calls: Vec::new(),
+            ignored,
+        }
     }
 }
 
@@ -817,38 +868,6 @@ fn is_scope_level_definition(definition: Place<'_, '_>) -> bool {
                     .parent()
                     .is_some_and(|owner| owner.node().kind() == "namespace_definition"))
     })
-}
-
-fn make_symbol(
-    place: Place<'_, '_>,
-    source: &str,
-    qualified_name: String,
-    kind: SymbolKind,
-    container: Option<&str>,
-    ignored: bool,
-    suppress_verifies: bool,
-) -> RawSymbol {
-    let node = place.node();
-    let claims = comments(place, source);
-    let line = node.start_position().row + 1;
-    RawSymbol {
-        attributes: Vec::new(),
-        position: None,
-        qualified_name,
-        kind,
-        line,
-        column: node.start_position().column + 1,
-        leading_line: claims.first().map_or(line, |claim| claim.line),
-        end_line: node.end_position().row + 1,
-        container: container.map(str::to_owned),
-        tag_comments: if suppress_verifies {
-            Vec::new()
-        } else {
-            claims
-        },
-        body_calls: Vec::new(),
-        ignored,
-    }
 }
 
 /// The name of the container at `place`. A type that has none takes the first
@@ -1151,32 +1170,80 @@ fn has_error(node: Node<'_>) -> bool {
     found
 }
 
-/// The comment block directly above a definition, or else directly above the
+/// The declaration that encloses the definition at `place` and starts it.
+fn enclosing<'a, 't>(place: Place<'a, 't>) -> Option<Place<'a, 't>> {
+    place.parent().filter(|outer| match outer.node().kind() {
+        "template_declaration" | "linkage_specification" | "friend_declaration" => true,
+        "type_definition" | "declaration" | "field_declaration" => {
+            outer.node().child_by_field_name("type") == Some(place.node())
+        }
+        _ => false,
+    })
+}
+
+/// The marks that stand directly before the definition at `place`, or before the
 /// declaration that encloses it.
-#[implements("FR-051-AC-61")]
-fn comments(mut place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute> {
+#[implements("FR-051-AC-92")]
+fn marks_above<'m>(mut place: Place<'_, '_>, marks: &'m Marks) -> &'m [Mark] {
+    while let Some(outer) = enclosing(place) {
+        place = outer;
+    }
+    let start = place.node().start_byte();
+    // The struct in `struct lamp { } make(void) { }` starts the function and is
+    // not what the mark stands above.
+    let is_part = place.parent().map(Place::node).is_some_and(|outer| {
+        outer.start_byte() == start && !matches!(outer.kind(), "translation_unit" | "ERROR")
+    });
+    if is_part {
+        return &[];
+    }
+    marks.before(start)
+}
+
+/// The comment block directly above a definition, or else directly above the
+/// declaration that encloses it. The block reads through `marks`, those of the
+/// definition.
+#[implements("FR-051-AC-61", "FR-051-AC-93")]
+fn comments(mut place: Place<'_, '_>, source: &str, marks: &[Mark]) -> Vec<SourceAttribute> {
     loop {
-        let own = comments_above(place, source);
-        let enclosing = place.parent().filter(|outer| match outer.node().kind() {
-            "template_declaration" | "linkage_specification" | "friend_declaration" => true,
-            "type_definition" | "declaration" | "field_declaration" => {
-                outer.node().child_by_field_name("type") == Some(place.node())
-            }
-            _ => false,
-        });
-        match enclosing {
+        let own = comments_above(place, source, marks);
+        match enclosing(place) {
             Some(outer) if own.is_empty() => place = outer,
             _ => return own,
         }
     }
 }
 
-fn comments_above(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute> {
+fn comments_above(place: Place<'_, '_>, source: &str, mut marks: &[Mark]) -> Vec<SourceAttribute> {
     let mut block = Vec::new();
     let row = place.node().start_position().row;
     let mut boundary_row = row;
-    for &comment in place.before().iter().rev() {
+    let mut siblings = place.before().iter().rev().copied();
+    // The nodes before a kept semicolon that are still to read, the next one last.
+    let mut inside = Vec::new();
+    let mut next = siblings.next();
+    while let Some(comment) = next {
+        // A semicolon that a mark left in the text is part of that mark: what
+        // stands above it can be inside the node that it ends. Only the first
+        // mark of a definition can keep one.
+        if let Some(semicolon) = marks
+            .first()
+            .and_then(|mark| mark.semicolon)
+            .filter(|semicolon| comment.end_byte() == semicolon + 1)
+        {
+            nodes_before(comment, semicolon, &mut inside);
+            next = inside.pop().or_else(|| siblings.next());
+            continue;
+        }
         let end_row = comment.end_position().row;
+        while let [above @ .., mark] = marks {
+            // Lines count from 1 and rows from 0.
+            if mark.end_line <= end_row + 1 || boundary_row > mark.end_line {
+                break;
+            }
+            boundary_row = boundary_row.min(mark.attribute.line - 1);
+            marks = above;
+        }
         if comment.kind() != "comment"
             || end_row >= row
             || boundary_row.saturating_sub(end_row) > 1
@@ -1189,9 +1256,25 @@ fn comments_above(place: Place<'_, '_>, source: &str) -> Vec<SourceAttribute> {
             line: comment.start_position().row + 1,
         });
         boundary_row = end_row;
+        next = inside.pop().or_else(|| siblings.next());
     }
     block.reverse();
     block
+}
+
+/// Adds to `out` the nodes inside `node` that end at or before `semicolon`, in
+/// source order. One cursor walks down to the semicolon, because a node's own
+/// `prev_sibling` and `parent` each start again from the root of the tree.
+fn nodes_before<'t>(node: Node<'t>, semicolon: usize, out: &mut Vec<Node<'t>>) {
+    let mut cursor = node.walk();
+    while cursor.goto_first_child() {
+        while cursor.node().end_byte() <= semicolon {
+            out.push(cursor.node());
+            if !cursor.goto_next_sibling() {
+                return;
+            }
+        }
+    }
 }
 
 fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {
