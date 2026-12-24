@@ -12,7 +12,7 @@ use regex::Regex;
 
 use super::files::{has_attached_tags, is_c_family};
 use super::layout::Layout;
-use super::suites::{tests_of_hook, tests_of_suite, Nesting, TestKey};
+use super::suites::{is_csharp_base, tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
 use crate::symbols::trace::{
@@ -246,15 +246,19 @@ impl<'a> FileLinks<'a> {
         }
     }
 
-    /// Whether another class can run the Python test at `at`, because something names
-    /// the class around it.
-    #[implements("FR-099-AC-25")]
+    /// Whether another class can run the Python or C# test at `at`, see
+    /// [`is_csharp_base`] and [`super::suites::Classes::is_named`].
+    #[implements("FR-099-AC-25", "FR-099-AC-27")]
     pub(super) fn is_inherited(&self, at: usize) -> bool {
-        self.symbol(at).language == SourceLanguage::Python
-            && self.nesting.suite_of(at).is_some_and(|suite| {
-                let class = self.symbol(suite).bare_name();
-                self.tree.classes().is_named(class)
-            })
+        let language = self.symbol(at).language;
+        self.nesting.suite_of(at).is_some_and(|suite| {
+            let class = self.symbol(suite);
+            match language {
+                SourceLanguage::Python => self.tree.classes().is_named(class.bare_name()),
+                SourceLanguage::Csharp => is_csharp_base(self.tree, class),
+                _ => false,
+            }
+        })
     }
 
     /// Whether `range` touches a line of the shared test code at `at` that is not

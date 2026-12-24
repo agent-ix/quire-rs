@@ -141,7 +141,10 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
         let declared = declared_at(node);
         symbols.push(RawSymbol {
             attributes: attributes.candidates,
-            position: Some(TraceMarkerSyntax::CsharpAttribute),
+            // A namespace admits no attribute, which also keeps it from being a
+            // suite.
+            position: (!node.kind().ends_with("namespace_declaration"))
+                .then_some(TraceMarkerSyntax::CsharpAttribute),
             qualified_name: qualified_name.clone(),
             kind: if is_test {
                 SymbolKind::TestFunction
@@ -232,9 +235,10 @@ fn attributes(node: Node<'_>, text: &str) -> Attributes {
         .children(&mut lists)
         .filter(|child| child.kind() == "attribute_list")
     {
+        // Among all children: a comment before the target is a named child too.
         let has_target = list
-            .named_child(0)
-            .is_some_and(|first| first.kind() == "attribute_target_specifier");
+            .named_children(&mut members)
+            .any(|child| child.kind() == "attribute_target_specifier");
         if has_target {
             continue;
         }

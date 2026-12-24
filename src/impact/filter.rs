@@ -4,6 +4,7 @@
 use ix_trace_rs::implements;
 use serde::Serialize;
 
+use super::suites::is_csharp_base;
 use super::tree::Tree;
 use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -84,20 +85,51 @@ pub(super) fn test_filter(tree: &Tree, path: &str, name: &str) -> TestFilter {
 }
 
 /// The filter of a C# test. The full name joins nested classes with `+`, so it is
-/// matched by its last class. That of a generic class holds its number of type
+/// matched by its last class. It does not start with that class and the method
+/// where another class runs the test or the fixture takes arguments, so only the
+/// method is matched there. That of a generic class holds its number of type
 /// parameters, and that of an explicit implementation is written otherwise.
 fn csharp_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
     let container = test.container.as_deref()?;
     let class = container.rsplit('.').next()?;
     let method = test.qualified_name.strip_prefix(container)?;
-    let mut holders = tree.named(&test.path, container);
-    let is_generic = holders.any(|holder| {
+    if method.matches('.').count() != 1 {
+        return None;
+    }
+    let holders: Vec<&Symbol> = tree.named(&test.path, container).collect();
+    let is_renamed = holders
+        .iter()
+        .any(|holder| has_fixture_arguments(holder) || is_csharp_base(tree, holder));
+    let is_generic = holders.iter().any(|holder| {
         let head = tree.declaration(holder).split(['{', ';', ':']).next();
         let after = head.and_then(|head| head.split_once(class));
         after.is_some_and(|(_, rest)| rest.trim_start().starts_with('<'))
     });
-    let is_plain = !is_generic && method.matches('.').count() == 1;
-    is_plain.then(|| TestFilter::DotnetTestFilter(format!("FullyQualifiedName~{class}{method}")))
+    let name = match (is_renamed, is_generic) {
+        (true, _) => method.to_owned(),
+        (false, false) => format!("{class}{method}"),
+        (false, true) => return None,
+    };
+    Some(TestFilter::DotnetTestFilter(format!(
+        "FullyQualifiedName~{name}"
+    )))
+}
+
+/// Whether NUnit puts arguments of the fixture into the names of its tests.
+fn has_fixture_arguments(class: &Symbol) -> bool {
+    class.attributes.iter().any(|attribute| {
+        let Some((name, arguments)) = attribute.text.split_once('(') else {
+            return false;
+        };
+        let name = name
+            .trim_end()
+            .rsplit(['.', ':'])
+            .next()
+            .unwrap_or_default();
+        let name = name.strip_suffix("Attribute").unwrap_or(name);
+        matches!(name, "TestFixture" | "TestFixtureSource")
+            && !arguments.trim_start().starts_with(')')
+    })
 }
 
 /// The filter of a GoogleTest or CppUTest test, read off the macro that declares

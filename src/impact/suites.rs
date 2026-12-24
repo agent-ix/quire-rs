@@ -73,7 +73,12 @@ impl Nesting {
             let mut outer = parent[at];
             while let Some(holder) = outer {
                 let symbol = symbols[holder];
-                if symbol.kind == SymbolKind::Container && symbol.language != SourceLanguage::Cpp {
+                let is_namespace =
+                    symbol.language == SourceLanguage::Csharp && symbol.position.is_none();
+                if symbol.kind == SymbolKind::Container
+                    && symbol.language != SourceLanguage::Cpp
+                    && !is_namespace
+                {
                     is_suite[holder] = true;
                 }
                 outer = parent[holder];
@@ -124,7 +129,8 @@ pub(super) struct Classes<'a> {
     /// The C++, C# and Python classes whose head names each word after their own name, as
     /// path and position in the symbols of the file.
     by_base: BTreeMap<&'a str, Vec<(&'a str, usize)>>,
-    /// The Python test classes that something besides their declaration names.
+    /// The Python test classes that something besides their declaration names, and
+    /// the words that a C# `using` alias stands for.
     named: BTreeSet<&'a str>,
 }
 
@@ -158,6 +164,11 @@ impl<'a> Classes<'a> {
                 }
             }
         }
+        for (file, _) in read().filter(|(file, _)| file.language == SourceLanguage::Csharp) {
+            classes
+                .named
+                .extend(file.source.lines().filter_map(alias_target).flat_map(words));
+        }
         for (file, _) in read().filter(|(file, _)| file.language == SourceLanguage::Python) {
             for word in words(&file.source) {
                 if let Some(left) = unnamed.get_mut(word) {
@@ -177,12 +188,35 @@ impl<'a> Classes<'a> {
         self.named.contains(name)
     }
 
-    fn extending(&self, base: &str) -> &[(&'a str, usize)] {
+    pub(super) fn extending(&self, base: &str) -> &[(&'a str, usize)] {
         self.by_base
             .get(base)
             .map(Vec::as_slice)
             .unwrap_or_default()
     }
+}
+
+/// What the C# line `using A = B;` gives the alias `A`.
+fn alias_target(line: &str) -> Option<&str> {
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let line = line.strip_prefix("global ").unwrap_or(line);
+    let (alias, target) = line.strip_prefix("using ")?.split_once('=')?;
+    (!alias.trim().contains(char::is_whitespace)).then_some(target)
+}
+
+/// Whether another class can run the tests of the C# class `class`: it is abstract,
+/// another class names it as a base, or an alias stands for it.
+#[implements("FR-099-AC-27")]
+pub(super) fn is_csharp_base(tree: &Tree, class: &Symbol) -> bool {
+    let head = tree.declaration(class).split(['{', ';', ':']).next();
+    let name = class.bare_name();
+    head.is_some_and(|head| words(head).any(|word| word == "abstract"))
+        || tree.classes().is_named(name)
+        || tree.classes().extending(name).iter().any(|&(path, at)| {
+            let other = tree.symbols(path)[at];
+            other.language == SourceLanguage::Csharp
+                && (other.path != class.path || other.qualified_name != class.qualified_name)
+        })
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {

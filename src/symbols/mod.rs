@@ -188,7 +188,7 @@ pub struct Symbol {
     /// (FR-062): `python_decorator` for a Python `def` or `class`,
     /// `typescript_decorator` for a class or method, `typescript_wrapper` for a
     /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition,
-    /// `csharp_attribute` for a C# declaration. `None` where the language declares no
+    /// `csharp_attribute` for a C# declaration other than a namespace. `None` where the language declares no
     /// structural position (a TypeScript `function` declaration, a `describe` suite,
     /// the file's module container, Rust).
     pub position: Option<TraceMarkerSyntax>,

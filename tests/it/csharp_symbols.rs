@@ -284,6 +284,8 @@ public class Pump
             "[Fact, method: Trace(\"FR-1\")] void M() { }",
             "[method: Implements(\"FR-1\")] void M() { }",
             "[return: Implements(\"FR-1\")] int M() => 1;",
+            "[/* why */ return: Implements(\"FR-1\")] int M() => 1;",
+            "[ // why\n return: Implements(\"FR-1\")] int M() => 1;",
             "int M { [Implements(\"FR-1\")] get; }",
             "void M([Implements(\"FR-1\")] int a) { }",
             "void M() { var f = [Implements(\"FR-1\")] (int x) => x; }",
@@ -370,6 +372,25 @@ public class Pump
         // A line of a string or a comment is no directive.
         let text = format!("string s = @\"\n#if false\n\"; /*\n#if false\n*/ string t = \"\"\"\n#if false\n\"\"\";\n{a}");
         assert_eq!(bound("", text), ["FR-1"]);
+    }
+
+    #[trace("FR-051-AC-96")]
+    #[test]
+    fn a_hole_of_an_interpolated_string_hides_no_directive() {
+        let dead = "#if false\n[Implements(\"FR-1\")] void Dead() { }\n#else\n[Implements(\"FR-2\")] void Live() { }\n#endif\n";
+        for text in [
+            r#"$"{string.Join("/*", a)}""#,
+            r#"$"{{ {F("/*.txt")} }} \" {a["/*"]:0.0}""#,
+            r#"$"{$"{F("/*")}"}" + $"{global::N.F("/*")}""#,
+            r#"$@"c:\{F("/*")}"" /*""#,
+            r#"@$"{F(@"/*")} {'"'}""#,
+            r#"$""" "{F("/*")}" """"#,
+            r#"$$""" { "/*" } {{F("/*")}} """"#,
+            "$\"{F( // )\n\"/*\")}\"",
+        ] {
+            let source = format!("class P\n{{\n    string s = {text};\n{dead}}}\n");
+            assert_eq!(claims(&source), ["I P.Live FR-2"], "{text}");
+        }
     }
 
     #[trace("FR-051-AC-96")]

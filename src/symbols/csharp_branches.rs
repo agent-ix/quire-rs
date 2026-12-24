@@ -260,31 +260,138 @@ fn decide(condition: &str, names: &BTreeMap<&str, Option<bool>>) -> Option<bool>
     all(condition.split("||").map(fails)).map(|none_holds| !none_holds)
 }
 
+/// How an interpolated string is written.
+#[derive(Clone, Copy)]
+struct Interpolated {
+    verbatim: bool,
+    /// The quotes of a raw string, or 1.
+    quotes: usize,
+    /// The braces that open a hole of a raw string, or 1.
+    braces: usize,
+}
+
+/// A hole of an interpolated string, which holds code.
+struct Hole {
+    of: Interpolated,
+    /// The brackets that are open inside it.
+    depth: usize,
+}
+
 /// The end of the line of code at `at`, after every string and comment that starts on
-/// it: a line inside one of them holds no directive.
+/// it: a line inside one of them holds no directive. The holes of an interpolated
+/// string are read as code, on a stack of their own however deep they nest.
+#[implements("FR-051-AC-96")]
 fn end_of_code(source: &str, mut at: usize) -> usize {
     let bytes = source.as_bytes();
     let after = |from: usize, text: &str| {
         let found = source[from..].find(text);
         found.map_or(source.len(), |found| from + found + text.len())
     };
+    let mut holes: Vec<Hole> = Vec::new();
     while at < bytes.len() {
         match bytes[at] {
-            b'\n' => return at + 1,
-            b'/' if bytes.get(at + 1) == Some(&b'/') => return after(at, "\n"),
+            b'\n' if holes.is_empty() => return at + 1,
+            b'/' if bytes.get(at + 1) == Some(&b'/') => {
+                if holes.is_empty() {
+                    return after(at, "\n");
+                }
+                at = after(at, "\n");
+            }
             b'/' if bytes.get(at + 1) == Some(&b'*') => at = after(at + 2, "*/"),
             b'\'' => at = end_of_quoted(bytes, at),
             b'"' => {
-                let quotes = bytes[at..].iter().take_while(|byte| **byte == b'"').count();
-                let before = &bytes[at.saturating_sub(2)..at];
-                if before.ends_with(b"@") || before == b"@$" {
+                let quotes = run(bytes, at, b'"');
+                let prefix = bytes[..at]
+                    .iter()
+                    .rev()
+                    .take_while(|byte| matches!(byte, b'@' | b'$'));
+                let (mut verbatim, mut dollars) = (false, 0);
+                for byte in prefix {
+                    verbatim |= *byte == b'@';
+                    dollars += usize::from(*byte == b'$');
+                }
+                let raw = !verbatim && quotes >= 3;
+                if dollars > 0 {
+                    let of = Interpolated {
+                        verbatim,
+                        quotes: if raw { quotes } else { 1 },
+                        braces: if raw { dollars } else { 1 },
+                    };
+                    at = string_text(bytes, at + of.quotes, of, &mut holes);
+                } else if verbatim {
                     at = end_of_verbatim(bytes, at);
-                } else if quotes >= 3 {
+                } else if raw {
                     at = after(at + quotes, &source[at..at + quotes]);
                 } else {
                     at = end_of_quoted(bytes, at);
                 }
             }
+            byte => {
+                at += 1;
+                let Some(hole) = holes.last_mut() else {
+                    continue;
+                };
+                match byte {
+                    b'{' | b'(' | b'[' => hole.depth += 1,
+                    b')' | b']' => hole.depth = hole.depth.saturating_sub(1),
+                    b'}' if hole.depth > 0 => hole.depth -= 1,
+                    // The format of a hole is text up to its `}`.
+                    b':' if hole.depth == 0 && bytes.get(at) == Some(&b':') => at += 1,
+                    b':' if hole.depth == 0 => {
+                        let end = bytes[at..].iter().position(|byte| *byte == b'}');
+                        at = end.map_or(bytes.len(), |end| at + end);
+                    }
+                    b'}' => {
+                        let of = hole.of;
+                        holes.pop();
+                        at += run(bytes, at, b'}').min(of.braces - 1);
+                        at = string_text(bytes, at, of, &mut holes);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    bytes.len()
+}
+
+/// How often `byte` stands in a row at `at`.
+fn run(bytes: &[u8], at: usize, byte: u8) -> usize {
+    let rest = bytes.get(at..).unwrap_or_default();
+    rest.iter().take_while(|next| **next == byte).count()
+}
+
+/// The end of the text of the interpolated string `of`, from `at` on: after its
+/// closing quote, or after the braces of its next hole, which is put on `holes`.
+fn string_text(bytes: &[u8], mut at: usize, of: Interpolated, holes: &mut Vec<Hole>) -> usize {
+    let raw = of.quotes > 1;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'"' if raw => {
+                let quotes = run(bytes, at, b'"');
+                at += quotes;
+                if quotes >= of.quotes {
+                    return at;
+                }
+            }
+            b'{' if raw => {
+                let braces = run(bytes, at, b'{');
+                at += braces;
+                if braces >= of.braces {
+                    holes.push(Hole { of, depth: 0 });
+                    return at;
+                }
+            }
+            b'"' if of.verbatim && bytes.get(at + 1) == Some(&b'"') => at += 2,
+            b'"' => return at + 1,
+            b'{' if !raw && bytes.get(at + 1) == Some(&b'{') => at += 2,
+            b'{' => {
+                holes.push(Hole { of, depth: 0 });
+                return at + 1;
+            }
+            b'\\' if !raw && !of.verbatim && bytes.get(at + 1) != Some(&b'\n') => at += 2,
+            // Unterminated: the code after it is read as code.
+            b'\n' if !raw && !of.verbatim => return at,
             _ => at += 1,
         }
     }
