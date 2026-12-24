@@ -62,6 +62,11 @@ mod implements_relation;
 mod implements_structural;
 mod integration;
 mod inverse_edges;
+mod java_marks;
+#[cfg(feature = "java-symbols")]
+mod java_symbols;
+#[cfg(not(feature = "java-symbols"))]
+mod java_unavailable;
 mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]

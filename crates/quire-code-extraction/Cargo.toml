@@ -3,7 +3,7 @@ name = "quire-code-extraction"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.98.1"
-# This crate wraps all six `quire-code-parse` grammars (rust/python/typescript/bash/c/cpp/ada/csharp)
+# This crate wraps all `quire-code-parse` grammars (rust/python/typescript/bash/c/cpp/ada/csharp/java)
 # behind per-grammar features (PLAT-851); it was renamed from
 # `quire-rust-extraction` by PLAT-876.
 description = "Dependency-boundary crate: the only place in the quire-rs workspace that names quire-code-parse/tree-sitter (PLAT-843, widened PLAT-851), enforced by scripts/audits/check_tree_sitter_boundary.sh (PLAT-911)."
@@ -46,7 +46,7 @@ path = "src/lib.rs"
 # contradicting FR-013-CON-3's own stated principle: a consumer that wants one
 # grammar must not link any of the other grammars.
 [dependencies]
-quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", rev = "c8979a00f274a692e19135c2d1c7d940659640f6", default-features = false }
+quire-code-parse = { git = "https://github.com/agent-ix/quire-code-rs", rev = "2c0dc408d17f5209b52c760142a1d7fc6a72fb73", default-features = false }
 
 [dev-dependencies]
 serde_json = "^1"
@@ -65,6 +65,7 @@ c = ["quire-code-parse/c"]
 cpp = ["quire-code-parse/cpp"]
 ada = ["quire-code-parse/ada"]
 csharp = ["quire-code-parse/csharp"]
+java = ["quire-code-parse/java"]
 
 [lints.rust]
 unsafe_code = "forbid"

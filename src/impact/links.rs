@@ -12,7 +12,7 @@ use regex::Regex;
 
 use super::files::{has_attached_tags, is_c_family};
 use super::layout::Layout;
-use super::suites::{is_csharp_base, tests_of_hook, tests_of_suite, Nesting, TestKey};
+use super::suites::{is_base_class, tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
 use crate::symbols::trace::{
@@ -246,16 +246,16 @@ impl<'a> FileLinks<'a> {
         }
     }
 
-    /// Whether another class can run the Python or C# test at `at`, see
-    /// [`is_csharp_base`] and [`super::suites::Classes::is_named`].
-    #[implements("FR-099-AC-25", "FR-099-AC-27")]
+    /// Whether another class can run the Python, C# or Java test at `at`, see
+    /// [`is_base_class`] and [`super::suites::Classes::is_named`].
+    #[implements("FR-099-AC-25", "FR-099-AC-27", "FR-099-AC-28")]
     pub(super) fn is_inherited(&self, at: usize) -> bool {
         let language = self.symbol(at).language;
         self.nesting.suite_of(at).is_some_and(|suite| {
             let class = self.symbol(suite);
             match language {
                 SourceLanguage::Python => self.tree.classes().is_named(class.bare_name()),
-                SourceLanguage::Csharp => is_csharp_base(self.tree, class),
+                SourceLanguage::Csharp | SourceLanguage::Java => is_base_class(self.tree, class),
                 _ => false,
             }
         })
@@ -358,8 +358,11 @@ impl<'a> FileLinks<'a> {
         }
         let linked = !bound.is_empty();
         let is_test = symbol.kind.binds_trace_ids();
-        if symbol.language == SourceLanguage::Csharp {
-            // Only an attribute declares an id, and it can hold one as data too.
+        if matches!(
+            symbol.language,
+            SourceLanguage::Csharp | SourceLanguage::Java
+        ) {
+            // Only an attribute or annotation declares an id, and it can hold one as data too.
             self.in_marker_syntax(Some(symbol), mention)
                 && (!linked || self.is_written_as_bound(symbol, mention, bound))
         } else if is_c_family(symbol.language) && mention.line < symbol.line {
