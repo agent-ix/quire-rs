@@ -10,7 +10,7 @@ use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
 use ix_trace_rs::implements;
-use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, Tag};
+use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde::de::{self, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,7 +94,7 @@ impl Collection {
 #[derive(Debug)]
 pub(crate) enum KeyError {
     /// The text is not well-formed to the event parser.
-    Scan(ScanError),
+    Scan,
     /// The key on this line has a tag its text does not fit.
     Unfit(usize),
 }
@@ -119,7 +119,7 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
     // The key text of each anchored scalar, by anchor.
     let mut anchored: BTreeMap<usize, String> = BTreeMap::new();
     for event in Parser::new_from_str(yaml) {
-        let (event, span) = event.map_err(KeyError::Scan)?;
+        let (event, span) = event.map_err(|_| KeyError::Scan)?;
         let text = match event {
             Event::MappingEnd | Event::SequenceEnd => {
                 open.pop();
@@ -189,7 +189,7 @@ pub(crate) fn checked_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeated
             Err(KeyError::Unfit(line)) => {
                 return Err(format!("the key on line {line} does not fit its tag"))
             }
-            Err(KeyError::Scan(_)) => {}
+            Err(KeyError::Scan) => {}
         }
     }
     match walk::repeated_keys(yaml, first_line) {

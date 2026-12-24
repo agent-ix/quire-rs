@@ -2214,15 +2214,12 @@ mod tests {
                          no `value` — an engine predating quire-rs CR-091 — sets `degraded` and \
                          classifies no value as uncatalogued.";
         let classified = classify_property(statement, &idioms());
+        let spans = classified.spans.expect("spans");
         assert_eq!(
-            classified.precondition.expect("precondition").text,
+            spans.precondition.expect("precondition").text,
             "whose `uncatalogued-verification-method` diagnostics carry no `value` — an engine \
              predating quire-rs CR-091"
         );
-        assert!(classified
-            .oracle
-            .expect("oracle")
-            .text
-            .starts_with("sets `degraded`"));
+        assert!(spans.oracle.text.starts_with("sets `degraded`"));
     }
 }
