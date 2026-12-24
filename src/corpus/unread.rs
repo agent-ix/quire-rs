@@ -218,11 +218,17 @@ pub(crate) fn unread_in(
     root: &Path,
     prefix: &Path,
 ) -> Vec<UnreadInput> {
-    let written = |path: &Path| match path.strip_prefix(root) {
-        Ok(rest) => relative_path(Path::new(""), &prefix.join(rest)),
+    let written = |path: &Path| {
+        let path = match path.strip_prefix(root) {
+            Ok(rest) => prefix.join(rest),
+            Err(_) => path.to_path_buf(),
+        };
         // Joining the parts of an absolute path would double its first `/`.
-        Err(_) if path.is_absolute() => path.to_string_lossy().into_owned(),
-        Err(_) => relative_path(root, path),
+        if path.is_absolute() {
+            path.to_string_lossy().into_owned()
+        } else {
+            relative_path(Path::new(""), &path)
+        }
     };
     let mut unread = unread_inputs(view, registry, &written);
     if let Some(registry) = registry {
