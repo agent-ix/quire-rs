@@ -3628,7 +3628,7 @@ fn a_class_behind_a_macro_is_read_in_a_deep_header() {
 }
 
 #[cfg(feature = "c-symbols")]
-#[trace("FR-051-AC-100")]
+#[trace("FR-051-AC-100", "FR-051-AC-68")]
 #[test]
 fn unity_fixture_macros_are_read_without_expansion() {
     let source = "#include <unity_fixture.h>\nTEST_GROUP(Cart);\nTEST_SETUP(Cart) {}\nTEST_TEAR_DOWN(Cart) {}\nTEST(Cart,\n     Works)\n{\n}\nIGNORE_TEST(Cart, Later) {}\nTEST_GROUP_RUNNER(Cart) { RUN_TEST_CASE(Cart, Works); }\n";
@@ -3641,18 +3641,32 @@ fn unity_fixture_macros_are_read_without_expansion() {
     let symbols: Vec<_> = extraction
         .symbols
         .iter()
-        .map(|s| (s.qualified_name.as_str(), s.kind, s.line))
+        .map(|s| (s.qualified_name.as_str(), s.kind, s.line, s.ignored))
         .collect();
     assert_eq!(
         symbols,
         [
-            ("Cart.TEST_SETUP", SymbolKind::Function, 3),
-            ("Cart.TEST_TEAR_DOWN", SymbolKind::Function, 4),
-            ("Cart.Works", SymbolKind::TestFunction, 5),
-            ("Cart.Later", SymbolKind::TestFunction, 9),
-            ("Cart.TEST_GROUP_RUNNER", SymbolKind::Function, 10),
+            ("Cart.TEST_SETUP", SymbolKind::Function, 3, false),
+            ("Cart.TEST_TEAR_DOWN", SymbolKind::Function, 4, false),
+            ("Cart.Works", SymbolKind::TestFunction, 5, false),
+            ("Cart.Later", SymbolKind::TestFunction, 9, true),
+            ("Cart.TEST_GROUP_RUNNER", SymbolKind::Function, 10, false),
         ]
     );
+    // A linkage guard around the definitions changes nothing (FR-051-AC-68).
+    let guarded = source.replacen(
+        "TEST_GROUP(Cart);\n",
+        "TEST_GROUP(Cart);\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n",
+        1,
+    ) + "#ifdef __cplusplus\n}\n#endif\n";
+    let read = extract_file("t/a.c", SourceLanguage::C, &guarded);
+    assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
+    let moved: Vec<_> = read
+        .symbols
+        .iter()
+        .map(|s| (s.qualified_name.as_str(), s.kind, s.line - 3, s.ignored))
+        .collect();
+    assert_eq!(moved, symbols);
     // Without the include the file is unreadable, as before.
     let bare = extract_file("t/a.c", SourceLanguage::C, "TEST(Cart, Works) {}\n");
     assert!(bare.symbols.is_empty());

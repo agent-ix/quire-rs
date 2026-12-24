@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use ix_trace_rs::implements;
 
+use super::c_family::blank_linkage_guards;
 use super::macro_names::{tokens, Kind, Token};
 
 /// The macros, with their number of arguments and what follows them.
@@ -42,7 +43,10 @@ pub(super) fn find(text: &str) -> (Cow<'_, str>, BTreeMap<usize, Fixture>) {
     if !text.contains("unity_fixture.h") {
         return (Cow::Borrowed(text), fixtures);
     }
-    let tokens = tokens(text);
+    // The braces of a linkage guard open no scope (FR-051-AC-68), so the scan
+    // reads the text without them. Every byte keeps its place.
+    let unguarded = blank_linkage_guards(text).map(|(blanked, _)| blanked);
+    let tokens = tokens(unguarded.as_deref().unwrap_or(text));
     if !tokens.iter().any(|token| is_fixture_include(*token)) {
         return (Cow::Borrowed(text), fixtures);
     }

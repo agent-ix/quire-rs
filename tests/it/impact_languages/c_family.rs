@@ -310,6 +310,37 @@ mod with_extractors {
         assert!(report.selection_complete, "{:?}", report.findings);
     }
 
+    #[trace("FR-099-AC-28", "FR-051-AC-68")]
+    #[test]
+    fn a_unity_fixture_test_inside_a_linkage_guard_is_selected() {
+        let source = "#include \"unity_fixture.h\"\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n// trace: FR-001-AC-1\nTEST(Cart, Works) {\n  TEST_ASSERT(1);\n}\n#ifdef __cplusplus\n}\n#endif\n";
+        let report = run_beside(verifies_forms(), "t/a.c", source);
+        assert_eq!(selected(&report), [("t/a.c", "Cart.Works")]);
+        assert!(report.selection_complete, "{:?}", report.findings);
+    }
+
+    #[trace("FR-099-AC-23")]
+    #[test]
+    fn an_unchanged_fixture_file_without_the_include_is_unavailable() {
+        let runner = FIXTURE_RUNNER.replace("#include \"unity_fixture.h\"", "#include \"all.h\"");
+        let setup =
+            "#include \"all.h\"\n\nTEST_GROUP(Cart);\n\nTEST_SETUP(Cart)\n{\n  reset();\n}\n";
+        let tear_down = "#include \"all.h\"\n\nTEST_TEAR_DOWN(Cart)\n{\n}\n";
+        for source in [runner.as_str(), setup, tear_down] {
+            let report = run_beside(verifies_forms(), "t/a.c", source);
+            assert!(
+                report.findings.iter().any(|finding| matches!(
+                    finding,
+                    ImpactFinding::ExtractionUnavailable { path, side: RevisionSide::Head, .. }
+                        if path == "t/a.c"
+                )),
+                "{source}: {:?}",
+                report.findings
+            );
+            assert!(!report.selection_complete);
+        }
+    }
+
     #[trace("FR-099-AC-28", "FR-099-AC-19")]
     #[test]
     fn a_unity_fixture_file_is_read_in_full() {

@@ -213,7 +213,7 @@ fn parse_text(text: &str, language: Language) -> Result<ParsedFile<'_>, String> 
 /// moves; a conditional with any other content is left alone, so none is
 /// hidden. Returns the text and the halves in order, or `None` where opening and
 /// closing halves do not alternate.
-fn blank_linkage_guards(source: &str) -> Option<(String, Vec<Range<usize>>)> {
+pub(super) fn blank_linkage_guards(source: &str) -> Option<(String, Vec<Range<usize>>)> {
     const HALVES: [&str; 2] = ["extern\"C\"{", "}"];
     let mut halves = Vec::new();
     let mut block: Option<(usize, String)> = None;
