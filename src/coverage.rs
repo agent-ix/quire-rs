@@ -16,7 +16,7 @@
 //! service I/O, and no execution of the code the symbols came from
 //! (FR-050-CON-2, FR-051-CON-1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ix_trace_rs::implements;
@@ -1000,6 +1000,24 @@ pub fn compute(
     graph: &SymbolGraph,
     root: &Path,
 ) -> Result<CoverageReport, CoverageError> {
+    compute_with_declared_ids(spec, registry, graph, root).map(|(report, _)| report)
+}
+
+/// [`compute`], with every id the corpus states as its own: a trace target's, a
+/// declared reference row's or an obligation's.
+///
+/// A test may carry any of these ids, and none of them is in the report's
+/// `untracked_symbols`. A consumer that reads trace ids from somewhere other
+/// than the source tells a declared id from one that names nothing by this set.
+/// It is not a member of the report, whose serialized form it would only repeat
+/// the corpus in.
+#[implements("FR-050-AC-86")]
+pub fn compute_with_declared_ids(
+    spec: &Spec,
+    registry: &Registry,
+    graph: &SymbolGraph,
+    root: &Path,
+) -> Result<(CoverageReport, BTreeSet<String>), CoverageError> {
     compute_inner(spec, registry, graph, root, None, false)
 }
 
@@ -1015,7 +1033,7 @@ pub fn compute_coverage_for_design_matrix(
     graph: &SymbolGraph,
     root: &Path,
 ) -> Result<CoverageReport, CoverageError> {
-    compute_inner(spec, registry, graph, root, None, true)
+    compute_inner(spec, registry, graph, root, None, true).map(|(report, _)| report)
 }
 
 /// Reconcile explicit owner-neutral retained backing alongside source claims.
@@ -1042,6 +1060,7 @@ pub fn compute_with_evidence(
         Some(backing),
         mode == EvidenceCoverageMode::DesignMatrix,
     )
+    .map(|(report, _)| report)
 }
 
 #[implements("FR-092-AC-20", "FR-050-AC-80")]
@@ -1052,7 +1071,7 @@ fn compute_inner(
     root: &Path,
     backing: Option<&crate::evidence::BackingInput<'_>>,
     allow_dropped_required_relations: bool,
-) -> Result<CoverageReport, CoverageError> {
+) -> Result<(CoverageReport, BTreeSet<String>), CoverageError> {
     if !graph.unavailable_languages.is_empty() {
         return Err(crate::symbols::ExtractionUnavailable {
             languages: graph.unavailable_languages.clone(),
@@ -1073,7 +1092,7 @@ fn compute_inner(
     if let Some(evidence) = &mut evidence {
         evidence.check_context(spec, model, root);
     }
-    let (mut report, minting_census) =
+    let (mut report, minting_census, declared_ids) =
         reconcile(spec, model, graph, root, registry, evidence.as_ref());
     // CR-028: the criteria counts are computed here rather than inside
     // `reconcile`, which reconciles against the declared model alone and takes
@@ -1122,7 +1141,7 @@ fn compute_inner(
     for suspicion in &mut report.suspicions {
         suspicion.guidance = Some(suspicion.structured_guidance());
     }
-    Ok(report)
+    Ok((report, declared_ids))
 }
 
 /// Every headline number the coverage payload emits, enveloped (FR-063-AC-3).

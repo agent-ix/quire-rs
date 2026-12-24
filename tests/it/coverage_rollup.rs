@@ -1,12 +1,14 @@
 //! FR-050 — coverage reconciliation (TC-734..TC-740) and the FR-050-CON-2 /
 //! FR-051-CON-1 static boundary audit (TC-756).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
-use quire_rs::coverage::{compute, CoverageError, CoverageMatrixStatus, CoverageReport};
+use quire_rs::coverage::{
+    compute, compute_with_declared_ids, CoverageError, CoverageMatrixStatus, CoverageReport,
+};
 use quire_rs::metric::{Measurement, Metric};
 use quire_rs::symbols::trace::BindingCensus;
 use quire_rs::symbols::{extract_tree, trace};
@@ -103,12 +105,20 @@ fn rewrite_criteria(bundle: &Bundle, cells: &[&str]) {
 }
 
 fn report_for(bundle: &Bundle, module: &str) -> Result<CoverageReport, CoverageError> {
+    declared_for(bundle, module).map(|(report, _)| report)
+}
+
+/// The report of [`report_for`] with the declared ids.
+fn declared_for(
+    bundle: &Bundle,
+    module: &str,
+) -> Result<(CoverageReport, BTreeSet<String>), CoverageError> {
     let registry = Registry::load_module(&fixture_module(module)).expect("load module");
     let spec = Spec::from_path(&bundle.scope);
     let extraction = extract_tree(&bundle.source);
     let model = registry.traceability().cloned().unwrap_or_default();
     let graph = trace::bind(&extraction, &model);
-    compute(&spec, &registry, &graph, &bundle.scope)
+    compute_with_declared_ids(&spec, &registry, &graph, &bundle.scope)
 }
 
 #[trace("FR-050-AC-3", "FR-050-AC-8")]
@@ -1041,6 +1051,72 @@ fn tc736_untracked_symbols() {
     let entry = &report.untracked_symbols[0];
     assert_eq!(entry.path, "lib.rs");
     assert!(entry.symbol.contains("covers_1"));
+}
+
+/// `TC-001` is a row of the Test Matrix. `TC-002` is only cited by the
+/// `Verification` cell of `FR-001-AC-2`, and `TC-999` only by a test's tag.
+#[trace("FR-050-AC-86")]
+#[test]
+fn declared_ids_hold_each_stated_id_and_no_cited_or_unknown_one() {
+    for module in ["iso", "reference-only"] {
+        let bundle = iso_bundle(
+            &format!("declared-{module}"),
+            &[("TC-001", "FR-001-AC-1", "✅")],
+            &["TC-001", "TC-999"],
+        );
+        let (report, declared_ids) = declared_for(&bundle, module).expect("model declared");
+
+        let declared: Vec<&str> = declared_ids.iter().map(String::as_str).collect();
+        assert_eq!(
+            declared,
+            ["FR-001-AC-1", "FR-001-AC-2", "TC-001"],
+            "{module}"
+        );
+        assert!(report
+            .untracked_symbols
+            .iter()
+            .all(|symbol| !declared_ids.contains(&symbol.trace_id)));
+    }
+}
+
+/// `CHK-001` is the row id of a declared reference row that no trace target
+/// mints.
+#[trace("FR-050-AC-86")]
+#[test]
+fn declared_ids_hold_a_reference_row_id_no_target_mints() {
+    let bundle = iso_bundle("declared-unminted-row", &[], &["CHK-001"]);
+    let fr = bundle.scope.join("FR-001.md");
+    let mut document = fs::read_to_string(&fr).expect("read FR-001");
+    document
+        .push_str("\n## Checks\n\n| ID | Covers |\n|----|--------|\n| CHK-001 | FR-001-AC-1 |\n");
+    write(&bundle.scope, "FR-001.md", &document);
+
+    let manifest = fs::read_to_string(fixture_module("reference-only").join("manifest.yaml"))
+        .expect("read reference-only fixture module");
+    let manifest = manifest.replace(
+        "  trace_tags:\n",
+        "  - name: checks\n    archetype: FR\n    section: Checks\n    column: Covers\n    row_id_column: ID\n    pattern: '(FR-\\d+-AC-\\d+)'\n    targets: [acceptance-criterion]\n  trace_tags:\n",
+    );
+    let module = bundle.scope.with_file_name("module");
+    write(&module, "manifest.yaml", &manifest);
+
+    let registry = Registry::load_module(&module).expect("load fixture model");
+    let model = registry.traceability().expect("traceability model");
+    let graph = trace::bind(&extract_tree(&bundle.source), model);
+    let (report, declared_ids) = compute_with_declared_ids(
+        &Spec::from_path(&bundle.scope),
+        &registry,
+        &graph,
+        &bundle.scope,
+    )
+    .expect("coverage report");
+
+    assert!(declared_ids.contains("CHK-001"), "{declared_ids:?}");
+    assert!(
+        report.untracked_symbols.is_empty(),
+        "{:#?}",
+        report.untracked_symbols
+    );
 }
 
 #[trace("FR-050-AC-6")]
