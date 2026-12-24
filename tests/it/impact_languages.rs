@@ -1131,6 +1131,8 @@ fn an_uncovered_file_that_names_a_looked_up_id_is_reported_once() {
         "t/a.c++",
         "T/A.CPP",
         "t/a.unknown",
+        "t/limits.mod",
+        "t/plant.go.mod",
     ] {
         let named = "#!/bin/bash\n# FR-001-AC-1\nfr_001_ac_1() { true; }\n";
         let report = run_beside(verifies_forms(), path, named);
