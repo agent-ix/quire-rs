@@ -174,17 +174,23 @@ of a `file:` URL that the validator reads for an inline `data_schema`.
 The loader SHALL read every such file through one function, which follows every
 symbolic link and SHALL refuse a path that ends outside the canonical module
 root, with a message that holds `path '<reference>' leaves the module root`,
-where `<reference>` is what the module wrote. A manifest key or a module `$ref`
-that is not a plain relative path SHALL be refused in the same way: absolute,
-with a drive letter or a URL scheme, starting with `\`, or holding a `..`
-segment with either separator. A `$ref` that is neither under the module's
-schema base nor readable as a module file is refused under
-[FR-069](./FR-069-semantic-module-contract-at-load.md), naming the URL.
+where `<reference>` is what the module wrote. A manifest key that is not a plain
+relative path SHALL be refused in the same way: absolute, starting with a URL
+scheme and `:` (with or without `//`, so also a drive letter), starting with
+`\`, or holding a `..` segment with either separator.
+
+A module `$ref` under the module's own schema base is a URL; the rule applies to
+the path that is left when the base is removed. A `$ref` URL under no schema base
+of the module is not a module path and is refused under
+[FR-069](./FR-069-semantic-module-contract-at-load.md), naming the URL; a `file:`
+URL that the validator reads for an inline `data_schema` names a path, and the
+rule above applies to it.
 
 A refusal SHALL NOT show, and SHALL NOT depend on, what is at the target, also
 when a file of the module becomes a link while it is read. A link that ends
 inside the root, with a relative or an absolute target, and a module root that
-is itself a link, load as before.
+is itself a link, load as before. The extension of the file that a clause set
+link ends at selects its parser.
 
 A frontmatter schema and a reference-form schema read no `file:` URL
 (FR-069). Neither does a schema that has no module root: an inline module
@@ -304,10 +310,10 @@ unreachable, and an unreachable target is one nobody acts on.
 | FR-013-AC-23 | (PLAT-2901) A `manifest.yaml` that gives a key twice in one mapping, at any depth, by the rule of [FR-006](./FR-006-frontmatter-with-fallback.md) for equal keys, is refused with an error that names the key and both lines, also where the repeated key is an entry of a map. Two equal kinds in `kind_targets` drop their declaration alone (FR-049-AC-15). A clause-set YAML file with a repeated key is refused in the same way. | Test |
 | FR-013-AC-21 | An `archetypes:` entry that declares no quire-owned key is a presentation row and is not registered: `Registry::archetype` returns `None` for its name, exactly as for an undeclared name, while a real `artifact_types` entry of the same module still validates documents. The quire-owned keys are the validation parts (`frontmatter_schema_ref`, `data_schema`, `body_extraction`, `grammar_ref`), the FR-031 carry-over keys (`allowed_links`, `roles`, `defaults.id_pattern`, `has_plugin`, `construct`) and the retired fields (`required_sections`, `variants`, `template_ref`). An entry that declares any of them stays registered as before, and one with a retired field is still refused with an `ArchetypeLoadFailure` (FR-031-AC-5). | Test |
 | FR-013-AC-22 | A search root that exists and cannot be listed or entered, and a module directory below it whose permissions hide whether it has a `manifest.yaml`, make every search-root `Registry` constructor return an error that names the directory. A module is never passed over in silence. A search root that does not exist is reported as before. | Test |
-| FR-013-AC-24 | For each of `frontmatter_schema_ref`, `data_schema.schema`, `record_validation.schema` and `clause_sets`, a reference that is absolute, a `file:` or `http` URL, has a `..` segment, a drive letter or a leading `\`, or is a link, a chain of links or a linked directory that ends outside the module root, gives one failure that names `path '<reference>' leaves the module root`. No failure or diagnostic holds anything of the target, the archetype or clause set does not load, and the module's other archetypes load. | Test |
+| FR-013-AC-24 | For each of `frontmatter_schema_ref`, `data_schema.schema`, `record_validation.schema` and `clause_sets`, a reference that is absolute, starts with a URL scheme and `:` (`file:///x`, `file:/x`, `file:x`, `http:x`, a drive letter), has a `..` segment or a leading `\`, or is a link, a chain of links or a linked directory that ends outside the module root, gives one failure that names `path '<reference>' leaves the module root`. No failure or diagnostic holds anything of the target, the archetype or clause set does not load, and the module's other archetypes load. | Test |
 | FR-013-AC-25 | A `$ref` or `$dynamicRef` that reaches outside the module root (a `file:` URL, a relative reference under a `file:` `$id`, a linked sibling file) fails the archetype and names the reference. The failure is the same whatever the target holds, and, for a URL, when there is no target. | Test |
 | FR-013-AC-26 | A `manifest.yaml` that is a link ending outside the module root fails the load with `QuireError::ManifestError` holding `path 'manifest.yaml' leaves the module root`, and nothing of the target. | Test |
-| FR-013-AC-27 | A module loads when its manifest, a schema, a schema directory, a clause set and a `$ref` target are links that end inside the root, with relative and absolute targets, and when the module root is a link. | Test |
+| FR-013-AC-27 | A module loads when its manifest, a schema, a schema directory, a clause set and a `$ref` target are links that end inside the root, with relative and absolute targets, and when the module root is a link. A clause set link is parsed by the extension of its target. | Test |
 | FR-013-AC-28 | A module schema file that is replaced by a link to a file outside the root while the module loads never gives a registry that holds the content of that file. | Test |
 | FR-013-AC-29 | A `file:` URL in the `data_schema` of an inline module, or of an object type handed to the extraction API, is not read: the load or the extraction reports a failure that holds nothing of the file. | Test |
 
