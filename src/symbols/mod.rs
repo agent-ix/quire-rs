@@ -542,7 +542,7 @@ fn generated_javascript(path: &Path, source: &str) -> Option<&'static str> {
 /// Whether the `go` command ignores the Go file at `relative` by a folder or by its
 /// name: `vendor`, `testdata` or a leading `_`.
 #[implements("FR-051-AC-110")]
-fn is_ignored_go(relative: &str) -> bool {
+pub(crate) fn is_ignored_go(relative: &str) -> bool {
     language_of(Path::new(relative)) == Some(SourceLanguage::Go)
         && relative
             .split('/')

@@ -70,6 +70,19 @@ bumps; once 1.0 ships, semver is strict.
   compiles binds nothing (FR-051-AC-98), and a file that is not read whole is listed as
   unread (FR-051-AC-99). Impact analysis covers C# (FR-099-AC-27).
 
+### Go change impact (PLAT-2651)
+
+- `impact::analyze` covers `.go` files in a build with `go-symbols` (FR-099-AC-30): changed
+  symbols, the tests of their ids, unlinked symbols and wrong tags. Symbols of a generated
+  file are not reported as unlinked. A file that the `go` command ignores is not analyzed.
+- The new filter kind `go_test` holds the arguments of `go test` that run one test, with the
+  module folder and the build tags it needs (FR-099-AC-31). `SelectedTest` has the new field
+  `not_runnable`, which says why a Go test has no filter. A `SourceSnapshot` must hold the
+  `go.mod` files of the repository for this.
+- Caller following covers Go (FR-099-AC-32): plain calls, calls into another package of the
+  module, and method calls on a variable whose type the same function writes. Every other
+  call is listed as unresolved.
+
 ### Go source symbols (PLAT-2648)
 
 - The opt-in `go-symbols` feature reads `.go` files: functions, methods, package-level

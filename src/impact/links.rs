@@ -11,6 +11,7 @@ use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::files::{has_attached_tags, is_c_family};
+use super::go::is_generated;
 use super::layout::Layout;
 use super::suites::{is_base_class, tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
@@ -117,6 +118,7 @@ pub(super) struct FileLinks<'a> {
     /// The lines of the source, and the same with string contents blanked.
     lines: Vec<&'a str>,
     unquoted: Vec<String>,
+    is_generated_go: bool,
 }
 
 impl<'a> FileLinks<'a> {
@@ -167,6 +169,7 @@ impl<'a> FileLinks<'a> {
             mentions,
             file_mentions,
             lines: file.source.lines().collect(),
+            is_generated_go: file.language == SourceLanguage::Go && is_generated(&file.source),
             unquoted: mask_source_string_contents(&file.source, file.language)
                 .lines()
                 .map(str::to_owned)
@@ -199,11 +202,13 @@ impl<'a> FileLinks<'a> {
     }
 
     /// Whether a requirement link is expected on the symbol. Outside Rust the
-    /// suites, and what stands inside a test or a suite, are test code.
-    #[implements("FR-099-AC-14", "FR-099-AC-18")]
+    /// suites, and what stands inside a test or a suite, are test code. No tag can
+    /// stay in a generated Go file.
+    #[implements("FR-099-AC-14", "FR-099-AC-18", "FR-099-AC-30")]
     pub(super) fn is_production(&self, at: usize) -> bool {
         let symbol = self.symbol(at);
         symbol.kind.carries_implements()
+            && !self.is_generated_go
             && (symbol.language == SourceLanguage::Rust
                 || !(self.nesting.is_suite(at)
                     || self.nesting.is_in_test_code(at)
@@ -380,6 +385,9 @@ impl<'a> FileLinks<'a> {
             !linked || is_unknown || self.is_written_as_bound(symbol, mention, bound)
         } else if is_c_family(symbol.language) && is_test {
             false
+        } else if is_test && symbol.language == SourceLanguage::Go {
+            // Any other call in the body can hold an id as data.
+            self.in_unread_call(mention)
         } else if is_test {
             // Test bodies hold ids as data, except that a TypeScript test declares
             // its own there.
@@ -439,6 +447,9 @@ impl<'a> FileLinks<'a> {
         });
         if is_read {
             return false;
+        }
+        if mention.language == SourceLanguage::Go.as_str() {
+            return self.in_unread_call(mention);
         }
         let owner = (0..self.mentions.len()).find(|at| {
             self.mentions[*at]
@@ -556,7 +567,28 @@ impl<'a> FileLinks<'a> {
             attributes.any(|attribute| covers(attribute.line, &attribute.text, mention))
         });
         let mut unattached = self.parts.unattached.iter();
-        of_symbol || unattached.any(|call| covers(call.line, &call.candidate, mention))
+        of_symbol
+            || unattached.any(|call| covers(call.line, &call.candidate, mention))
+            || self.in_unread_call(mention)
+    }
+
+    /// Whether the token is in a marker call of Go that binds nothing.
+    #[implements("FR-099-AC-30")]
+    fn in_unread_call(&self, mention: &Mention) -> bool {
+        let mut calls = self.parts.unread_calls.iter();
+        calls.any(|call| {
+            if mention.line < call.line {
+                return false;
+            }
+            // The call is still open at the line of the token, or starts there.
+            let mut depth = 0_i64;
+            let above = self.unquoted.get(call.line - 1..mention.line - 1);
+            above.unwrap_or_default().iter().all(|line| {
+                depth += line.matches('(').count() as i64;
+                depth -= line.matches(')').count() as i64;
+                depth > 0
+            })
+        })
     }
 
     /// Whether the token is on a line of a Python docstring, or of another text that

@@ -237,7 +237,7 @@ test-java:
 
 .PHONY: test-go
 test-go:
-	$(CARGO) test --locked --features go-symbols --test it -- go_
+	$(CARGO) test --locked --features go-symbols --test it -- go_ impact_languages::go::
 
 .PHONY: test-ada
 test-ada:
