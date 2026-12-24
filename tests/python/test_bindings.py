@@ -7,6 +7,7 @@ boundary; this is the binding layer's verification method (spec.md §13).
 
 import concurrent.futures
 import json
+import os
 import pathlib
 import shutil
 import threading
@@ -87,6 +88,19 @@ def test_check_grammar_applies_module_lexicon(tmp_path):
     )
     findings2 = quire.check_grammar("iso-spec-core", "FR", md, str(mod))
     assert not any(f["check"] == "vague-response" for f in findings2)
+
+
+@pytest.mark.trace("FR-013-AC-26")
+@pytest.mark.skipif(os.name != "posix", reason="needs symbolic links")
+def test_a_linked_manifest_makes_module_root_one_module(tmp_path):
+    """FR-013-AC-26: a module_root whose manifest.yaml links to nothing is a
+    module that is refused, not a search root."""
+    mod = tmp_path / "m"
+    mod.mkdir()
+    (mod / "manifest.yaml").symlink_to(tmp_path / "absent.yaml")
+    with pytest.raises(quire.QuireSchemaError) as exc:
+        quire.check_grammar("iso-spec-core", "FR", "# t\n", str(mod))
+    assert "path 'manifest.yaml' leaves the module root" in str(exc.value)
 
 
 @pytest.mark.trace("FR-047-AC-12")

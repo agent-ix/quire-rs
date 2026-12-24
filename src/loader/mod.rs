@@ -280,7 +280,7 @@ pub fn load_single_module(module_root: &Path) -> LoadOutcome {
         }
     };
 
-    if !canonical_has_manifest(&canonical) {
+    if !has_manifest_entry(&canonical) {
         failures.push(ArchetypeLoadFailure {
             declaration: None,
             module: canonical
@@ -794,7 +794,7 @@ fn walk_search_root(
         }
         visited.push(canon.clone());
 
-        if !canonical_has_manifest(&canon) {
+        if !has_manifest_entry(&canon) {
             continue; // not a module root
         }
         match load_one_module(&canon, diagnostics) {
@@ -813,13 +813,16 @@ fn walk_search_root(
     }
 }
 
-/// Is this a module directory? One that does not let the engine see whether it
-/// has a manifest counts as one, so the load fails with the reason instead of
-/// passing the module over (FR-013-AC-22).
-#[implements("FR-013-AC-22")]
-fn canonical_has_manifest(path: &Path) -> bool {
-    match std::fs::metadata(path.join("manifest.yaml")) {
-        Ok(metadata) => metadata.is_file(),
+/// Is this a module directory? It is one when it has an entry named
+/// `manifest.yaml`, whatever that is or ends at: the manifest reader then
+/// refuses or reports it, so no module is passed over. One that does not let
+/// the engine see whether it has the entry counts as one too, so the load fails
+/// with the reason.
+#[implements("FR-013-AC-22", "FR-013-AC-26", "FR-013-AC-31")]
+pub(crate) fn has_manifest_entry(path: &Path) -> bool {
+    // The link itself and not its target: a link to nothing is still an entry.
+    match std::fs::symlink_metadata(path.join("manifest.yaml")) {
+        Ok(_) => true,
         Err(error) => error.kind() == std::io::ErrorKind::PermissionDenied,
     }
 }

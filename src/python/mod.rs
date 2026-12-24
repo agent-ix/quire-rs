@@ -162,7 +162,7 @@ fn validate_document<'py>(
 #[implements("FR-028-AC-11")]
 fn grammar_registry(module_root: &str) -> PyResult<crate::Registry> {
     let path = Path::new(module_root);
-    let registry = if path.join("manifest.yaml").is_file() {
+    let registry = if crate::loader::has_manifest_entry(path) {
         crate::Registry::load_module(path)
     } else {
         crate::Registry::load_from(&[path])
