@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ix_trace_rs::implements;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
@@ -140,8 +140,18 @@ pub struct Clause {
     pub expected_outputs: Vec<String>,
     /// Why nobody may exclude this clause. Absent means it may be excluded.
     /// Quire carries the text; a discharge consumer applies it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // A present member is always `Some`, so a null or empty value reaches
+    // `validate` as a blank reason instead of reading as an absent member.
+    #[serde(
+        default,
+        deserialize_with = "present_reason",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub not_excludable: Option<String>,
+}
+
+fn present_reason<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(|reason| Some(reason.unwrap_or_default()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +209,7 @@ impl ClauseSet {
         }
     }
 
+    #[implements("FR-073-AC-14")]
     pub fn validate(&self) -> Result<(), ClauseSetError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(ClauseSetError::Invalid(format!(
@@ -989,6 +1000,20 @@ mod tests {
             error.contains("notExcludable") && error.contains("W-1"),
             "{error}"
         );
+
+        // A member that is present but null or empty is not an absent member.
+        let mut null = serde_json::to_value(set("1.0.0")).unwrap();
+        null["clauses"][0]["notExcludable"] = Value::Null;
+        let yaml = serde_yaml::to_string(&set("1.0.0")).unwrap();
+        let empty = yaml.replacen("  force:", "  notExcludable:\n  force:", 1);
+        assert_ne!(empty, yaml);
+        for loaded in [
+            serde_json::from_value::<ClauseSet>(null).unwrap(),
+            serde_yaml::from_str::<ClauseSet>(&empty).unwrap(),
+        ] {
+            let error = loaded.validate().unwrap_err().to_string();
+            assert!(error.contains("notExcludable"), "{error}");
+        }
     }
 
     #[test]
