@@ -36,15 +36,16 @@ impl ModuleFileError {
 /// Refuse a reference that any platform reads as absolute, as a URL or as
 /// leading up.
 pub(crate) fn check_relative(reference: &str) -> Result<(), ModuleFileError> {
-    let drive = matches!(reference.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
-    let url = reference.split_once("://").is_some_and(|(scheme, _)| {
-        scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    // A URL scheme (RFC 3986), which a drive letter also is.
+    let scheme = reference.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
     });
     let rooted = reference.starts_with(['/', '\\']);
     let up = reference.split(['/', '\\']).any(|part| part == "..");
-    if drive || url || rooted || up {
+    if scheme || rooted || up {
         return Err(ModuleFileError::Leaves {
             reference: reference.to_string(),
         });
@@ -52,8 +53,23 @@ pub(crate) fn check_relative(reference: &str) -> Result<(), ModuleFileError> {
     Ok(())
 }
 
+/// A file of a module.
+pub(crate) struct ModuleFile {
+    pub(crate) bytes: Vec<u8>,
+    /// The path that the reference ends at, with every link followed.
+    pub(crate) resolved: PathBuf,
+}
+
 /// Read the file that a manifest names relative to the module root.
 pub(crate) fn read_module_file(root: &Path, reference: &str) -> Result<Vec<u8>, ModuleFileError> {
+    open_module_file(root, reference).map(|file| file.bytes)
+}
+
+/// [`read_module_file`], with the path that the reference ends at.
+pub(crate) fn open_module_file(
+    root: &Path,
+    reference: &str,
+) -> Result<ModuleFile, ModuleFileError> {
     check_relative(reference)?;
     read_below(root, Path::new(reference), reference)
 }
@@ -66,19 +82,26 @@ pub(crate) fn read_below(
     root: &Path,
     path: &Path,
     reference: &str,
-) -> Result<Vec<u8>, ModuleFileError> {
+) -> Result<ModuleFile, ModuleFileError> {
     let unreadable = |source| ModuleFileError::Unreadable {
         reference: reference.to_string(),
         source,
     };
     let root = root.canonicalize().map_err(unreadable)?;
     let end = follow_links(&root.join(path)).map_err(unreadable)?;
+    // Both sides of the comparison must be written one way: on Windows the
+    // canonical root is `\\?\C:\..` while a link's target is `C:\..`.
+    let end = end.canonicalize().unwrap_or(end);
     let below = end
         .strip_prefix(&root)
         .map_err(|_| ModuleFileError::Leaves {
             reference: reference.to_string(),
         })?;
-    read_file(&root, below).map_err(unreadable)
+    let bytes = read_file(&root, below).map_err(unreadable)?;
+    Ok(ModuleFile {
+        bytes,
+        resolved: end,
+    })
 }
 
 /// The path that the absolute `path` ends at, with every link followed. A part
@@ -127,29 +150,25 @@ fn read_file(root: &Path, below: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Open `below`, a path with no link in it, one part at a time and follow none,
-/// so that a part that has since become a link is refused.
-#[cfg(unix)]
+/// Open `below` through a handle on the root that no path leads out of, so that
+/// a part which has become a link since the path was resolved cannot reach a
+/// file outside.
+#[cfg(any(unix, windows))]
 fn open_below(root: &Path, below: &Path) -> io::Result<File> {
-    use rustix::fs::{openat, Mode, OFlags, CWD};
-
-    let read = OFlags::RDONLY | OFlags::CLOEXEC;
-    let mut at = openat(CWD, root, read | OFlags::DIRECTORY, Mode::empty())?;
-    let mut names = below.components().peekable();
-    while let Some(name) = names.next() {
-        // `NONBLOCK` so that a pipe in the module does not hold the load.
-        let kind = if names.peek().is_some() {
-            OFlags::DIRECTORY
-        } else {
-            OFlags::NONBLOCK
-        };
-        let flags = read | OFlags::NOFOLLOW | kind;
-        at = openat(&at, name.as_os_str(), flags, Mode::empty())?;
+    let root = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())?;
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        // So that a pipe in the module does not hold the load.
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
     }
-    Ok(File::from(at))
+    Ok(root.open_with(below, &options)?.into_std())
 }
 
-#[cfg(not(unix))]
+/// A target that is neither has no file system of a module to confine.
+#[cfg(not(any(unix, windows)))]
 fn open_below(root: &Path, below: &Path) -> io::Result<File> {
     File::open(root.join(below))
 }

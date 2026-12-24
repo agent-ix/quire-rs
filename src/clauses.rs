@@ -12,7 +12,7 @@ use std::path::Path;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
-use crate::loader::module_files::{read_module_file, ModuleFileError};
+use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
 
 const SCHEMA_VERSION: &str = "clause-set-v1";
@@ -578,14 +578,15 @@ pub enum ClauseSetError {
 
 pub(crate) fn load_clause_set(root: &Path, relative: &str) -> Result<ClauseSet, ClauseSetError> {
     let path = root.join(relative);
-    let bytes = read_module_file(root, relative).map_err(|error| match error {
+    let file = open_module_file(root, relative).map_err(|error| match error {
         ModuleFileError::Leaves { .. } => ClauseSetError::Invalid(error.to_string()),
         ModuleFileError::Unreadable { source, .. } => ClauseSetError::Read {
             path: path.display().to_string(),
             reason: source.to_string(),
         },
     })?;
-    let extension = path.extension().and_then(|value| value.to_str());
+    let extension = file.resolved.extension().and_then(|value| value.to_str());
+    let bytes = file.bytes;
     let set: ClauseSet = if extension == Some("json") {
         serde_json::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
             path: path.display().to_string(),

@@ -118,12 +118,15 @@ fn references_outside(tmp: &TempDir, root: &Path) -> Vec<String> {
     let mut references = vec![
         secret.display().to_string(),
         format!("file://{}", secret.display()),
+        format!("file:{}", secret.display()),
     ];
     references.extend(
         [
             "../secret.json",
             "schemas/../../secret.json",
             "https://example.invalid/secret.json",
+            "file:secret.json",
+            "http:secret.json",
             "C:\\secret.json",
             "C:secret.json",
             "\\\\host\\share\\secret.json",
@@ -287,6 +290,12 @@ fn links_that_stay_inside_and_a_linked_root_load() {
         .to_string(),
     )
     .unwrap();
+    assert_loads(&root);
+
+    // The link's target, not its name, says how a clause set is read.
+    fs::write(root.join("clauses/real.yaml"), CLAUSE_SET).unwrap();
+    symlink("real.yaml", root.join("clauses/set.json")).unwrap();
+    name_file(&root, "clause_sets", "clauses/set.json");
     assert_loads(&root);
 
     let search = tmp.path().join("search");

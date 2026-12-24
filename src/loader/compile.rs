@@ -747,8 +747,8 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
                 return Err(format!("this schema reads no file, cannot fetch {uri}").into())
             }
             FileRefs::Below(root) => {
-                let bytes = read_below(root, Path::new(path), uri.as_str())?;
-                serde_json::from_slice(&bytes)?
+                let file = read_below(root, Path::new(path), uri.as_str())?;
+                serde_json::from_slice(&file.bytes)?
             }
             FileRefs::Caller => serde_json::from_reader(std::fs::File::open(path)?)?,
         };
