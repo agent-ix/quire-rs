@@ -179,12 +179,20 @@ relative path SHALL be refused in the same way: absolute, starting with a URL
 scheme and `:` (with or without `//`, so also a drive letter), starting with
 `\`, or holding a `..` segment with either separator.
 
-A module `$ref` under the module's own schema base is a URL; the rule applies to
-the path that is left when the base is removed. A `$ref` URL under no schema base
-of the module is not a module path and is refused under
-[FR-069](./FR-069-semantic-module-contract-at-load.md), naming the URL; a `file:`
-URL that the validator reads for an inline `data_schema` names a path, and the
-rule above applies to it.
+A module `$ref` under the module's own schema base is a URL. What follows the
+base is joined to the directory of the schema file that the manifest names, and
+the joined path SHALL be refused in the same way when it is absolute (a `/`
+follows the base) or holds a `..` segment with either separator. A scheme or a
+leading `\` after the base is refused that way only when that schema file is at
+the module root. In a directory below it, both are part of a file name, and a
+name that is no file there is refused under
+[FR-069](./FR-069-semantic-module-contract-at-load.md) as naming no shipped file.
+
+A `$ref` URL under no schema base of the module is not a module path and is
+refused under FR-069, naming the URL. The exception is a `file:` URL that the
+validator reads for an inline `data_schema`: its path SHALL be refused, with the
+same message, only when it ends outside the module root, and one that ends inside
+is read.
 
 A refusal SHALL NOT show, and SHALL NOT depend on, what is at the target, also
 when a file of the module becomes a link while it is read. A link that ends
