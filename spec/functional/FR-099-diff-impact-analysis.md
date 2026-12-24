@@ -38,9 +38,9 @@ prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 
 The covered languages are Rust (`.rs`), TypeScript with JavaScript (`.ts`, `.tsx`
 and the extensions of FR-051-AC-94), Python
-(`.py`), C#, Java, C and C++, using the symbol extraction of
+(`.py`), C#, Java, Go, C and C++, using the symbol extraction of
 [FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
-extensions of C and C++, FR-051-AC-96 that of C#, FR-051-AC-100 that of Java, and FR-051-AC-71 decides when a
+extensions of C and C++, FR-051-AC-96 that of C#, FR-051-AC-100 that of Java, FR-051-AC-105 that of Go, and FR-051-AC-71 decides when a
 `.h` is C++. Their extraction is opt-in, so a build can be without it. An id connects code and tests
 across these languages: a changed Rust function selects a Python test that
 verifies the same id. Every other language is uncovered, Ada
@@ -51,7 +51,8 @@ treating it as a change with no affected symbols. For each changed file the
 report says whether it was analyzed, so that "checked, nothing found" and "not
 checked" are different results.
 
-Caller following and dependency-move analysis cover Rust source only.
+Caller following covers Rust and Go source. Dependency-move analysis covers Rust source
+only.
 
 The source locations and reason chains make the findings interpretable by
 assurance owners and reviewers ([StR-007](../stakeholder/StR-007-source-grounded-assurance-data.md)).
@@ -67,6 +68,7 @@ engine.
 - The repository source at a base revision and a head revision, together with
   the change between them.
 - The traceability model and specification artifacts available to the analysis.
+- For a repository with Go source, its `go.mod` files at each revision.
 - An optional finite caller-search depth for following calls from unlinked
   changed symbols.
 - For a dependency revision move, the old and new revision identifiers and
@@ -187,6 +189,23 @@ engine.
   its program, with `-ri` before them for an `IGNORE_TEST`.
 - For a Unity test, the engine SHALL report that the test has no filter: whether a
   Unity program takes one is decided when it is built.
+- For a Go test, the filter SHALL be the arguments after `go test`, of the kind
+  `go_test`: `./<package folder> -run '^TestX$'`, with the folder relative to the module.
+- For a Go benchmark, the engine SHALL give `-run '^$' -bench '^BenchmarkX$'` instead.
+- For a Go fuzz target, the engine SHALL give `-run '^FuzzX$'`, which runs its seed cases.
+- When the nearest `go.mod` above a Go test is not at the root of the repository, or the
+  repository holds more than one, the engine SHALL put `-C <module folder>` first.
+- When a Go test file has a `//go:build` line that needs custom tags, the engine SHALL add
+  `-tags=<a,b>` with the smallest set of tags that makes the line true, and the first such
+  set in the order of the line on a tie. A term `go1.N` at or below the version of the
+  module's `go` line is true.
+- When the build constraint of a Go test file, its file name included
+  (`pump_linux_test.go`), needs a platform or toolchain term (an operating system, an
+  architecture, `unix`, `cgo`, `race`, a later `go1.N`), or no set of tags makes it true,
+  the engine SHALL report that the test is not runnable as given, name the term, and give
+  no filter.
+- When no `go.mod` stands above a Go test, the engine SHALL report that the test has no
+  filter.
 - The engine SHALL NOT give a filter of one language's runner for a test in
   another language.
 - The engine SHALL NOT present a deleted test as a test to run.
@@ -214,6 +233,8 @@ engine.
   A C# or Java type that holds a test is a test suite too. `main`, `setUp` and `tearDown` of a Unity program and a function that registers
   Unity tests are its hooks, not production symbols. A C++ or C# namespace is not one
   either: it only names a scope.
+- The engine SHALL NOT report a symbol of a generated Go file as unlinked: its generator,
+  not the file, is where a tag could stand.
 - When a test changed on the head side verifies an id, the engine SHALL check
   that id against the supplied specification artifacts as it checks the id of
   an `implements` relation. An id on the base side of a test is not checked: the
@@ -293,18 +314,29 @@ engine.
 - When caller following reaches one or more linked symbols, the engine SHALL
   return linked callers at the nearest reached depth.
 - When caller following is requested for a changed symbol in a language other
-  than Rust, the engine SHALL report that the callers of that symbol were not
+  than Rust and Go, the engine SHALL report that the callers of that symbol were not
   searched.
 - The engine SHALL NOT present a search that was not done as a search that found
   no callers.
-- The engine SHALL derive caller edges from Rust call-site syntax and the
+- The engine SHALL derive Rust caller edges from Rust call-site syntax and the
   extracted Rust symbol identities.
-- The engine SHALL resolve a call site only when its statically named callee
+- The engine SHALL resolve a Rust call site only when its statically named callee
   path matches exactly one extracted Rust symbol path.
-- The engine SHALL report a call site as unresolved when its callee is dynamic,
+- The engine SHALL report a Rust call site as unresolved when its callee is dynamic,
   ambiguous, aliased, or does not match one extracted Rust symbol path exactly.
 - The engine SHALL NOT use type resolution or infer call edges through macros,
   function pointers, or dynamic dispatch.
+- The engine SHALL derive Go caller edges from Go call sites and the extracted Go symbols
+  alone. It SHALL resolve `F()` to the function of the same folder and package clause, and
+  `pkg.F()` through the imports of the file, the module line of the nearest `go.mod` and
+  the folder below it.
+- The engine SHALL resolve a Go method call `x.M()` only when `x` is the receiver, a
+  parameter or a local variable whose declaration in the same function writes a type of
+  its package that is no interface: `Pump`, `*Pump`, `Pump{}`, `&Pump{}` or `new(Pump)`.
+  Reading a type that the same function writes is no type resolution (FR-099-CON-2).
+- The engine SHALL report every other Go call as unresolved: one through an interface, a
+  function value or a dot import, of a promoted method, through a name that an inner
+  declaration shadows, and into another module.
 - The engine SHALL return a symbol no more than once during caller following,
   including when the call graph contains a cycle.
 - The engine SHALL add tests verifying each reached caller's implemented ids
@@ -359,7 +391,7 @@ engine.
 | FR-099-AC-6 | Requirement-level ids match only the same normalized requirement-level id and do not expand to criterion ids; criterion ids match only the same normalized criterion id; repository-prefixed ids remain distinct from local ids. | Test |
 | FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. Each such finding names its changed symbol and revision side. | Test |
 | FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. | Test |
-| FR-099-AC-9 | Caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
+| FR-099-AC-9 | For Rust, caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
 | FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. Only Rust tests are selected, also when a test in another language names the changed item. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
 | FR-099-AC-12 | For a changed `.ts`, `.tsx` or `.py` file, the report gives changed symbols on both sides, directly edited tests, tests verifying an exact id that changed code implements, and other code implementing it, also when the changed code and the test are in different covered languages. A line outside every declared symbol is an unmapped change, not a change of the whole file. | Test |
@@ -380,11 +412,19 @@ engine.
 | FR-099-AC-27 | In a build with `csharp-symbols`, a changed `.cs` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an attribute. A namespace and a type that holds tests are not reported as unlinked. A namespace is not a suite, so production code beside a test in it is reported. A changed test of a class that is abstract or an interface, that another class names as a base or that an alias stands for gives the shared-test-code finding. A selected test has the filter `FullyQualifiedName~<class>.<method>` for `dotnet test`, which can match further tests; a test of such a class, or of a fixture with arguments, has `FullyQualifiedName~.<method>`, because its full name does not hold `<class>.<method>`; a test of another generic class says that it has no filter. A file with an `unread-branch` warning (FR-051-AC-98) is partly analyzed, and the report is incomplete. In a build without the feature the file has the status that its language is not in this build | Test |
 | FR-099-AC-28 | In a build with `java-symbols`, a changed `.java` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an annotation. A type that holds tests is not reported as unlinked, and a changed helper of a test class selects the tests of the classes that extend it. A selected test has the filter kind `java_method` and the filter `<package>.<class>#<method>`, the value of `-Dtest` of Maven Surefire, where `$` joins a nested class to the class around it. A test of an abstract class or an interface, or of a type nested in one at any depth, runs only in the classes based on it and says that it has no filter. An edited test of such a type, or of one that another class extends or implements, also through a type around it, gives the shared-test-code finding of AC-25, since other classes can run it too. In a build without the feature the file has the status that its language is not in this build | Test |
 | FR-099-AC-29 | In a build with `c-symbols`, a test of the Unity fixture extension (FR-051-AC-104) is selected by the id it verifies, under the name `<group>.<name>`, and says that it has no filter; a wrong id in its tag is a finding. A changed `TEST_SETUP`, `TEST_TEAR_DOWN` or `TEST_GROUP_RUNNER` selects the tests of its group, in other files too, gives the shared-test-code finding and is not reported as unlinked. A changed `TEST_GROUP` line is an unmapped change. A fixture macro that is not counted makes its changed file partly analyzed | Test |
+| FR-099-AC-30 | In a build with `go-symbols`, a changed `.go` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an `//ix:implements` directive or in a marker call. A changed `var` or `const` is an unmapped change. Two `init` functions of a file are told apart by line. A generated Go file (`// Code generated ... DO NOT EDIT.` before its package clause) is analyzed, its symbols are never reported as unlinked, and its tests are selected as others are. A `.go` file that FR-051-AC-110 removes from the source is not analyzed and names that reason. In a build without the feature the file has the status that its language is not in this build | Test |
+| FR-099-AC-31 | A selected Go test has the filter kind `go_test` and the arguments of `go test` that run it: package folder and `-run`, `-bench` for a benchmark, `-run` for a fuzz target. With a module below the repository root, or with two modules, `-C` names the module. A test file under `//go:build integration` has `-tags=integration`, one under `a \|\| b` has `-tags=a`, and one under `go1.24` in a module of Go 1.25 needs no tag. A file under `linux`, `!cgo && race` or `go1.99`, one named `x_windows_test.go`, and one under `a && !a` have no filter, and the report names the term that prevents it. A test below no `go.mod` has no filter | Test |
+| FR-099-AC-32 | Given a caller-search depth and a changed unlinked Go function or method, the linked callers are found through `F()` in the same package, `pkg.F()` in another package of the module, and `x.M()` on a receiver, a parameter and a local variable with a written type, and their tests are selected with the call path. The same call in another package of the same folder (`foo_test`), a call through an interface, a function value, a dot import, a promoted method or a shadowed name, and a call into another module resolve to nothing and are listed as unresolved. A Go call is never resolved to a symbol of another language | Test |
 
 > **CR note (PLAT-2981, 2026-12-24):** A test of the Unity fixture extension was
 > never selected, because the C grammar does not follow `TEST(group, name)` and
 > nothing of the file was read. Extraction now reads the macros of `unity_fixture.h`
 > (FR-051-AC-104). AC-29 is new, and AC-23 states the case that stays unavailable.
+
+> **CR note (PLAT-2651, 2026-12-24):** AC-30 to AC-32 are new. Go was uncovered. Caller
+> following was for Rust only; Go names the package of a call in the source, so its plain
+> calls resolve without types, and a method call does when the function itself writes the
+> type of the variable. The engine needs the `go.mod` files, so they are an input.
 
 > **CR note (PLAT-1667, 2026-12-23):** Plain JavaScript was uncovered. It is now
 > read by the TypeScript adapter (FR-051-AC-94), so it is covered as TypeScript.

@@ -176,6 +176,8 @@ added to the existing `rust_attribute`:
 
 FR-051-AC-91 adds a fourth, `c_macro`, for C and C++, FR-051-AC-97 a fifth,
 `csharp_attribute`, for C#, and FR-051-AC-101 a sixth, `java_annotation`, for Java.
+Go adds no value here: a Go form declares `syntax: comment`, as an Ada form can, and the
+binder reads one whole `//` line above the declaration (FR-051-AC-109).
 
 A form that declares no `syntax` SHALL keep its declared-text behaviour. The
 `syntax` field SHALL select a syntax position only: it SHALL NOT select, replace or
