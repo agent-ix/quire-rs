@@ -450,7 +450,7 @@ impl ScanContext {
         spec: &Spec,
         model: &TraceabilityModel,
     ) {
-        let holds_one = spec.documents().any(|doc| {
+        let holds_one = spec.documents().iter().any(|doc| {
             model
                 .trace_targets
                 .iter()
