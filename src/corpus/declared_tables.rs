@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::spec::Spec;
 use crate::ast::{QuireDocument, QuireSection};
 use crate::query::LocatedTable;
+use crate::registry::Registry;
 use crate::traceability::{
     IdColumns, SectionNames, TraceTarget, TraceTargetSource, TraceabilityModel,
 };
@@ -443,12 +444,15 @@ impl ScanContext {
 
     /// Drops the missing-archetype records when `spec` holds no document of
     /// any required trace target's archetype: such a corpus has no requirement
-    /// or test document to be missing a population from.
-    #[implements("FR-050-AC-36")]
+    /// or test document to be missing a population from. A record naming an
+    /// archetype no module in `registry` declares is kept: that is a fault of
+    /// the model, whatever the corpus holds.
+    #[implements("FR-050-AC-19", "FR-050-AC-36")]
     pub(crate) fn drop_missing_archetypes_without_requirements(
         &mut self,
         spec: &Spec,
         model: &TraceabilityModel,
+        registry: &Registry,
     ) {
         let holds_one = spec.documents().iter().any(|doc| {
             model
@@ -457,8 +461,11 @@ impl ScanContext {
                 .any(|target| target.required && doc.concept_type() == Some(&target.archetype))
         });
         if !holds_one {
-            self.diagnostics.retain(|(_, diagnostic)| {
-                !matches!(diagnostic, ScanDiagnostic::ArchetypeMatchesNothing { .. })
+            self.diagnostics.retain(|(_, diagnostic)| match diagnostic {
+                ScanDiagnostic::ArchetypeMatchesNothing { archetype } => {
+                    !registry.archetype_names().any(|name| name == archetype)
+                }
+                _ => true,
             });
         }
     }

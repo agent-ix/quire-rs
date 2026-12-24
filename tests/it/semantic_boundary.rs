@@ -97,36 +97,53 @@ fn no_clause_parser_or_template_dependency() {
 
 #[trace("NFR-021-AC-2")]
 // no network, process, or filesystem write on the semantic path; the only
-// filesystem read is the module-file reader of the resolver.
+// filesystem read is the resolver's call into the loader's module-file reader.
 #[test]
 fn no_network_process_or_writes() {
+    const DENIED: &[&str] = &[
+        "std::net",
+        "std::process",
+        "Command::new",
+        "reqwest",
+        "ureq",
+        "git2",
+        "fs::write",
+        "File::create",
+        "write_all(",
+    ];
     let mut reads = 0;
     for (name, source) in semantic_sources() {
         for line in code_lines(&source) {
-            for sym in [
-                "std::net",
-                "std::process",
-                "Command::new",
-                "reqwest",
-                "ureq",
-                "git2",
-                "fs::write",
-                "File::create",
-                "OpenOptions",
-                "write_all(",
-            ] {
+            for sym in DENIED {
                 assert!(!line.contains(sym), "{name}: {sym} in `{line}`");
             }
-            if line.contains("std::fs::read") {
-                reads += 1;
-                assert_eq!(
-                    name, "resolver.rs",
-                    "filesystem read outside the resolver: {name}"
-                );
+            for sym in ["std::fs", "fs::read", "File::open", "OpenOptions"] {
+                assert!(!line.contains(sym), "{name}: {sym} in `{line}`");
             }
+            if line.contains("module_files::") {
+                assert_eq!(name, "resolver.rs", "module-file reader used by {name}");
+            }
+            reads += line.matches("read_below_root(").count();
         }
     }
     assert_eq!(reads, 1, "exactly one filesystem read on the semantic path");
+    // The reader that call reaches opens for reading only.
+    let reader = fs::read_to_string(root().join("src/loader/module_files.rs")).unwrap();
+    let reader = reader.split("#[cfg(all(test").next().unwrap();
+    for line in code_lines(reader) {
+        for sym in DENIED {
+            assert!(!line.contains(sym), "module_files.rs: {sym} in `{line}`");
+        }
+        for sym in [
+            ".write(",
+            ".append(",
+            ".create(",
+            ".create_new(",
+            ".truncate(",
+        ] {
+            assert!(!line.contains(sym), "module_files.rs: {sym} in `{line}`");
+        }
+    }
     // `make ci` carries the wasm32 check (TC-1649).
     let makefile = fs::read_to_string(root().join("Makefile")).unwrap();
     assert!(makefile.contains("check-wasm:"));

@@ -178,7 +178,7 @@ pub(crate) fn validate_trace_references(
     // (CR-135, #304): one declaration succeeding is not a reason to withhold a
     // different declaration's finding.
     let severity = registry.grammar_severity();
-    ctx.drop_missing_archetypes_without_requirements(spec, model);
+    ctx.drop_missing_archetypes_without_requirements(spec, model, registry);
     for (declaration, diagnostic) in ctx.into_diagnostics() {
         let (path, message) = declared_tables::scan_finding(&declaration, &diagnostic, root);
         // Warn tier in both postures (CR-054), now tunable (FR-057).

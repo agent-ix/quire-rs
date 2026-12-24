@@ -10,6 +10,8 @@ use quire_rs::symbols::{extract_tree, trace};
 use quire_rs::{validate_bundle_at, BundlePosture, Registry, Spec};
 use serde_json::Value;
 
+use crate::corpus_case::ecosystem_registry;
+
 fn cases() -> Vec<Value> {
     let cases: Value = serde_json::from_str(include_str!(
         "../fixtures/corpus_cases/trace-target-sources.json"
@@ -309,4 +311,40 @@ fn a_corpus_with_a_requirement_and_no_test_matrix_is_still_told() {
         ]
     );
     assert_eq!(validated, 3);
+}
+
+#[trace("FR-050-AC-36")]
+#[test]
+fn the_ecosystem_modules_report_no_missing_archetype_without_requirement_documents() {
+    let registry = ecosystem_registry("no-requirement-documents");
+    let root = tempfile::tempdir().expect("scope");
+    let scope = root.path().join("spec");
+    write(
+        &scope,
+        "NOTE-001.md",
+        "---\nid: NOTE-001\ntype: note\n---\n\n## Summary\n\nText.\n",
+    );
+    let model = registry.traceability().expect("model declared");
+    assert!(
+        model.trace_targets.iter().any(|target| target.required),
+        "the modules declare no required trace target"
+    );
+    let graph = trace::bind(&extract_tree(&root.path().join("src")), model);
+    let report = compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("coverage");
+    let coverage: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.reason == "archetype-matches-nothing")
+        .map(|diagnostic| diagnostic.declaration.as_str())
+        .collect();
+    assert_eq!(coverage, Vec::<&str>::new());
+    let validation = validate_bundle_at(&scope, &registry, BundlePosture::Strict);
+    let validated: Vec<&str> = validation
+        .errors
+        .iter()
+        .chain(&validation.warnings)
+        .filter(|finding| finding.reason == "archetype-matches-nothing")
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert_eq!(validated, Vec::<&str>::new());
 }

@@ -37,12 +37,6 @@ traceability:
     archetype: TestMatrixx
     section: Test Cases
     id_column: ID
-  # Selects FR documents and adds nothing to the totals: the corpus holds a
-  # requirement document, so the typos above are reported (FR-050-AC-36).
-  - name: requirement-document
-    archetype: FR
-    from: frontmatter_id
-    evidence: reference-only
   document_references:
   - name: verification
     archetype: FRR
