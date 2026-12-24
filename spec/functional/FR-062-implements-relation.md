@@ -174,8 +174,8 @@ added to the existing `rust_attribute`:
 | `typescript_decorator` | TypeScript | a decorator directly attached to a class declaration or a method definition |
 | `typescript_wrapper` | TypeScript | the callee call of a wrapper chain that is the initializer of a `const`, `let` or `var` declarator |
 
-FR-051-AC-91 adds a fourth, `c_macro`, for C and C++, and FR-051-AC-97 a fifth,
-`csharp_attribute`, for C#.
+FR-051-AC-91 adds a fourth, `c_macro`, for C and C++, FR-051-AC-97 a fifth,
+`csharp_attribute`, for C#, and FR-051-AC-101 a sixth, `java_annotation`, for Java.
 
 A form that declares no `syntax` SHALL keep its declared-text behaviour. The
 `syntax` field SHALL select a syntax position only: it SHALL NOT select, replace or

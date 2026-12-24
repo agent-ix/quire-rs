@@ -38,9 +38,9 @@ prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 
 The covered languages are Rust (`.rs`), TypeScript with JavaScript (`.ts`, `.tsx`
 and the extensions of FR-051-AC-94), Python
-(`.py`), C#, C and C++, using the symbol extraction of
+(`.py`), C#, Java, C and C++, using the symbol extraction of
 [FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
-extensions of C and C++, FR-051-AC-96 that of C#, and FR-051-AC-71 decides when a
+extensions of C and C++, FR-051-AC-96 that of C#, FR-051-AC-100 that of Java, and FR-051-AC-71 decides when a
 `.h` is C++. Their extraction is opt-in, so a build can be without it. An id connects code and tests
 across these languages: a changed Rust function selects a Python test that
 verifies the same id. Every other language is uncovered, Ada
@@ -211,7 +211,7 @@ engine.
   unlinked too. In every covered language except Rust, a test suite and a symbol
   inside a test or a test suite are not production symbols. In C and C++, these are
   test suites: a GoogleTest fixture of a test in the same file and a CppUTest group.
-  A C# type that holds a test is a test suite too. `main`, `setUp` and `tearDown` of a Unity program and a function that registers
+  A C# or Java type that holds a test is a test suite too. `main`, `setUp` and `tearDown` of a Unity program and a function that registers
   Unity tests are its hooks, not production symbols. A C++ or C# namespace is not one
   either: it only names a scope.
 - When a test changed on the head side verifies an id, the engine SHALL check
@@ -375,6 +375,7 @@ engine.
 | FR-099-AC-25 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A test that shares its line with an unread test leaves the line open. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
 | FR-099-AC-26 | A changed Ada file (`.ads`, `.adb`) has the status `uncovered_language` and the language `ada`, so an empty result for it is not read as nothing found | Test |
 | FR-099-AC-27 | In a build with `csharp-symbols`, a changed `.cs` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an attribute. A namespace and a type that holds tests are not reported as unlinked. A namespace is not a suite, so production code beside a test in it is reported. A changed test of a class that is abstract, that another class names as a base or that an alias stands for gives the shared-test-code finding. A selected test has the filter `FullyQualifiedName~<class>.<method>` for `dotnet test`, which can match further tests; a test of such a class, or of a fixture with arguments, has `FullyQualifiedName~.<method>`, because its full name does not hold `<class>.<method>`; a test of another generic class says that it has no filter. A file with an `unread-branch` warning (FR-051-AC-98) is partly analyzed, and the report is incomplete. In a build without the feature the file has the status that its language is not in this build | Test |
+| FR-099-AC-28 | In a build with `java-symbols`, a changed `.java` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an annotation. A type that holds tests is not reported as unlinked, and a changed helper of a test class selects the tests of the classes that extend it. A selected test has the filter kind `java_method` and the filter `<package>.<class>#<method>`, the value of `-Dtest` of Maven Surefire, where `$` joins a nested class to the class around it. A test of an abstract class or an interface runs only in the classes based on it and says that it has no filter. In a build without the feature the file has the status that its language is not in this build | Test |
 
 > **CR note (PLAT-1667, 2026-12-23):** Plain JavaScript was uncovered. It is now
 > read by the TypeScript adapter (FR-051-AC-94), so it is covered as TypeScript.
