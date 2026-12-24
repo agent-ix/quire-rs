@@ -79,6 +79,17 @@ fn err(code: &str, line: usize, message: impl Into<String>) -> SemanticDiagnosti
     SemanticDiagnostic::new(code, SemanticSeverity::Error, line, message)
 }
 
+fn unit_not_allowed(line: usize, subject: &str) -> SemanticDiagnostic {
+    err(
+        "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
+        line,
+        format!(
+            "a unit applies to {}, not {subject}",
+            UNIT_TARGETS.join(", ")
+        ),
+    )
+}
+
 pub(crate) fn strip_ticks(cell: &str) -> &str {
     let t = cell.trim();
     t.strip_prefix('`')
@@ -597,7 +608,7 @@ pub fn map_row(
 }
 
 /// Type cell → `TypeRef` (without multiplicity). Precedence per FR-070.
-#[implements("FR-070-AC-4")]
+#[implements("FR-070-AC-4", "FR-070-AC-16")]
 pub(crate) fn map_type(
     cell: &str,
     row: &RowInput,
@@ -676,11 +687,7 @@ pub(crate) fn map_type(
             return (None, false);
         }
         if unit.is_some() && !UNIT_TARGETS.contains(&token.as_str()) {
-            diagnostics.push(err(
-                "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
-                line,
-                format!("a unit applies to Integer, Decimal, Float32, Float64, or Duration, not {token}"),
-            ));
+            diagnostics.push(unit_not_allowed(line, &token));
             return (None, false);
         }
         if row.reference_only {
@@ -703,11 +710,7 @@ pub(crate) fn map_type(
     }
     if token == NATIVE_CLOCK {
         if unit.is_some() {
-            diagnostics.push(err(
-                "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
-                line,
-                format!("a unit applies to Integer, Decimal, Float32, Float64, or Duration, not {token}"),
-            ));
+            diagnostics.push(unit_not_allowed(line, &token));
             return (None, false);
         }
         if row.reference_only {
@@ -734,13 +737,7 @@ pub(crate) fn map_type(
         return (None, false);
     }
     if unit.is_some() {
-        diagnostics.push(err(
-            "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
-            line,
-            format!(
-                "a unit applies to Integer, Decimal, Float32, Float64, or Duration, not {token}"
-            ),
-        ));
+        diagnostics.push(unit_not_allowed(line, &token));
         return (None, false);
     }
     let package = ctx.identity_package();
@@ -895,11 +892,7 @@ fn map_quantity(
         if unit.trim().is_empty() {
             return invalid(diagnostics, "empty unit brackets");
         }
-        diagnostics.push(err(
-            "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
-            line,
-            "a unit applies to Integer, Decimal, Float32, Float64, or Duration, not a quantity",
-        ));
+        diagnostics.push(unit_not_allowed(line, "a quantity"));
         return (None, false);
     }
     if !tail.is_empty() {

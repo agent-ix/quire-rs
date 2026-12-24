@@ -1073,6 +1073,36 @@ fn float_scalars_resolve_in_fields_parameters_and_returns() {
     );
 }
 
+// agent-ix/filament-core-data FR-032 marks these kernel scalars `unitAllowed`.
+// The pinned schema crate does not export that table, so the list is stated here.
+#[trace("FR-070-AC-16")]
+#[test]
+fn a_unit_is_accepted_on_exactly_the_fr_032_scalars() {
+    let allowed = [
+        "Integer",
+        "Decimal",
+        "Float32",
+        "Float64",
+        "Timestamp",
+        "Duration",
+    ];
+    assert_eq!(quire_rs::semantic::decl::UNIT_TARGETS, allowed);
+    for name in quire_rs::semantic::decl::KERNEL_SCALARS {
+        let cell = match *name {
+            "Decimal" => "Decimal(10,2) [s]".to_string(),
+            other => format!("{other} [s]"),
+        };
+        let out = extract_body(&table_of(&cell), bundle());
+        let codes: Vec<&str> = out.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        if allowed.contains(name) {
+            assert!(codes.is_empty(), "{cell}: {codes:?}");
+            assert_eq!(fields_json(&out)[0]["type"]["unit"], "s", "{cell}");
+        } else {
+            assert_eq!(codes, ["agent-ix.semantic-core.UNIT_NOT_ALLOWED"], "{cell}");
+        }
+    }
+}
+
 fn artifact_with_operations(body: &str) -> String {
     format!(
         "---\nid: FR-001\ntitle: T\nobject: entity\n---\n# FR-001: T\n\n## Operations\n\n{body}"
