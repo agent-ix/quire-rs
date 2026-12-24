@@ -37,10 +37,10 @@ prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 `FR-…` id.
 
 The covered languages are Rust (`.rs`), TypeScript (`.ts`, `.tsx`), Python
-(`.py`), C and C++, using the symbol extraction of
+(`.py`), C#, C and C++, using the symbol extraction of
 [FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
-extensions of C and C++, and FR-051-AC-71 decides when a `.h` is C++. Their
-extraction is opt-in, so a build can be without it. An id connects code and tests
+extensions of C and C++, FR-051-AC-94 that of C#, and FR-051-AC-71 decides when a
+`.h` is C++. Their extraction is opt-in, so a build can be without it. An id connects code and tests
 across these languages: a changed Rust function selects a Python test that
 verifies the same id. Every other language is uncovered, plain JavaScript
 and Ada included. A changed file in an uncovered language is reported as not
@@ -207,8 +207,8 @@ engine.
   unlinked too. In every covered language except Rust, a test suite and a symbol
   inside a test or a test suite are not production symbols. In C and C++, these are
   test suites: a GoogleTest fixture of a test in the same file and a CppUTest group.
-  `main`, `setUp` and `tearDown` of a Unity program and a function that registers
-  Unity tests are its hooks, not production symbols. A C++ namespace is not one
+  A C# type that holds a test is a test suite too. `main`, `setUp` and `tearDown` of a Unity program and a function that registers
+  Unity tests are its hooks, not production symbols. A C++ or C# namespace is not one
   either: it only names a scope.
 - When a test changed on the head side verifies an id, the engine SHALL check
   that id against the supplied specification artifacts as it checks the id of
@@ -370,6 +370,7 @@ engine.
 | FR-099-AC-24 | A Unity function that a supplied file registers, in another file or in a helper of `main`, is a test: it is selected by its id and its wrong id is a finding. A repository with separate runner files gives a complete selection for an unrelated change. A changed Unity hook selects the tests of its program. A file that defines or undefines a registration macro registers nothing and is reported. | Test |
 | FR-099-AC-25 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A test that shares its line with an unread test leaves the line open. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
 | FR-099-AC-26 | A changed Ada file (`.ads`, `.adb`) has the status `uncovered_language` and the language `ada`, so an empty result for it is not read as nothing found | Test |
+| FR-099-AC-27 | In a build with `csharp-symbols`, a changed `.cs` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an attribute. A namespace and a type that holds tests are not reported as unlinked. A selected test has the filter `FullyQualifiedName~<class>.<method>` for `dotnet test`, which can match further tests; a test of a generic class says that it has no filter. A file with an `unread-branch` warning (FR-051-AC-96) is partly analyzed, and the report is incomplete. In a build without the feature the file has the status that its language is not in this build | Test |
 
 ## Dependencies
 
