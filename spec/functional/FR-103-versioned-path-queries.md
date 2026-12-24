@@ -165,7 +165,11 @@ directory that the load of a member could not read
 so is a loaded document with a relationship that gives no occurrence because its
 entry, its row or the document's own id cannot be read. Each
 emits one `partial_source` with the path in `reference`, in place of the one
-without a `reference`. The caller of `load_documents` SHALL add a diagnostic for
+without a `reference`. The path of an unread input is relative to the member's
+repository root, the nearest directory at or above the walk root (at or above
+the unread entry when no document was loaded) that holds `.git`, and the walk
+root where there is none, so the model's `exclude` globs, which are written
+from that root, apply to it. The caller of `load_documents` SHALL add a diagnostic for
 every document of the snapshot that it does not hand over. Known paths
 from such snapshots remain visible, with the corresponding gaps. With an
 absent corpus, the engine validates request shape, policy, steps and seed
@@ -501,7 +505,7 @@ constructs the normalized engine inputs and comparisons as follows.
 | FR-103-AC-9 | A loaded corpus with a located relationship row and YAML relationship of the same verb and target yields two witnesses with their full original byte spans. A malformed row and a dangling cross-repository row survive loading as nontraversable occurrences. Module-mapped metadata supplies filtering, validity and verification without reparsing. | Test |
 | FR-103-AC-12 | (PLAT-2901) A member with a document that repeats a frontmatter key is `partial`. | Test |
 | FR-103-AC-10 | An integer outside the signed 64-bit range, an unknown required evidence kind, or a malformed binding returns `invalid_request` with the exact offending JSON Pointer. | Test |
-| FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, with a linked document or directory, with a document of an unknown type (FR-024-AC-15), or with a `relationships` entry that cannot be read gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none. | Test |
+| FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, with a linked document or directory, with a document of an unknown type (FR-024-AC-15), or with a `relationships` entry that cannot be read gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none, and so does one walked below its repository root whose only unread file the model's `exclude` matches. | Test |
 
 ## Dependencies
 
