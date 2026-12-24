@@ -209,10 +209,7 @@ fn tasks_stubs_renamings_and_instantiations_are_read_and_implement() {
         .map(|diagnostic| diagnostic.reason.as_str())
         .collect();
     assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert!(
-        reasons[0].starts_with("symbol-id-collision"),
-        "{reasons:?}"
-    );
+    assert!(reasons[0].starts_with("symbol-id-collision"), "{reasons:?}");
     use SymbolKind::{Container, Function};
     assert_eq!(
         listed(&extraction),
