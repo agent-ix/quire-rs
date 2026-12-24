@@ -385,6 +385,12 @@ impl<'a> Walk<'a> {
         here: &Here,
     ) -> Option<(Node<'t>, Here)> {
         let span_node = span.node();
+        // The comments between a header and the first statement of its block
+        // stand before the block, not before that statement (AC-78).
+        let annotated = span
+            .parent()
+            .filter(|parent| span.before().is_empty() && parent.node().kind() == "block")
+            .unwrap_or(span);
         let at_module_level = suite == Suite::Module;
         let name = field_text(def_node, "name", self.source)?;
         let class = here.class.as_deref();
@@ -431,7 +437,7 @@ impl<'a> Walk<'a> {
                     kind: SymbolKind::Container,
                     line: def_node.start_position().row + 1,
                     column: def_node.start_position().column + 1,
-                    leading_line: leading_span(span, is_annotation_node),
+                    leading_line: leading_span(annotated, is_annotation_node),
                     end_line: def_node.end_position().row + 1,
                     container: Some(container),
                     tag_comments: Vec::new(),
@@ -469,19 +475,27 @@ impl<'a> Walk<'a> {
                 // evidence AC-27 marks.
                 let ignored =
                     kind == SymbolKind::TestFunction && (own_ignored || enclosing_ignored);
-                let leading_line = leading_span(span, is_annotation_node);
+                let leading_line = leading_span(annotated, is_annotation_node);
                 // The comments above the definition, then those between its
                 // decorators (FR-051-AC-78).
                 let mut tag_comments =
-                    annotation_comments(self.source, span.before(), leading_line);
+                    annotation_comments(self.source, annotated.before(), leading_line);
                 if let Some(decorated) = decorated {
                     let mut cursor = decorated.walk();
-                    tag_comments.extend(
-                        decorated
-                            .named_children(&mut cursor)
-                            .filter(|n| n.kind() == "comment")
-                            .map(|n| comment_node(self.source, n)),
-                    );
+                    for child in decorated.named_children(&mut cursor) {
+                        if child.kind() == "comment" {
+                            tag_comments.push(comment_node(self.source, child));
+                        } else if child.kind() == "decorator" {
+                            // A comment that trails a decorator is inside it.
+                            let mut inner = child.walk();
+                            tag_comments.extend(
+                                child
+                                    .named_children(&mut inner)
+                                    .filter(|n| n.kind() == "comment")
+                                    .map(|n| comment_node(self.source, n)),
+                            );
+                        }
+                    }
                 }
                 self.out.push(RawSymbol {
                     attributes: decorator_candidates(decorated, self.source),

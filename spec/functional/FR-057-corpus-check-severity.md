@@ -44,7 +44,7 @@ either: the CLI already merges its entries over the module map and installs the 
 
 | Pack | Checks | Owning FR |
 |---|---|---|
-| `bundle` | `no-frontmatter`, `malformed-frontmatter`, `unreadable`, `unreadable-directory`, `index-incomplete`, `index-okf-version` | FR-038 |
+| `bundle` | `no-frontmatter`, `malformed-frontmatter`, `unreadable`, `unreadable-directory`, `index-incomplete`, `index-okf-version` | FR-038; FR-024 (`unreadable`, `unreadable-directory`) |
 | `refs` | `dangling-reference` | FR-026 |
 | `edges` | `disallowed-edge-target` | FR-040 |
 | `trace` | `dangling-trace-reference`, `reference-kind-mismatch`, `kind-column-matches-nothing`, `archetype-matches-nothing`, `id-outside-id-column` | FR-049 |

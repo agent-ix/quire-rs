@@ -54,7 +54,8 @@ impl RepoLoad {
 The walk is tolerant, so a result computed over its corpus can be smaller than
 the corpus on disk. That difference is a fact of the result and SHALL be carried
 in it. An **unread document** is a file or directory with a `path` relative to
-the repository root, a `reason` and a `message`:
+the root that the result is computed over (the repository root; the scope root of a
+coverage run), a `reason` and a `message`:
 
 | `reason` | What was not read |
 |---|---|
@@ -74,7 +75,8 @@ the repository root, a `reason` and a `message`:
   the first cell is the id of an element (`FR-002-AC-1`), or is an id in a row
   that names such an element in another cell. The id counts when no loaded
   document has it as its own id, and when its kind (`FR`) is one that an archetype's `id_pattern` or a loaded document
-  uses. An id that the file states in a table row does not count either when a
+  uses. Where the corpus uses no kind at all, with no `id_pattern` and no loaded document under a numbered id,
+  there is nothing to compare with, and every id whose kind ends in a capital letter counts. An id that the file states in a table row does not count either when a
   loaded document has it in the first cell of a row; an overview that lists
   `FR-002` does not stand in for a file whose name or heading states it. A file
   that states no such id is not a document and not unread: a README, an index of loaded documents, a note.
@@ -93,9 +95,13 @@ the repository root, a `reason` and a `message`:
   ([FR-051](./FR-051-source-symbol-extraction.md), AC-81) has the same record, in a
   list `unread_sources` of its own, with the reasons `unreadable`,
   `unreadable-directory`, `unparseable` and `source-kind-not-read`.
-- Whether an incomplete result passes is decided once, here: it does not. Each
-  report that carries these lists SHALL offer one check that fails when one is
-  not empty, so a strict consumer does not have to know the reasons.
+- Whether an incomplete result passes is decided once, here: a report that
+  carries these lists does not. Each such report SHALL offer one check that fails
+  when one is not empty, so a strict consumer does not have to know the reasons.
+  Bundle validation (`validate_bundle`) is excepted: it judges the documents it
+  was given, carries neither list, and names each unread file and directory as a
+  finding (AC-16) at the severity of FR-057, so none is passed over in silence.
+  The verdict on completeness is that of a report computed over the corpus.
 
 ### Parallelism
 
@@ -136,7 +142,7 @@ the repository root, a `reason` and a `message`:
 | FR-024-AC-22 | (PLAT-2901) A document with a repeated frontmatter key is loaded, and the walk emits one `RepeatedFrontmatterKey` diagnostic with its path, the key and both lines for each repetition. `validate_bundle` reports each repetition once as an error in both postures, also for a document without a known type. | Test |
 | FR-024-AC-12 | `validate_bundle` bridges each walk `DocumentWithoutFrontmatter` diagnostic into exactly one `BundleReport` **warning** naming the path — in both postures, never an error and never affecting `is_valid()` — and the two flavors carry distinct machine reasons: `no-frontmatter` for an absent block, `malformed-frontmatter` for a block that is not a YAML mapping (CR-051). | Test |
 | FR-024-AC-13 | One file or directory of each of these kinds, added to a readable corpus, gives exactly one unread document with its path and reason: a byte that is not UTF-8, UTF-16 with and without a byte order mark, no read permission on the file or on its directory, a block that is not YAML, a block without its closing fence, also when a comment or a blank line stands before its first key, a block without its opening fence, a block below a blank line, a fence with a trailing space, a link to a file or directory that the walk does not read, a link to nothing, a socket under a document name, and an ignore file with a line that is not a pattern. A file that the model's `exclude` matches gives none, and neither does a closed directory, a link to a directory or a submodule that is not checked out when the globs match everything below it. The glossary walk gives the same diagnostic for each file that is not UTF-8 text. | Test |
-| FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has, of a kind the corpus uses (one that an archetype's `id_pattern` produces or a loaded document has): by its name, by its first heading, by a line `id: <id>` outside a code block, or by a table row that defines it. A loaded overview that lists the id in a table hides the file only when the file too states it in a row alone. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. | Test |
+| FR-024-AC-14 | A file without a frontmatter block is an unread document exactly when it states an id that no loaded document has, of a kind the corpus uses (one that an archetype's `id_pattern` produces or a loaded document has): by its name, by its first heading, by a line `id: <id>` outside a code block, or by a table row that defines it. A loaded overview that lists the id in a table hides the file only when the file too states it in a row alone. A README, an index that lists loaded documents and their criteria, notes named after a loaded document, and a page named after a standard (`ISO-9001`) are not. Where the corpus uses no kind at all (no `id_pattern`, no loaded document under a numbered id), every id whose kind ends in a capital letter counts, so a corpus of which no document was read is not taken for empty. | Test |
 | FR-024-AC-15 | A loaded document whose `type` differs from an archetype's name only in letter case, or whose `type` is absent or unknown while its id is of the kind that an archetype's `id_pattern` produces, is an unread document with reason `unknown-type`. A document of an unknown type under an id of no known kind is not. | Test |
 | FR-024-AC-16 | `validate_bundle` gives one warning of the `bundle` pack for each file or directory that the walk could not read, with the reason of the unread document and in both postures, beside the frontmatter warnings of AC-12. | Test |
 | FR-024-AC-17 | Each report that carries unread documents and unread source files has one check that succeeds when there are none and otherwise fails with an error that names every path. | Test |

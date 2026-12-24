@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Unread inputs and trace markers: review findings (PLAT-2550, PLAT-2556)
+
+- With no `id_pattern`, only the kinds of the loaded documents make a file without frontmatter unread, so a page such as `ISO-9001.md` beside them is not one.
+- A path query names unread paths from the repository root, so the model's `exclude` globs apply to a walk rooted below it. A loaded document whose relationships cannot be read is named the same way, and once.
+- A TypeScript call in a helper that is assigned to a name or an object property, or in the constructor of an unnamed class, no longer backs the test around it. Coverage can drop: put the marker in the test body.
+- A Python comment above the first statement of a class or block, or trailing a decorator, is read as part of that declaration.
+- The `trace-id-outside-marker` finding writes a comment template with bare ids, and names the trace marker on a function that a `fuzz_target!` calls.
+
 ### Authoring skeleton renamed to authoring template (PLAT-3109)
 
 - **Breaking:** `InputContract::skeleton()` is `InputContract::template()`, and
@@ -95,6 +103,11 @@ opener (`/// Trace: {ids}`). Other forms that changed:
   holds `path '<reference>' leaves the module root` (FR-013-AC-24 to AC-28).
 - A manifest key that is absolute, holds `..` or starts with a URL scheme is
   refused, also when it would end inside the root.
+- A `frontmatter_schema_ref` may still name a file of another module, such as
+  `../<module>/schemas/shared.json`, when that module is in the same load: below
+  one of its search roots, or in the same `load_module_set`. The file must end
+  inside that module after every link. `load_module` reads one module, so it
+  refuses the reference: use `load_module_set` with both (FR-013-AC-32, AC-33).
 - A directory with any entry named `manifest.yaml` is a module. A linked
   manifest that ends at nothing or at a directory, and a manifest that is a pipe
   or a directory, now fail the load where the module was reported as having no

@@ -161,7 +161,12 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
         "trace-id-outside-marker" => FindingGuidance::remedy(
             "a trace id written in a comment or docstring",
             locus,
-            "write the id in the marker named in the finding and remove it from the comment; a comment never binds, and the finding goes quiet once every occurrence is retagged",
+            // The text to write is itself a comment under a comment form.
+            if value.starts_with("//") || value.starts_with("/*") || value.starts_with("# ") {
+                "write the id in the comment marker named in the finding, in place of this occurrence; the finding goes quiet once every occurrence is retagged"
+            } else {
+                "write the id in the marker named in the finding and remove it from the comment; a comment never binds, and the finding goes quiet once every occurrence is retagged"
+            },
         ),
         "untracked-id-near-miss" => FindingGuidance::remedy(
             format!("trace id `{value}`"),

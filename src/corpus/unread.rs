@@ -197,7 +197,7 @@ impl Spec {
         for member in 0..self.member_count() {
             let root = roots.get(member).or(roots.last());
             let root = root.copied().unwrap_or(Path::new(""));
-            let unread = unread_in(&self.member_view(member), registry, root);
+            let unread = unread_in(&self.member_view(member), registry, root, Path::new(""));
             let repo = self.member_identity(member);
             out.extend(unread.into_iter().map(|entry| UnreadInput {
                 repo: repo.map(str::to_string),
@@ -208,12 +208,31 @@ impl Spec {
     }
 }
 
-/// What the corpus of one member does not contain, ordered by path.
+/// What the corpus of one member does not contain, ordered by path. A path is
+/// written as `prefix` and then what follows `root`, or as given where it does
+/// not start with `root`.
 #[implements("FR-024-AC-13", "FR-024-AC-14", "FR-024-AC-15")]
-pub(crate) fn unread_in(view: &Spec, registry: Option<&Registry>, root: &Path) -> Vec<UnreadInput> {
-    let mut unread = unread_inputs(view, registry, root);
+pub(crate) fn unread_in(
+    view: &Spec,
+    registry: Option<&Registry>,
+    root: &Path,
+    prefix: &Path,
+) -> Vec<UnreadInput> {
+    let written = |path: &Path| {
+        let path = match path.strip_prefix(root) {
+            Ok(rest) => prefix.join(rest),
+            Err(_) => path.to_path_buf(),
+        };
+        // Joining the parts of an absolute path would double its first `/`.
+        if path.is_absolute() {
+            path.to_string_lossy().into_owned()
+        } else {
+            relative_path(Path::new(""), &path)
+        }
+    };
+    let mut unread = unread_inputs(view, registry, &written);
     if let Some(registry) = registry {
-        unread.extend(unknown_types(view, registry, root));
+        unread.extend(unknown_types(view, registry, &written));
         if let Some(model) = registry.traceability() {
             let exclude = ExcludeSet::compile_validated(&model.exclude);
             unread.retain(|entry| !out_of_scope(&exclude, &entry.path, entry.reason));
@@ -238,14 +257,18 @@ pub(crate) fn out_of_scope(exclude: &ExcludeSet, relative: &str, reason: UnreadR
 
 /// The files and directories that the load of `view` could not read.
 #[implements("FR-024-AC-13", "FR-024-AC-14")]
-fn unread_inputs(view: &Spec, registry: Option<&Registry>, root: &Path) -> Vec<UnreadInput> {
+fn unread_inputs(
+    view: &Spec,
+    registry: Option<&Registry>,
+    written: &dyn Fn(&Path) -> String,
+) -> Vec<UnreadInput> {
     let kinds = IdKinds::of(view, registry);
     view.load_diagnostics()
         .iter()
         .filter_map(unread_input)
         .filter(|input| input.stated_id.is_none_or(|id| kinds.has(id)))
         .map(|input| {
-            let path = relative_path(root, input.path);
+            let path = written(input.path);
             UnreadInput {
                 path: if path.is_empty() {
                     ".".to_string()
@@ -266,7 +289,11 @@ fn unread_inputs(view: &Spec, registry: Option<&Registry>, root: &Path) -> Vec<U
 /// Validation finds the archetype whatever the case is; trace targets and
 /// relations select by the exact name and pass such a document over.
 #[implements("FR-024-AC-15")]
-fn unknown_types(view: &Spec, registry: &Registry, root: &Path) -> Vec<UnreadInput> {
+fn unknown_types(
+    view: &Spec,
+    registry: &Registry,
+    written: &dyn Fn(&Path) -> String,
+) -> Vec<UnreadInput> {
     let mut out = Vec::new();
     for document in view.documents() {
         let stated = document.concept_type().unwrap_or_default();
@@ -285,7 +312,7 @@ fn unknown_types(view: &Spec, registry: &Registry, root: &Path) -> Vec<UnreadInp
             continue;
         };
         out.push(UnreadInput {
-            path: relative_path(root, &document.path),
+            path: written(&document.path),
             repo: None,
             reason: UnreadReason::UnknownType,
             message: format!(
@@ -319,8 +346,8 @@ fn is_number(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The kinds of artifact id that a corpus uses, or `None` when no module
-/// declares one. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
+/// The kinds of artifact id that a corpus uses, or `None` when it uses none: no
+/// module declares one and no loaded document has a numbered id. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
 /// without frontmatter is only a name.
 struct IdKinds<'a>(Option<BTreeSet<&'a str>>);
 
@@ -331,13 +358,10 @@ impl<'a> IdKinds<'a> {
             .flat_map(Registry::active_archetypes)
             .filter_map(|archetype| pattern_kind(archetype.carry_over.id_pattern.as_deref()?))
             .collect();
-        if kinds.is_empty() {
-            return Self(None);
-        }
         for document in view.documents() {
             kinds.extend(id_kind(&document.id));
         }
-        Self(Some(kinds))
+        Self((!kinds.is_empty()).then_some(kinds))
     }
 
     fn has(&self, id: &str) -> bool {
@@ -596,7 +620,7 @@ mod tests {
         for pattern in ["", "FR", "-{next}", "{id}-{next}", "{next:03d}"] {
             assert_eq!(pattern_kind(pattern), None, "{pattern}");
         }
-        // No module declares an id pattern: the shape decides.
+        // The corpus uses no kind at all: the shape decides.
         let any = IdKinds(None);
         assert!(any.has("StR-2"));
         assert!(!any.has("Step-2"));

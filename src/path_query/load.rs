@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -12,8 +12,9 @@ use super::model::{Declaration, PathFamily, PathQueryModules};
 use super::wire::{
     normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
 };
+use crate::corpus::declared_tables::relative_path;
 use crate::corpus::resolve::extract_target_id;
-use crate::corpus::unread::unread_in;
+use crate::corpus::unread::{unread_in, unread_input};
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
 use crate::registry::Registry;
@@ -134,18 +135,31 @@ impl<'a> OccurrenceLoader<'a> {
 
     fn load_member(&mut self, member: usize, snapshot: &mut SnapshotMember) {
         let view = self.spec.member_view(member);
-        let root = view.documents().iter().find_map(|document| {
+        let walked = view.documents().iter().find_map(|document| {
             let relative = document.provenance_path();
             let depth = relative.components().count();
             (relative != document.path)
                 .then(|| document.path.ancestors().nth(depth))
                 .flatten()
         });
-        let mut unread: BTreeSet<String> =
-            unread_in(&view, Some(self.registry), root.unwrap_or(Path::new("")))
-                .into_iter()
-                .map(|unread| unread.path)
-                .collect();
+        let (root, prefix) = match walked {
+            Some(walked) => (walked, from_repository(walked)),
+            // A relative entry is the path as a snapshot gave it.
+            None => {
+                let root = view
+                    .load_diagnostics()
+                    .iter()
+                    .find_map(unread_input)
+                    .filter(|entry| entry.path.is_absolute())
+                    .and_then(|entry| repository_root(entry.path.parent()?));
+                (root.unwrap_or(Path::new("")), PathBuf::new())
+            }
+        };
+        let mut unread: BTreeSet<String> = unread_in(&view, Some(self.registry), root, &prefix)
+            .into_iter()
+            .map(|unread| unread.path)
+            .collect();
+        let written = |path: &str| relative_path(Path::new(""), &prefix.join(path));
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())
             .then(|| crate::corpus::validate::semantic_index_of(&view, self.registry));
@@ -155,7 +169,7 @@ impl<'a> OccurrenceLoader<'a> {
             };
             let Some(source) = Address::new(&snapshot.repo, &document.id) else {
                 if frontmatter.contains_key("relationships") {
-                    unread.insert(provenance_path(document));
+                    unread.insert(written(&provenance_path(document)));
                 }
                 continue;
             };
@@ -212,7 +226,7 @@ impl<'a> OccurrenceLoader<'a> {
                 }
             }
             if partial {
-                unread.insert(path);
+                unread.insert(written(&path));
             }
         }
         if unread.is_empty() {
@@ -223,6 +237,30 @@ impl<'a> OccurrenceLoader<'a> {
         }
         self.unread.insert(snapshot.repo.clone(), unread);
     }
+}
+
+/// The nearest directory at or above `directory` that holds `.git`.
+#[implements("FR-103-AC-11")]
+fn repository_root(directory: &Path) -> Option<&Path> {
+    directory
+        .ancestors()
+        .find(|directory| directory.join(".git").symlink_metadata().is_ok())
+}
+
+/// Where the walk root `walked` stands below its repository root, empty where no
+/// `.git` is at or above it: what the model's `exclude` globs and the paths of a
+/// report are written from.
+#[implements("FR-103-AC-11")]
+fn from_repository(walked: &Path) -> PathBuf {
+    // `ancestors` of a relative path ends at the working directory, and it does
+    // not resolve `..`.
+    let as_given = walked.is_absolute() && !walked.components().any(|c| c == Component::ParentDir);
+    let resolved = (!as_given).then(|| walked.canonicalize().ok()).flatten();
+    let walked = resolved.as_deref().unwrap_or(walked);
+    repository_root(walked)
+        .and_then(|root| walked.strip_prefix(root).ok())
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
 }
 
 struct SourceDocument<'a> {

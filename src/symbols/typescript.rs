@@ -872,7 +872,23 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                     out.push(scope.symbol_at(anchor, name, SymbolKind::Function, false));
                 }
             }
+            // What a nested declaration encloses is its own code (AC-77).
+            "class" => inside.test = None,
+            "assignment_expression"
+            | "augmented_assignment_expression"
+            | "assignment_pattern"
+            | "object_assignment_pattern"
+                if binds_a_function_or_class(node, "right") =>
+            {
+                inside.test = None
+            }
+            "pair" | "required_parameter" | "optional_parameter"
+                if binds_a_function_or_class(node, "value") =>
+            {
+                inside.test = None
+            }
             "method_definition" => {
+                inside.test = None;
                 if let Some(name) = method_name(node, source).filter(|n| n != "constructor") {
                     let name = scope.qualify(&name);
                     let mut symbol = scope.symbol_at(place, name, SymbolKind::Function, false);
@@ -947,14 +963,42 @@ fn names_a_function_or_class(declarator: Node) -> bool {
     let named = declarator
         .child_by_field_name("name")
         .is_some_and(|name| name.kind() == "identifier");
-    named
-        && declarator
-            .child_by_field_name("value")
-            .is_some_and(|value| {
-                value.kind() == "class"
-                    || is_function_value(value)
-                    || wrapper_chain(value).is_some()
-            })
+    named && binds_a_function_or_class(declarator, "value")
+}
+
+/// Whether `field` of `node` is a function, a class or a wrapped function, in
+/// parentheses and type assertions or not.
+fn binds_a_function_or_class(node: Node, field: &str) -> bool {
+    node.child_by_field_name(field).is_some_and(|mut value| {
+        while let Some(inner) = asserted_value(value) {
+            value = inner;
+        }
+        value.kind() == "class" || is_function_value(value) || wrapper_chain(value).is_some()
+    })
+}
+
+/// The expression that `node` puts in parentheses or asserts a type of, which
+/// is the same value at run time.
+fn asserted_value(node: Node) -> Option<Node> {
+    let last = match node.kind() {
+        "parenthesized_expression"
+        | "as_expression"
+        | "satisfies_expression"
+        | "non_null_expression"
+        | "instantiation_expression" => false,
+        // `<T>value`: the type comes first.
+        "type_assertion" => true,
+        _ => return None,
+    };
+    let mut cursor = node.walk();
+    let mut children = node
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() != "comment");
+    if last {
+        children.last()
+    } else {
+        children.next()
+    }
 }
 
 /// Mint a symbol for every `const`/`let`/`var` declarator in `decl` whose
