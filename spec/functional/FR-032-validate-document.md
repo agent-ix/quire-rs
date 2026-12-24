@@ -60,9 +60,9 @@ rules are:
 
 - `TODO` / `TBD` — case-insensitive, matched as a **prefix** (`starts-with`): a value
   that begins with `TODO`/`TBD` (e.g. `TODO: fill this in`) is placeholder.
-- `{{...}}` — an unresolved template marker matched as the **whole value**: the entire
-  trimmed value is a single `{{ … }}` expression. A `{{…}}` embedded in otherwise
-  substantive prose is NOT placeholder.
+- `{{...}}` — unresolved template markers matched as the **whole value**: the entire
+  trimmed value is `{{ … }}` expressions and whitespace alone. A `{{…}}` in
+  otherwise substantive prose, at its start or end included, is NOT placeholder.
 - `placeholder` — case-insensitive, whole-value.
 - `none specified` — case-insensitive, whole-value generic empty-state phrase.
 - empty value — a resolved locator whose trimmed content is the empty string.

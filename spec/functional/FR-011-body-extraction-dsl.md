@@ -109,10 +109,15 @@ The `regex` projection is independent of the `assert.id_pattern` facet ([FR-033]
 
 ### Whole-value `{{...}}` rule
 
-A resolved value whose trimmed content is a single unresolved `{{ … }}` template
-marker is treated as a placeholder (empty for extraction purposes; reason
-`placeholder` at validate time per [FR-032](./FR-032-validate-document.md)). A `{{…}}` token embedded inside otherwise
-substantive content does NOT trigger this rule — only a whole-value marker does.
+A resolved value whose trimmed content is unresolved `{{ … }}` template markers
+and whitespace alone is treated as a placeholder (empty for extraction purposes;
+reason `placeholder` at validate time per [FR-032](./FR-032-validate-document.md)).
+A value that holds any other text is content: a `{{…}}` token in it, at its start
+or its end included, does NOT trigger this rule.
+
+> **PLAT-2902 note:** only the first and last characters were compared, so a value
+> that began with one marker and ended with another was dropped with the text
+> between them.
 
 ### Substrate when `under_section` is `None`
 
@@ -146,6 +151,10 @@ Each `body_extraction.yield_pattern` is one of:
 - **Multi-yield (`iterate_over` + `per_match`)** — emits one record per iteration unit:
   - `iterate_over: { section_path: Vec<String>, kind: heading|list_item|table_row, depth: Option<u8> }`
   - `per_match: HashMap<String, Locator>` evaluated against each iteration unit's local scope
+
+With the kind `heading` each record also holds `heading`, the unit's heading text,
+and `content`, the unit's authored text as a `section_body` reads it (below), its
+subsections included.
 
 ### Where a `section_body` ends (PLAT-2902)
 
@@ -264,15 +273,14 @@ Single-yield DSLs return `records.len() <= 1`; multi-yield returns one record pe
 | FR-011-AC-14 | The fenced-code-block scanner recognizes both backtick and tilde fences and closes a block only on a matching-character fence line (parity with the [FR-007](./FR-007-fenced-block-heading-walk.md) parser fence model): a `~~~mermaid` block is extracted with language `mermaid`; a tilde line inside a backtick block (and vice versa) is content, not a close; an unclosed `~~~` block is flushed as the final block; and a section-owned `code_block` locator resolves a `~~~` block under its heading. | Test |
 | FR-011-AC-15 | A locator with `regex: '(\d+)'` projects capture group 1 from its resolved value; with `regex: '\d+'` (no group) it projects group 0 (the whole match); a value that does not match drops the key (`required:false`) or returns `MissingField` (`required:true`); and an invalid (uncompilable) `regex` yields an empty projected value (the locator contributes nothing, no panic). | Test |
 | FR-011-AC-16 | A `table_row` locator with `under_section: None` resolves against the joined section bodies of the whole document and uses the first table found (first-then-any for a required column); a `list_item`/`code_block` locator with `under_section: None` likewise reads the joined-body substrate. | Test |
-| FR-011-AC-17 | A required locator whose trimmed resolved value is a whole-value `{{ id }}` marker contributes no extracted value (placeholder); the same `{{x}}` token embedded mid-prose does not trigger the whole-value rule and the surrounding content is extracted normally. | Test |
+| FR-011-AC-17 | A required locator whose trimmed resolved value is a whole-value `{{ id }}` marker contributes no extracted value (placeholder); the same `{{x}}` token embedded mid-prose does not trigger the whole-value rule and the surrounding content is extracted normally, also when one marker starts the value and another ends it. | Test |
 | FR-011-AC-18 | An unclosed fenced block — both backtick and tilde variants — is flushed as the final block (its trailing content is part of the block, not a phantom following block), parity with the parser's [FR-007](./FR-007-fenced-block-heading-walk.md) unclosed-fence behavior. | Test |
 | FR-011-AC-19 | A `body_extraction` declaring `emit_edges: [{from: <field>, type: <t>}]` projects one `{record_index, type, target}` edge per extracted record whose `<field>` resolves to a target, in `ExtractionResult.edges` (single- and multi-yield); records lacking the field emit no edge. These record-derived edges are distinct from `harvest_edges` (frontmatter/`ix://`) and both flow through the Python `extract()` envelope's `edges` key. | Test |
 | FR-011-AC-20 | (CR-005) A `from: heading` locator resolves and projects the section-number-normalized heading text: against a document with `## 2. Scope`, a `regex: ^Scope$` heading locator matches (and a level-only heading locator projects `Scope`, not `2. Scope`) — the same `\d+(\.\d+)*\.?` normalization `section_body`/`after_heading` applies. A bare `## Scope` matches identically. | Test |
 | FR-011-AC-21 | (CR-006) A locator with `multiple: true` yields every resolved value as a JSON array, in document order — a `code_block(mermaid under Workflow)` locator against a section holding two mermaid blocks yields both. Without the flag the same locator yields only the first (unchanged first-wins contract). In a fallback chain the flag is read from the hit primitive; under multi-yield each iteration unit keeps its own full list. | Test |
 | FR-011-AC-22 | (CR-004a) A `code_block` locator resolves a fence nested in an ordered list item and in a nested bullet, measured from the item content column, and its `at` line is the opening fence line. | Test |
 | FR-011-AC-23 | (PLAT-2873) A `table_row` locator with `under_section` yields the rows of every selected table, in document order and each with the line of its row, from a second table, a table under a deeper heading and a second section with the same heading; two locators with different `assert.columns` under one heading each yield the rows of their own tables; `iterate_over` with the kind `table_row` yields a unit for each of these rows. | Test |
-
-| FR-011-AC-24 | (PLAT-2902) A `section_body` value holds the deeper headings of its section and their content as authored, CRLF line endings kept, and ends at the next heading of the same or a higher level: for `## Assessment` with text, a `### Triage` with a `#### Notes` under it, and a following `## Scope`, the value of `Assessment` runs from its first line through the last line of `Notes` and holds nothing of `Scope`; a locator naming `Triage` yields its text and `Notes`; and a `###` unit of `iterate_over` reads its own subsections and not those of the next unit. | Test |
+| FR-011-AC-24 | (PLAT-2902) A `section_body` value holds the deeper headings of its section and their content as authored, CRLF line endings kept, and ends at the next heading of the same or a higher level: for `## Assessment` with text, a `### Triage` with a `#### Notes` under it, and a following `## Scope`, the value of `Assessment` runs from its first line through the last line of `Notes` and holds nothing of `Scope`; a locator naming `Triage` yields its text and `Notes`; and a `###` unit of `iterate_over` holds in `content`, and reads in `per_match`, its own subsections and not those of the next unit. | Test |
 
 ## Dependencies
 
