@@ -240,10 +240,10 @@ fn frontmatter_id_rejects_section_and_pattern_fields() {
 #[test]
 fn frontmatter_targets_report_missing_required_archetype_only() {
     let root = tempfile::tempdir().expect("scope");
-    let module = "name: absent-frontmatter-targets\nversion: 0.1.0\nartifact_types:\n- name: TC\ntraceability:\n  trace_targets:\n  - name: required-case\n    archetype: TC\n    from: frontmatter_id\n  - name: optional-case\n    archetype: TC\n    from: frontmatter_id\n    required: false\n";
+    let module = "name: absent-frontmatter-targets\nversion: 0.1.0\nartifact_types:\n- name: TC\ntraceability:\n  trace_targets:\n  - name: required-case\n    archetype: TC\n    from: frontmatter_id\n  - name: optional-case\n    archetype: TC\n    from: frontmatter_id\n    required: false\n  - name: requirement\n    archetype: FR\n    from: frontmatter_id\n";
     let case = serde_json::json!({
         "input": {
-            "documents": {},
+            "documents": {"FR-001.md": "---\nid: FR-001\ntype: FR\n---\n"},
             "sources": {}
         }
     });
@@ -256,4 +256,57 @@ fn frontmatter_targets_report_missing_required_archetype_only() {
         .map(|diagnostic| diagnostic.declaration.as_str())
         .collect();
     assert_eq!(archetype_diagnostics, ["required-case"]);
+}
+
+/// Required targets shaped like spec-artifacts-process's four (PLAT-3039).
+const PROCESS_TARGETS: &str = "name: process-shaped\nversion: 0.1.0\nartifact_types:\n- name: FR\n- name: NFR\n- name: StR\n- name: TestMatrix\n- name: ADR\ntraceability:\n  trace_targets:\n  - name: test-case\n    archetype: TestMatrix\n    section: Test Cases\n    id_column: ID\n  - name: acceptance-criterion\n    archetype: FR\n    section: Acceptance Criteria\n    id_column: ID\n  - name: nfr-acceptance-criterion\n    archetype: NFR\n    section: Acceptance Criteria\n    id_column: ID\n  - name: stakeholder-validation-criterion\n    archetype: StR\n    section: Validation Criteria\n    id_column: ID\n  document_references:\n  - name: verification\n    archetype: FR\n    section: Acceptance Criteria\n    column: Verification\n    row_id_column: ID\n    pattern: '(TC-\\\\d+)'\n    targets: [test-case]\n";
+
+/// The missing-archetype declarations `compute` and strict validation each
+/// report over `documents`.
+fn missing_archetypes(documents: Value) -> (Vec<String>, usize) {
+    let root = tempfile::tempdir().expect("scope");
+    let case = serde_json::json!({ "input": { "documents": documents, "sources": {} } });
+    let (report, registry) = run(&case, PROCESS_TARGETS, root.path());
+    let coverage = report
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.reason == "archetype-matches-nothing")
+        .map(|diagnostic| diagnostic.declaration.clone())
+        .collect();
+    let validation =
+        validate_bundle_at(&root.path().join("spec"), &registry, BundlePosture::Strict);
+    let validated = validation
+        .errors
+        .iter()
+        .chain(&validation.warnings)
+        .filter(|finding| finding.reason == "archetype-matches-nothing")
+        .count();
+    (coverage, validated)
+}
+
+#[trace("FR-050-AC-36")]
+#[test]
+fn a_corpus_with_no_requirement_or_test_document_reports_no_missing_archetype() {
+    let (coverage, validated) = missing_archetypes(serde_json::json!({
+        "ADR-001.md": "---\nid: ADR-001\ntype: ADR\n---\n\n## Decision\n\nText.\n"
+    }));
+    assert_eq!(coverage, Vec::<String>::new());
+    assert_eq!(validated, 0);
+}
+
+#[trace("FR-050-AC-36")]
+#[test]
+fn a_corpus_with_a_requirement_and_no_test_matrix_is_still_told() {
+    let (coverage, validated) = missing_archetypes(serde_json::json!({
+        "FR-001.md": "---\nid: FR-001\ntype: FR\n---\n\n## Acceptance Criteria\n\n| ID | Criteria | Verification |\n|---|---|---|\n| FR-001-AC-1 | It does. | Test |\n"
+    }));
+    assert_eq!(
+        coverage,
+        [
+            "nfr-acceptance-criterion",
+            "stakeholder-validation-criterion",
+            "test-case"
+        ]
+    );
+    assert_eq!(validated, 3);
 }

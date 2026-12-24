@@ -679,7 +679,7 @@ pub(crate) fn map_type(
             diagnostics.push(err(
                 "agent-ix.semantic-core.UNIT_NOT_ALLOWED",
                 line,
-                format!("a unit applies to Integer, Decimal, or Duration, not {token}"),
+                format!("a unit applies to Integer, Decimal, Float32, Float64, or Duration, not {token}"),
             ));
             return (None, false);
         }

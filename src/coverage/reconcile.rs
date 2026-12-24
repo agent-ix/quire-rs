@@ -680,6 +680,7 @@ pub(super) fn reconcile(
     // FR-063-AC-7: read before `into_diagnostics` consumes the context. The
     // metric is built in `compute`, where every other one is.
     let minting_census = ctx.census();
+    ctx.drop_missing_archetypes_without_requirements(spec, model);
 
     // CR-054: declarations that selected nothing, rendered from the one
     // shared vocabulary `quire validate` also reports them under. Already
