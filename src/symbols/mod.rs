@@ -45,6 +45,8 @@ pub mod cpp;
     feature = "ada-symbols"
 ))]
 pub(crate) mod descent;
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+mod macro_names;
 #[cfg(feature = "python-symbols")]
 pub mod python;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
@@ -897,7 +899,7 @@ impl SymbolExtraction {
                 None
             }
             #[cfg(feature = "cpp-symbols")]
-            SourceLanguage::Cpp => Some(cpp::parse(&source).map(|parsed| {
+            SourceLanguage::Cpp => Some(cpp::parse_file(&source).map(|parsed| {
                 unread = parsed.unread;
                 parsed.symbols
             })),

@@ -1870,13 +1870,13 @@ fn a_misread_cpp_class_head_is_reported_and_no_function() {
         format!(
             "{head} {{\n  int *f(int b) {{ return 0; }}\n  \
              bool operator==(const X &o) const {{ return 0; }}\n}};\n\
-             class LIB_API Fan {{\npublic:\n  int f(int b) {{ return b; }}\n}};\n\
+             class LIB_API FAN {{\npublic:\n  int f(int b) {{ return b; }}\n}};\n\
              int after(int b) {{ return b; }}\n"
         )
     };
     assert_read(
         "src/export.hpp",
-        &class("struct LIB_API X"),
+        &class("struct LIB_API SHELF"),
         &[("after", 9)],
         &["unnamed-declaration:1", "unnamed-declaration:5"],
     );
@@ -1900,19 +1900,18 @@ fn a_cpp_class_read_as_c_is_reported_and_no_function() {
         assert_read(
             path,
             CPP_CLASSES,
-            &[("plain", 8), ("after", 9)],
+            &[("Shelf", 7), ("plain", 8), ("after", 9)],
             &[
                 "unnamed-declaration:1",
                 "unnamed-declaration:2",
                 "unnamed-declaration:3",
-                "unnamed-declaration:7",
             ],
         );
     }
 }
 
-/// C++ text that the C grammar reads with four faults and the C++ grammar with
-/// one, the class head behind a macro.
+/// C++ text that the C grammar reads with faults. A macro hides one struct from
+/// both grammars.
 #[cfg(feature = "c-symbols")]
 const CPP_CLASSES: &str = concat!(
     "class Name { int level; };\n",
@@ -1999,14 +1998,15 @@ fn a_header_that_c_reads_is_read_as_cpp_only_where_that_finds_a_symbol() {
                 ("ns.f", 2),
                 ("Fan", 3),
                 ("Fan.f", 5),
+                ("Shelf", 7),
                 ("plain", 8),
                 ("after", 9),
             ][..],
-            &["unnamed-declaration:7"][..],
+            &[][..],
         ),
         (
             concat!(
-                "namespace room {\nstruct LIB_API Shelf { int rows; };\n",
+                "namespace room {\nstruct LIB_API SHELF { int rows; };\n",
                 "int level(int a) { return a; }\nstruct Fan { int speed; };\n}\n",
             ),
             &[("room", 1), ("room.level", 3), ("room.Fan", 4)],
@@ -2015,7 +2015,7 @@ fn a_header_that_c_reads_is_read_as_cpp_only_where_that_finds_a_symbol() {
         (
             concat!(
                 "#include <gtest/gtest.h>\nnamespace room {\n",
-                "struct LIB_API Shelf { int rows; };\n",
+                "struct LIB_API SHELF { int rows; };\n",
                 "TEST(Lamp, On) { EXPECT_EQ(1, 1); }\n}\n",
             ),
             &[("room", 2), ("Lamp.On", 4)],
@@ -2032,8 +2032,8 @@ fn a_header_that_c_reads_is_read_as_cpp_only_where_that_finds_a_symbol() {
         ),
         (
             concat!(
-                "namespace room {\nenum LIB_API colour { red, green };\n",
-                "struct LIB_API Shelf { int rows; };\nint level(int a) { return a; }\n}\n",
+                "namespace room {\nenum LIB_API COLOUR { red, green };\n",
+                "struct LIB_API SHELF { int rows; };\nint level(int a) { return a; }\n}\n",
             ),
             &[("room", 1), ("room.level", 4)],
             &["unnamed-declaration:2", "unnamed-declaration:3"],
@@ -2728,10 +2728,10 @@ fn an_enum_behind_a_macro_is_reported_and_an_enum_variable_is_not() {
     assert_read(
         "src/colour.hpp",
         concat!(
-            "enum class EXPORT Colour { red, green };\n",
-            "enum struct EXPORT One { red };\n",
-            "enum EXPORT Two { a = 1, b };\n",
-            "struct Lamp { enum class EXPORT In { on, off }; enum EXPORT Out { up, down }; };\n",
+            "enum class EXPORT COLOUR { red, green };\n",
+            "enum struct EXPORT ONE { red };\n",
+            "enum EXPORT TWO { a = 1, b };\n",
+            "struct Lamp { enum class EXPORT IN { on, off }; enum EXPORT OUT { up, down }; };\n",
             "enum colour one{red};\n",
             "enum colour one_noted{red /* the default */};\n",
             "enum colour list[]{red, green};\n",
@@ -3012,4 +3012,617 @@ fn make_ci_runs_the_suite_with_both_c_family_features() {
         .any(|line| line.starts_with("ci:") && line.contains(" test-c-family ")));
     assert!(makefile
         .contains("test-c-family:\n\t$(CARGO) test --locked --features c-symbols,cpp-symbols\n"));
+}
+
+/// A C++ header with an export macro, and one with the macros of Qt.
+#[cfg(feature = "cpp-symbols")]
+const EXPORTED_LAMP: &str = concat!(
+    "#pragma once\n",
+    "// implements: FR-001-AC-1\n",
+    "class LAMP_API Lamp : public Device {\n",
+    "public:\n",
+    "  LAMP_API Lamp();\n",
+    "  // implements: FR-001-AC-2\n",
+    "  int level() const { return 1; }\n",
+    "};\n",
+    "// implements: FR-001-AC-3\n",
+    "LAMP_API int rooms(int floor) { return floor; }\n",
+);
+#[cfg(feature = "cpp-symbols")]
+const QT_LAMP: &str = concat!(
+    "class Lamp : public QObject\n{\n",
+    "    Q_OBJECT\n",
+    "    Q_PROPERTY(int level READ level NOTIFY levelChanged)\n\n",
+    "public:\n",
+    "    explicit Lamp(QObject *parent = nullptr);\n",
+    "    // implements: FR-001-AC-1\n",
+    "    int level() const { return 1; }\n\n",
+    "signals:\n",
+    "    void levelChanged(int level);\n\n",
+    "public slots:\n",
+    "    void setLevel(int level) { }\n\n",
+    "private:\n",
+    "    Q_DISABLE_COPY(Lamp)\n",
+    "    int m_level;\n",
+    "};\n",
+);
+
+/// The paths under which a build reads C++ header text as C++.
+#[cfg(feature = "cpp-symbols")]
+fn cpp_header_paths() -> Vec<&'static str> {
+    let mut paths = vec!["include/lamp.hpp"];
+    if cfg!(feature = "c-symbols") {
+        paths.push("include/lamp.h");
+    }
+    paths
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73", "FR-051-AC-74")]
+#[test]
+fn a_cpp_header_with_an_export_macro_or_q_object_gives_its_class_and_methods() {
+    for path in cpp_header_paths() {
+        assert_read(
+            path,
+            EXPORTED_LAMP,
+            &[("Lamp", 3), ("Lamp.level", 7), ("rooms", 10)],
+            &[],
+        );
+        assert_eq!(
+            claims(path, EXPORTED_LAMP),
+            expected_claims(&[
+                ("FR-001-AC-1", "Lamp"),
+                ("FR-001-AC-2", "Lamp.level"),
+                ("FR-001-AC-3", "rooms"),
+            ]),
+            "{path}"
+        );
+
+        assert_read(
+            path,
+            QT_LAMP,
+            &[("Lamp", 1), ("Lamp.level", 9), ("Lamp.setLevel", 15)],
+            &[],
+        );
+        assert_eq!(
+            claims(path, QT_LAMP),
+            expected_claims(&[("FR-001-AC-1", "Lamp.level")]),
+            "{path}"
+        );
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_macro_in_a_cpp_class_head_is_not_the_name_of_the_class() {
+    for (head, name) in [
+        ("class LAMP_API Lamp : public Device", "Lamp"),
+        ("class LAMP_API Lamp", "Lamp"),
+        ("class LAMP_API Lamp final : public Device", "Lamp"),
+        ("class LAMP_API Lamp FINAL : public Device", "Lamp"),
+        ("class Lamp FINAL : public Device", "Lamp"),
+        (
+            "class LAMP_API LAMP_OLD(\"use Fan\") Lamp : public Device",
+            "Lamp",
+        ),
+        ("class API(1) Lamp", "Lamp"),
+        ("class API(1) lamp", "lamp"),
+        ("struct lamp ALIGNED(8)", "lamp"),
+        (
+            "class __declspec(dllexport) LAMP_API Lamp : public Device",
+            "Lamp",
+        ),
+        ("class [[nodiscard]] LAMP_API Lamp : public Device", "Lamp"),
+        ("class LAMP_API Lamp<int> : public Device", "Lamp"),
+        ("class LAMP_API room::Lamp : public Device", "room.Lamp"),
+        (
+            "class LAMP_API Lamp : public room::Device<int>, private Fan",
+            "Lamp",
+        ),
+    ] {
+        assert_read(
+            "src/lamp.hpp",
+            &format!("{head} {{\n  int level() const {{ return 1; }}\n}};\nint after() {{ return 1; }}\n"),
+            &[(name, 1), (&format!("{name}.level"), 2), ("after", 4)],
+            &[],
+        );
+    }
+    // Only the constructor or destructor tells the two names apart.
+    for body in ["public: LED(); ", "public: ~LED(); "] {
+        for head in ["class LAMP_API LED", "class LED LAMP_API"] {
+            let source = format!("{head} : public Device {{ {body}int on; }};\n");
+            assert_read("src/lamp.hpp", &source, &[("LED", 1)], &[]);
+        }
+    }
+    assert_read(
+        "src/lamp.hpp",
+        "class lamp_api Lamp { Lamp(); int on; };\n",
+        &[("Lamp", 1)],
+        &[],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-67", "FR-051-AC-73")]
+#[test]
+fn a_cpp_class_head_with_no_certain_name_lists_no_class() {
+    for source in [
+        "class LAMP_API LED { int on; };\nint after() { return 1; }\n",
+        "class lamp_api Lamp { int on; };\nint after() { return 1; }\n",
+    ] {
+        assert_read(
+            "src/lamp.hpp",
+            source,
+            &[("after", 2)],
+            &["unnamed-declaration:1"],
+        );
+    }
+    // Text with the same shape that defines no class.
+    for source in [
+        "struct point origin{1, 2};\n",
+        "struct POINT origin{1, 2};\n",
+        "struct POINT origin{make(1), {2}};\n",
+        "struct POINT origin{[] { return 1; }()};\n",
+        "struct LAMP_API Lamp { };\n",
+        "class LAMP_API Lamp;\n",
+        "class LAMP_API Lamp *lamp;\n",
+        "enum COLOUR one{red};\n",
+    ] {
+        let source = format!("{source}LAMP_API int after() {{ return 1; }}\n");
+        assert_read("src/lamp.hpp", &source, &[("after", 2)], &[]);
+    }
+    // Where nothing can be replaced, or the macro stands in a parameter list,
+    // the file stays unreadable.
+    for unread in [
+        "class LAMP_API LED : public Device { int on; };\n",
+        "class first_api second_api Lamp { int on; };\n",
+        "friend_t f(struct LAMP_API Lamp *lamp);\n",
+    ] {
+        let read = extract_file("src/lamp.hpp", SourceLanguage::Cpp, unread);
+        assert!(read.symbols.is_empty(), "{unread}");
+        assert!(
+            read.diagnostics[0].reason.starts_with("line 1: "),
+            "{unread}"
+        );
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn an_enum_behind_a_macro_is_listed() {
+    for head in [
+        "enum class LAMP_API Colour",
+        "enum LAMP_API Colour",
+        "enum LAMP_API Colour : int",
+        "enum struct API(1) Colour : unsigned char",
+    ] {
+        assert_read(
+            "src/lamp.hpp",
+            &format!("{head} {{ red, green }};\n"),
+            &[("Colour", 1)],
+            &[],
+        );
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_macro_alone_in_a_class_body_hides_no_member() {
+    for (member, line) in [
+        ("Q_OBJECT\n  int on;\n", 4),
+        ("Q_OBJECT\n\npublic:\n", 5),
+        ("Q_OBJECT\n  QString text;\n", 4),
+        (
+            "Q_OBJECT\n  Q_CLASSINFO(\"a\", \"b\")\n  QString text;\n",
+            5,
+        ),
+        ("Q_OBJECT\n  friend class Fan;\n", 4),
+        ("Q_OBJECT\n  using Base::Base;\n", 4),
+        ("Q_OBJECT\n#ifdef WITH_FAN\n  int fan;\n#endif\n", 6),
+        (
+            "Q_PROPERTY(int level READ level)\n  Q_ENUM(Colour)\n  static int count;\n",
+            5,
+        ),
+        ("Q_PROPERTY(int level READ level)\n  virtual ~Lamp();\n", 4),
+        ("signals:\n  QVector<int> changed();\n", 4),
+        ("Q_SIGNALS:\n  void changed();\n", 4),
+        ("private Q_SLOTS:\n  void change();\n", 4),
+        ("uint32_t mode : 3;\n  Q_OBJECT\nprotected:\n", 5),
+    ] {
+        assert_read(
+            "src/lamp.hpp",
+            &format!("class Lamp {{\n  {member}  int level() {{ return 1; }}\n}};\n"),
+            &[("Lamp", 1), ("Lamp.level", line)],
+            &[],
+        );
+    }
+    // A macro at the end of the class, and in a class behind a macro.
+    assert_read(
+        "src/lamp.hpp",
+        "struct LAMP_API Lamp { int f() { return 1; }\n  Q_GADGET\n};\nstruct Fan { int g() { return 1; }\n  Q_ENUM(Mode) };\n",
+        &[("Lamp", 1), ("Lamp.f", 1), ("Fan", 4), ("Fan.g", 4)],
+        &[],
+    );
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_macro_among_the_specifiers_is_not_the_name_of_the_function() {
+    let mut paths = header_paths();
+    if cfg!(feature = "c-symbols") {
+        paths.push("src/lamp.c");
+    }
+    for path in paths {
+        assert_read(
+            path,
+            concat!(
+                "LAMP_API void first(int a) { }\n",
+                "void LAMP_API second(int a) { }\n",
+                "static LAMP_INLINE lamp_t *third(int a) { return 0; }\n",
+                "LAMP_API lamp_t fourth(int a) { return a; }\n",
+                "lamp_t LAMP_API fifth(int a) { return a; }\n",
+                "API(1) int sixth(int a) { return a; }\n",
+                "const char * LAMP_API seventh(int a) { return 0; }\n",
+                "extern LAMP_API const struct lamp shared;\n",
+                "LAMP_API struct lamp *eighth(int a) { return 0; }\n",
+                "LAMP_API LAMP_INLINE unsigned long ninth(int a) { return a; }\n",
+                "LAMP_BEGIN\n\ntypedef enum { off, on } lamp_state;\n",
+                "LAMP_API\nint tenth(int a) { return a; }\n",
+                "Foo bar baz(int a) { return a; }\n",
+                "LAMP_API int cold(int a) __attribute__((cold));\n",
+                "static struct lamp make(int a) { struct lamp one; return one; }\n",
+            ),
+            &[
+                ("first", 1),
+                ("second", 2),
+                ("third", 3),
+                ("fourth", 4),
+                ("fifth", 5),
+                ("sixth", 6),
+                ("seventh", 7),
+                ("eighth", 9),
+                ("ninth", 10),
+                ("lamp_state", 13),
+                ("tenth", 15),
+                ("baz", 16),
+                ("make", 18),
+            ],
+            &[],
+        );
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_macro_among_the_specifiers_of_a_member_is_not_its_name() {
+    assert_read(
+        "src/lamp.hpp",
+        concat!(
+            "class Lamp {\n",
+            "  LAMP_INLINE bool on() const { return true; }\n",
+            "  LAMP_INLINE explicit Lamp(int a) { }\n",
+            "  LAMP_INLINE ~Lamp() { }\n",
+            "  LAMP_OLD(\"use on\") bool lit() const { return true; }\n",
+            "  LAMP_INLINE std::vector<int> all() { return {}; }\n",
+            "  static LAMP_INLINE constexpr Lamp *of(int a) { return 0; }\n",
+            "  LAMP_INLINE bool operator==(const Lamp &o) const { return true; }\n",
+            "  LAMP_INLINE operator bool() const { return true; }\n",
+            "};\n",
+        ),
+        &[
+            ("Lamp", 1),
+            ("Lamp.on", 2),
+            ("Lamp.Lamp", 3),
+            ("Lamp.~Lamp", 4),
+            ("Lamp.lit", 5),
+            ("Lamp.all", 6),
+            ("Lamp.of", 7),
+            ("Lamp.operator==", 8),
+            ("Lamp.operator bool", 9),
+        ],
+        &[],
+    );
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-73")]
+#[test]
+fn macros_with_arguments_after_another_macro_on_a_line_are_read() {
+    let mut paths = header_paths();
+    if cfg!(feature = "c-symbols") {
+        paths.push("src/lamp.c");
+    }
+    for path in paths {
+        assert_read(
+            path,
+            concat!(
+                "LAMP_API LAMP_DEPRECATED(\"use g\") int f(int a) { return a; }\n",
+                "API(1) OLD(2) int g(int a) { return a; }\n",
+            ),
+            &[("f", 1), ("g", 2)],
+            &[],
+        );
+    }
+    if cfg!(feature = "cpp-symbols") {
+        assert_read(
+            "src/lamp.hpp",
+            concat!(
+                "class Lamp {\n",
+                "  LAMP_API LAMP_DEPRECATED(\"use g\") Lamp(int a) { }\n",
+                "  LAMP_API LAMP_DEPRECATED(\"use g\") int f(int a) { return a; }\n",
+                "};\n",
+            ),
+            &[("Lamp", 1), ("Lamp.Lamp", 2), ("Lamp.f", 3)],
+            &[],
+        );
+    }
+}
+
+/// The second reading of this file does not parse, so the first one stands.
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-74")]
+#[test]
+fn a_second_reading_that_does_not_parse_is_not_taken() {
+    assert_read(
+        "src/lamp.hpp",
+        concat!(
+            "struct EXPORT LAMP { int a; };\n",
+            "struct lamp MAKE(int a) { switch (a) { default: return a; } }\n",
+        ),
+        &[("MAKE", 2)],
+        &["unnamed-declaration:1"],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_c_struct_behind_a_macro_is_listed_and_other_shapes_are_not() {
+    assert_read(
+        "src/lamp.c",
+        concat!(
+            "struct __packed lamp { int on; };\n",
+            "struct fan __packed { int on; };\n",
+            "union ALIGNED(8) shade { int on; };\n",
+            "typedef struct LAMP_API cable { int on; } cable_t;\n",
+            "struct __packed lamp *light(int a) { return 0; }\n",
+            "struct LAMP_API LED { int on; };\n",
+        ),
+        &[
+            ("lamp", 1),
+            ("fan", 2),
+            ("shade", 3),
+            ("cable", 4),
+            ("light", 5),
+        ],
+        &["unnamed-declaration:6"],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_name_that_can_be_a_function_is_replaced_by_nothing() {
+    // None of these may be listed under another name than its own.
+    for (source, own) in [
+        (
+            "main(argc, argv) int argc; char **argv; { return 0; }\n",
+            "main",
+        ),
+        ("pick(cb) int cb(); { return 0; }\n", "pick"),
+        (
+            "int print(const char *f, ...) FORMAT(1, 2) { return 0; }\n",
+            "print",
+        ),
+        (
+            "int LAMP_API print(const char *f, ...) FORMAT(1, 2) { return 0; }\n",
+            "print",
+        ),
+        (
+            "lamp_t print(const char *f) FORMAT(1, 2) { return 0; }\n",
+            "print",
+        ),
+        ("int print P((int a)) { return 0; }\n", "print"),
+        ("char *print P((int a)) { return 0; }\n", "print"),
+        ("int print ARGS(a) { return 0; }\n", "print"),
+        ("struct lamp make(int a) { int on; return a; }\n", "make"),
+        ("struct lamp MAKE(int a) { int on; return a; }\n", "MAKE"),
+        ("DEFINE_LAMP(room) { return 0; }\n", "room"),
+        ("static DEFINE_LAMP(room) { return 0; }\n", "room"),
+    ] {
+        let source = format!("LAMP_API int before(int a) {{ return a; }}\n{source}");
+        for path in ["src/lamp.c", "src/lamp.h"] {
+            let read = extract_file(path, SourceLanguage::C, &source);
+            for symbol in &read.symbols {
+                assert!(
+                    symbol.qualified_name == "before" || symbol.qualified_name == own,
+                    "{source}: {}",
+                    symbol.qualified_name
+                );
+            }
+            assert!(
+                read.symbols.len() == 2 || !read.diagnostics.is_empty(),
+                "{source} lost {own} without a word"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73")]
+#[test]
+fn a_comment_above_a_macro_on_its_own_line_claims_nothing() {
+    let source = concat!(
+        "class Lamp {\n",
+        "  // implements: FR-001-AC-1\n",
+        "  Q_OBJECT\n",
+        "  int level() { return 1; }\n",
+        "  // implements: FR-001-AC-2\n",
+        "  LAMP_INLINE int second() { return 1; }\n",
+        "  Q_ENUM(Mode) // implements: FR-001-AC-3\n",
+        "  int third() { return 1; }\n",
+        "};\n",
+    );
+    assert_eq!(
+        claims("src/lamp.hpp", source),
+        expected_claims(&[("FR-001-AC-2", "Lamp.second")])
+    );
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-57", "FR-051-AC-74")]
+#[test]
+fn a_file_that_reads_without_a_fault_is_not_read_again() {
+    for path in header_paths() {
+        let source = "struct lamp { int on; };\nMAYBE level(int a) { return a; }\n";
+        assert_read(path, source, &[("lamp", 1), ("level", 2)], &[]);
+    }
+    // Read again, the constructor would start below `Q_OBJECT`.
+    #[cfg(feature = "cpp-symbols")]
+    assert_read(
+        "src/lamp.hpp",
+        "class Lamp {\n  Q_OBJECT\n  Lamp() { }\n};\n",
+        &[("Lamp", 1), ("Lamp.Lamp", 2)],
+        &[],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-74")]
+#[test]
+fn a_reading_without_macros_that_loses_a_claim_is_dropped() {
+    // The second reading would take the comment from the constructor.
+    let source = concat!(
+        "class Lamp {\n",
+        "  // implements: FR-001-AC-1\n",
+        "  Q_OBJECT\n",
+        "  Lamp() { }\n",
+        "};\n",
+        "struct LAMP_API Fan { int on; };\n",
+    );
+    assert_read(
+        "src/lamp.hpp",
+        source,
+        &[("Lamp", 1), ("Lamp.Lamp", 3)],
+        &["unnamed-declaration:6"],
+    );
+    assert_eq!(
+        claims("src/lamp.hpp", source),
+        expected_claims(&[("FR-001-AC-1", "Lamp.Lamp")])
+    );
+}
+
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-9", "FR-051-AC-74")]
+#[test]
+fn a_file_that_stays_unreadable_is_reported_at_the_cause_that_remains() {
+    for path in header_paths() {
+        let language = language_of(Path::new(path)).expect("a header");
+        let source = "LAMP_API void f(int a);\nint g(int a);\nint broken(int = ;\n";
+        let read = extract_file(path, language, source);
+        assert!(read.symbols.is_empty(), "{path}");
+        assert_eq!(read.diagnostics.len(), 1);
+        assert_eq!(read.diagnostics[0].path, path);
+        let reason = &read.diagnostics[0].reason;
+        assert!(reason.starts_with("line 3: "), "{path}: {reason}");
+    }
+}
+
+#[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
+#[trace("FR-051-AC-62", "FR-051-AC-71", "FR-051-AC-74")]
+#[test]
+fn a_header_keeps_its_language_when_its_macros_are_read() {
+    let kinds = |source: &str| {
+        let read = extract_file("src/lamp.h", SourceLanguage::C, source);
+        let tests = read
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.kind == SymbolKind::TestFunction)
+            .count();
+        (
+            languages(&read),
+            read.symbols.len(),
+            tests,
+            read.diagnostics.len(),
+        )
+    };
+    // C reads it with a warning: it stays C, and the struct is listed too.
+    let warned = "struct LAMP_API Lamp { int on; };\nint after(int b) { return b; }\n";
+    assert_eq!(kinds(warned), (vec![SourceLanguage::C], 2, 0, 0));
+    // A class without a base, alone and beside a function.
+    let class = "class LAMP_API Lamp {\npublic:\n  int on() { return 1; }\n};\n";
+    assert_eq!(kinds(class), (vec![SourceLanguage::Cpp], 2, 0, 0));
+    let mixed = format!("LAMP_API int before(int a);\n{class}int after(int b) {{ return b; }}\n");
+    assert_eq!(kinds(&mixed), (vec![SourceLanguage::Cpp], 3, 0, 0));
+    // C reads it with a warning and without a symbol, so no id is at stake.
+    let small = "class LAMP_API Lamp { int on; };\n";
+    assert_eq!(kinds(small), (vec![SourceLanguage::Cpp], 1, 0, 0));
+    // Neither grammar reads it directly: C goes first, and C++ where it finds more.
+    let functions = "LAMP_API void f(int a) { }\nstruct __packed lamp { int on; };\n";
+    assert_eq!(kinds(functions), (vec![SourceLanguage::C], 2, 0, 0));
+    assert_eq!(kinds(EXPORTED_LAMP), (vec![SourceLanguage::Cpp], 3, 0, 0));
+    // A Unity runner keeps its tests, whether C needs the second reading or not.
+    let runner = concat!(
+        "#include \"unity.h\"\n",
+        "TEST_LOCAL void turns_on(void) { TEST_ASSERT(1); }\n",
+        "int main(void) { UNITY_BEGIN(); RUN_TEST(turns_on); return UNITY_END(); }\n",
+    );
+    assert_eq!(kinds(runner), (vec![SourceLanguage::C], 2, 1, 0));
+    let with_class = format!("{runner}struct LAMP_API Lamp {{ int on; }};\n");
+    assert_eq!(kinds(&with_class), (vec![SourceLanguage::C], 3, 1, 0));
+    let direct = with_class.replace("TEST_LOCAL ", "static ");
+    assert_eq!(kinds(&direct), (vec![SourceLanguage::C], 3, 1, 0));
+}
+
+/// A class behind a macro is read on a small stack, however deep the text around
+/// it nests.
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-73", "FR-051-AC-75")]
+#[test]
+fn a_class_behind_a_macro_is_read_in_a_deep_header() {
+    const CLASS: &str = "class LAMP_API Lamp : public Device { int on() { return 1; } };\n";
+    let branches = "if (a) { a--; } else ".repeat(20_000);
+    let cases = [
+        // Below a deep function, at the bottom of nested scopes, and nested itself.
+        (
+            format!("inline int f(int a) {{\n{branches}{{ }}\nreturn 0; }}\n{CLASS}"),
+            3,
+        ),
+        (
+            format!(
+                "{}\n{CLASS}{}\n",
+                "namespace a { ".repeat(1000),
+                "} ".repeat(1000)
+            ),
+            1002,
+        ),
+        (
+            format!(
+                "{}int on;{}\n",
+                "class LAMP_API Lamp : public Device { ".repeat(1000),
+                " };".repeat(1000)
+            ),
+            1000,
+        ),
+    ];
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            for path in cpp_header_paths() {
+                let language = language_of(Path::new(path)).expect("a header");
+                for (source, count) in &cases {
+                    let read = extract_file(path, language, source);
+                    assert!(read.diagnostics.is_empty(), "{path}: {count}");
+                    assert_eq!(read.symbols.len(), *count, "{path}");
+                }
+            }
+        })
+        .expect("a thread starts")
+        .join()
+        .expect("each header is read");
 }
