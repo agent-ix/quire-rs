@@ -36,14 +36,15 @@ individual criteria must declare those criterion ids. An id with a repository
 prefix such as `FSpec-FR-…` remains distinct from a similarly numbered local
 `FR-…` id.
 
-The covered languages are Rust (`.rs`), TypeScript (`.ts`, `.tsx`), Python
+The covered languages are Rust (`.rs`), TypeScript with JavaScript (`.ts`, `.tsx`
+and the extensions of FR-051-AC-94), Python
 (`.py`), C and C++, using the symbol extraction of
 [FR-051](./FR-051-source-symbol-extraction.md). FR-051-AC-60 gives the file
 extensions of C and C++, and FR-051-AC-71 decides when a `.h` is C++. Their
 extraction is opt-in, so a build can be without it. An id connects code and tests
 across these languages: a changed Rust function selects a Python test that
-verifies the same id. Every other language is uncovered, plain JavaScript
-and Ada included. A changed file in an uncovered language is reported as not
+verifies the same id. Every other language is uncovered, Ada
+included. A changed file in an uncovered language is reported as not
 analyzed, and a test written in one is never selected. If a change includes
 uncovered or unavailable source, the report identifies it as such rather than
 treating it as a change with no affected symbols. For each changed file the
@@ -366,10 +367,13 @@ engine.
 | FR-099-AC-20 | In a build without the C or the C++ extractor, a changed file of that language has the status that its language is not in this build, the report names the language as unavailable, and the report is incomplete. | Test |
 | FR-099-AC-21 | A selected GoogleTest `TEST` or `TEST_F` has the filter `<suite>.<name>`; a parameterized or typed one has a pattern that matches each of its instances; a disabled one has a filter of a separate kind. A CppUTest test has the arguments that select it by group and name. A Unity test says that it has no filter. The caller-search result of a C or C++ symbol says that its language is not searched. | Test |
 | FR-099-AC-22 | Caller following needs memory in proportion to the source and to the symbol paths, however its calls and scopes nest: 15,000 generic callees inside one another, 20,000 chained calls, and 500 calls below 1,000 nested modules. The callees of a file that hold another call, taken from the last call on, are kept up to 1 MiB in total. A callee beyond that is unresolved, is listed as `...` and its last name, and keeps its line. | Test |
-| FR-099-AC-23 | A test tag for a looked-up id that is not read makes the report incomplete and is named, in an unchanged file too: on a C++ test with a syntax error, on a TypeScript test with a computed title, on a Python class or module, on a Unity function without a supplied runner, in a language without a declared `verifies` form, and in any uncovered file whose kind is not exempt. A tag that binds, an id used as data, and an id in a document are not named. A C file with a test of the Unity fixture extension is reported as unavailable. | Test |
+| FR-099-AC-23 | A test tag for a looked-up id that is not read makes the report incomplete and is named, in an unchanged file too: on a C++ test with a syntax error, on a TypeScript test with a computed title, on a Python class or module, on a Unity function without a supplied runner, in a language without a declared `verifies` form, and in any uncovered file whose kind is not exempt. A generated JavaScript file (FR-051-AC-95) makes the report incomplete, and is named, only when it changed or when it names a looked-up id. A tag that binds, an id used as data, and an id in a document are not named. A C file with a test of the Unity fixture extension is reported as unavailable. | Test |
 | FR-099-AC-24 | A Unity function that a supplied file registers, in another file or in a helper of `main`, is a test: it is selected by its id and its wrong id is a finding. A repository with separate runner files gives a complete selection for an unrelated change. A changed Unity hook selects the tests of its program. A file that defines or undefines a registration macro registers nothing and is reported. | Test |
 | FR-099-AC-25 | A selection is complete only when the change was read in full, each changed line has an outcome and each test tag for a looked-up id was read. A changed constant in a C++ namespace is an unmapped change. A changed hook, helper or fixture of a suite selects the tests found for the suite and for the suites based on it, and no others, and gives a shared-test-code finding unless the suite is a `describe` block that shows all its tests. A test that shares its line with an unread test leaves the line open. A computed title, a loop, a call of a helper, an aliased fixture and a removed registration each give that finding. An edit in the body of a test or of a linked function still gives a complete selection. The tests of a suite are searched once for all its changed lines, and not for a change inside a test. | Test |
 | FR-099-AC-26 | A changed Ada file (`.ads`, `.adb`) has the status `uncovered_language` and the language `ada`, so an empty result for it is not read as nothing found | Test |
+
+> **CR note (PLAT-1667, 2026-12-23):** Plain JavaScript was uncovered. It is now
+> read by the TypeScript adapter (FR-051-AC-94), so it is covered as TypeScript.
 
 ## Dependencies
 
