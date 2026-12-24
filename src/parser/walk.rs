@@ -40,7 +40,7 @@ pub fn walk_headings(lines: &[&str]) -> Vec<Heading> {
     let mut in_comment = false;
     for (i, line) in lines.iter().enumerate() {
         // A line inside a multi-line `<!-- ... -->` block is comment text, not
-        // a heading: a skeleton that quotes `## Heading` in its instructions
+        // a heading: a template that quotes `## Heading` in its instructions
         // must not satisfy a contract that requires the real one.
         if in_comment {
             in_comment = !line.contains("-->");

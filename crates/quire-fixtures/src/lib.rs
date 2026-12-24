@@ -114,7 +114,7 @@ mod tests {
         let dir = module_ok_dir();
         assert!(dir.join("manifest.yaml").is_file());
         assert!(dir.join("schemas").join("Entity.json").is_file());
-        assert!(dir.join("skeletons").is_dir());
+        assert!(dir.join("templates").is_dir());
     }
 
     #[test]

@@ -57,8 +57,8 @@ id patterns — see ADR 0005 #3).
 
 3. **This supersedes [FR-030](../../functional/FR-030-required-section-validation.md) and recasts [FR-029](../../functional/FR-029-archetype-input-contract.md).** [FR-030](../../functional/FR-030-required-section-validation.md)'s
    `required_sections` model is replaced by `body_extraction` asserts. [FR-029](../../functional/FR-029-archetype-input-contract.md)'s
-   "input contract" becomes a **skeleton/example** derived from the frontmatter
-   schema + the body_extraction asserts (no template dependency) — what the
+   "input contract" becomes an **authoring template/example** derived from the frontmatter
+   schema + the body_extraction asserts (no render-template dependency) — what the
    authoring skill hands the agent. Both supersessions are recorded as CR notes
    on the existing FRs (CR-002 pattern, [FR-024](../../functional/FR-024-parallel-repo-walk.md)), not silent edits.
 
@@ -87,5 +87,5 @@ surface.
 - [FR-029](../../functional/FR-029-archetype-input-contract.md)/[FR-030](../../functional/FR-030-required-section-validation.md) are marked superseded with pointers here; new FRs specify
   the assert facet, interpolation, heading-uniqueness, and `validate_document`.
 - The authoring skill (`/specify`) changes from "produce JSON context → render"
-  to "fill the skeleton → write markdown → `quire validate` loop."
+  to "fill the authoring template → write markdown → `quire validate` loop."
 - `spec/tests.md` AC→TC coverage must extend to the new validation FRs.

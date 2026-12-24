@@ -49,7 +49,7 @@ fn quire(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_grammar, m)?)?;
     m.add_function(wrap_pyfunction!(classify_properties, m)?)?;
     m.add_function(wrap_pyfunction!(input_contract, m)?)?;
-    m.add_function(wrap_pyfunction!(input_skeleton, m)?)?;
+    m.add_function(wrap_pyfunction!(input_template, m)?)?;
     m.add_function(wrap_pyfunction!(validate_manifest, m)?)?;
     m.add_function(wrap_pyfunction!(extract, m)?)?;
     m.add_function(wrap_pyfunction!(extract_filament_core, m)?)?;
@@ -395,14 +395,14 @@ fn input_contract<'py>(
     json_to_py(py, &json)
 }
 
-/// Return the markdown authoring skeleton for `archetype_name` from
+/// Return the markdown authoring template for `archetype_name` from
 /// `module_root` (FR-029 recast) — the artifact handed to an authoring
-/// agent. When `object` is given (FR-040-AC-11), the skeleton's
+/// agent. When `object` is given (FR-040-AC-11), the template's
 /// Relationships block lists the composed (artifact ∪ object) edge
 /// vocabulary. Unknown archetype → `QuireSchemaError`.
 #[pyfunction]
 #[pyo3(signature = (archetype_name, module_root, object=None))]
-fn input_skeleton(
+fn input_template(
     py: Python<'_>,
     archetype_name: &str,
     module_root: &str,
@@ -416,7 +416,7 @@ fn input_skeleton(
             .map_err(quire_error_to_schema_pyerr)?;
         let contract = crate::input_contract_for_object(&registry, &name, object.as_deref())
             .map_err(quire_error_to_schema_pyerr)?;
-        Ok(contract.skeleton())
+        Ok(contract.template())
     })
 }
 

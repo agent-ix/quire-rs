@@ -16,7 +16,7 @@ relationships:
 **I want** that object type's relationship vocabulary — the typed edges it may
 declare *and* the kinds of target those edges may point at, including
 cross-domain targets matched by capability rather than a hardcoded type name —
-surfaced in the authoring skeleton and checked when the corpus loads
+surfaced in the authoring template and checked when the corpus loads
 **So that** I declare correct, typed, self-describing edges without guessing
 which verbs are legal or which targets they may reach.
 
@@ -30,7 +30,7 @@ domain object. Worse, the verb is a free string that nothing validates
 type), and the canonical manifest schema already disagrees with the engine about
 `allowed_links`' shape. This story closes the gap: the object's vocabulary is
 declared in its module, **merged** with the host artifact's, presented to the
-author by the skeleton ([FR-029](../functional/FR-029-archetype-input-contract.md)
+author by the template ([FR-029](../functional/FR-029-archetype-input-contract.md)
 recast), and validated by [FR-040](../functional/FR-040-object-edge-vocabulary.md).
 Cross-domain edges resolve targets by **role tag** so a module never hardcodes
 another module's type names.
@@ -38,7 +38,7 @@ another module's type names.
 ## Acceptance
 
 - **US-015-AC-1**: When authoring a document of type `T` with `object: O`, the
-  skeleton shows a Relationships block listing the **union** of `T`'s and `O`'s
+  template shows a Relationships block listing the **union** of `T`'s and `O`'s
   allowed edge verbs, each with its category, description, and valid targets
   (exercises [FR-040](../functional/FR-040-object-edge-vocabulary.md)).
 - **US-015-AC-2**: Declaring a `relationships[].type` that is in neither the
@@ -62,11 +62,11 @@ another module's type names.
 
 ## Efficiency Analysis
 
-**Round trips:** 1 — the author reads the composed skeleton once, writes the
+**Round trips:** 1 — the author reads the composed template once, writes the
 edges, and the same `body_extraction`/edge-harvest pass that already runs reports
 any vocabulary violation. No extra fetch per edge.
 
 **LLM context cost:** the per-(artifact, object) Relationships block is a small,
-fixed addition to the skeleton the author already reads; target typing is
+fixed addition to the template the author already reads; target typing is
 expressed against ~8 shared roles rather than enumerating cross-module types, so
 the vocabulary stays compact as the object catalog grows.

@@ -23,7 +23,7 @@ relationships:
 ## Description
 
 This requirement is the one definition of record identity for Quire and for
-every module and consumer built on it. Module specifications, skeletons and
+every module and consumer built on it. Module specifications, templates and
 schemas SHALL point here rather than define their own encoding.
 
 A record has three separate parts of identity, and each has exactly one home:
@@ -97,4 +97,4 @@ both postures unless [FR-057](./FR-057-corpus-check-severity.md) configures
   [FR-076](./FR-076-relationships-extraction.md) and
   [FR-085](./FR-085-cross-repository-edge-resolution.md).
 - **Downstream**: [FR-103](./FR-103-versioned-path-queries.md), and the module
-  specifications, skeletons and schemas that point here for record identity.
+  specifications, templates and schemas that point here for record identity.

@@ -1,6 +1,6 @@
 //! Fetches the published `@agent-ix/spec-objects-architecture` npm package
 //! (FR-075-AC-13) via `npm pack` and extracts its `manifest.yaml`,
-//! `schemas/`, and `skeletons/` into `OUT_DIR/module/`.
+//! `schemas/`, and `templates/` into `OUT_DIR/module/`.
 //!
 //! The `npm pack` -> find `.tgz` -> `tar xzf` sequence itself lives in the
 //! `build-npm-fetch` crate (PLAT-901), shared with quire-rs's own root
@@ -59,7 +59,11 @@ fn main() {
 }
 
 /// Fetch `@agent-ix/spec-objects-architecture@<version>` and copy its
-/// `manifest.yaml`, `schemas/`, and `skeletons/` into `out_dir/module`.
+/// `manifest.yaml`, `schemas/`, and authoring templates into `out_dir/module`.
+///
+/// Releases up to 0.16.0 ship the authoring templates under `skeletons/`
+/// (PLAT-3109). They are placed under `templates/` whichever name the package
+/// uses, so the tests read one layout.
 ///
 /// Idempotent per `out_dir`: `marker` is written **last**, only after every
 /// copy below has succeeded, and is what a later build checks. An
@@ -75,7 +79,7 @@ fn main() {
 fn fetch_spec_objects_architecture(version: &str, out_dir: &Path) -> Result<(), String> {
     let dest = out_dir.join("module");
     let marker = out_dir.join(".module-fetched");
-    let identity = format!("version={version}\nregistry={REGISTRY}\n");
+    let identity = format!("version={version}\nregistry={REGISTRY}\nlayout=templates\n");
     if build_npm_fetch::cache_marker_matches(&marker, &identity) {
         return Ok(());
     }
@@ -112,9 +116,13 @@ fn fetch_spec_objects_architecture(version: &str, out_dir: &Path) -> Result<(), 
     let name = "manifest.yaml";
     fs::copy(package_dir.join(name), dest.join(name))
         .unwrap_or_else(|e| panic!("copy {name}: {e}"));
-    for dir in ["schemas", "skeletons"] {
-        copy_dir(&package_dir.join(dir), &dest.join(dir));
-    }
+    copy_dir(&package_dir.join("schemas"), &dest.join("schemas"));
+    let templates = ["templates", "skeletons"]
+        .map(|name| package_dir.join(name))
+        .into_iter()
+        .find(|dir| dir.is_dir())
+        .unwrap_or_else(|| panic!("no templates/ or skeletons/ in {}", package_dir.display()));
+    copy_dir(&templates, &dest.join("templates"));
 
     // OUT_DIR hygiene: `package_dir` (the unpacked npm-pack tree) is
     // intermediate once its files are copied into `dest` — keep only the

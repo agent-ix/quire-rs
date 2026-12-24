@@ -269,7 +269,7 @@ violates a check:
 > acceptance-criteria table at all: NFR's section was optional free prose, StR
 > has no `Acceptance Criteria` section (its required section is
 > `## Validation Criteria`), and a US carries `## Acceptance Examples
-> (Illustrative)` whose skeleton states outright that nothing in it is binding.
+> (Illustrative)` whose template states outright that nothing in it is binding.
 > The non-FR counts were not adoption — 20 StR cells across 199 repos are 20
 > improvised tables.
 >
