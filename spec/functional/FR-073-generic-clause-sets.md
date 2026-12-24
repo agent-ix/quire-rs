@@ -70,6 +70,13 @@ produces it. `producers` is a list of retained record kind strings. Rules:
   `mock-inspection`, `analysis-report` and `scenario`, plus the `subject.kind`
   of experiment and operational records.
 
+A clause may carry `notExcludable`, a text that says why nobody may exclude it
+or decide it away (for example a management-system requirement that its source
+allows no exclusion of). Quire SHALL accept the member only as a non-blank
+string, SHALL round-trip it, and SHALL NOT write it when it is absent. Quire
+holds no dispositions: a consumer that accounts for discharge SHALL leave such a
+clause open when a disposition names it, and give the text as the reason.
+
 Clause diff covers the output catalog as well as clauses. The diff reports
 catalog entries added, removed, and changed between the two versions, keyed by
 catalog name; a changed entry reports its before and after `kind`,
@@ -94,6 +101,7 @@ and its schema SHALL declare that member.
 | FR-073-AC-11 | Diff of two versions that differ in `outputCatalog` reports an entry present only in the later version under `outputCatalog.added`, one present only in the earlier under `outputCatalog.removed`, and an entry whose `kind`, `description` or `producers` differs under `outputCatalog.changed` with its name and before/after values; identical catalogs yield three empty arrays. | Test |
 | FR-073-AC-12 | A diff document that carries `outputCatalog` conforms to `clause-diff-v1`, and a document without the member does not. | Test |
 | FR-073-AC-13 | A `not_binding` clause names each context value that decided it, once: the value that failed an `eq`, `in` or `at_least`, the first failing term of an `all`, every term of an `any`, and, under a `not`, what made the negated term hold: the value that matched, every term of an `all`, or the first matching term of an `any`. A `binding` clause has no reason, and an `unresolved` clause names only what is missing, unknown or incomparable. | Test |
+| FR-073-AC-14 | A clause with `notExcludable` keeps the text through load and serialization, a clause without it serializes no such member, a blank text is rejected with an error that names the clause, and a diff that changes the member reports the clause and conforms to `clause-diff-v1`. | Test |
 
 ## Dependencies
 

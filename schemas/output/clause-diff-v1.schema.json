@@ -158,6 +158,7 @@
             { "$ref": "#/$defs/applicability" }
           ]
         },
+        "notExcludable": { "type": "string", "minLength": 1 },
         "expectedOutputs": {
           "type": "array",
           "items": { "type": "string" },

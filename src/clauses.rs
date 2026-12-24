@@ -138,6 +138,10 @@ pub struct Clause {
     pub applicability: Option<ApplicabilityExpr>,
     #[serde(default)]
     pub expected_outputs: Vec<String>,
+    /// Why nobody may exclude this clause. Absent means it may be excluded.
+    /// Quire carries the text; a discharge consumer applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_excludable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +311,16 @@ impl ClauseSet {
                         clause.id
                     )));
                 }
+            }
+            if clause
+                .not_excludable
+                .as_deref()
+                .is_some_and(|reason| reason.trim().is_empty())
+            {
+                return Err(ClauseSetError::Invalid(format!(
+                    "clause {:?} notExcludable must give a reason",
+                    clause.id
+                )));
             }
             if let Some(expr) = &clause.applicability {
                 validate_expr(expr, &self.classification_dimensions)?;
@@ -927,9 +941,54 @@ mod tests {
                     value: "medium".into(),
                 }),
                 expected_outputs: vec!["test-result".into()],
+                not_excludable: None,
             }],
             crosswalks: Vec::new(),
         }
+    }
+
+    #[test]
+    #[trace("FR-073-AC-14")]
+    fn a_clause_keeps_the_reason_it_cannot_be_excluded_and_a_blank_one_is_refused() {
+        let mut marked = set("1.0.0");
+        marked.clauses[0].not_excludable = Some("The source allows no exclusion".into());
+        marked.validate().unwrap();
+        let written = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            written["clauses"][0]["notExcludable"],
+            "The source allows no exclusion"
+        );
+        assert_eq!(
+            serde_json::from_value::<ClauseSet>(written).unwrap(),
+            marked
+        );
+        let unmarked = serde_json::to_value(set("1.0.0")).unwrap();
+        assert!(unmarked["clauses"][0].get("notExcludable").is_none());
+
+        let diff = diff_clause_sets(&set("1.0.0"), &{
+            let mut after = marked.clone();
+            after.version = "2.0.0".into();
+            after
+        })
+        .unwrap();
+        assert_eq!(diff.changed.len(), 1);
+        let schema: Value =
+            serde_json::from_str(include_str!("../schemas/output/clause-diff-v1.schema.json"))
+                .unwrap();
+        let validator = jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .build(&schema)
+            .unwrap();
+        assert!(validator
+            .validate(&serde_json::to_value(diff).unwrap())
+            .is_ok());
+
+        marked.clauses[0].not_excludable = Some("  ".into());
+        let error = marked.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("notExcludable") && error.contains("W-1"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1148,6 +1207,7 @@ mod tests {
             styles: BTreeMap::new(),
             applicability: None,
             expected_outputs: Vec::new(),
+            not_excludable: None,
         });
         let diff = diff_clause_sets(&before, &after).unwrap();
         assert_eq!(diff.added[0].id, "W-2");
