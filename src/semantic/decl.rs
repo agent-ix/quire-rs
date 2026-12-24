@@ -348,8 +348,16 @@ pub const KERNEL_SCALARS: &[&str] = &[
     "JsonObject",
 ];
 
-/// Kernel scalars a `unit` may qualify.
-pub const UNIT_TARGETS: &[&str] = &["Integer", "Decimal", "Float32", "Float64", "Duration"];
+/// Kernel scalars a `unit` may qualify: the `unitAllowed` members of
+/// filament-core-data FR-032.
+pub const UNIT_TARGETS: &[&str] = &[
+    "Integer",
+    "Decimal",
+    "Float32",
+    "Float64",
+    "Timestamp",
+    "Duration",
+];
 
 pub fn is_identifier(token: &str) -> bool {
     let mut chars = token.chars();
