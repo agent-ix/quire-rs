@@ -47,6 +47,8 @@ fn a_macro_form_loads_for_c_and_cpp_only() {
 
 #[cfg(all(feature = "c-symbols", feature = "cpp-symbols"))]
 mod with_adapters {
+    use std::time::{Duration, Instant};
+
     use quire_rs::symbols::trace::{bind, SymbolGraph};
     use quire_rs::symbols::{extract_file, SymbolExtraction};
     use quire_rs::traceability::SourceLanguage;
@@ -398,5 +400,49 @@ mod with_adapters {
             let source = format!("#include <gtest/gtest.h>\nIX_TRACE(\"FR-001-AC-1\");\nTEST(A, B) {{\n  {body}\n}}\n");
             assert_eq!(verifies("t.cpp", &source), ["A.B FR-001-AC-1"], "{source}");
         }
+    }
+
+    /// Extracting `source(before)` takes time in proportion to its length, as
+    /// with `int q;`, after which a mark leaves no semicolon in the text. Each
+    /// of the `functions` is bound by its mark and by the comment above it.
+    fn reads_in_linear_time(before: &str, functions: usize, source: impl Fn(&str) -> String) {
+        let timed = |text: &str| {
+            let started = Instant::now();
+            let extracted = extract("a.cpp", text);
+            (started.elapsed(), extracted)
+        };
+        let (control, _) = timed(&source("int q;\n"));
+        let (taken, extracted) = timed(&source(before));
+        assert!(
+            taken < control * 5 + Duration::from_secs(2),
+            "{taken:?} against {control:?}"
+        );
+        let mut forms = forms("IX_IMPLEMENTS");
+        forms.extend(comment_forms("implements"));
+        let bound = bind(&extracted, &model(Vec::new(), forms)).implements;
+        assert_eq!(bound.len(), 2 * functions);
+    }
+
+    #[trace("FR-051-AC-75", "FR-051-AC-93")]
+    #[test]
+    fn marks_in_deeply_nested_blocks_are_read_in_linear_time() {
+        const LEVELS: usize = 8_000;
+        reads_in_linear_time("DECLARE_THING(foo)\n", LEVELS, |before| {
+            let open = (0..LEVELS)
+                .map(|n| {
+                    format!("extern \"C\" {{\n{before}// implements: FR-001-AC-2\n{MARK}void f{n}() {{ }}\n")
+                })
+                .collect::<String>();
+            open + &"}\n".repeat(LEVELS)
+        });
+    }
+
+    #[trace("FR-051-AC-75", "FR-051-AC-93")]
+    #[test]
+    fn many_comment_lines_above_a_mark_are_read_in_linear_time() {
+        let notes = "// note\n".repeat(20_000);
+        reads_in_linear_time("begin_decls\n", 1, |before| {
+            format!("{before}// implements: FR-001-AC-2\n{notes}{MARK}void f() {{ }}\n")
+        });
     }
 }
