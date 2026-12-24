@@ -6,8 +6,12 @@
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use ix_trace_rs::trace;
 use quire_rs::filament::extract_filament_core;
@@ -333,6 +337,234 @@ fn a_file_that_becomes_a_link_while_it_is_read_shows_nothing() {
             let entity = registry.archetype("entity");
             let schema = entity.and_then(|entity| entity.frontmatter_schema.as_deref());
             schema.is_some_and(|schema| schema.to_string().contains(SECRET))
+        });
+        stop.store(true, Ordering::Relaxed);
+        shown
+    });
+    assert!(!shown, "a load returned the content of a file outside");
+}
+
+#[trace("FR-013-AC-25")]
+#[test]
+fn a_refused_ref_is_quoted_as_the_module_wrote_it() {
+    let mut problems = Vec::new();
+    for key in ["frontmatter_schema_ref", "data_schema"] {
+        let tmp = TempDir::new().unwrap();
+        let root = module(&tmp);
+        symlink(
+            tmp.path().join("secret.json"),
+            root.join("schemas/link.json"),
+        )
+        .unwrap();
+        for written in [
+            format!("{BASE}/link.json"),
+            format!("{BASE}/link.json#/title"),
+            format!("{BASE}/../secret.json"),
+        ] {
+            let schema = json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$id": format!("{BASE}/Named.json"),
+                "$ref": written,
+            });
+            fs::write(root.join("schemas/Named.json"), schema.to_string()).unwrap();
+            name_file(&root, key, "schemas/Named.json");
+            let reasons = reasons(&Registry::load_module(&root).unwrap());
+            let expected = format!("path '{written}' leaves the module root");
+            if reasons.len() != 1 || !reasons[0].contains(&expected) {
+                problems.push(format!("{key}: {written}: {reasons:?}"));
+            }
+        }
+    }
+    // The validator hands over a `file:` URL as it resolved it, and that is
+    // what is quoted.
+    let tmp = TempDir::new().unwrap();
+    let root = module(&tmp);
+    let directory = format!("file://{}/", tmp.path().display());
+    edit_manifest(&root, |manifest| {
+        manifest["object_types"][0]["data_schema"] = serde_yaml::to_value(json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$defs": {"a": {"$id": directory, "$ref": "secret.json"}}
+        }))
+        .unwrap();
+    });
+    let reasons = reasons(&Registry::load_module(&root).unwrap());
+    let expected = format!("path '{directory}secret.json' leaves the module root");
+    if reasons.len() != 1 || !reasons[0].contains(&expected) {
+        problems.push(format!("inline: {reasons:?}"));
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// Load on a thread of its own, so that a load which waits on a pipe fails the
+/// test instead of hanging it.
+fn load_without_waiting(
+    load: impl FnOnce() -> Result<Registry, QuireError> + Send + 'static,
+) -> Result<Registry, QuireError> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || send.send(load()));
+    receive
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the load waits on a file of the module")
+}
+
+/// What a named load and a search-root load of `<tmp>/mod` say when its
+/// manifest cannot be read.
+fn manifest_errors(tmp: &TempDir, root: &Path) -> Vec<Result<String, String>> {
+    let (named, search) = (root.to_path_buf(), tmp.path().to_path_buf());
+    [
+        load_without_waiting(move || Registry::load_module(&named)),
+        load_without_waiting(move || Registry::load_from(&[&search])),
+    ]
+    .into_iter()
+    .map(|loaded| match loaded {
+        Err(error @ QuireError::ManifestError { .. }) => Ok(format!("{error}")),
+        Err(error) => Err(format!("another error: {error}")),
+        Ok(registry) => Err(format!("loads: {}", report(&registry))),
+    })
+    .collect()
+}
+
+fn make_pipe(path: &Path) {
+    let status = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(status.success(), "mkfifo {}", path.display());
+}
+
+/// Put what `make` creates where the manifest was, and expect each load to
+/// fail with `expected`.
+fn assert_manifest_refused(make: impl Fn(&Path, &Path), expected: &str) {
+    let tmp = TempDir::new().unwrap();
+    let root = module(&tmp);
+    fs::create_dir(tmp.path().join("outside")).unwrap();
+    let manifest = root.join("manifest.yaml");
+    fs::remove_file(&manifest).unwrap();
+    make(tmp.path(), &manifest);
+    for error in manifest_errors(&tmp, &root) {
+        let error = error.unwrap_or_else(|problem| panic!("{expected}: {problem}"));
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+}
+
+#[trace("FR-013-AC-26")]
+#[test]
+fn a_manifest_link_to_nothing_or_a_directory_is_not_passed_over() {
+    for target in ["../absent.yaml", "../outside"] {
+        assert_manifest_refused(
+            |_, manifest| symlink(target, manifest).unwrap(),
+            "path 'manifest.yaml' leaves the module root",
+        );
+    }
+    for target in ["absent.yaml", "schemas"] {
+        assert_manifest_refused(
+            |_, manifest| symlink(target, manifest).unwrap(),
+            "could not read",
+        );
+    }
+}
+
+#[trace("FR-013-AC-31")]
+#[test]
+fn a_manifest_that_is_not_a_regular_file_fails_the_load() {
+    assert_manifest_refused(|_, manifest| make_pipe(manifest), "not a regular file");
+    assert_manifest_refused(
+        |_, manifest| fs::create_dir(manifest).unwrap(),
+        "not a regular file",
+    );
+    assert_manifest_refused(
+        |_, manifest| {
+            make_pipe(&manifest.with_file_name("pipe"));
+            symlink("pipe", manifest).unwrap();
+        },
+        "not a regular file",
+    );
+}
+
+#[trace("FR-013-AC-31")]
+#[test]
+fn a_named_file_that_is_not_a_regular_file_fails_what_names_it() {
+    let tmp = TempDir::new().unwrap();
+    let root = module(&tmp);
+    make_pipe(&root.join("schemas/pipe.json"));
+    symlink("pipe.json", root.join("schemas/pipe-link.json")).unwrap();
+    // A socket path has a short limit, so it is bound outside and moved in.
+    let socket = tmp.path().join("s");
+    let _listener = UnixListener::bind(&socket).unwrap();
+    fs::rename(&socket, root.join("schemas/socket.json")).unwrap();
+    fs::create_dir(root.join("schemas/dir.json")).unwrap();
+    let manifest = fs::read(root.join("manifest.yaml")).unwrap();
+
+    let mut problems = Vec::new();
+    let mut check = |key: &str, reference: &str, written: &str| {
+        name_file(&root, key, reference);
+        let named = root.clone();
+        let registry = load_without_waiting(move || Registry::load_module(&named)).unwrap();
+        let reasons = reasons(&registry);
+        let left = match key {
+            "clause_sets" => registry.clause_sets().count() == 0,
+            _ => registry.archetype("entity").is_none(),
+        };
+        if reasons.len() != 1
+            || !reasons[0].contains(written)
+            || !left
+            || registry.archetype("enumeration").is_none()
+        {
+            problems.push(format!("{key}: {written}: {reasons:?}"));
+        }
+        fs::write(root.join("manifest.yaml"), &manifest).unwrap();
+    };
+    for key in [
+        "frontmatter_schema_ref",
+        "data_schema",
+        "record_validation",
+        "clause_sets",
+    ] {
+        for reference in ["pipe.json", "pipe-link.json", "socket.json", "dir.json"] {
+            let reference = format!("schemas/{reference}");
+            check(key, &reference, &reference);
+        }
+    }
+    // A sibling that a `$ref` names.
+    let written = format!("{BASE}/pipe.json");
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": format!("{BASE}/Named.json"),
+        "$ref": written,
+    });
+    fs::write(root.join("schemas/Named.json"), schema.to_string()).unwrap();
+    for key in ["frontmatter_schema_ref", "data_schema"] {
+        check(key, "schemas/Named.json", &written);
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+#[trace("FR-013-AC-30")]
+#[test]
+fn a_directory_that_becomes_a_link_while_it_is_read_shows_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let root = module(&tmp);
+    let [secret, _] = outside_contents();
+    let schemas = root.join("schemas");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    for entry in fs::read_dir(&schemas).unwrap() {
+        fs::write(outside.join(entry.unwrap().file_name()), &secret).unwrap();
+    }
+    let moved = root.join("moved");
+    let stop = AtomicBool::new(false);
+    let shown = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                fs::rename(&schemas, &moved).unwrap();
+                symlink("../outside", &schemas).unwrap();
+                fs::remove_file(&schemas).unwrap();
+                fs::rename(&moved, &schemas).unwrap();
+            }
+        });
+        let shown = (0..500).any(|_| {
+            let registry = Registry::load_module(&root).unwrap();
+            let entity = registry.archetype("entity");
+            let schema = entity.and_then(|entity| entity.frontmatter_schema.as_deref());
+            report(&registry).contains(SECRET)
+                || schema.is_some_and(|schema| schema.to_string().contains(SECRET))
         });
         stop.store(true, Ordering::Relaxed);
         shown

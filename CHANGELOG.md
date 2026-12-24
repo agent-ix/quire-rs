@@ -15,6 +15,12 @@ bumps; once 1.0 ships, semver is strict.
   holds `path '<reference>' leaves the module root` (FR-013-AC-24 to AC-28).
 - A manifest key that is absolute, holds `..` or starts with a URL scheme is
   refused, also when it would end inside the root.
+- A directory with any entry named `manifest.yaml` is a module. A linked
+  manifest that ends at nothing or at a directory, and a manifest that is a pipe
+  or a directory, now fail the load where the module was reported as having no
+  manifest or was passed over (FR-013-AC-26, AC-31).
+- A refused `$ref` under the module's schema base quotes the `$ref` as written,
+  not the path derived from it (FR-013-AC-25).
 - An inline module and an object type handed to the extraction API read no
   `file:` URL (FR-013-AC-29). `compile_schema`, for a caller's own schema, reads
   them as before.

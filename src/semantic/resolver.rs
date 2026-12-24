@@ -479,7 +479,7 @@ struct Walk<'a> {
 
 /// Adds `doc` and every document it reaches to `documents`. Returns how many files
 /// the longest chain from `doc` on has.
-#[implements("FR-076-AC-27", "FR-069-AC-58")]
+#[implements("FR-076-AC-27", "FR-069-AC-58", "FR-013-AC-25")]
 fn walk(
     ctx: &Walk,
     doc: &Value,
@@ -583,9 +583,18 @@ fn walk(
                     ))
                 }
                 Some(Err(SiblingError::File(e))) => {
-                    let code = match e {
-                        ModuleFileError::Leaves { .. } => "semantic.data-schema-escape",
-                        ModuleFileError::Unreadable { .. } => "semantic.data-schema-missing",
+                    let (code, e) = match e {
+                        // The reader was given the path joined to the schema's
+                        // directory; a refusal quotes what the module wrote.
+                        ModuleFileError::Leaves { .. } => (
+                            "semantic.data-schema-escape",
+                            ModuleFileError::Leaves {
+                                reference: target.clone(),
+                            },
+                        ),
+                        e @ ModuleFileError::Unreadable { .. } => {
+                            ("semantic.data-schema-missing", e)
+                        }
                     };
                     return Err(SemanticFailure::error(code, "", format!("$ref {url}: {e}")));
                 }

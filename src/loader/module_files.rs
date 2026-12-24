@@ -140,6 +140,8 @@ fn follow_links(path: &Path) -> io::Result<PathBuf> {
     Ok(resolved)
 }
 
+/// The bytes of the regular file at `below`; anything else there is an error.
+#[implements("FR-013-AC-31")]
 fn read_file(root: &Path, below: &Path) -> io::Result<Vec<u8>> {
     let mut file = open_below(root, below)?;
     if !file.metadata()?.is_file() {
@@ -154,6 +156,7 @@ fn read_file(root: &Path, below: &Path) -> io::Result<Vec<u8>> {
 /// a part which has become a link since the path was resolved cannot reach a
 /// file outside.
 #[cfg(any(unix, windows))]
+#[implements("FR-013-AC-30")]
 fn open_below(root: &Path, below: &Path) -> io::Result<File> {
     let root = cap_std::fs::Dir::open_ambient_dir(root, cap_std::ambient_authority())?;
     let mut options = cap_std::fs::OpenOptions::new();
@@ -171,4 +174,41 @@ fn open_below(root: &Path, below: &Path) -> io::Result<File> {
 #[cfg(not(any(unix, windows)))]
 fn open_below(root: &Path, below: &Path) -> io::Result<File> {
     File::open(root.join(below))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    /// The state between the check of a path and its open: a directory on the
+    /// path has become a link to one outside the root.
+    #[trace("FR-013-AC-30")]
+    #[test]
+    fn a_directory_that_became_a_link_after_the_check_is_not_followed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("mod");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(root.join("schemas")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(root.join("schemas/a.json"), "inside").unwrap();
+        fs::write(outside.join("a.json"), "outside").unwrap();
+        let root = root.canonicalize().unwrap();
+        let below = Path::new("schemas/a.json");
+        assert_eq!(read_file(&root, below).unwrap(), b"inside");
+
+        fs::rename(root.join("schemas"), root.join("moved")).unwrap();
+        for target in [Path::new("../outside"), outside.as_path()] {
+            symlink(target, root.join("schemas")).unwrap();
+            // The link leads to the file by path, and not through the root.
+            assert_eq!(fs::read(root.join(below)).unwrap(), b"outside");
+            let read = read_file(&root, below);
+            assert!(read.is_err(), "{}: {read:?}", target.display());
+            fs::remove_file(root.join("schemas")).unwrap();
+        }
+    }
 }

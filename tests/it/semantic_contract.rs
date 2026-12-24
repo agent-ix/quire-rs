@@ -1638,6 +1638,29 @@ fn reference_form_refusals() {
             }),
             "semantic.data-schema-escape",
         ),
+        // Refused for what they are written as, though each stays inside.
+        (
+            "absolute",
+            Box::new(|m, root| {
+                let file = root.join("schemas/Entity.json").display().to_string();
+                entity_schema_ref(m).insert("schema".into(), file.into());
+            }),
+            "semantic.data-schema-escape",
+        ),
+        (
+            "url",
+            Box::new(|m, _| {
+                entity_schema_ref(m).insert("schema".into(), "file:schemas/Entity.json".into());
+            }),
+            "semantic.data-schema-escape",
+        ),
+        (
+            "backslash",
+            Box::new(|m, _| {
+                entity_schema_ref(m).insert("schema".into(), "\\schemas\\Entity.json".into());
+            }),
+            "semantic.data-schema-escape",
+        ),
         (
             "mixed",
             Box::new(|m, _| {
@@ -2092,18 +2115,21 @@ fn inline_parts_resolve_the_reference_form() {
         reasons(&registry)
     );
 
-    // A `..` key is an escape.
-    let text = String::from_utf8(manifest.clone())
-        .unwrap()
-        .replace("schemas/Entity.json", "../Entity.json");
-    let mut escaped = BTreeMap::new();
-    escaped.insert("../Entity.json".to_string(), entity);
-    let registry = Registry::from_inline_parts(text.as_bytes(), &escaped).unwrap();
-    assert!(
-        codes(&registry).contains(&"semantic.data-schema-escape".to_string()),
-        "{:?}",
-        reasons(&registry)
-    );
+    // A key that is not a plain relative path is an escape, even when the map
+    // holds it.
+    for key in ["../Entity.json", "/Entity.json", "file:Entity.json"] {
+        let text = String::from_utf8(manifest.clone())
+            .unwrap()
+            .replace("schemas/Entity.json", key);
+        let mut escaped = BTreeMap::new();
+        escaped.insert(key.to_string(), entity.clone());
+        let registry = Registry::from_inline_parts(text.as_bytes(), &escaped).unwrap();
+        assert!(
+            codes(&registry).contains(&"semantic.data-schema-escape".to_string()),
+            "{key}: {:?}",
+            reasons(&registry)
+        );
+    }
 }
 
 /// The golden table with an `abstract` flag and a `## Values` table.
