@@ -149,8 +149,11 @@ bumps; once 1.0 ships, semver is strict.
 - A Unity test that another supplied file or a helper of `main` registers is a test
   (FR-099-AC-24). A file that defines or undefines `RUN_TEST` itself registers nothing
   and gives a finding.
-- A C file with a test of the Unity fixture extension, `TEST(group, name)`, cannot be
-  read. It gives an `ExtractionUnavailable` finding for every change.
+- A C file that includes `unity_fixture.h` is read with the macros of the Unity fixture
+  extension: `TEST` and `IGNORE_TEST` give the tests `group.name`, and a change of a
+  `TEST_SETUP`, `TEST_TEAR_DOWN` or `TEST_GROUP_RUNNER` selects the tests of its group
+  (FR-051-AC-104, FR-099-AC-29). Without the include, a body under one of these macros
+  gives an `ExtractionUnavailable` finding.
 - A line that a test or linked symbol shares with other code is an unmapped change.
 - `impact::covered_language` names the language of a path that impact analysis covers.
 - An id on an exported TypeScript class or a first-line suite belongs to that symbol in

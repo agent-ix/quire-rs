@@ -307,12 +307,28 @@ fn own_tests<'a>(
 }
 
 /// The tests that run together with the Unity hook `symbol`, or `None` when it is
-/// not one: `main`, `setUp` or `tearDown` of a file with Unity tests, or a
-/// function that registers tests.
-#[implements("FR-099-AC-18", "FR-099-AC-24")]
+/// not one: `main`, `setUp` or `tearDown` of a file with Unity tests, a function
+/// that registers tests, or the setup, teardown or runner of a fixture group.
+#[implements("FR-099-AC-18", "FR-099-AC-24", "FR-099-AC-29")]
 pub(super) fn tests_of_hook<'a>(tree: &Tree<'a>, symbol: &Symbol) -> Option<BTreeSet<TestKey<'a>>> {
     if !is_c_family(symbol.language) || symbol.kind != SymbolKind::Function {
         return None;
+    }
+    if let Some(group) = fixture_group_of_hook(symbol) {
+        let tests: BTreeSet<TestKey> = tree
+            .read_files()
+            .flat_map(|(_, parts)| parts.symbols.iter().copied())
+            .filter(|test| {
+                test.kind == SymbolKind::TestFunction
+                    && test.language == SourceLanguage::C
+                    && test
+                        .qualified_name
+                        .split_once('.')
+                        .is_some_and(|(other, _)| other == group)
+            })
+            .map(|test| (test.path.as_str(), test.qualified_name.as_str()))
+            .collect();
+        return (!tests.is_empty()).then_some(tests);
     }
     let is_named = matches!(
         symbol.qualified_name.as_str(),
@@ -342,6 +358,20 @@ pub(super) fn tests_of_hook<'a>(tree: &Tree<'a>, symbol: &Symbol) -> Option<BTre
         )
         .collect();
     (!tests.is_empty()).then_some(tests)
+}
+
+/// The group of a Unity fixture hook, which extraction names `group.MACRO`.
+#[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
+fn fixture_group_of_hook(symbol: &Symbol) -> Option<&str> {
+    use crate::symbols::unity_fixture::HOOKS;
+    let (group, hook) = symbol.qualified_name.split_once('.')?;
+    (symbol.language == SourceLanguage::C && HOOKS.contains(&hook)).then_some(group)
+}
+
+/// A build without the C family grammars reads no fixture hook.
+#[cfg(not(any(feature = "c-symbols", feature = "cpp-symbols")))]
+fn fixture_group_of_hook(_: &Symbol) -> Option<&str> {
+    None
 }
 
 #[cfg(test)]

@@ -271,6 +271,11 @@ pub(super) fn with_tree<T>(file: &SourceFile, read: impl FnOnce(Node<'_>) -> T) 
     let unmarked = is_c_family(file.language).then(|| without_marks(source));
     #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
     let source = unmarked.as_deref().unwrap_or(source);
+    #[cfg(feature = "c-symbols")]
+    let headed = (file.language == SourceLanguage::C)
+        .then(|| crate::symbols::unity_fixture::without_macros(source));
+    #[cfg(feature = "c-symbols")]
+    let source = headed.as_deref().unwrap_or(source);
     #[cfg(feature = "csharp-symbols")]
     let readable = (file.language == SourceLanguage::Csharp)
         .then(|| crate::symbols::csharp::parse(source))

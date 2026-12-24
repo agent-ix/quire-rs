@@ -338,6 +338,7 @@ byte-identical JSON ordering and stable record ids.
 | FR-051-AC-101 | A `trace_tags.markers` or `trace_tags.implements` form for Java declares `syntax: java_annotation`; module load rejects a Java form without it, one with `comment`, and the syntax on a form of another language, naming the form. The candidate is one annotation as written, from its `@` to the end of its arguments, and the `pattern` must match all of it. It belongs to the one declaration of AC-100 whose modifiers hold it. A `markers` form binds it to a test and an `implements` form to any other declaration, never the reverse. A pattern that matches a part of an annotation binds nothing, and under `implements` it yields the `partial-implements-syntax-match` warning of FR-062-AC-25. An annotation inside another annotation, and one on a package, field, enum constant, record component, parameter, local variable, lambda parameter or type use, binds nothing, and neither does the same text in a comment, a string or a text block | Test |
 | FR-051-AC-102 | A Java file with a syntax error anywhere, a method body included, yields no symbol and no binding and is listed as unread (AC-81), because a missing `}` can hide the methods after it. A module import (`import module java.base;`) that starts its line is no error: the file is read as if the line were blank. Code that the grammar does not know, such as a statement before `super(...)`, is an error | Test |
 | FR-051-AC-103 | An optional property named `abstract` (`abstract?: T`) in a TypeScript type literal or in the body of an interface, inside a function or not, does not make the file unread, although the grammar reports an error there. A file with any other error in its declaration structure stays unread | Test |
+| FR-051-AC-104 | In a `.c` or `.h` file read as C that includes `unity_fixture.h` itself, the macros of the Unity fixture extension are read without expanding them. `TEST(group, name)` and `IGNORE_TEST(group, name)` at file level yield a `test_function` named `group.name`, the second marked ignored, with the comments and marks above it. `TEST_SETUP(group)`, `TEST_TEAR_DOWN(group)` and `TEST_GROUP_RUNNER(group)` yield a function named `group.` and the macro name. `TEST_GROUP(group);` yields nothing. Lines and columns are those of the source. A syntax error in a test body suppresses its `verifies` claim (AC-64). A macro that the file defines or undefines, or that stands in a conditional, yields no symbol and one diagnostic, reason `uncounted-test`. A use in any other shape, and every file without the include, is read as without this rule. | Test |
 
 > **CR note (PLAT-2537):** AC-73 and AC-74 are new, and AC-67 refers to them. An
 > export macro in a class head, `Q_OBJECT` in a class body, or an attribute macro
@@ -462,6 +463,9 @@ byte-identical JSON ordering and stable record ids.
 > **CR note (PLAT-2832, 2026-12-23):** An unnamed struct, union or enum that a
 > `typedef` defines is a container under the typedef name (AC-60), so a comment
 > above it binds (AC-61). It was listed nowhere and its mark was dropped.
+
+> **CR note (PLAT-2981, 2026-12-24):** AC-104 is new. A C file with the Unity fixture
+> macros `TEST(group, name)` was unreadable as a whole (AC-9).
 
 > **CR note (SWM-981):** C/C++ source support uses independent opt-in grammar
 > features, confines comment-form binding to parsed comment nodes, recognizes
