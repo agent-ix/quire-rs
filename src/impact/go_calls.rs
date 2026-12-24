@@ -42,6 +42,8 @@ struct Call<'a> {
     caller: Rc<SymbolKey>,
     line: usize,
     callee: Callee<'a>,
+    /// Whether the call stands outside every function declaration.
+    of_package: bool,
 }
 
 enum Callee<'a> {
@@ -161,6 +163,12 @@ pub(super) fn call_graph<'a>(tree: &Tree<'a>) -> CallerCallGraph<'a> {
                     reason,
                 } => (Vec::new(), written, name, reason),
             };
+            // No symbol holds a call of the package, so no edge can name its caller.
+            let (found, reason) = if call.of_package {
+                (Vec::new(), "package-level-call")
+            } else {
+                (found, reason)
+            };
             if found.is_empty() {
                 graph.unresolved.push(UnresolvedCall {
                     caller: Rc::clone(&call.caller),
@@ -243,8 +251,13 @@ fn read_file<'a>(
             _ => {}
         }
     }
+    let of_package = Rc::new(SymbolKey {
+        path: path.to_owned(),
+        name: "(package level)".to_owned(),
+    });
     for node in children(root) {
         if !matches!(node.kind(), "function_declaration" | "method_declaration") {
+            read_calls(node, source, &of_file, &of_package, true, &mut file.calls);
             continue;
         }
         let start = node.start_position();
@@ -254,7 +267,7 @@ fn read_file<'a>(
         });
         if let Some(symbol) = symbol {
             let caller = Rc::new(SymbolKey::from_symbol(symbol));
-            read_calls(node, source, &of_file, &caller, &mut file.calls);
+            read_calls(node, source, &of_file, &caller, false, &mut file.calls);
         }
     }
     file
@@ -269,16 +282,17 @@ fn import<'a>(spec: Node<'_>, source: &'a str) -> Option<Import<'a>> {
     })
 }
 
-/// Add every call in the body of `function`.
+/// Add every call below `declaration`.
 fn read_calls<'a>(
-    function: Node<'_>,
+    declaration: Node<'_>,
     source: &'a str,
     of_file: &Bindings<'a>,
     caller: &Rc<SymbolKey>,
+    of_package: bool,
     calls: &mut Vec<Call<'a>>,
 ) {
-    let bindings = bindings_of(function, source);
-    descend(function, (), |place, ()| {
+    let bindings = bindings_of(declaration, source);
+    descend(declaration, (), |place, ()| {
         let node = place.node();
         if node.kind() == "call_expression" {
             for callee in callees(node, source, &bindings, of_file) {
@@ -286,6 +300,7 @@ fn read_calls<'a>(
                     caller: Rc::clone(caller),
                     line: node.start_position().row + 1,
                     callee,
+                    of_package,
                 });
             }
         }

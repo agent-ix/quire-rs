@@ -101,9 +101,9 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
 /// hold a test, so that a language nobody thought of is reported and not passed over.
 #[implements("FR-099-AC-23")]
 pub(super) fn holds_no_tests(path: &str) -> bool {
-    const KINDS: [&str; 13] = [
+    const KINDS: [&str; 14] = [
         "md", "markdown", "adoc", "rst", "txt", "json", "toml", "lock", "csv", "svg", "css", "qsl",
-        "native",
+        "native", "mod",
     ];
     Path::new(path)
         .extension()

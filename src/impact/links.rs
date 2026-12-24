@@ -201,14 +201,20 @@ impl<'a> FileLinks<'a> {
             .collect()
     }
 
-    /// Whether a requirement link is expected on the symbol. Outside Rust the
-    /// suites, and what stands inside a test or a suite, are test code. No tag can
-    /// stay in a generated Go file.
+    /// Whether a requirement link is expected on the symbol. No tag can stay in a
+    /// generated Go file.
     #[implements("FR-099-AC-14", "FR-099-AC-18", "FR-099-AC-30")]
     pub(super) fn is_production(&self, at: usize) -> bool {
+        !self.is_generated_go && self.is_behaviour(at)
+    }
+
+    /// Whether the symbol holds behaviour of the product, in a generated file too.
+    /// Outside Rust the suites, and what stands inside a test or a suite, are test
+    /// code.
+    #[implements("FR-099-AC-14", "FR-099-AC-18", "FR-099-AC-30")]
+    pub(super) fn is_behaviour(&self, at: usize) -> bool {
         let symbol = self.symbol(at);
         symbol.kind.carries_implements()
-            && !self.is_generated_go
             && (symbol.language == SourceLanguage::Rust
                 || !(self.nesting.is_suite(at)
                     || self.nesting.is_in_test_code(at)

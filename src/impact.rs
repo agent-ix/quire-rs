@@ -1008,6 +1008,8 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
     };
     let mut selected: BTreeMap<(String, String), BTreeSet<ImpactReason>> = BTreeMap::new();
     let mut related = BTreeSet::new();
+    // Changed functions of generated files, which are not reported as unlinked.
+    let mut generated = BTreeSet::new();
     for tree in [&base_tree, &head_tree] {
         for diagnostic in tree.extraction.diagnostics.iter().filter(|diagnostic| {
             !files::is_kind_not_read(diagnostic)
@@ -1103,7 +1105,6 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                             .or_default()
                             .insert(reason);
                     };
-                    let is_unlinked = ids.is_empty() && links.is_production(at);
                     if is_test(symbol) {
                         // On the base side the test can be deleted, which is an
                         // outcome too: there is nothing to run.
@@ -1145,13 +1146,16 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                         }
                     } else if !ids.is_empty() {
                         settled.push(symbol);
-                    } else if is_unlinked {
+                    } else if links.is_production(at) {
                         report.findings.push(ImpactFinding::UnlinkedSymbol {
                             path: symbol.path.clone(),
                             symbol: symbol.qualified_name.clone(),
                             changed_lines: range,
                         });
                         settled.push(symbol);
+                    } else if links.is_behaviour(at) {
+                        // A generated function: callers are the only route to its tests.
+                        generated.insert((symbol.path.clone(), symbol.qualified_name.clone()));
                     }
                     let had_link = is_test(symbol) || !ids.is_empty();
                     if let Some(rest) =
@@ -1217,7 +1221,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
         // Without the extractor there is no Go symbol to search for.
         #[cfg(not(feature = "go-symbols"))]
         let go_calls = CallerCallGraph::new(".");
-        let unlinked: BTreeSet<(String, String)> = report
+        let mut unlinked: BTreeSet<(String, String)> = report
             .findings
             .iter()
             .filter_map(|finding| match finding {
@@ -1227,6 +1231,7 @@ pub fn analyze(input: ImpactInput<'_>) -> Result<ImpactReport, ImpactError> {
                 _ => None,
             })
             .collect();
+        unlinked.append(&mut generated);
         let mut searched = BTreeSet::new();
         // A function that the change only shortens is changed on the base side alone.
         let (in_head, in_base): (Vec<_>, Vec<_>) = report
