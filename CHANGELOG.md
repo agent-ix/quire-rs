@@ -55,6 +55,31 @@ bumps; once 1.0 ships, semver is strict.
   (FR-073-AC-14). Quire carries the text; a discharge consumer applies it. The
   public `Clause` struct gains the field `not_excludable`.
 
+### A trace marker binds from its test, not from its text (PLAT-2556)
+
+In Rust, Python and TypeScript a marker that was commented out, quoted in a
+string or docstring, or written on a function nested in a test backed a
+criterion, in every release up to 0.73.1. A declared marker now counts only
+where the language makes it a marker of that test (FR-051-AC-76 to AC-79), so a
+criterion can lose its backing and `coverage --strict` can fail where it passed.
+
+What to do: compare `coverage --json` before and after. For each criterion that
+lost its backing, write the marker on the test itself, as an attribute, a
+decorator or a call in its body. A comment form binds only from the comment
+block above a test, and only when its pattern or `template` writes the comment
+opener (`/// Trace: {ids}`). Other forms that changed:
+
+- A marker on a statement or nested item inside a Rust test, or inside a
+  function or class declared in a TypeScript test, no longer binds.
+- A `#[trace]` on a function that a `fuzz_target!` does not call by its bare
+  name no longer reaches the target.
+- A TypeScript member call is a marker only on a whole-module import name, and a
+  call with a computed argument is no marker.
+- An `rstest` or `wasm_bindgen_test` function is now a test, so an `implements`
+  attribute on it no longer binds.
+- A path-qualified attribute such as `#[ix_trace_rs::trace(..)]` now binds
+  (FR-051-AC-82), so backing can also appear.
+
 ### A module reads only files below its own root (PLAT-2562)
 
 - A `frontmatter_schema_ref`, `data_schema`, `record_validation` or `clause_sets`
@@ -67,6 +92,9 @@ bumps; once 1.0 ships, semver is strict.
   manifest that ends at nothing or at a directory, and a manifest that is a pipe
   or a directory, now fail the load where the module was reported as having no
   manifest or was passed over (FR-013-AC-26, AC-31).
+- No release up to 0.73.1 has this check, so a module could make Quire read a
+  file outside the module root. It was shown with `quire` 0.54.3 and with builds
+  of 0.58.0 and of 0.59.0 made before the fix.
 - A refused `$ref` under the module's schema base quotes the `$ref` as written,
   not the path derived from it (FR-013-AC-25).
 - An inline module and an object type handed to the extraction API read no
@@ -232,8 +260,8 @@ PLAT-2537).
 - An unnamed `typedef struct { … } name_t;`, and the same for a union or enum, is
   a container named `name_t`, so a trace mark above it binds (FR-051-AC-60,
   FR-051-AC-61, PLAT-2832). It was listed nowhere and its mark was dropped.
-- A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every build
-  and language but shell it overflowed the stack and ended the process, and nothing
+- A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In every
+  release up to 0.73.1, in every build and language but shell, it overflowed the stack and ended the process, and nothing
   was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
   about 1,200 chained calls (`b.a().a()`) or `else if` branches in TypeScript and
   Rust, and 2,400 operators, brackets or parentheses; 1,460 `else if` branches or

@@ -390,3 +390,32 @@ fn a_subunit_is_named_under_its_parent() {
     assert_eq!(extraction.diagnostics, Vec::new());
     assert_eq!(listed(&extraction), [("P.Q", SymbolKind::Function)]);
 }
+
+#[trace("FR-051-AC-75")]
+#[test]
+fn a_deeply_nested_file_is_read_on_a_small_stack() {
+    let run = || {
+        let n = 20_000;
+        let blocks = format!(
+            "procedure P is\nbegin\n{}null;\n{}end P;\n",
+            "begin\n".repeat(n),
+            "end;\n".repeat(n)
+        );
+        let brackets = format!(
+            "procedure P is\n   X : Integer := {}1{};\nbegin\n   null;\nend P;\n",
+            "(".repeat(n),
+            ")".repeat(n)
+        );
+        for source in [blocks, brackets] {
+            let extraction = extract("p.adb", &source);
+            assert_eq!(extraction.diagnostics, []);
+            assert_eq!(listed(&extraction)[0].0, "P");
+        }
+    };
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(run)
+        .expect("a thread")
+        .join()
+        .expect("the deep files are read");
+}
