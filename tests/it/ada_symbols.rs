@@ -194,6 +194,54 @@ fn a_routine_a_test_caller_creates_is_a_test() {
     );
 }
 
+/// A test package with one tagged procedure, registered by `registration`
+/// after the declarations of `context`.
+fn registered(context: &str, registration: &str) -> SymbolExtraction {
+    let source = format!(
+        "package body Suite is\n\n{context}\n\n   --  Verifies: FR-001-AC-1\n   procedure Check (T : in out Fixture) is\n   begin\n      null;\n   end Check;\n\n   procedure Register is\n   begin\n      {registration}\n   end Register;\n\nend Suite;\n"
+    );
+    let extraction = extract("tests/suite.adb", &source);
+    assert_eq!(extraction.diagnostics, Vec::new(), "{source}");
+    extraction
+}
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn a_test_caller_of_any_name_registers_a_test() {
+    let extraction = registered(
+        "   package Runner is new AUnit.Test_Caller (Fixture);",
+        "Result.Add_Test (Runner.Create (\"a\", Check\x27Access));",
+    );
+    assert_eq!(verified(&extraction), [pair("Suite.Check", "FR-001-AC-1")]);
+}
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn a_plain_create_of_a_used_test_caller_registers_a_test() {
+    let caller = "   package Caller is new AUnit.Test_Caller (Fixture);";
+    let call = "Result.Add_Test (Create (\"a\", Check\x27Access));";
+    let extraction = registered(&format!("{caller}\n   use Caller;"), call);
+    assert_eq!(verified(&extraction), [pair("Suite.Check", "FR-001-AC-1")]);
+    // Without the `use` clause a plain `Create` is some other subprogram.
+    assert_eq!(verified(&registered(caller, call)), Vec::new());
+}
+
+#[trace("FR-051-AC-84", "FR-051-AC-85")]
+#[test]
+fn unchecked_and_unrestricted_access_register_a_test() {
+    for attribute in ["Unrestricted_Access", "Unchecked_Access"] {
+        let extraction = registered(
+            "",
+            &format!("Register_Routine (T, Check\x27{attribute}, \"a\");"),
+        );
+        assert_eq!(
+            verified(&extraction),
+            [pair("Suite.Check", "FR-001-AC-1")],
+            "{attribute}"
+        );
+    }
+}
+
 #[trace("FR-051-AC-84", "FR-051-AC-85")]
 #[test]
 fn tasks_stubs_renamings_and_instantiations_are_read_and_implement() {
