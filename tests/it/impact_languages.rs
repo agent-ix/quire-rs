@@ -704,13 +704,19 @@ fn a_rust_call_does_not_resolve_to_another_language() {
     assert_eq!(search.linked_callers[0].symbol, "caller");
 }
 
-#[trace("FR-099-AC-8", "FR-099-AC-17")]
+#[trace("FR-099-AC-8", "FR-099-AC-17", "FR-099-AC-26")]
 #[test]
 fn a_file_that_was_not_analyzed_is_told_apart_from_one_without_findings() {
     use FileAnalysisStatus::{
         Analyzed, PartlyAnalyzed, SourceNotSupplied, UncoveredLanguage, Unreadable,
     };
-    let cases: [(&str, Option<&str>, FileAnalysisStatus, Option<&str>); 8] = [
+    let cases: [(&str, Option<&str>, FileAnalysisStatus, Option<&str>); 9] = [
+        (
+            "src/a.adb",
+            Some("procedure A is\nbegin\n   null;\nend A;\n"),
+            UncoveredLanguage,
+            Some("ada"),
+        ),
         ("src/a.py", Some("X = 1\n"), Analyzed, Some("python")),
         (
             "scripts/a.sh",

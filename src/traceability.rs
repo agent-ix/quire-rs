@@ -57,6 +57,9 @@ pub enum SourceLanguage {
     Qsl,
     /// Lean 4 `.lean` source.
     Lean,
+    /// Ada or SPARK source (`.ads`/`.adb`), when the Ada adapter feature is
+    /// enabled.
+    Ada,
 }
 
 impl SourceLanguage {
@@ -71,6 +74,7 @@ impl SourceLanguage {
             Self::Shell => "shell",
             Self::Qsl => "qsl",
             Self::Lean => "lean",
+            Self::Ada => "ada",
         }
     }
 }
@@ -1850,6 +1854,7 @@ impl<'de> Deserialize<'de> for TraceMarkerForm {
                             | SourceLanguage::Qsl
                             | SourceLanguage::C
                             | SourceLanguage::Cpp
+                            | SourceLanguage::Ada
                     ) =>
             {
                 Some(TraceMarkerSyntax::Comment)

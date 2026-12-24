@@ -198,6 +198,8 @@ typescript-symbols = ["dep:quire-code-extraction", "quire-code-extraction/typesc
 c-symbols = ["dep:quire-code-extraction", "quire-code-extraction/c"]
 cpp-symbols = ["dep:quire-code-extraction", "quire-code-extraction/cpp"]
 shell-symbols = ["dep:quire-code-extraction", "quire-code-extraction/bash"]
+# The Ada and SPARK adapter (FR-051 Ada adapter), opt-in like C and C++.
+ada-symbols = ["dep:quire-code-extraction", "quire-code-extraction/ada"]
 # Keep the Lean grammar off the filesystem-free wasm build.
 # Measurement-only. Re-enables the `ac:no-observable-outcome` check CR-014
 # retired, so it can be re-measured over the corpus with the mechanical fixes
