@@ -872,7 +872,19 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                     out.push(scope.symbol_at(anchor, name, SymbolKind::Function, false));
                 }
             }
+            // What a nested declaration encloses is its own code (AC-77).
+            "class" => inside.test = None,
+            "assignment_expression"
+            | "augmented_assignment_expression"
+            | "assignment_pattern"
+            | "object_assignment_pattern"
+                if binds_a_function_or_class(node, "right") =>
+            {
+                inside.test = None
+            }
+            "pair" if binds_a_function_or_class(node, "value") => inside.test = None,
             "method_definition" => {
+                inside.test = None;
                 if let Some(name) = method_name(node, source).filter(|n| n != "constructor") {
                     let name = scope.qualify(&name);
                     let mut symbol = scope.symbol_at(place, name, SymbolKind::Function, false);
@@ -947,14 +959,14 @@ fn names_a_function_or_class(declarator: Node) -> bool {
     let named = declarator
         .child_by_field_name("name")
         .is_some_and(|name| name.kind() == "identifier");
-    named
-        && declarator
-            .child_by_field_name("value")
-            .is_some_and(|value| {
-                value.kind() == "class"
-                    || is_function_value(value)
-                    || wrapper_chain(value).is_some()
-            })
+    named && binds_a_function_or_class(declarator, "value")
+}
+
+/// Whether `field` of `node` is a function, a class or a wrapped function.
+fn binds_a_function_or_class(node: Node, field: &str) -> bool {
+    node.child_by_field_name(field).is_some_and(|value| {
+        value.kind() == "class" || is_function_value(value) || wrapper_chain(value).is_some()
+    })
 }
 
 /// Mint a symbol for every `const`/`let`/`var` declarator in `decl` whose

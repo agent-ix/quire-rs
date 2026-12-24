@@ -1356,6 +1356,16 @@ fn outside_marker_ids(
             .find(|s| is_module(s))
             .map_or(file.path.as_str(), |s| s.qualified_name.as_str());
 
+        // A marker on one of these binds to the fuzz target (AC-77).
+        #[cfg(feature = "rust-symbols")]
+        let helpers = if symbols.iter().any(|s| s.kind == SymbolKind::FuzzTarget) {
+            super::rust::fuzz_helper_lines(&file.source)
+        } else {
+            BTreeSet::new()
+        };
+        #[cfg(not(feature = "rust-symbols"))]
+        let helpers = BTreeSet::<usize>::new();
+
         let mut owned = Owned::new();
         claim(
             &mut owned,
@@ -1403,7 +1413,7 @@ fn outside_marker_ids(
                     if implements_read.contains(&(symbol.id.as_str(), normalized)) {
                         continue;
                     }
-                    let kind = if symbol.kind.binds_trace_ids() {
+                    let kind = if symbol.kind.binds_trace_ids() || helpers.contains(&symbol.line) {
                         OutsideMarkerOwner::Evidence
                     } else {
                         OutsideMarkerOwner::Production(symbol.kind)
@@ -2658,7 +2668,7 @@ fn opens_comment_line(
 }
 
 /// Whether the template that `marker` declares writes a comment of `language`.
-fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool {
+pub(crate) fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguage) -> bool {
     let openers: &[&str] = match language {
         SourceLanguage::Python => &["#"],
         SourceLanguage::Ada => &["--"],

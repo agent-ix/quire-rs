@@ -7,8 +7,8 @@ use ix_trace_rs::implements;
 use crate::symbols::call_marks::{CallFinding, CallProblem};
 use crate::symbols::shell_trace::{ShellFinding, FUNCTION_NOT_EVIDENCE, OUTSIDE_ENTRY_PATHS};
 use crate::symbols::trace::{
-    quoted_id_list, BindingCensus, FormalizesFindingKind, LegacyImplementsUse, OutsideMarkerId,
-    OutsideMarkerOwner, SymbolGraph,
+    quoted_id_list, writes_a_comment, BindingCensus, FormalizesFindingKind, LegacyImplementsUse,
+    OutsideMarkerId, OutsideMarkerOwner, SymbolGraph,
 };
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax, TraceabilityModel};
 
@@ -217,16 +217,25 @@ pub(super) fn outside_marker_diagnostics(
                 .find(|form| form.language == finding.language)?;
             let ids = quoted_id_list(std::slice::from_ref(&finding.trace_id));
             let render = |template: &str| template.replace("{ids}", &ids);
+            // A comment form reads its ids bare (FR-051-AC-49, AC-78).
+            let comment = writes_a_comment(marker, finding.language);
             let here = format!(
                 "`{}` is written in a comment or docstring on `{}` at {}:{}",
                 finding.trace_id, finding.symbol, finding.path, finding.line
             );
             let (instruction, value) = match finding.owner {
-                OutsideMarkerOwner::Evidence => match marker.template.as_deref().map(render) {
-                    Some(text) => (
-                        format!("a comment never binds; write `{text}` on the test instead"),
-                        text,
-                    ),
+                OutsideMarkerOwner::Evidence => match marker.template.as_deref() {
+                    Some(template) if comment => {
+                        let text = template.replace("{ids}", &finding.trace_id);
+                        (format!("write `{text}` on the test instead"), text)
+                    }
+                    Some(template) => {
+                        let text = render(template);
+                        (
+                            format!("a comment never binds; write `{text}` on the test instead"),
+                            text,
+                        )
+                    }
                     None => (
                         format!(
                             "a comment never binds; write the module's `{}` marker on the test instead",

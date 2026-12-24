@@ -698,3 +698,56 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
         assert_eq!(gaps_of(load_repo(&spec)), [gap("sensor.md"), gap("shared")]);
     }
 }
+
+#[test]
+#[trace("FR-103-AC-11")]
+fn unread_paths_of_a_walk_below_the_repository_root_are_written_from_it() {
+    let manifest = MANIFEST.replace(
+        "traceability:\n",
+        "traceability:\n  exclude: ['spec/fixtures/**']\n",
+    );
+    let registry = registry(&manifest);
+    let modules = PathQueryModules::from_registry(&registry);
+    let gaps = |files: &[(&str, &str)]| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let spec = Spec::from_members(vec![CorpusMember {
+            identity: Some("acme/turbine".to_owned()),
+            load: load_repo(&dir.path().join("spec")),
+        }])
+        .unwrap();
+        let snapshots = [SnapshotMember {
+            repo: "acme/turbine".to_owned(),
+            revision: "production-2".to_owned(),
+            coverage: Coverage::Complete,
+        }];
+        let corpus = PathQueryCorpus::from_spec(&spec, &registry, &snapshots).unwrap();
+        let mut input = request_body();
+        input["members"][0]["revision"] = json!("production-2");
+        input["seeds"] = json!(["ix://acme/turbine/NODE"]);
+        input["steps"] = json!([]);
+        let report = query_paths(Some(&corpus), &modules, &request(&input)).unwrap();
+        report
+            .gaps
+            .into_iter()
+            .filter(|gap| gap.code == GapCode::PartialSource)
+            .map(|gap| gap.reference.unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let node = (
+        "spec/node.md",
+        "---\nid: NODE\nobject: node\ntype: node\n---\n",
+    );
+    let broken = "---\nid: LOST\n";
+    let excluded = ("spec/fixtures/broken.md", broken);
+    let kept = ("spec/broken.md", broken);
+    assert_eq!(gaps(&[node, excluded]), Vec::<String>::new());
+    assert_eq!(gaps(&[node, excluded, kept]), ["spec/broken.md"]);
+    // With no document loaded the path is still written from the repository.
+    assert_eq!(gaps(&[excluded, kept]), ["spec/broken.md"]);
+}

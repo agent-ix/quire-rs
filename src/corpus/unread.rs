@@ -319,8 +319,8 @@ fn is_number(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The kinds of artifact id that a corpus uses, or `None` when no module
-/// declares one. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
+/// The kinds of artifact id that a corpus uses, or `None` when it uses none: no
+/// module declares one and no loaded document has a numbered id. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
 /// without frontmatter is only a name.
 struct IdKinds<'a>(Option<BTreeSet<&'a str>>);
 
@@ -331,13 +331,10 @@ impl<'a> IdKinds<'a> {
             .flat_map(Registry::active_archetypes)
             .filter_map(|archetype| pattern_kind(archetype.carry_over.id_pattern.as_deref()?))
             .collect();
-        if kinds.is_empty() {
-            return Self(None);
-        }
         for document in view.documents() {
             kinds.extend(id_kind(&document.id));
         }
-        Self(Some(kinds))
+        Self((!kinds.is_empty()).then_some(kinds))
     }
 
     fn has(&self, id: &str) -> bool {
@@ -596,7 +593,7 @@ mod tests {
         for pattern in ["", "FR", "-{next}", "{id}-{next}", "{next:03d}"] {
             assert_eq!(pattern_kind(pattern), None, "{pattern}");
         }
-        // No module declares an id pattern: the shape decides.
+        // The corpus uses no kind at all: the shape decides.
         let any = IdKinds(None);
         assert!(any.has("StR-2"));
         assert!(!any.has("Step-2"));

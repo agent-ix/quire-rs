@@ -1169,3 +1169,25 @@ fn each_unread_source_file_is_named_by_every_report() {
     let good = serde_json::to_value(reports(repository(|_| {}).path()).0).expect("json");
     assert_eq!(good.get("unread_sources"), None);
 }
+
+#[trace("FR-024-AC-14")]
+#[test]
+fn without_an_id_pattern_the_loaded_documents_say_which_kinds_count() {
+    let unread = |files: &[(&str, &str)]| {
+        let dir = TempDir::new().expect("tempdir");
+        for (path, text) in files {
+            write(dir.path(), path, text);
+        }
+        Spec::from_path(&dir.path().join("spec"))
+            .unread_documents(None, &[dir.path()])
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect::<Vec<_>>()
+    };
+    let loaded = ("spec/FR-001.md", "---\nid: FR-001\n---\n# FR-001\n");
+    let standard = ("spec/ISO-9001.md", "# ISO-9001\n");
+    let lost = ("spec/FR-002.md", "# FR-002\n");
+    assert_eq!(unread(&[loaded, standard, lost]), ["spec/FR-002.md"]);
+    // Nothing was read: there is no kind to compare with, and no silence.
+    assert_eq!(unread(&[lost]), ["spec/FR-002.md"]);
+}

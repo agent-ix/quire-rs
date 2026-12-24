@@ -853,6 +853,26 @@ fn a_typescript_call_in_a_nested_declaration_binds_nothing() {
             &[],
         ),
         (
+            "assigned later",
+            "it(\"a\", () => { let h; h = () => { trace(\"FR-001-AC-1\"); }; });\n",
+            &[],
+        ),
+        (
+            "object property",
+            "it(\"a\", () => { run({ m: () => { trace(\"FR-001-AC-1\"); } }); });\n",
+            &[],
+        ),
+        (
+            "constructor of an unnamed class",
+            "it(\"a\", () => { new (class { constructor() { trace(\"FR-001-AC-1\"); } })(); });\n",
+            &[],
+        ),
+        (
+            "default of a parameter",
+            "it(\"a\", () => { run((h = () => trace(\"FR-001-AC-1\")) => 1); });\n",
+            &[],
+        ),
+        (
             "callback",
             "it(\"a\", () => { run(() => trace(\"FR-001-AC-1\")); });\n",
             &[("a", "FR-001-AC-1")],
@@ -919,4 +939,84 @@ fn a_commented_out_or_quoted_marker_backs_no_criterion() {
         .map(|found| found.message.as_str())
         .collect();
     assert_eq!(advised.len(), 4, "{advised:?}");
+}
+
+#[trace("FR-051-AC-78", "FR-051-AC-79")]
+#[test]
+fn a_python_comment_above_the_first_statement_of_a_block_is_read() {
+    let one: &[(&str, &str)] = &[("TestA::test_first", "FR-001-AC-1")];
+    let cases: &[Case] = &[
+        (
+            "first method of a class",
+            "class TestA:\n    # trace: FR-001-AC-1\n    def test_first(self):\n        pass\n",
+            one,
+        ),
+        (
+            "first method, decorated",
+            "class TestA:\n    # trace: FR-001-AC-1\n    @slow\n    def test_first(self):\n        pass\n",
+            one,
+        ),
+        (
+            "trailing a decorator",
+            "class TestA:\n    @slow  # trace: FR-001-AC-1\n    def test_first(self):\n        pass\n",
+            one,
+        ),
+        (
+            "first statement of an if block",
+            "if True:\n    # trace: FR-001-AC-1\n    def test_b():\n        pass\n",
+            &[("test_b", "FR-001-AC-1")],
+        ),
+        (
+            "trailing the class header",
+            "class TestA:  # trace: FR-001-AC-1\n    def test_first(self):\n        pass\n",
+            &[],
+        ),
+    ];
+    assert_claims(comment_forms, "tests/test_a.py", cases);
+}
+
+#[trace("FR-051-AC-22", "FR-051-AC-49")]
+#[test]
+fn the_advisory_names_a_line_that_binds() {
+    let advised = |markers: Vec<Value>, source: &str| -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let tests = dir.path().join("tests");
+        std::fs::create_dir_all(&tests).unwrap();
+        std::fs::write(tests.join("a.rs"), source).unwrap();
+        let registry = registry(markers);
+        let graph = bind(
+            &quire_rs::symbols::extract_tree(&tests),
+            registry.traceability().unwrap(),
+        );
+        let report = quire_rs::coverage::compute(
+            &Spec::from_path(dir.path()),
+            &registry,
+            &graph,
+            dir.path(),
+        )
+        .unwrap();
+        report
+            .diagnostics
+            .into_iter()
+            .filter(|found| found.reason == REASON)
+            .map(|found| found.message)
+            .collect()
+    };
+    // A marker on a function that a fuzz target calls binds to the target.
+    let helper = advised(
+        quoted_forms(),
+        "// #[trace(\"FR-001-AC-1\")]\nfn helper(d: &[u8]) {}\nfuzz_target!(|data: &[u8]| helper(data));\n",
+    );
+    assert_eq!(helper.len(), 1, "{helper:?}");
+    assert!(
+        helper[0].contains("write `MARK(\"FR-001-AC-1\")` on the test"),
+        "{helper:?}"
+    );
+    // A comment template is written with a bare id.
+    let comment = advised(templated_forms(), "// FR-001-AC-1\n#[test]\nfn t() {}\n");
+    assert_eq!(comment.len(), 1, "{comment:?}");
+    assert!(
+        comment[0].ends_with("; write `/// Trace: FR-001-AC-1` on the test instead"),
+        "{comment:?}"
+    );
 }

@@ -1066,6 +1066,51 @@ fn marks_a_test(attribute: &super::SourceAttribute) -> bool {
     TEST_ATTRIBUTES.contains(&name)
 }
 
+/// The lines of the file-level functions whose markers the fuzz target takes
+/// (FR-051-AC-22, AC-77).
+#[implements("FR-051-AC-22")]
+pub(super) fn fuzz_helper_lines(source: &str) -> BTreeSet<usize> {
+    let Ok(parsed) = parse_file(Language::Rust, "<source>", source) else {
+        return BTreeSet::new();
+    };
+    let root = parsed.root_node();
+    let mut cursor = root.walk();
+    let Some(target) = root
+        .named_children(&mut cursor)
+        .find(|child| is_fuzz_target(*child, source))
+    else {
+        return BTreeSet::new();
+    };
+    let called = called_names(target, source);
+    let (mut lines, mut test) = (BTreeSet::new(), false);
+    let mut cursor = root.walk();
+    for child in root.named_children(&mut cursor) {
+        match child.kind() {
+            "attribute_item" => test |= marks_a_test(&marker_node(source, child)),
+            "line_comment" | "block_comment" => {}
+            kind => {
+                if kind == "function_item"
+                    && !test
+                    && field_text(child, "name", source)
+                        .is_some_and(|name| called.contains(name.as_str()))
+                {
+                    lines.insert(child.start_position().row + 1);
+                }
+                test = false;
+            }
+        }
+    }
+    lines
+}
+
+/// Whether `statement` is a `fuzz_target!` invocation.
+fn is_fuzz_target(statement: Node, source: &str) -> bool {
+    macro_invocation(statement)
+        .and_then(|invocation| invocation.child_by_field_name("macro"))
+        .and_then(|name| name.utf8_text(source.as_bytes()).ok())
+        == Some("fuzz_target")
+}
+
 /// The outer attributes and comments of a fuzz target (FR-051-AC-77, AC-78):
 /// those that stand at file level before `target` and belong to no other
 /// symbol, and those of each file-level function, not itself a test, that the

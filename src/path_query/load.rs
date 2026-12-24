@@ -13,7 +13,7 @@ use super::wire::{
     normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
 };
 use crate::corpus::resolve::extract_target_id;
-use crate::corpus::unread::unread_in;
+use crate::corpus::unread::{unread_in, unread_input};
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
 use crate::registry::Registry;
@@ -141,6 +141,10 @@ impl<'a> OccurrenceLoader<'a> {
                 .then(|| document.path.ancestors().nth(depth))
                 .flatten()
         });
+        let root = root.map(repository_root).or_else(|| {
+            let entry = view.load_diagnostics().iter().find_map(unread_input)?;
+            Some(repository_root(entry.path.parent()?))
+        });
         let mut unread: BTreeSet<String> =
             unread_in(&view, Some(self.registry), root.unwrap_or(Path::new("")))
                 .into_iter()
@@ -223,6 +227,16 @@ impl<'a> OccurrenceLoader<'a> {
         }
         self.unread.insert(snapshot.repo.clone(), unread);
     }
+}
+
+/// The nearest directory at or above `walked` that holds `.git`, else `walked`:
+/// what the model's `exclude` globs and the paths of a report are written from.
+#[implements("FR-103-AC-11")]
+fn repository_root(walked: &Path) -> &Path {
+    walked
+        .ancestors()
+        .find(|directory| directory.join(".git").symlink_metadata().is_ok())
+        .unwrap_or(walked)
 }
 
 struct SourceDocument<'a> {
