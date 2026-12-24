@@ -15,6 +15,18 @@ bumps; once 1.0 ships, semver is strict.
   (FR-051-AC-86). A build without the feature reports Ada as unavailable. Impact analysis
   does not cover Ada and reports a changed Ada file as `uncovered_language`.
 
+### A `section_body` value keeps its subsections (PLAT-2902)
+
+- A `section_body` locator reads to the next heading of the same or a higher level
+  (FR-011-AC-24). It stopped at the first deeper heading, so an authored subsection was
+  absent from the extraction record with no diagnostic. A section with no deeper
+  heading reads as before.
+- The wider value is what `extract`, the record checks and the `matches`, `choices`,
+  `id_pattern` and `regex` rules of that locator see.
+- A required section whose text is all under deeper headings now passes. One that holds
+  only heading lines is `empty`, and one whose only text is placeholder is
+  `placeholder` (FR-032-AC-15).
+
 ### Change impact analysis (PLAT-2528)
 
 - `impact::analyze` covers TypeScript (`.ts`, `.tsx`), Python (`.py`), C and C++ as

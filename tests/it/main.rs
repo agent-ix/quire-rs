@@ -100,6 +100,7 @@ mod required_relations_to_where;
 mod required_relations_when_any;
 mod required_relations_where;
 mod robustness;
+mod section_bodies;
 mod section_tables;
 mod semantic_boundary;
 mod semantic_bundle;
