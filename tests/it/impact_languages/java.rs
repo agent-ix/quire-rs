@@ -83,6 +83,8 @@ mod with_extractor {
         for inherited in [
             "public abstract class T { @Test void t() { } }\n",
             "interface T { @Test default void t() { } }\n",
+            "abstract class T { @Nested class In { @Test void t() { } } }\n",
+            "interface T { @Nested class In { @Test void t() { } } }\n",
         ] {
             assert_eq!(filter(inherited), TestFilter::Inexpressible, "{inherited}");
         }
@@ -101,6 +103,36 @@ mod with_extractor {
         for (class, other, is_shared) in [
             (open, derived, true),
             (&base, "", true),
+            (&contract, bound, true),
+            (open, "", false),
+        ] {
+            // Only the line in the body of the test changed.
+            let report = run_with(
+                verifies_forms(),
+                &[],
+                &[("test/Rig.java", class), ("test/FastRig.java", other)],
+                head_lines("test/Rig.java", 6, 6),
+                None,
+            );
+            assert_eq!(selected(&report).len(), 1, "{report:?}");
+            let mut findings = report.findings.iter();
+            let shared = findings.any(|f| matches!(f, ImpactFinding::SharedTestCodeChanged { .. }));
+            assert_eq!(shared, is_shared, "{class}{other}");
+            assert_eq!(report.selection_complete, !is_shared, "{report:?}");
+        }
+    }
+
+    #[trace("FR-099-AC-28", "FR-099-AC-25")]
+    #[test]
+    fn a_nested_test_under_a_base_type_is_not_a_complete_selection() {
+        let open = "package plant;\npublic class Rig {\n  @Nested class In {\n    @Test\n    void starts() {\n      on();\n    }\n  }\n}\n";
+        let base = open.replace("public class", "abstract class");
+        let contract = open.replace("public class", "interface");
+        let derived = "package plant;\nclass FastRig extends Rig { }\n";
+        let bound = "package plant;\nclass FastRig implements Rig { }\n";
+        for (class, other, is_shared) in [
+            (open, derived, true),
+            (&base, derived, true),
             (&contract, bound, true),
             (open, "", false),
         ] {

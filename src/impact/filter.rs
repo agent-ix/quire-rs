@@ -145,8 +145,8 @@ fn has_fixture_arguments(class: &Symbol) -> bool {
 }
 
 /// The filter of a Java test, with the binary name of its class: `$` joins nested
-/// classes. A test of an abstract class or an interface runs only in the classes
-/// based on it, so no filter names it.
+/// classes. A test in an abstract class or an interface, also in a class nested in
+/// one, runs only in the classes based on that type, so no filter names it.
 fn java_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
     let holder_of = |symbol: &Symbol| {
         let mut holders = tree.named(&test.path, symbol.container.as_deref()?);
@@ -154,17 +154,21 @@ fn java_filter(tree: &Tree, test: &Symbol) -> Option<TestFilter> {
     };
     let class = holder_of(test)?;
     let (_, method) = test.qualified_name.rsplit_once('.')?;
-    let is_inherited = tree
-        .declaration(class)
-        .split_whitespace()
-        .take_while(|word| !matches!(*word, "class" | "record" | "enum"))
-        .any(|word| matches!(word, "abstract" | "interface"));
-    if is_inherited {
-        return None;
-    }
+    let is_inherited = |class: &Symbol| {
+        tree.declaration(class)
+            .split_whitespace()
+            .take_while(|word| !matches!(*word, "class" | "record" | "enum"))
+            .any(|word| matches!(word, "abstract" | "interface"))
+    };
     let mut nested = String::new();
     let mut at = class;
-    while at.container.is_some() {
+    loop {
+        if is_inherited(at) {
+            return None;
+        }
+        if at.container.is_none() {
+            break;
+        }
         let (_, name) = at.qualified_name.rsplit_once('.')?;
         nested = format!("${name}{nested}");
         at = holder_of(at)?;

@@ -251,14 +251,20 @@ impl<'a> FileLinks<'a> {
     #[implements("FR-099-AC-25", "FR-099-AC-27", "FR-099-AC-28")]
     pub(super) fn is_inherited(&self, at: usize) -> bool {
         let language = self.symbol(at).language;
-        self.nesting.suite_of(at).is_some_and(|suite| {
-            let class = self.symbol(suite);
-            match language {
-                SourceLanguage::Python => self.tree.classes().is_named(class.bare_name()),
-                SourceLanguage::Csharp | SourceLanguage::Java => is_base_class(self.tree, class),
-                _ => false,
-            }
-        })
+        let mut suites = std::iter::successors(self.nesting.suite_of(at), |suite| {
+            self.nesting.suite_of(*suite)
+        });
+        match language {
+            SourceLanguage::Python => suites
+                .next()
+                .is_some_and(|at| self.tree.classes().is_named(self.symbol(at).bare_name())),
+            SourceLanguage::Csharp => suites
+                .next()
+                .is_some_and(|at| is_base_class(self.tree, self.symbol(at))),
+            // JUnit runs a `@Nested` class in every class based on one around it.
+            SourceLanguage::Java => suites.any(|at| is_base_class(self.tree, self.symbol(at))),
+            _ => false,
+        }
     }
 
     /// Whether `range` touches a line of the shared test code at `at` that is not
