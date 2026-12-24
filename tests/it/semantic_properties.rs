@@ -114,7 +114,9 @@ fn golden_fence_extracts_to_identical_fields() {
 }
 
 fn artifact(properties_body: &str) -> String {
-    format!("---\nid: FR-900\ntitle: Thing\nobject: entity\n---\n# FR-900: Thing\n\n## Properties\n\n{properties_body}\n\n## Notes\n\nprose\n")
+    format!(
+        "---\nid: FR-900\ntitle: Thing\nobject: entity\n---\n# FR-900: Thing\n\n## Properties\n\n{properties_body}\n\n## Notes\n\nprose\n"
+    )
 }
 
 #[trace("FR-070-AC-3")]
@@ -138,7 +140,9 @@ fn both_forms_and_duplicate_sections_are_refused() {
             .map(|l| l as usize)
     );
 
-    let mixed = artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n\n- name: str — display name\n");
+    let mixed = artifact(
+        "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n\n- name: str — display name\n",
+    );
     let out = extract_fields(&mixed, &context("mixed.md", bundle()));
     assert_eq!(out.availability.reason.as_deref(), Some("both-forms"));
     assert_eq!(out.diagnostics[0].code, "semantic.properties-both-forms");
@@ -288,7 +292,12 @@ fn type_cells() {
         Some("unknown-token")
     );
     // Empty index: explicit reason.
-    let out = extract_fields(&artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | ConfigVersion | 1 | |"), &context("e.md", BundleIndex::default()));
+    let out = extract_fields(
+        &artifact(
+            "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | ConfigVersion | 1 | |",
+        ),
+        &context("e.md", BundleIndex::default()),
+    );
     assert_eq!(
         out.diagnostics[0].reason.as_deref(),
         Some("no-bundle-index")
@@ -303,7 +312,12 @@ fn type_cells() {
         id: "FR-099".into(),
         names: vec!["ConfigVersion".into()],
     });
-    let out = extract_fields(&artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | ConfigVersion | 1 | |"), &context("a.md", index));
+    let out = extract_fields(
+        &artifact(
+            "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | ConfigVersion | 1 | |",
+        ),
+        &context("a.md", index),
+    );
     assert!(
         out.diagnostics
             .iter()
@@ -314,7 +328,12 @@ fn type_cells() {
         out.diagnostics
     );
     // Not an identifier.
-    let out = extract_fields(&artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | Config-Version | 1 | |"), &context("i.md", bundle()));
+    let out = extract_fields(
+        &artifact(
+            "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| f | Config-Version | 1 | |",
+        ),
+        &context("i.md", bundle()),
+    );
     assert!(
         out.diagnostics
             .iter()
@@ -428,7 +447,9 @@ fn constraints_cells() {
         f["constraints"],
         json!([{ "kind": "PatternConstraint", "value": { "keyword": "pattern", "regex": "a,b|c", "dialect": "ecma-262" } }, { "kind": "NonEmptyConstraint", "value": { "keyword": "nonEmpty" } }])
     );
-    let dup = artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n| id | String | 1 | |");
+    let dup = artifact(
+        "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n| id | String | 1 | |",
+    );
     let out = extract_fields(&dup, &context("dup.md", bundle()));
     assert!(
         out.diagnostics
@@ -453,7 +474,9 @@ fn fence_lines() {
         assert_case_diagnostics(id, &outcome, case["diagnostics"].as_array().unwrap(), 11);
         assert!(outcome.fields.is_none(), "{id}");
     }
-    let ok = artifact("```sysml\nattribute n : Integer[1] { min: 1, maxLength: 64 }\nref item p : ConfigOverlay[0..1]\n```");
+    let ok = artifact(
+        "```sysml\nattribute n : Integer[1] { min: 1, maxLength: 64 }\nref item p : ConfigOverlay[0..1]\n```",
+    );
     let out = extract_fields(&ok, &context("f.md", bundle()));
     let f = serde_json::to_value(
         out.fields
@@ -583,7 +606,9 @@ fn no_block_record_is_unchanged() {
 // typed table is available and empty.
 #[test]
 fn row_errors_and_empty_tables() {
-    let md = artifact("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n| bad | Integer | 5..2 | |\n| worse | Integer | 1 | mnimum: 1 |");
+    let md = artifact(
+        "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| id | UUID | 1 | identity |\n| bad | Integer | 5..2 | |\n| worse | Integer | 1 | mnimum: 1 |",
+    );
     let out = extract_fields(&md, &context("r.md", bundle()));
     assert_eq!(out.availability.state, AvailabilityState::Unavailable);
     let reason = out.availability.reason.clone().unwrap();
@@ -702,7 +727,9 @@ fn extract_importing(body: &str, bundle: BundleIndex) -> quire_rs::semantic::Fie
 }
 
 fn table_of(type_cell: &str) -> String {
-    format!("| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| c | {type_cell} | 1 | |")
+    format!(
+        "| Field | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| c | {type_cell} | 1 | |"
+    )
 }
 
 fn fence_of(type_cell: &str, keyword: &str) -> String {
@@ -989,4 +1016,65 @@ fn qualified_quantity_cells_resolve_through_imported_artifacts() {
         assert!(target.ends_with("/unresolved/ms"), "{cell}: {target}");
         assert_eq!(reason, "no-bundle-index", "{cell}");
     }
+}
+
+// The names are compared with the schema embedded from the pinned
+// filament-core-data crate, so a pin that changes the set fails here.
+#[trace("FR-070-AC-15")]
+#[test]
+fn kernel_scalars_match_the_embedded_semantic_core_enum() {
+    let (_, text) = quire_rs::semantic::embedded::semantic_core_bundle()
+        .iter()
+        .find(|(file, _)| file.ends_with("KernelScalar.json"))
+        .expect("semantic-core ships KernelScalar.json");
+    let schema: Value = serde_json::from_str(text).expect("schema is JSON");
+    let mut published: Vec<&str> = schema["enum"]
+        .as_array()
+        .expect("KernelScalar is an enum")
+        .iter()
+        .map(|member| member.as_str().expect("member is a string"))
+        .collect();
+    let mut engine = quire_rs::semantic::decl::KERNEL_SCALARS.to_vec();
+    published.sort_unstable();
+    engine.sort_unstable();
+    assert_eq!(engine, published);
+}
+
+#[trace("FR-070-AC-15")]
+#[test]
+fn float_scalars_resolve_in_fields_parameters_and_returns() {
+    for cell in ["Float32", "Float64", "Float64 [m/s]", "Float32 [K]"] {
+        let out = extract_body(&table_of(cell), bundle());
+        assert_eq!(out.diagnostics, [], "{cell}");
+        assert!(out.fields.is_some(), "{cell}");
+    }
+    let unknown = extract_body(&table_of("Float65"), bundle());
+    assert!(
+        unknown
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "semantic.unresolved-type"),
+        "{:?}",
+        unknown.diagnostics
+    );
+    let operations = quire_rs::semantic::extract_operations(
+        &artifact_with_operations(
+            "### read\n\n| Param | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| at | Float32 | 1 | |\n\nReturns: Float64[0..*]\n",
+        ),
+        &context("o.md", bundle()),
+        &[],
+    );
+    assert_eq!(operations.diagnostics, []);
+    let declared = serde_json::to_value(&operations.operations).expect("operations serialize");
+    let text = declared.to_string();
+    assert!(
+        text.contains("Float32") && text.contains("Float64"),
+        "{text}"
+    );
+}
+
+fn artifact_with_operations(body: &str) -> String {
+    format!(
+        "---\nid: FR-001\ntitle: T\nobject: entity\n---\n# FR-001: T\n\n## Operations\n\n{body}"
+    )
 }
