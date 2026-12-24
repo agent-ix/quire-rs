@@ -262,7 +262,8 @@ PLAT-2537).
   FR-051-AC-61, PLAT-2832). It was listed nowhere and its mark was dropped.
 - A source file with deep nesting is read (FR-051-AC-75, PLAT-2550). In
   releases 0.47.0 to 0.73.1, in every build and language but shell, it overflowed
-  the stack and ended the process, and nothing was reported for the repository. On an 8 MiB stack a file of 5 KB could do so:
+  the stack and ended the process, and nothing was reported for the repository. On
+  an 8 MiB stack a file of 5 KB could do so:
   about 1,200 chained calls (`b.a().a()`) or `else if` branches in TypeScript and
   Rust, and 2,400 operators, brackets or parentheses; 1,460 `else if` branches or
   2,930 operators in C and C++; 11,250 operators or brackets in Python. A smaller
