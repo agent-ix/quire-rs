@@ -12,6 +12,7 @@ use super::model::{Declaration, PathFamily, PathQueryModules};
 use super::wire::{
     normalize_repo, Address, Coverage, Occurrence, PathQueryError, ProducerKey, UtcTime,
 };
+use crate::corpus::declared_tables::relative_path;
 use crate::corpus::resolve::extract_target_id;
 use crate::corpus::unread::{unread_in, unread_input};
 use crate::corpus::walk::LoadedDocument;
@@ -158,6 +159,7 @@ impl<'a> OccurrenceLoader<'a> {
             .into_iter()
             .map(|unread| unread.path)
             .collect();
+        let written = |path: &str| relative_path(Path::new(""), &prefix.join(path));
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())
             .then(|| crate::corpus::validate::semantic_index_of(&view, self.registry));
@@ -167,7 +169,7 @@ impl<'a> OccurrenceLoader<'a> {
             };
             let Some(source) = Address::new(&snapshot.repo, &document.id) else {
                 if frontmatter.contains_key("relationships") {
-                    unread.insert(provenance_path(document));
+                    unread.insert(written(&provenance_path(document)));
                 }
                 continue;
             };
@@ -224,7 +226,7 @@ impl<'a> OccurrenceLoader<'a> {
                 }
             }
             if partial {
-                unread.insert(path);
+                unread.insert(written(&path));
             }
         }
         if unread.is_empty() {

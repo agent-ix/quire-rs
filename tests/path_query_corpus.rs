@@ -782,6 +782,24 @@ fn unread_paths_of_a_walk_below_the_repository_root_are_written_from_it() {
     );
     // With no document loaded the path is still written from the repository.
     assert_eq!(gaps(&[EXCLUDED_FILE, KEPT_FILE]), ["spec/broken.md"]);
+    // A loaded document whose relationships cannot be read: under an entry that
+    // is no relationship, of an unknown type as well, and in a document with no
+    // id. Each is one gap.
+    for head in [
+        "id: SENSOR\ntype: node",
+        "id: SENSOR\ntype: Node",
+        "type: node",
+    ] {
+        let sensor = format!(
+            "---\n{head}\nobject: node\nrelationships:\n  - type: false\n    \
+             target: ix://acme/turbine/NODE\n---\n"
+        );
+        assert_eq!(
+            gaps(&[NODE_FILE, ("spec/deep/sensor.md", &sensor)]),
+            ["spec/deep/sensor.md"],
+            "{head}"
+        );
+    }
 }
 
 /// With no document and no `.git` nothing says where the walk or the repository

@@ -10,7 +10,7 @@ bumps; once 1.0 ships, semver is strict.
 ### Unread inputs and trace markers: review findings (PLAT-2550, PLAT-2556)
 
 - With no `id_pattern`, only the kinds of the loaded documents make a file without frontmatter unread, so a page such as `ISO-9001.md` beside them is not one.
-- A path query names unread paths from the repository root, so the model's `exclude` globs apply to a walk rooted below it.
+- A path query names unread paths from the repository root, so the model's `exclude` globs apply to a walk rooted below it. A loaded document whose relationships cannot be read is named the same way, and once.
 - A TypeScript call in a helper that is assigned to a name or an object property, or in the constructor of an unnamed class, no longer backs the test around it. Coverage can drop: put the marker in the test body.
 - A Python comment above the first statement of a class or block, or trailing a decorator, is read as part of that declaration.
 - The `trace-id-outside-marker` finding writes a comment template with bare ids, and names the trace marker on a function that a `fuzz_target!` calls.
