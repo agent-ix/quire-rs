@@ -18,7 +18,7 @@
 //! `"*"`. The legacy flat-array authoring form normalizes to
 //! `{verb: ["*"]}` (every verb allowed against any target) — see
 //! [`normalize_allowed_links`]. Iteration order is observable
-//! (diagnostics, skeleton), so the map is a `BTreeMap` (NFR-006).
+//! (diagnostics, template), so the map is a `BTreeMap` (NFR-006).
 
 use std::collections::BTreeMap;
 

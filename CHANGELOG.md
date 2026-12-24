@@ -7,6 +7,13 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Authoring skeleton renamed to authoring template (PLAT-3109)
+
+- **Breaking:** `InputContract::skeleton()` is `InputContract::template()`, and
+  the Python binding `quire.input_skeleton` is `quire.input_template`. The
+  emitted comment reads "authoring template"; nothing else in the output
+  changes.
+
 ### Declared ids for library consumers (PLAT-2726)
 
 - `compute_coverage_with_declared_ids` returns the coverage report and every id

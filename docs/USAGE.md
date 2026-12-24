@@ -11,7 +11,7 @@ the body-extraction DSL → validation → lint → input contracts → corpus �
 
 > **Render is out of scope.** quire-rs is a *parse → validate → extract → edit* engine.
 > Markdown is canonical and authored directly; there is no template rendering. Manifests
-> that reference templates are not supported. Schema = correctness; presentation lives
+> that name a render template (`template_ref`) are not supported. Schema = correctness; presentation lives
 > elsewhere.
 
 See the [how-to guides](index.md) for focused examples of semantic extraction,
@@ -26,7 +26,7 @@ traceability, and Python binding output.
 (manifest.yaml +                │
  schemas/*.json)                ├──▶  validate_document(archetype, md)  ──▶ ValidationResult
                                 ├──▶  extract(doc, dsl)                 ──▶ ExtractionResult
-                                └──▶  input_contract_for(reg, name)     ──▶ InputContract + skeleton
+                                └──▶  input_contract_for(reg, name)     ──▶ InputContract + template
 
  directory ──load_repo──▶ RepoLoad ──Spec::from_repo──▶ Spec (corpus + resolved edges)
 ```
@@ -436,17 +436,17 @@ no implicit profile or promotion path.
 
 ---
 
-## 8. Input contracts & authoring skeletons
+## 8. Input contracts & authoring templates
 
 `input_contract_for(&registry, "FR")` derives, from the archetype's schemas + body-extraction
 asserts, an `InputContract`:
 
 - `.to_json()` — a deterministic JSON contract for tooling/agents, and
-- `.skeleton()` — a Markdown scaffold (heading structure with required sections marked) an
+- `.template()` — a Markdown scaffold (heading structure with required sections marked) an
   author or agent can fill in.
 
 From Python: `quire.input_contract(name, module_root)` and
-`quire.input_skeleton(name, module_root)`.
+`quire.input_template(name, module_root)`.
 
 ---
 
@@ -530,7 +530,7 @@ Module-level functions: `parse_document(text)`, `load_repo(root)`,
 `validate_document(archetype_name, module_root, text)`,
 `extract(archetype_name, module_root, text)`, `extract_frontmatter(text)`,
 `harvest_edges(doc)`, `input_contract(name, module_root)`,
-`input_skeleton(name, module_root)`, `validate_manifest(payload, schema_path)`.
+`input_template(name, module_root)`, `validate_manifest(payload, schema_path)`.
 
 Classes: `Registry` (`load_from`, `from_env`, `archetype_names`, `validate`), `Spec`
 (`from_path`, `by_id`, `by_type`, `referencing`, `orphans`, `dangling`, `diagnostics`),

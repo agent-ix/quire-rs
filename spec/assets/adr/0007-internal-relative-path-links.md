@@ -70,7 +70,7 @@ reference to a sibling in the same bundle.
 - A new [FR-039](../../functional/FR-039-unlinked-reference-detection.md) specifies unlinked-reference detection, the three-bucket
   classification, and the suggested-fix string; the apply step (byte-splice
   writeback) is surfaced by quire-cli, never auto-run.
-- Authoring skeletons and skills emit relative-path links for siblings and
+- Authoring templates and skills emit relative-path links for siblings and
   `ix://` for cross-repo, so new specs are born linked.
 - Migration of existing specs is via the opt-in autofix plus hand-review;
   bundles migrate organically. Cross-repo `ix://` relationships are untouched.

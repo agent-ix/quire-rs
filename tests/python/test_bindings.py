@@ -414,7 +414,7 @@ def test_validate_document_unknown_archetype_raises():
         quire.validate_document("no-such-archetype", str(REQ_MODULE), CONFORMANT_FR)
 
 
-# ── Task 039: input contract + skeleton binding (FR-029 recast) ──────
+# ── Task 039: input contract + template binding (FR-029 recast) ──────
 
 
 def test_input_contract_for_fr():
@@ -426,10 +426,10 @@ def test_input_contract_for_fr():
         assert required in headings
 
 
-def test_input_skeleton_for_fr():
-    skeleton = quire.input_skeleton("FR", str(REQ_MODULE))
-    assert "## Description" in skeleton
-    assert "TODO" not in skeleton
+def test_input_template_for_fr():
+    template = quire.input_template("FR", str(REQ_MODULE))
+    assert "## Description" in template
+    assert "TODO" not in template
 
 
 def test_input_contract_unknown_raises():

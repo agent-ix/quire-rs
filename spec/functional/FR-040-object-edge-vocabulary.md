@@ -263,14 +263,17 @@ edge ordering ([FR-026](./FR-026-intra-spec-reference-resolution.md)) — and ar
 identical across runs and thread counts. The carry-over map and registries use
 `BTreeMap` in the validate paths.
 
-### Skeleton presentation
+### Template presentation
 
 The input contract ([FR-029](./FR-029-archetype-input-contract.md)) SHALL render
-a **Relationships** block in the authoring skeleton, listing each verb in
+a **Relationships** block in the authoring template, listing each verb in
 `verbs(doc)` with its registry category, description, and resolved target list.
-`input_contract_for` / `input_skeleton` SHALL accept an **optional object**
+`input_contract_for` / `input_template` SHALL accept an **optional object**
 archetype name so the rendered block is the composed (artifact ∪ object)
 vocabulary; with no object, it lists the artifact vocabulary alone.
+
+> **CR-434 note (PLAT-3109):** `input_template` was named `input_skeleton`; its
+> output changes only in the heading comment, which reads "authoring template".
 
 ## Acceptance Criteria
 
@@ -286,7 +289,7 @@ vocabulary; with no object, it lists the artifact vocabulary alone.
 | FR-040-AC-8 | During [FR-032](./FR-032-validate-document.md), a document whose frontmatter-harvested edge `type` is not in `resolve_allowed_links` yields exactly one warning `DisallowedEdgeType` naming source and verb; in-vocabulary-only yields none; when `object:` is unknown, the vocabulary falls back to the artifact axis alone and Tier-1 still runs. | Test |
 | FR-040-AC-9 | During corpus validation, each resolved edge with authored frontmatter `relationships` provenance is checked once against the target's registered document archetype and, when resolvable, registered `object:` archetype and its roles, including across modules. A declared but unresolved `object:` contributes no kind or roles; the registered document archetype remains checked. An unregistered `type:` contributes no document kind and cannot satisfy a constrained allow-list token; if no registered target kind satisfies that list, a posture-routed `DisallowedEdgeTarget` is yielded. Resolver-synthesized `references` edges from frontmatter URIs, body `ix://` links, or relative Markdown links are not checked when they have no authored relationship provenance. | Test |
 | FR-040-AC-10 | Tier-1 findings and Tier-2 findings under `Okf` are warnings only; they do not block extraction or [FR-032](./FR-032-validate-document.md) structural validation, and a corpus with disallowed edges still loads. Diagnostics are sorted by `(source, target, edge_type)` and identical across runs and thread counts ([NFR-006](../non-functional/NFR-006-determinism.md)). | Test |
-| FR-040-AC-11 | `input_skeleton` for an archetype with an optional `object` argument renders a Relationships block listing each resolved verb with its category, description, and target list; without `object`, only the artifact vocabulary is listed. | Test |
+| FR-040-AC-11 | `input_template` for an archetype with an optional `object` argument renders a Relationships block listing each resolved verb with its category, description, and target list; without `object`, only the artifact vocabulary is listed. | Test |
 | FR-040-AC-12 | A target list is matched against the target document's registered archetype name as well as its registered object type and roles: an `adr` source whose `realizes` list is `[FR, NFR]` passes to registered `FR`/`NFR` documents and is flagged to a registered `adr` document, none of them declaring `object:`. | Test |
 | FR-040-AC-13 | Under `Strict` a Tier-2 `disallowed-edge-target` is an error (bundle invalid); under `Okf` it is a warning. The finding's path is the source document's file path and its message names the source and target file paths, not only their ids. | Test |
 | FR-040-AC-14 | `edges:disallowed-edge-target` set to `error`, `warning` or `off` in `grammar_severity` overrides the posture-routed tier in both postures. | Test |
@@ -299,7 +302,7 @@ vocabulary; with no object, it lists the artifact vocabulary alone.
   (compose type + object; Tier-1 host), [FR-025](./FR-025-spec-corpus-model.md)
   (corpus; Tier-2 host), [FR-026](./FR-026-intra-spec-reference-resolution.md)
   (edge harvest carries the type), [FR-029](./FR-029-archetype-input-contract.md)
-  (input contract/skeleton), [FR-013](./FR-013-archetype-loader.md) /
+  (input contract/template), [FR-013](./FR-013-archetype-loader.md) /
   [FR-014](./FR-014-module-activation.md) (loader + activation merge)
 - **Downstream**: `filament-core-service` module-manifest schema (`edge_types`,
   `roles`, `ObjectTypeEntry.roles`); `spec-artifacts-iso` + `spec-objects-*`
