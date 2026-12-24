@@ -225,7 +225,7 @@ fn concept_validator(mut schema: Value, require_type: bool) -> Validator {
     if !require_type {
         schema["required"] = json!([]);
     }
-    schema_options(&schema, &Default::default())
+    schema_options(&schema, &Default::default(), &Default::default())
         .should_validate_formats(true)
         .build(&schema)
         .expect("embedded CoreRecord and concept fields form a valid schema")

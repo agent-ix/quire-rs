@@ -7,11 +7,12 @@
 //! set reaches the immutable registry.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::Path;
 
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+use crate::loader::module_files::{read_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
 
 const SCHEMA_VERSION: &str = "clause-set-v1";
@@ -575,51 +576,30 @@ pub enum ClauseSetError {
     Read { path: String, reason: String },
 }
 
-pub(crate) fn load_clause_set(root: &Path, relative: &Path) -> Result<ClauseSet, ClauseSetError> {
-    if relative.is_absolute()
-        || relative
-            .components()
-            .any(|component| matches!(component, Component::ParentDir))
-    {
-        return Err(ClauseSetError::Invalid(format!(
-            "clause-set path {:?} must stay inside its module",
-            relative
-        )));
-    }
+pub(crate) fn load_clause_set(root: &Path, relative: &str) -> Result<ClauseSet, ClauseSetError> {
     let path = root.join(relative);
-    let canonical_root = root.canonicalize().map_err(|error| ClauseSetError::Read {
-        path: root.display().to_string(),
-        reason: error.to_string(),
+    let bytes = read_module_file(root, relative).map_err(|error| match error {
+        ModuleFileError::Leaves { .. } => ClauseSetError::Invalid(error.to_string()),
+        ModuleFileError::Unreadable { source, .. } => ClauseSetError::Read {
+            path: path.display().to_string(),
+            reason: source.to_string(),
+        },
     })?;
-    let canonical = path.canonicalize().map_err(|error| ClauseSetError::Read {
-        path: path.display().to_string(),
-        reason: error.to_string(),
-    })?;
-    if !canonical.starts_with(&canonical_root) {
-        return Err(ClauseSetError::Invalid(format!(
-            "clause-set path {:?} escapes its module",
-            relative
-        )));
-    }
-    let bytes = std::fs::read(&canonical).map_err(|error| ClauseSetError::Read {
-        path: canonical.display().to_string(),
-        reason: error.to_string(),
-    })?;
-    let extension = canonical.extension().and_then(|value| value.to_str());
+    let extension = path.extension().and_then(|value| value.to_str());
     let set: ClauseSet = if extension == Some("json") {
         serde_json::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
-            path: canonical.display().to_string(),
+            path: path.display().to_string(),
             reason: error.to_string(),
         })?
     } else {
         crate::parser::repeated_keys::refuse_repeated_keys(&bytes, 1).map_err(|reason| {
             ClauseSetError::Read {
-                path: canonical.display().to_string(),
+                path: path.display().to_string(),
                 reason,
             }
         })?;
         serde_yaml::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
-            path: canonical.display().to_string(),
+            path: path.display().to_string(),
             reason: error.to_string(),
         })?
     };

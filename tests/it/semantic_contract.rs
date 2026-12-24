@@ -1098,10 +1098,12 @@ fn inline_module(tmp: &TempDir, name: &str, schema: &Value) -> PathBuf {
     })
 }
 
-/// Write `schema` to a file outside the module and return its `file:` URL.
+/// Write `schema` to a file below `root`, the module that will name it, and
+/// return its `file:` URL.
 #[cfg(feature = "resolve-file")]
-fn write_file_url(tmp: &TempDir, name: &str, schema: &Value) -> String {
-    let path = tmp.path().join(name);
+fn write_file_url(root: &Path, name: &str, schema: &Value) -> String {
+    fs::create_dir_all(root).unwrap();
+    let path = root.join(name);
     fs::write(&path, schema.to_string()).unwrap();
     format!("file://{}", path.display())
 }
@@ -1113,18 +1115,19 @@ fn write_file_url(tmp: &TempDir, name: &str, schema: &Value) -> String {
 #[test]
 fn marker_in_or_beside_a_file_that_only_the_validator_reads_is_refused() {
     let tmp = TempDir::new().unwrap();
-    let row = format!("file://{}", tmp.path().join("row.json").display());
+    let root = tmp.path().join("files");
+    let row = format!("file://{}", root.join("row.json").display());
     let member = json!({"properties": {"sink_field": {"$ref": row}}});
     let expected = format!("under $ref \"{row}\" of schema member \"sink_field\"");
-    assert_only_marked_is_refused("in-file", &expected, |name, schema| {
-        write_file_url(&tmp, "row.json", schema);
-        inline_module(&tmp, name, &member)
+    assert_only_marked_is_refused("in-file", &expected, |_, schema| {
+        write_file_url(&root, "row.json", schema);
+        inline_module(&tmp, "files", &member)
     });
-    write_file_url(&tmp, "row.json", &json!({"type": "integer"}));
-    assert_only_marked_is_refused("beside-file", &expected, |name, schema| {
+    write_file_url(&root, "row.json", &json!({"type": "integer"}));
+    assert_only_marked_is_refused("beside-file", &expected, |_, schema| {
         let mut member = member.clone();
         member["properties"]["zone_field"] = schema.clone();
-        inline_module(&tmp, name, &member)
+        inline_module(&tmp, "files", &member)
     });
 }
 
@@ -1135,13 +1138,14 @@ fn marker_in_or_beside_a_file_that_only_the_validator_reads_is_refused() {
 #[test]
 fn marker_in_a_file_behind_another_file_is_refused() {
     let tmp = TempDir::new().unwrap();
-    let first = format!("file://{}", tmp.path().join("first.json").display());
+    let root = tmp.path().join("files");
+    let first = format!("file://{}", root.join("first.json").display());
     let expected = format!("is not read in \"{first}\", referenced below the schema root");
-    assert_only_marked_is_refused("behind-file", &expected, |name, schema| {
-        let second = write_file_url(&tmp, "second.json", schema);
-        write_file_url(&tmp, "first.json", &json!({"$ref": second}));
+    assert_only_marked_is_refused("behind-file", &expected, |_, schema| {
+        let second = write_file_url(&root, "second.json", schema);
+        write_file_url(&root, "first.json", &json!({"$ref": second}));
         let unused = json!({"definitions": {"row": {"$ref": first}}});
-        inline_module(&tmp, name, &unused)
+        inline_module(&tmp, "files", &unused)
     });
 }
 
@@ -1151,25 +1155,23 @@ fn marker_in_a_file_behind_another_file_is_refused() {
 #[test]
 fn inline_schema_without_a_marker_keeps_its_files_and_ids() {
     let tmp = TempDir::new().unwrap();
-    let integer = write_file_url(&tmp, "integer.json", &json!({"type": "integer"}));
+    let root = tmp.path().join("files");
+    let integer = write_file_url(&root, "integer.json", &json!({"type": "integer"}));
     let meta = write_file_url(
-        &tmp,
+        &root,
         "meta.json",
         &json!({"$id": "https://example.org/meta"}),
     );
     let member = json!({"sink_field": {"$ref": integer}});
     let inner = json!({"$id": "https://example.org/s/Inner.json", "type": "integer"});
-    for (index, schema) in [
+    for schema in &[
         json!({"properties": member}),
         json!({"$schema": meta, "properties": member}),
         json!({"$id": "Root.json", "properties": member}),
         json!({"$id": "https://example.org/s/Root.json", "definitions": {"row": inner},
             "properties": {"sink_field": {"$ref": "Inner.json"}}}),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let registry = load(&inline_module(&tmp, &format!("inline-{index}"), schema));
+    ] {
+        let registry = load(&inline_module(&tmp, "files", schema));
         assert!(
             registry.failures().is_empty(),
             "{schema}: {:?}",
@@ -1753,10 +1755,9 @@ fn resolver_reads_no_network_and_nothing_outside_the_module() {
     assert!(
         !source.contains("reqwest") && !source.contains("ureq") && !source.contains("std::net")
     );
-    assert_eq!(
-        source.matches("std::fs::read").count(),
-        1,
-        "one filesystem read, inside read_module_file"
+    assert!(
+        !source.contains("std::fs"),
+        "a module file is read through the one module reader"
     );
     assert!(
         !source.contains("with_resolver"),

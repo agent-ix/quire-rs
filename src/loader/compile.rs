@@ -20,6 +20,8 @@ use serde_json::Value;
 
 use crate::error::ArchetypeLoadFailure;
 use crate::extract::dsl::ExtractionDsl;
+#[cfg(feature = "resolve-file")]
+use crate::loader::module_files::read_below;
 use crate::semantic::ref_depth::check_ref_depth;
 #[cfg(feature = "resolve-file")]
 use crate::semantic::ref_depth::MAX_SCHEMA_FILES;
@@ -592,9 +594,15 @@ impl std::fmt::Debug for CompiledArchetype {
     }
 }
 
-/// Read + parse a JSON schema file. BOM-strip per FR-013 notes.
+/// Read + parse a JSON schema file that the caller names. BOM-strip per FR-013
+/// notes. A file that a module names is read by the loader, not through this.
 pub fn read_schema(path: &Path) -> Result<Value, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    parse_schema(path, bytes)
+}
+
+/// Parse the bytes of the schema file at `path`.
+pub(crate) fn parse_schema(path: &Path, bytes: Vec<u8>) -> Result<Value, String> {
     let text = String::from_utf8(bytes)
         .map_err(|e| format!("schema {} is not utf-8: {e}", path.display()))?;
     let stripped = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -604,19 +612,24 @@ pub fn read_schema(path: &Path) -> Result<Value, String> {
 
 /// Compile a parsed JSON Schema document into a runtime validator. A document
 /// holding a number outside the finite `f64` range is refused.
+///
+/// The schema is the caller's own and not a module's, so a `file:` URL in it is
+/// read wherever it points.
 pub fn compile_schema(schema: &Value) -> Result<Validator, String> {
-    compile_schema_recording(schema, &Default::default())
+    compile_schema_recording(schema, &FileRefs::Caller, &Default::default())
 }
 
-/// [`compile_schema`] that adds each document it reads to `retrieved`.
+/// [`compile_schema`] that reads the `file:` URLs `files` admits, and adds each
+/// document it reads to `retrieved`.
 pub(crate) fn compile_schema_recording(
     schema: &Value,
+    files: &FileRefs,
     retrieved: &RetrievedDocuments,
 ) -> Result<Validator, String> {
     check_number_range(schema)
         .and_then(|()| check_ref_depth(schema, &Default::default(), schema_draft(schema)))
         .map_err(|e| format!("schema compile error: {e}"))?;
-    schema_options(schema, retrieved)
+    schema_options(schema, files, retrieved)
         .build(schema)
         .map_err(|e| format!("schema compile error: {e}"))
 }
@@ -672,16 +685,31 @@ pub(crate) fn schema_draft(schema: &Value) -> jsonschema::Draft {
 /// is listed twice, because it can change in between.
 pub(crate) type RetrievedDocuments = Arc<Mutex<Vec<(String, Value)>>>;
 
-/// Validation options for `schema` under [`schema_draft`]. Each document that
-/// the validator reads itself is added to `retrieved`.
+/// The files that a compilation may read for a `file:` `$ref`.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum FileRefs {
+    /// A schema that reads no file.
+    #[default]
+    Refused,
+    /// A schema of the module at this root: the files below it.
+    Below(#[cfg_attr(not(feature = "resolve-file"), allow(dead_code))] PathBuf),
+    /// A schema that the caller of [`compile_schema`] gives as its own.
+    Caller,
+}
+
+/// Validation options for `schema` under [`schema_draft`]. The validator reads
+/// the files that `files` admits, and each is added to `retrieved`.
+#[implements("FR-013-AC-25")]
 #[cfg_attr(not(feature = "resolve-file"), allow(unused_variables))]
 pub(crate) fn schema_options(
     schema: &Value,
+    files: &FileRefs,
     retrieved: &RetrievedDocuments,
 ) -> jsonschema::ValidationOptions<'static> {
     let options = jsonschema::options().with_draft(schema_draft(schema));
     #[cfg(feature = "resolve-file")]
     let options = options.with_retriever(CheckedFileRetriever {
+        files: files.clone(),
         schema: schema.clone(),
         read: Mutex::default(),
         retrieved: Arc::clone(retrieved),
@@ -694,6 +722,7 @@ pub(crate) fn schema_options(
 /// the limits of [`check_ref_depth`] applied to all documents read so far.
 #[cfg(feature = "resolve-file")]
 struct CheckedFileRetriever {
+    files: FileRefs,
     schema: Value,
     /// The documents read for `schema`, by URL.
     read: Mutex<std::collections::BTreeMap<String, Value>>,
@@ -713,7 +742,16 @@ impl jsonschema::Retrieve for CheckedFileRetriever {
         // A drive path arrives as `/C:/...`.
         #[cfg(windows)]
         let path = path.trim_start_matches('/');
-        let document: Value = serde_json::from_reader(std::fs::File::open(path)?)?;
+        let document: Value = match &self.files {
+            FileRefs::Refused => {
+                return Err(format!("this schema reads no file, cannot fetch {uri}").into())
+            }
+            FileRefs::Below(root) => {
+                let bytes = read_below(root, Path::new(path), uri.as_str())?;
+                serde_json::from_slice(&bytes)?
+            }
+            FileRefs::Caller => serde_json::from_reader(std::fs::File::open(path)?)?,
+        };
         check_number_range(&document)?;
         let mut read = self.read.lock().map_err(|e| e.to_string())?;
         // `schema` is the first file.

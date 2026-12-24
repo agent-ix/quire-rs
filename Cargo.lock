@@ -1074,6 +1074,7 @@ dependencies = [
  "quire-fixtures",
  "rayon",
  "regex",
+ "rustix",
  "saphyr-parser",
  "serde",
  "serde_json",

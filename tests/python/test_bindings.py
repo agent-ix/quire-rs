@@ -839,22 +839,19 @@ def test_object_type_with_an_unusable_field_reference_marker_is_refused():
         assert named in str(exc.value)
 
 
-@pytest.mark.trace("FR-069-AC-57")
-def test_object_type_with_a_field_reference_marker_in_a_file_is_refused(tmp_path):
-    """The validator reads a `file:` URL that the marker search does not."""
+@pytest.mark.trace("FR-013-AC-29")
+def test_object_type_schema_reads_no_file(tmp_path):
+    """An object type comes with no module root, so its `file:` URL is not read."""
     row = tmp_path / "row.json"
+    row.write_text('{"type": "string", "title": "do-not-show"}')
     schema = {"type": "object", "properties": {"row": {"$ref": row.as_uri()}}}
     object_types = [{"name": "event", "schema": schema}]
 
-    row.write_text('{"type": "string"}')
-    context = quire.ExtractionContext.from_object_types(object_types)
-    assert context.object_type_names() == ["event"]
-    for marker in ("true", '"list"', '"lst"'):
-        row.write_text(f'{{"type": "string", "x-quire-property-field-reference": {marker}}}')
-        with pytest.raises(quire.QuireSchemaError) as exc:
-            quire.ExtractionContext.from_object_types(object_types)
-        assert "semantic.invalid-value" in str(exc.value)
-        assert row.as_uri() in str(exc.value)
+    with pytest.raises(quire.QuireSchemaError) as exc:
+        quire.ExtractionContext.from_object_types(object_types)
+
+    assert row.as_uri() in str(exc.value)
+    assert "do-not-show" not in str(exc.value)
 
 
 @pytest.mark.trace("FR-028-AC-8")

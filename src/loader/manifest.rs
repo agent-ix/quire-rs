@@ -30,6 +30,7 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::loader::module_files::{read_module_file, ModuleFileError};
 use crate::vocab::{EdgeTypeDef, RoleDef};
 
 /// Authored source location of a declaration retained through manifest loading
@@ -979,13 +980,22 @@ pub(crate) fn declared_version(bytes: &[u8]) -> Option<String> {
 
 /// Read a manifest together with the authored declaration origins used by
 /// configuration diagnostics.
+#[implements("FR-013-AC-26")]
 pub(crate) fn load_manifest_with_origins(
     module_root: &Path,
 ) -> Result<(Manifest, ManifestOrigins), ManifestReadError> {
     let manifest_path = module_root.join("manifest.yaml");
-    let bytes = std::fs::read(&manifest_path).map_err(|e| ManifestReadError {
-        reason: format!("could not read {}: {e}", manifest_path.display()),
-        version: None,
+    let bytes = read_module_file(module_root, "manifest.yaml").map_err(|error| {
+        let reason = match error {
+            ModuleFileError::Leaves { .. } => error.to_string(),
+            ModuleFileError::Unreadable { source, .. } => {
+                format!("could not read {}: {source}", manifest_path.display())
+            }
+        };
+        ManifestReadError {
+            reason,
+            version: None,
+        }
     })?;
     let manifest = parse_manifest(&bytes).map_err(|reason| ManifestReadError {
         reason,

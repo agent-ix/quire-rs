@@ -149,6 +149,11 @@ spec-objects-architecture-fixture = { path = "crates/spec-objects-architecture-f
 tempfile = "^3"
 proptest = "^1"
 criterion = "^0.5"
+# A module file is opened one path part at a time with no link followed
+# (FR-013-AC-28), which `std` has no safe call for.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "^1", default-features = false, features = ["fs", "std"] }
+
 # Concurrency-permutation harness. Only compiled under `--cfg loom`; the
 # scheduled `make loom` lane sets that flag.
 [target.'cfg(loom)'.dependencies]

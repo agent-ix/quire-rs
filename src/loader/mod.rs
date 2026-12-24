@@ -17,6 +17,7 @@ pub mod compile;
 mod declarations;
 pub(crate) mod flow_rules;
 pub mod manifest;
+pub(crate) mod module_files;
 pub mod paths;
 mod record_validation;
 pub(crate) mod vocabulary_refs;
@@ -36,7 +37,7 @@ pub(crate) static HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 use crate::diagnostic::Diagnostic;
 use crate::error::{ArchetypeLoadFailure, QuireError};
 use crate::loader::compile::{
-    compile_schema, compile_schema_recording, failure, read_schema, CompiledArchetype,
+    compile_schema, compile_schema_recording, failure, parse_schema, CompiledArchetype, FileRefs,
     RetrievedDocuments,
 };
 use crate::loader::manifest::{load_manifest_with_origins, Archetype, Manifest, ManifestOrigins};
@@ -953,7 +954,7 @@ fn load_one_module(
 
     let mut clause_sets = Vec::new();
     for relative in &manifest.clause_sets {
-        match crate::clauses::load_clause_set(module_root, Path::new(relative)) {
+        match crate::clauses::load_clause_set(module_root, relative) {
             Ok(set) => clause_sets.push(Arc::new(set)),
             Err(error) => failures.push(failure(
                 &module_name,
@@ -1026,9 +1027,11 @@ fn compile_archetype(
     let frontmatter = match &a.frontmatter_schema_ref {
         Some(rel) => {
             let schema_path = module_root.join(rel);
-            let raw = read_schema(&schema_path)
-                .map_err(|r| failure(module, &a.name, schema_path.clone(), r))?;
             let relative_path = rel.to_string_lossy().to_string();
+            let raw = module_files::read_module_file(module_root, &relative_path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| parse_schema(&schema_path, bytes))
+                .map_err(|r| failure(module, &a.name, schema_path.clone(), r))?;
             let (documents, ref_error) =
                 match crate::semantic::resolver::frontmatter_schema_documents(
                     source,
@@ -1178,11 +1181,14 @@ fn duplicate_authority(
     })
 }
 
+/// The data schema, its validator, the documents its `$ref`s reach, what its
+/// compilation read, and the files it may read.
 type DataSchemaParts = (
     Option<Arc<Value>>,
     Option<Arc<jsonschema::Validator>>,
     Option<Arc<BTreeMap<String, Value>>>,
     RetrievedDocuments,
+    FileRefs,
 );
 
 /// Resolve an archetype's `data_schema` (FR-069 Behavior): the reference
@@ -1252,7 +1258,8 @@ fn resolve_data_schema(
                 Some(Arc::new(resolved.schema)),
                 Some(Arc::new(resolved.validator)),
                 Some(Arc::new(resolved.documents)),
-                resolved.retrieved,
+                RetrievedDocuments::default(),
+                FileRefs::Refused,
             ))
         }
         DataSchemaForm::Inline => {
@@ -1268,13 +1275,15 @@ fn resolve_data_schema(
                 });
             }
             let retrieved = Default::default();
-            let validator = compile_schema_recording(schema, &retrieved)
+            let files = source.file_refs();
+            let validator = compile_schema_recording(schema, &files, &retrieved)
                 .map_err(|r| failure(module, &a.name, manifest_path, r))?;
             Ok((
                 Some(Arc::new(schema.clone())),
                 Some(Arc::new(validator)),
                 None,
                 retrieved,
+                files,
             ))
         }
     }
@@ -1303,7 +1312,7 @@ fn finish_compiled(
     record_validation: Option<crate::loader::compile::CompiledRecordValidation>,
     semantic: Option<&crate::semantic::SemanticModule>,
 ) -> Result<CompiledArchetype, String> {
-    let (data_schema, mut data_validator, data_schema_documents, retrieved) = data;
+    let (data_schema, mut data_validator, data_schema_documents, retrieved, files) = data;
     let (raw_schema, validator) = match (&frontmatter.schema, &frontmatter.validator) {
         (Some(s), Some(v)) => (Arc::clone(s), Arc::clone(v)),
         _ => match (&data_schema, &data_validator) {
@@ -1336,10 +1345,10 @@ fn finish_compiled(
     if let Some(expanded) = record_schema.and_then(crate::concept::closed_record_root) {
         let compiled = match (&data_schema_documents, semantic) {
             (Some(documents), Some(_)) => {
-                compile_with_settings(&expanded, documents, &imports, true, &retrieved)
+                compile_with_settings(&expanded, documents, &imports, true)
                     .map_err(|e| e.reason())?
             }
-            (None, _) | (Some(_), None) => compile_schema_recording(&expanded, &retrieved)?,
+            (None, _) | (Some(_), None) => compile_schema_recording(&expanded, &files, &retrieved)?,
         };
         data_validator = Some(Arc::new(compiled));
     }

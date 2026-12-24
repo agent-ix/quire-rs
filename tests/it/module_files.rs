@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ix_trace_rs::trace;
+use quire_rs::filament::extract_filament_core;
 use quire_rs::{QuireError, Registry};
 use serde_json::json;
 use tempfile::TempDir;
@@ -137,7 +138,7 @@ fn references_outside(tmp: &TempDir, root: &Path) -> Vec<String> {
     references
 }
 
-#[trace("FR-013-AC-22")]
+#[trace("FR-013-AC-24")]
 #[test]
 fn no_manifest_key_reaches_a_file_outside_the_module() {
     let mut problems = Vec::new();
@@ -178,7 +179,7 @@ fn no_manifest_key_reaches_a_file_outside_the_module() {
 
 const BASE: &str = "https://schemas.agent-ix.org/agent-ix/spec-objects-fixture/0.1.0";
 
-#[trace("FR-013-AC-23")]
+#[trace("FR-013-AC-25")]
 #[test]
 fn no_reference_in_a_schema_reaches_a_file_outside_the_module() {
     let mut problems = Vec::new();
@@ -239,7 +240,7 @@ fn no_reference_in_a_schema_reaches_a_file_outside_the_module() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
-#[trace("FR-013-AC-24")]
+#[trace("FR-013-AC-26")]
 #[test]
 fn a_manifest_outside_the_module_is_refused() {
     for content in [
@@ -262,7 +263,7 @@ fn a_manifest_outside_the_module_is_refused() {
     }
 }
 
-#[trace("FR-013-AC-25")]
+#[trace("FR-013-AC-27")]
 #[test]
 fn links_that_stay_inside_and_a_linked_root_load() {
     let tmp = TempDir::new().unwrap();
@@ -298,7 +299,7 @@ fn links_that_stay_inside_and_a_linked_root_load() {
     assert!(registry.archetype("entity").is_some());
 }
 
-#[trace("FR-013-AC-26")]
+#[trace("FR-013-AC-28")]
 #[test]
 fn a_file_that_becomes_a_link_while_it_is_read_shows_nothing() {
     let tmp = TempDir::new().unwrap();
@@ -328,4 +329,37 @@ fn a_file_that_becomes_a_link_while_it_is_read_shows_nothing() {
         shown
     });
     assert!(!shown, "a load returned the content of a file outside");
+}
+
+#[trace("FR-013-AC-29")]
+#[test]
+fn a_schema_with_no_module_root_reads_no_file() {
+    let tmp = TempDir::new().unwrap();
+    let secret = tmp.path().join("secret.json");
+    fs::write(&secret, json!({"required": [SECRET]}).to_string()).unwrap();
+    let url = format!("file://{}", secret.display());
+    let schema = json!({"$ref": url});
+
+    let manifest = serde_yaml::to_string(&json!({
+        "name": "inline",
+        "object_types": [{"name": "row", "data_schema": schema}],
+    }))
+    .unwrap();
+    let registry = Registry::from_inline_parts(manifest.as_bytes(), &Default::default()).unwrap();
+    assert!(registry.archetype("row").is_none());
+    let text = report(&registry);
+    assert!(text.contains(&url) && !text.contains(SECRET), "{text}");
+
+    let input = serde_json::from_value(json!({
+        "project_id": "p",
+        "document_id": "d",
+        "rel_path": "spec/row.md",
+        "markdown": "---\nid: R-1\nobject: row\n---\n# Row\n",
+        "repo_name": "r",
+        "org": "o",
+        "object_types": [{"name": "row", "data_schema": schema}],
+    }))
+    .unwrap();
+    let text = format!("{:?}", extract_filament_core(input));
+    assert!(text.contains(&url) && !text.contains(SECRET), "{text}");
 }

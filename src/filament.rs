@@ -16,7 +16,8 @@ use serde_json::{json, Map, Value};
 use crate::error::QuireError;
 use crate::extract::dsl::{validate_dsl, ExtractionDsl};
 use crate::loader::compile::{
-    compile_schema, property_field_reference_paths, CompiledPropertyFieldReference,
+    compile_schema_recording, property_field_reference_paths, CompiledPropertyFieldReference,
+    FileRefs,
 };
 use crate::parser::FrontmatterStatus;
 use crate::semantic::resolver::compile_with_settings;
@@ -517,8 +518,8 @@ fn compile_object_type_snapshots(
             let compiled =
                 crate::semantic::resolver::module_schema_documents(root, &|_| None, &module_base)
                     .and_then(|documents| {
+                        let validator = compile_with_settings(root, &documents, &[], true)?;
                         let read = Default::default();
-                        let validator = compile_with_settings(root, &documents, &[], true, &read)?;
                         Ok((
                             validator,
                             property_field_reference_paths(&schema, &documents, &[], &read)?,
@@ -728,7 +729,7 @@ fn extract_tier2(
     Ok((nodes, edges, diagnostics))
 }
 
-#[implements("FR-045-AC-7", "FR-069-AC-50")]
+#[implements("FR-045-AC-7", "FR-069-AC-50", "FR-013-AC-29")]
 fn validate_against_schema(
     object_type: &CompiledObjectType,
     data: &Value,
@@ -752,8 +753,14 @@ fn validate_against_schema(
                     crate::concept::record_root_excluding_payload(&object_type.schema, explicit)
                 })
                 .flatten();
-            owned = compile_schema(expanded.as_ref().unwrap_or(&object_type.schema))
-                .map_err(|err| format!("{archetype}: schema compile failed: {err}"))?;
+            // The caller hands over a module's object type and no module
+            // root, so the schema reads no file (FR-013-AC-29).
+            owned = compile_schema_recording(
+                expanded.as_ref().unwrap_or(&object_type.schema),
+                &FileRefs::Refused,
+                &Default::default(),
+            )
+            .map_err(|err| format!("{archetype}: schema compile failed: {err}"))?;
             &owned
         }
     };
