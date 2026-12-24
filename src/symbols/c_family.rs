@@ -1219,20 +1219,20 @@ fn comments_above(place: Place<'_, '_>, source: &str, mut marks: &[Mark]) -> Vec
     let row = place.node().start_position().row;
     let mut boundary_row = row;
     let mut siblings = place.before().iter().rev().copied();
-    let mut in_tree = false;
+    // The nodes before a kept semicolon that are still to read, the next one last.
+    let mut inside = Vec::new();
     let mut next = siblings.next();
     while let Some(comment) = next {
         // A semicolon that a mark left in the text is part of that mark: what
-        // stands above it can be inside the node that it ends.
+        // stands above it can be inside the node that it ends. Only the first
+        // mark of a definition can keep one.
         if let Some(semicolon) = marks
-            .iter()
-            .filter_map(|mark| mark.semicolon)
-            .find(|semicolon| comment.end_byte() == semicolon + 1)
+            .first()
+            .and_then(|mark| mark.semicolon)
+            .filter(|semicolon| comment.end_byte() == semicolon + 1)
         {
-            next = comment
-                .descendant_for_byte_range(semicolon, semicolon + 1)
-                .and_then(preceding);
-            in_tree = true;
+            nodes_before(comment, semicolon, &mut inside);
+            next = inside.pop().or_else(|| siblings.next());
             continue;
         }
         let end_row = comment.end_position().row;
@@ -1256,23 +1256,24 @@ fn comments_above(place: Place<'_, '_>, source: &str, mut marks: &[Mark]) -> Vec
             line: comment.start_position().row + 1,
         });
         boundary_row = end_row;
-        next = if in_tree {
-            preceding(comment)
-        } else {
-            siblings.next()
-        };
+        next = inside.pop().or_else(|| siblings.next());
     }
     block.reverse();
     block
 }
 
-/// The node that ends before `node` starts, in the whole tree.
-fn preceding(mut node: Node<'_>) -> Option<Node<'_>> {
-    loop {
-        if let Some(previous) = node.prev_sibling() {
-            return Some(previous);
+/// Adds to `out` the nodes inside `node` that end at or before `semicolon`, in
+/// source order. One cursor walks down to the semicolon, because a node's own
+/// `prev_sibling` and `parent` each start again from the root of the tree.
+fn nodes_before<'t>(node: Node<'t>, semicolon: usize, out: &mut Vec<Node<'t>>) {
+    let mut cursor = node.walk();
+    while cursor.goto_first_child() {
+        while cursor.node().end_byte() <= semicolon {
+            out.push(cursor.node());
+            if !cursor.goto_next_sibling() {
+                return;
+            }
         }
-        node = node.parent()?;
     }
 }
 
