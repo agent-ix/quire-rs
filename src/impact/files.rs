@@ -101,14 +101,16 @@ pub fn covered_language(path: &str) -> Option<SourceLanguage> {
 /// hold a test, so that a language nobody thought of is reported and not passed over.
 #[implements("FR-099-AC-23")]
 pub(super) fn holds_no_tests(path: &str) -> bool {
-    const KINDS: [&str; 14] = [
+    const KINDS: [&str; 13] = [
         "md", "markdown", "adoc", "rst", "txt", "json", "toml", "lock", "csv", "svg", "css", "qsl",
-        "native", "mod",
+        "native",
     ];
-    Path::new(path)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| KINDS.contains(&extension.to_ascii_lowercase().as_str()))
+    let path = Path::new(path);
+    path.file_name().is_some_and(|name| name == "go.mod")
+        || path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| KINDS.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
 /// Whether `language` is C or C++, whose tags are comments.

@@ -214,6 +214,24 @@ mod with_extractor {
         assert!(report.selection_complete, "{report:?}");
     }
 
+    #[trace("FR-099-AC-23")]
+    #[test]
+    fn an_id_in_another_mod_file_is_reported() {
+        for path in ["pump/limits.mod", "pump/plant.go.mod"] {
+            let report = run(
+                &[MODULE],
+                &[MODULE, (path, "// FR-001-AC-1\n"), ("pump/pump.go", PUMP)],
+            );
+            assert!(
+                report
+                    .findings
+                    .contains(&ImpactFinding::UnsupportedSource { path: path.into() }),
+                "{report:?}"
+            );
+            assert!(!report.selection_complete, "{report:?}");
+        }
+    }
+
     #[trace("FR-099-AC-30")]
     #[test]
     fn a_file_that_the_go_command_ignores_is_not_analyzed() {
