@@ -368,7 +368,7 @@ mod with_extractors {
             "#include \"unity_fixture.h\"\n#ifdef SLOW\nTEST(Cart, Slow) {}\n#endif\n";
         let redefined = "#include \"unity_fixture.h\"\n#define TEST(g, n) void g##n(void)\nTEST(Cart, Own) {}\n";
         for source in [conditional, redefined] {
-            let report = run_beside(verifies_forms(), "t/a.c", source);
+            let report = run(&[], &[("t/a.c", source)]);
             assert_eq!(selected(&report), []);
             assert_eq!(
                 status(&report, "t/a.c"),
