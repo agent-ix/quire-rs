@@ -347,6 +347,14 @@ fn cpp_source_nested_deeper_than_the_stack_is_read() {
                 "> ",
                 "(); };\nint after() { return 1; }\n",
             ),
+            form(
+                "deep.cpp",
+                "",
+                "A<",
+                "int",
+                ">",
+                " x;\nint after() { return 1; }\n",
+            ),
         ]);
     });
 }

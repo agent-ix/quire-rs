@@ -384,9 +384,8 @@ fn each_unread_document_is_named_by_every_report() {
             .iter()
             .filter(|finding| finding.reason == reason && finding.path == dir.path().join(path))
             .count();
-        // Validation reads a document whatever its type is, and has its own
-        // finding for an unknown one.
-        if reason != "unknown-type" && named != 1 {
+        // A document without a type has the missing-`type` finding instead.
+        if name != "no type over an id of a known one" && named != 1 {
             wrong.push(format!("{name}: validate names it {named} time(s)"));
         }
         // A directory without permission would keep the tempdir alive.
@@ -1190,4 +1189,34 @@ fn without_an_id_pattern_the_loaded_documents_say_which_kinds_count() {
     assert_eq!(unread(&[loaded, standard, lost]), ["spec/FR-002.md"]);
     // Nothing was read: there is no kind to compare with, and no silence.
     assert_eq!(unread(&[lost]), ["spec/FR-002.md"]);
+    assert_eq!(unread(&[standard]), ["spec/ISO-9001.md"]);
+    // Documents were read and none has a numbered id: the corpus uses no kind.
+    let named = ("spec/pump.md", "---\nid: SENSOR\n---\n# Pump\n");
+    assert_eq!(unread(&[named, standard, lost]), [""; 0]);
+}
+
+/// Validation finds the archetype in any letter case, so this is the one unread
+/// document that no other finding of a document's type names.
+#[trace("FR-024-AC-16")]
+#[test]
+fn validate_names_a_type_that_differs_only_in_letter_case() {
+    let cased = repository(|root| {
+        write(
+            root,
+            "spec/RULE-002.md",
+            LOST.replace("type: Rule", "type: rule"),
+        )
+    });
+    let exact = repository(|root| write(root, "spec/RULE-002.md", LOST));
+    for posture in [BundlePosture::Okf, BundlePosture::Strict] {
+        let named = |dir: &TempDir| {
+            validate_bundle_at(&dir.path().join("spec"), &registry(), posture)
+                .warnings
+                .iter()
+                .filter(|finding| finding.reason == "unknown-type")
+                .count()
+        };
+        assert_eq!(named(&cased), 1, "{posture:?}");
+        assert_eq!(named(&exact), 0, "{posture:?}");
+    }
 }
