@@ -842,7 +842,7 @@ fn validate_edge_targets(
 
 /// Per-document checks: base concept contract + (Strict only) full
 /// archetype validation against a known type.
-#[implements("FR-038-AC-14", "FR-024-AC-22")]
+#[implements("FR-038-AC-14", "FR-024-AC-16", "FR-024-AC-22")]
 fn validate_concept(
     doc: &LoadedDocument,
     registry: &Registry,
@@ -854,6 +854,24 @@ fn validate_concept(
 ) {
     let ty = doc.concept_type().filter(|name| !name.is_empty());
     let artifact = ty.and_then(|name| registry.archetype(name));
+    // Trace targets and relations select by the exact name, so a type that
+    // finds its archetype only by ignoring case is passed over by them.
+    if let (Some(ty), Some(found)) = (ty, artifact) {
+        if found.name != ty {
+            report.bridged(
+                GrammarSeverity::Warning,
+                BundleFinding::bridged(
+                    "unknown-type",
+                    doc.path.clone(),
+                    format!(
+                        "the type `{ty}` differs from the archetype `{}` only in letter case, \
+                         so no declaration selects the document",
+                        found.name
+                    ),
+                ),
+            );
+        }
+    }
     // Strict validation of a known type performs the same checks in the
     // registry document path. Report each violation once.
     if posture == BundlePosture::Okf || artifact.is_none() {
