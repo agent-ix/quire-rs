@@ -90,25 +90,36 @@ impl Collection {
     }
 }
 
+/// Why the parser's events gave no list of repeated keys.
+#[derive(Debug)]
+pub(crate) enum KeyError {
+    /// The text is not well-formed to the event parser.
+    Scan(ScanError),
+    /// The key on this line has a tag its text does not fit.
+    Unfit(usize),
+}
+
 /// The repeated keys of `yaml`, whose first line is line `first_line` of its
 /// file, in document order.
 ///
 /// Two keys are the same when they have the same text as JSON keys: `1` and
 /// `"1"`, `~` and `null`, a key and an alias of it. The merge key `<<` is an
-/// ordinary key. A mapping or sequence used as a key has no text; the readers
-/// refuse such a block.
+/// ordinary key. A number key has the text of its value, so `1.0` is `1`. A
+/// mapping or sequence used as a key has no text; the readers refuse such a
+/// block.
 ///
 /// # Errors
 ///
-/// Returns the scan error when `yaml` is not well-formed.
-#[implements("FR-006-AC-8", "FR-006-AC-9")]
-pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<RepeatedKey>, ScanError> {
+/// Returns the scan error when `yaml` is not well-formed, and the line of a key
+/// whose text does not fit its tag.
+#[implements("FR-006-AC-8", "FR-006-AC-9", "FR-006-AC-10", "FR-006-AC-11")]
+pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<RepeatedKey>, KeyError> {
     let mut repeated = Vec::new();
     let mut open: Vec<Collection> = Vec::new();
     // The key text of each anchored scalar, by anchor.
     let mut anchored: BTreeMap<usize, String> = BTreeMap::new();
     for event in Parser::new_from_str(yaml) {
-        let (event, span) = event?;
+        let (event, span) = event.map_err(KeyError::Scan)?;
         let text = match event {
             Event::MappingEnd | Event::SequenceEnd => {
                 open.pop();
@@ -132,6 +143,9 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
                 let is_key = open.last_mut().is_some_and(Collection::take);
                 if !is_key && anchor == 0 {
                     continue;
+                }
+                if is_key && !fits_tag(&text, style, tag.as_deref()) {
+                    return Err(KeyError::Unfit(first_line + span.start.line() - 1));
                 }
                 let text = key_text(&text, style, tag.as_deref());
                 if anchor > 0 {
@@ -170,8 +184,12 @@ pub(crate) fn repeated_keys(yaml: &str, first_line: usize) -> Result<Vec<Repeate
 pub(crate) fn checked_keys(yaml: &str, first_line: usize) -> Result<Vec<RepeatedKey>, String> {
     // Line breaks to the reader, and ordinary characters to the event parser.
     if !yaml.contains(['\u{85}', '\u{2028}', '\u{2029}']) {
-        if let Ok(found) = repeated_keys(yaml, first_line) {
-            return Ok(found);
+        match repeated_keys(yaml, first_line) {
+            Ok(found) => return Ok(found),
+            Err(KeyError::Unfit(line)) => {
+                return Err(format!("the key on line {line} does not fit its tag"))
+            }
+            Err(KeyError::Scan(_)) => {}
         }
     }
     match walk::repeated_keys(yaml, first_line) {
@@ -486,11 +504,40 @@ fn key_text(text: &str, style: ScalarStyle, tag: Option<&Tag>) -> String {
     if is_string || is_plain_word(text) {
         return text.to_string();
     }
-    match serde_yaml::from_str::<Value>(text) {
-        Ok(Value::Null) => "null".to_string(),
-        Ok(Value::Bool(value)) => value.to_string(),
-        Ok(Value::Number(number)) => number.to_string(),
+    // The reader's own value keeps `.inf` and `.nan`, which JSON has not.
+    match serde_yaml::from_str::<serde_yaml::Value>(text) {
+        Ok(serde_yaml::Value::Null) => "null".to_string(),
+        Ok(serde_yaml::Value::Bool(value)) => value.to_string(),
+        Ok(serde_yaml::Value::Number(number)) => match number.as_f64() {
+            // As Quoin writes a float key: `1.0` is `1`.
+            Some(float) if number.is_f64() => float.to_string(),
+            _ => number.to_string(),
+        },
         _ => text.to_string(),
+    }
+}
+
+/// False for a plain scalar with a core-schema tag its text does not fit, by
+/// the rules of the YAML reader Quoin uses.
+fn fits_tag(text: &str, style: ScalarStyle, tag: Option<&Tag>) -> bool {
+    let Some(tag) = tag.filter(|tag| tag.is_yaml_core_schema()) else {
+        return true;
+    };
+    if style != ScalarStyle::Plain {
+        return true;
+    }
+    match tag.suffix.as_str() {
+        "str" => true,
+        "bool" => text.parse::<bool>().is_ok(),
+        "int" => text.parse::<i64>().is_ok(),
+        "float" => {
+            let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+            matches!(unsigned, ".inf" | ".Inf" | ".INF")
+                || matches!(text, ".nan" | ".NaN" | ".NAN")
+                || (text.bytes().any(|byte| byte.is_ascii_digit()) && text.parse::<f64>().is_ok())
+        }
+        "null" => matches!(text, "~" | "null"),
+        _ => false,
     }
 }
 
@@ -566,6 +613,38 @@ mod tests {
             "a: |\n  b: 1\n  b: 2\n",
         ] {
             assert_eq!(found(yaml), [], "{yaml}");
+        }
+    }
+
+    #[trace("FR-006-AC-10")]
+    #[test]
+    fn number_keys_of_one_value_are_the_same_key() {
+        for yaml in ["1: a\n1.0: b\n", "0.5: a\n5e-1: b\n"] {
+            assert_eq!(found(yaml).len(), 1, "{yaml}");
+        }
+        for yaml in ["1: a\n1.5: b\n", "\"1.0\": a\n1: b\n", ".inf: a\nnull: b\n"] {
+            assert_eq!(found(yaml), [], "{yaml}");
+        }
+    }
+
+    #[trace("FR-006-AC-11")]
+    #[test]
+    fn a_key_that_does_not_fit_its_tag_is_refused() {
+        for key in ["!!int x", "!!bool x", "!!float x", "!!null x", "!!binary x"] {
+            let yaml = format!("a: 1\n{key}: 1\n");
+            assert_eq!(
+                checked_keys(&yaml, 1),
+                Err("the key on line 2 does not fit its tag".to_string()),
+                "{yaml}"
+            );
+        }
+        for yaml in [
+            "!!int 1: a\n",
+            "!!str x: 1\n",
+            "!own x: 1\n",
+            "a: !!int x\n",
+        ] {
+            assert_eq!(checked_keys(yaml, 1), Ok(Vec::new()), "{yaml}");
         }
     }
 

@@ -3050,3 +3050,127 @@ fn a_declared_target_covers_a_row_only_when_its_declaration_reads_that_id() {
     let waived = [result_of(target("test-alias"), CauseCode::Waived)];
     assert_eq!(row(&scope.report(&[], &waived)), Some(false));
 }
+
+/// An NFR with one criterion and one metric row, and an inspection record.
+const INSPECTED_MODULE: &str = "\
+name: inspected
+version: 0.1.0
+artifact_types:
+- name: NFR
+- name: Inspections
+traceability:
+  trace_targets:
+  - name: acceptance-criterion
+    archetype: NFR
+    section: Acceptance Criteria
+    id_column: ID
+  document_references:
+  - name: inspection-obligation
+    archetype: Inspections
+    section: Inspections
+    column: Obligation
+    row_id_column: ID
+    pattern: '((?:NFR)-\\d+(?:-[A-Z]+-\\d+)?)'
+    targets: [acceptance-criterion]
+  obligations:
+  - name: acceptance-criterion
+    target: acceptance-criterion
+    statement_column: Criteria
+    method_column: Verification
+  - name: nfr-metric
+    archetype: NFR
+    section: Measurement and Evaluation
+    id_format: \"{document}-M-{row}\"
+    statement_column: Metric
+    method_column: Method
+";
+
+fn inspected(rows: &str) -> (PathBuf, CoverageReport) {
+    let root = tmpdir("inspected");
+    write(&root, "module/manifest.yaml", INSPECTED_MODULE);
+    write(
+        &root,
+        "spec/NFR-012.md",
+        "---\nid: NFR-012\ntype: NFR\ntitle: Some NFR\n---\n\n\
+         ## Acceptance Criteria\n\n\
+         | ID | Criteria | Verification |\n|----|----------|--------------|\n\
+         | NFR-012-AC-1 | Some criterion. | Demonstration |\n\n\
+         ## Measurement and Evaluation\n\n\
+         | Metric | Method |\n|--------|--------|\n\
+         | Some metric holds. | Demonstration |\n",
+    );
+    write(
+        &root,
+        "spec/inspections.md",
+        &format!(
+            "---\nid: INS-001\ntype: Inspections\ntitle: Record\n---\n\n## Inspections\n\n\
+             | ID | Obligation | Who | Commit | Verdict |\n|----|----|----|----|----|\n{rows}"
+        ),
+    );
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let spec = Spec::from_path(&root.join("spec"));
+    let model = registry.traceability().cloned().unwrap_or_default();
+    let graph = sym_trace::bind(&extract_tree(&root.join("src")), &model);
+    let report = compute(&spec, &registry, &graph, &root).expect("model declared");
+    (root, report)
+}
+
+fn statuses(report: &CoverageReport) -> Vec<(&str, CoverageMatrixStatus)> {
+    report
+        .coverage_matrix
+        .iter()
+        .flat_map(|requirement| &requirement.criteria)
+        .map(|criterion| (criterion.id.as_str(), criterion.status))
+        .collect()
+}
+
+#[trace("FR-050-AC-85")]
+#[test]
+fn a_passing_inspection_row_is_a_record_and_not_backing() {
+    use CoverageMatrixStatus::{InspectionRecord, Untagged};
+    let (root, report) = inspected(
+        "| INSP-1 | NFR-012-AC-1 | a | abc | Pass |\n| INSP-2 | NFR-012-M-1 | a | abc | Pass |\n",
+    );
+    assert_eq!(
+        statuses(&report),
+        [
+            ("NFR-012-AC-1", InspectionRecord),
+            ("NFR-012-M-1", InspectionRecord)
+        ]
+    );
+    let unbacked = report.unbacked_rows.len();
+    let _ = fs::remove_dir_all(&root);
+
+    let (root, report) = inspected(
+        "| INSP-1 | NFR-012-AC-1 | a | abc | Fail |\n| INSP-2 | NFR-012-M-1 | a | abc | Waived |\n",
+    );
+    assert_eq!(
+        statuses(&report),
+        [("NFR-012-AC-1", Untagged), ("NFR-012-M-1", Untagged)]
+    );
+    assert_eq!(report.unbacked_rows.len(), unbacked);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[trace("FR-049-AC-36")]
+#[test]
+fn a_reference_to_a_metric_row_is_not_dangling() {
+    let (root, _) = inspected(
+        "| INSP-1 | NFR-012-M-1 | a | abc | Pass |\n| INSP-2 | NFR-012-M-7 | a | abc | Pass |\n",
+    );
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let report = quire_rs::validate_bundle_at(
+        &root.join("spec"),
+        &registry,
+        quire_rs::BundlePosture::Strict,
+    );
+    let dangling: Vec<&str> = report
+        .errors
+        .iter()
+        .filter(|finding| finding.reason == "dangling-trace-reference")
+        .map(|finding| finding.message.as_str())
+        .collect();
+    assert_eq!(dangling.len(), 1, "{dangling:?}");
+    assert!(dangling[0].contains("NFR-012-M-7"), "{dangling:?}");
+    let _ = fs::remove_dir_all(&root);
+}

@@ -1467,3 +1467,25 @@ fn tc_2362_asan_lane_checks_leaks_before_python_shutdown() {
         "LeakSanitizer checks while interpreter allocations are still reachable"
     );
 }
+
+/// The perf job compares with the stored baseline, so a bench without one
+/// fails it, and saves a new one only when asked.
+#[trace("NFR-002-AC-2")]
+#[test]
+fn the_perf_job_saves_a_baseline_only_when_dispatched_to() {
+    let ci = workflow("ci.yml");
+    let seed = &event(events(&ci), "workflow_dispatch")["inputs"]["seed_baseline"];
+    assert_eq!(seed["default"], Value::Bool(false));
+    let runs: Vec<&str> = ci["jobs"]["perf"]["steps"]
+        .as_sequence()
+        .expect("perf steps")
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .filter(|run| run.contains("cargo bench"))
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert!(
+        runs[0].contains("inputs.seed_baseline && '--save-baseline' || '--baseline' }} main"),
+        "{runs:?}"
+    );
+}

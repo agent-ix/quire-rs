@@ -7,6 +7,24 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Frontmatter keys, inspection records, wrapped statements (PLAT-2901, 3051, 1178, 1470, 2660, 2753)
+
+- `1:` beside `1.0:` is now reported as a repeated frontmatter key, as Quoin
+  does. A key whose text does not fit its tag, such as `!!int x`, makes the
+  block `Malformed` (FR-006-AC-10, AC-11).
+- `coverage_matrix` has a new status, `inspection-record`, for an untagged
+  criterion that a `Pass` row of an `Inspections` document names. It is not
+  backing. A consumer that matches the status enum needs the new arm
+  (FR-050-AC-85).
+- A reference that names a metric row (`NFR-001-M-1`) is no longer reported as
+  dangling (FR-049-AC-36).
+- An EARS statement wrapped over several lines is read as one (FR-042-AC-12).
+- An `-ing` word in an aside between em dashes no longer opens the oracle span,
+  and spans carry no leading or trailing dash (FR-052-AC-22).
+- The walk bench reports parallel efficiency and states no floor on it. The
+  dispatched perf job fails on a bench with no stored baseline, and saves one
+  only with `seed_baseline` (NFR-015-AC-2, NFR-002-AC-2).
+
 ### A module reads only files below its own root (PLAT-2562)
 
 - A `frontmatter_schema_ref`, `data_schema`, `record_validation` or `clause_sets`

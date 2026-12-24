@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::declared_tables;
@@ -22,7 +23,7 @@ use super::spec::Spec;
 use super::validate::{pack, posture_tier, BundleFinding, BundlePosture, BundleReport};
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
-use crate::traceability::{DocumentReference, TraceTarget, TraceTargetEvidence};
+use crate::traceability::{DocumentReference, TraceTarget, TraceTargetEvidence, TraceabilityModel};
 
 /// One referencing row found in a declared reference column.
 struct ReferencingRow {
@@ -80,6 +81,8 @@ pub(crate) fn validate_trace_references(
     // bundle, not of the walk (FR-049-AC-8).
     // Ordered by (path, id, reason, message, line) (FR-049-AC-17, AC-21).
     let mut findings: Vec<(PathBuf, String, &'static str, String, usize)> = Vec::new();
+    // Read only when a reference names no minted target.
+    let mut obligation_ids: Option<BTreeSet<String>> = None;
     for declaration in &model.document_references {
         let Ok(pattern) = Regex::new(&declaration.pattern) else {
             continue; // patterns are validated at module load
@@ -108,6 +111,13 @@ pub(crate) fn validate_trace_references(
                     .as_deref()
                     .map(|r| format!(" (row '{r}')"))
                     .unwrap_or_default();
+                if !resolvable.iter().any(|known| known.as_str() == id)
+                    && obligation_ids
+                        .get_or_insert_with(|| declared_obligation_ids(spec, root, model))
+                        .contains(id)
+                {
+                    continue;
+                }
                 if resolvable.iter().any(|known| known.as_str() == id) {
                     if let (Some(subset), Some(kind)) = (kind_subset, row.kind.as_deref()) {
                         let in_subset = subset.iter().any(|name| {
@@ -183,6 +193,21 @@ pub(crate) fn validate_trace_references(
             BundleFinding::in_pack(pack::TRACE, reason, path, message).at_line(Some(line)),
         );
     }
+}
+
+/// The ids the module's obligation sources give, a metric row's included: they
+/// are declared ids although no trace target mints them (FR-050-AC-47).
+#[implements("FR-049-AC-36")]
+fn declared_obligation_ids(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+) -> BTreeSet<String> {
+    crate::obligation::derive(spec, root, model)
+        .0
+        .into_iter()
+        .map(|obligation| obligation.id)
+        .collect()
 }
 
 /// The ids a declared target mints: from bundle documents of the declared

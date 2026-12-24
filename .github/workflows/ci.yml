@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      seed_baseline:
+        description: Save a new perf baseline instead of comparing against the stored one
+        type: boolean
+        default: false
 
 env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
@@ -283,22 +288,13 @@ jobs:
           key: criterion-baseline-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             criterion-baseline-${{ runner.os }}-
-      # First PR ever has no baseline — `--save-baseline main` writes
-      # one; subsequent runs compare against it via `--baseline main`
-      # and the make perf-gate target inspects criterion's stored JSON
-      # for regressions beyond the configured runner allowance.
+      # The benches are compared with the stored `main` baseline, and one that
+      # has none fails the job (NFR-002-AC-2). A run dispatched with
+      # `seed_baseline` saves a new one and compares nothing.
       - name: Run benches against stored baseline
-        run: |
-          if [[ -d target/criterion/parse/small/main && \
-                -d target/criterion/load/registry_load_from_synthetic_corpus/main && \
-                -d target/criterion/load_repo_1k/threads_1/main && \
-                -d target/criterion/load_repo_1k/threads_8/main && \
-                -d target/criterion/load_repo_1k_bodies/threads_1/main && \
-                -d target/criterion/load_repo_1k_bodies/threads_8/main ]]; then
-            cargo bench --locked --bench parse --bench load --bench load_repo -- --baseline main
-          else
-            cargo bench --locked --bench parse --bench load --bench load_repo -- --save-baseline main
-          fi
+        run: >-
+          cargo bench --locked --bench parse --bench load --bench load_repo --
+          ${{ inputs.seed_baseline && '--save-baseline' || '--baseline' }} main
       # The canonical perf gate is the Apple Silicon baseline (10% band,
       # enforced locally / on the canonical runner). The shared Ubuntu CI
       # runner is noisy for sub-microsecond benches, so it uses the +50%

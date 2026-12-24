@@ -977,6 +977,7 @@ pub(super) fn reconcile(
         &unbacked_claims,
         model,
         &retired_obligations,
+        &inspected_ids(model, &reference_rows),
         evidence,
         &qualification,
     );
@@ -1290,6 +1291,44 @@ fn required_reference_diagnostics(
     diagnostics
 }
 
+/// The ids a passing inspection row names: every reference declared for the
+/// archetype `Inspections`, read off the rows whose `Verdict` is `Pass`.
+#[implements("FR-050-AC-85")]
+fn inspected_ids(
+    model: &TraceabilityModel,
+    reference_rows: &[Option<Vec<declared_tables::ScannedRow>>],
+) -> BTreeSet<String> {
+    let mut ids = BTreeSet::new();
+    for (declaration, rows) in model.document_references.iter().zip(reference_rows) {
+        if declaration.archetype != "Inspections" {
+            continue;
+        }
+        let Ok(pattern) = regex::Regex::new(&declaration.pattern) else {
+            continue;
+        };
+        for row in rows.iter().flatten() {
+            if row.cell("Verdict").map(str::trim) != Some("Pass") {
+                continue;
+            }
+            let Some(cell) = row.cell(&declaration.column) else {
+                continue;
+            };
+            let cell = declared_tables::normalize_reference_cell(
+                cell,
+                declaration.strip_annotations,
+                declaration.expand_ranges,
+            );
+            ids.extend(
+                pattern
+                    .captures_iter(&cell)
+                    .filter_map(|captures| captures.get(1))
+                    .map(|id| id.as_str().trim().to_string()),
+            );
+        }
+    }
+    ids
+}
+
 /// Build `coverage_matrix` (CR-187, FR-050-AC-47..49): the derived obligation
 /// population, grouped by its own `document` field, each criterion carrying
 /// its binding test symbols and a computed static status.
@@ -1307,6 +1346,7 @@ fn coverage_matrix(
     unbacked_claims: &[CoverageMatrixUnbackedClaim],
     model: &TraceabilityModel,
     retired: &[bool],
+    inspected: &BTreeSet<String>,
     evidence: Option<&crate::evidence::ReconciledEvidence<'_>>,
     qualification: &super::qualified::Qualification<'_>,
 ) -> Vec<super::CoverageMatrixRequirement> {
@@ -1404,6 +1444,8 @@ fn coverage_matrix(
             .is_some_and(|m| model.vocabularies.mints_no_symbol(m))
         {
             CoverageMatrixStatus::MethodWithoutSymbol
+        } else if binders.is_empty() && inspected.contains(&obligation.id) {
+            CoverageMatrixStatus::InspectionRecord
         } else if binders.is_empty() {
             CoverageMatrixStatus::Untagged
         } else if binders.iter().all(|b| b.ignored) {

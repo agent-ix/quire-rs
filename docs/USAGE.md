@@ -333,9 +333,9 @@ A DSL may declare `emit_edges` to produce relationship edges as a side effect of
 ### Running extraction
 
 ```rust
-let doc = quire::parse_document(&md);
+let doc = quire_rs::parse_document(&md);
 let dsl = registry.archetype("FR").unwrap().body_extraction().unwrap();
-let result = quire::extract(&doc, dsl)?;     // ExtractionResult { records, edges, diagnostics }
+let result = quire_rs::extract(&doc, dsl)?;     // ExtractionResult { records, edges, diagnostics }
 ```
 
 ---
@@ -422,7 +422,7 @@ plain_language_profiles:
 let profile = registry
     .plain_language_profile("engineering-docs")
     .expect("profile selected explicitly");
-let report = quire::check_plain_language_at(
+let report = quire_rs::check_plain_language_at(
     std::path::Path::new("spec"),
     "engineering-docs",
     profile,
@@ -455,13 +455,13 @@ From Python: `quire.input_contract(name, module_root)` and
 Load a whole directory tree:
 
 ```rust
-let load = quire::load_repo(std::path::Path::new("spec/"));   // RepoLoad { documents, diagnostics }
-let spec = quire::Spec::from_repo(load);                      // immutable corpus
+let load = quire_rs::load_repo(std::path::Path::new("spec/"));   // RepoLoad { documents, diagnostics }
+let spec = quire_rs::Spec::from_repo(load);                      // immutable corpus
 ```
 
-`load_repo` walks in parallel (rayon), honors `.gitignore`, skips dotfiles and
-`README.md`/`tests.md` by default, and parses every `.md` into a `LoadedDocument`
-(`{ path, id, uuid, doc }`). Tune behavior with `load_repo_with(root, &WalkOptions)`.
+`load_repo` walks in parallel (rayon), honors `.gitignore` and skips dotfiles. No
+file name is skipped: a `.md` file with a frontmatter block is a `LoadedDocument`
+(`{ path, id, uuid, doc }`), and one without is named in the diagnostics. Tune behavior with `load_repo_with(root, &WalkOptions)`.
 
 > **Identity is read, never derived.** `id` is the human artifact id (the resolution key);
 > `uuid` is the durable UUID7 from frontmatter. The loader never hashes content or mutates
@@ -498,9 +498,9 @@ Key entry points: `Registry::from_env` / `load_from` / `load_module`, `parse_doc
 For a corpus report that combines declared relations with criterion coverage, see [Build a relation coverage report](how-to-build-a-relation-report.md).
 
 ```rust
-let registry = quire::Registry::from_env()?;
+let registry = quire_rs::Registry::from_env()?;
 let fr = registry.archetype("FR").expect("FR loaded");
-let updated = quire::update_section(&quire::parse_document(&md), "Description", "New body.")?;
+let updated = quire_rs::update_section(&quire_rs::parse_document(&md), "Description", "New body.")?;
 ```
 
 ### Python (`quire` wheel, `--features python`)
@@ -573,7 +573,7 @@ use std::collections::BTreeMap;
 
 let mut schemas = BTreeMap::new();
 schemas.insert("schemas/fr-frontmatter.schema.json".to_string(), schema_text);
-let registry = quire::Registry::from_inline_parts(manifest_yaml_bytes, &schemas)?;
+let registry = quire_rs::Registry::from_inline_parts(manifest_yaml_bytes, &schemas)?;
 ```
 
 JS consumers normally use the [`quire-wasm`](../README.md#related-projects) package rather
