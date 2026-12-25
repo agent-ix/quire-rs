@@ -7,6 +7,11 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Declared reference fields (PLAT-2916)
+
+- A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.
+- `emit_edges` reads each element of a frontmatter list; it dropped the list before. A whole-value `{{ … }}` marker is no target (FR-011-AC-19).
+
 ### A criterion of an unread requirement (PLAT-2550)
 
 - `impact` reports a link to a criterion, such as `FR-902-AC-1`, as `unavailable_specification` when the id of its requirement is in `unavailable_spec_ids` and not in `available_spec_ids`. It was `unresolved_id` (FR-099-AC-8).

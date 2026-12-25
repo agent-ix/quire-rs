@@ -463,6 +463,7 @@ pub fn relation_report(
     names: &[String],
 ) -> Result<RelationReport, RelationReportError> {
     check_members(corpus, members)?;
+    let corpus = &*corpus.with_reference_fields(registry);
     ensure_non_relation_declarations_complete(registry)?;
     let errors = dropped_relations(registry);
     let model = registry.traceability();
@@ -500,6 +501,7 @@ pub fn design_join(
     members: &[RelationReportMember<'_>],
 ) -> Result<RelationReport, RelationReportError> {
     check_members(corpus, members)?;
+    let corpus = &*corpus.with_reference_fields(registry);
     ensure_non_relation_declarations_complete(registry)?;
     let errors = dropped_relations(registry);
     let Some(model) = registry.traceability() else {

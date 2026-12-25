@@ -248,9 +248,12 @@ pub struct ExtractionResult {
 
 ### Record-derived edges (`emit_edges`)
 
-A `body_extraction` MAY declare an `emit_edges:` list. Each spec projects an edge
-`{ record_index, type, target }` from a field of each extracted record (single- or
-multi-yield). These record-derived edges are distinct from the per-document
+A `body_extraction` MAY declare an `emit_edges:` list of `{ type, target }`, where
+`target` is a literal string or a Locator. Each spec projects an edge
+`{ record_index, type, target }` for each extracted record (single- or
+multi-yield). A frontmatter list named by a `frontmatter_field` target gives one edge
+per string element. A target whose Locator reads only `frontmatter_field` also names a
+reference field of corpus resolution ([FR-026](./FR-026-intra-spec-reference-resolution.md)-AC-15). These record-derived edges are distinct from the per-document
 frontmatter/`ix://` harvest (`harvest_edges`, [FR-028-AC-6](./FR-028-expanded-python-binding-surface.md)): `emit_edges` traces
 *extracted record fields* to targets, while `harvest_edges` traces *frontmatter
 `relationships` + body links*. Both surface through the Python `extract()` envelope's
@@ -275,7 +278,7 @@ Single-yield DSLs return `records.len() <= 1`; multi-yield returns one record pe
 | FR-011-AC-16 | A `table_row` locator with `under_section: None` resolves against the joined section bodies of the whole document and uses the first table found (first-then-any for a required column); a `list_item`/`code_block` locator with `under_section: None` likewise reads the joined-body substrate. | Test |
 | FR-011-AC-17 | A required locator whose trimmed resolved value is a whole-value `{{ id }}` marker contributes no extracted value (placeholder); the same `{{x}}` token embedded mid-prose does not trigger the whole-value rule and the surrounding content is extracted normally, also when one marker starts the value and another ends it. | Test |
 | FR-011-AC-18 | An unclosed fenced block — both backtick and tilde variants — is flushed as the final block (its trailing content is part of the block, not a phantom following block), parity with the parser's [FR-007](./FR-007-fenced-block-heading-walk.md) unclosed-fence behavior. | Test |
-| FR-011-AC-19 | A `body_extraction` declaring `emit_edges: [{from: <field>, type: <t>}]` projects one `{record_index, type, target}` edge per extracted record whose `<field>` resolves to a target, in `ExtractionResult.edges` (single- and multi-yield); records lacking the field emit no edge. These record-derived edges are distinct from `harvest_edges` (frontmatter/`ix://`) and both flow through the Python `extract()` envelope's `edges` key. | Test |
+| FR-011-AC-19 | A `body_extraction` declaring `emit_edges: [{type: <t>, target: <string or Locator>}]` projects one `{record_index, type, target}` edge per extracted record and resolved target, in `ExtractionResult.edges` (single- and multi-yield); records lacking the target emit no edge. A `frontmatter_field` target holding a list gives one edge per non-empty string element, in order; an element that is not a string or is a whole-value `{{ … }}` marker gives none. These record-derived edges are distinct from `harvest_edges` (frontmatter/`ix://`) and both flow through the Python `extract()` envelope's `edges` key. | Test |
 | FR-011-AC-20 | (CR-005) A `from: heading` locator resolves and projects the section-number-normalized heading text: against a document with `## 2. Scope`, a `regex: ^Scope$` heading locator matches (and a level-only heading locator projects `Scope`, not `2. Scope`) — the same `\d+(\.\d+)*\.?` normalization `section_body`/`after_heading` applies. A bare `## Scope` matches identically. | Test |
 | FR-011-AC-21 | (CR-006) A locator with `multiple: true` yields every resolved value as a JSON array, in document order — a `code_block(mermaid under Workflow)` locator against a section holding two mermaid blocks yields both. Without the flag the same locator yields only the first (unchanged first-wins contract). In a fallback chain the flag is read from the hit primitive; under multi-yield each iteration unit keeps its own full list. | Test |
 | FR-011-AC-22 | (CR-004a) A `code_block` locator resolves a fence nested in an ordered list item and in a nested bullet, measured from the item content column, and its `at` line is the opening fence line. | Test |

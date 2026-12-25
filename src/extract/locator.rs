@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 use ix_trace_rs::implements;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::ast::{QuireDocument, QuireSection};
 use crate::extract::assert_eval::headers_conform;
@@ -722,6 +722,74 @@ fn apply_regex(values: Vec<Located>, pattern: Option<&str>) -> Vec<Located> {
                 value,
                 at: located.at,
             }),
+        })
+        .collect()
+}
+
+/// The reference targets a frontmatter-only locator names: every non-empty
+/// string of the field, scalar or list element, with the locator's `regex`
+/// applied to each. A fallback chain yields the first member that names any.
+/// `None` when the locator reads the body.
+#[implements("FR-011-AC-19", "FR-026-AC-15")]
+pub(crate) fn frontmatter_targets(
+    frontmatter: Option<&Map<String, Value>>,
+    locator: &Locator,
+) -> Option<Vec<String>> {
+    let chain = match locator {
+        Locator::Primitive(p) => std::slice::from_ref(p),
+        Locator::Fallback(chain) => chain.as_slice(),
+    };
+    let fields = chain
+        .iter()
+        .map(|p| match p {
+            LocatorPrimitive::FrontmatterField { path, regex, .. } => Some((path, regex)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    for (path, regex) in fields {
+        let Some((first, rest)) = path.split_first() else {
+            continue;
+        };
+        let Some(value) = rest.iter().try_fold(
+            match frontmatter.and_then(|map| map.get(first)) {
+                Some(value) => value,
+                None => continue,
+            },
+            |value, key| value.get(key),
+        ) else {
+            continue;
+        };
+        let items = match value {
+            Value::Array(items) => items.as_slice(),
+            scalar => std::slice::from_ref(scalar),
+        };
+        let located = items
+            .iter()
+            .map(|value| Located {
+                value: value.clone(),
+                at: At::Frontmatter,
+            })
+            .collect();
+        let targets = target_strings(
+            apply_regex(located, regex.as_deref())
+                .into_iter()
+                .map(|l| l.value),
+        );
+        if !targets.is_empty() {
+            return Some(targets);
+        }
+    }
+    Some(Vec::new())
+}
+
+/// The located values that can name an edge target: non-empty strings that are
+/// not a whole-value `{{ … }}` marker.
+pub(crate) fn target_strings(values: impl IntoIterator<Item = Value>) -> Vec<String> {
+    values
+        .into_iter()
+        .filter_map(|value| match value {
+            Value::String(s) if !s.is_empty() && !is_whole_value_mustache(&s) => Some(s),
+            _ => None,
         })
         .collect()
 }

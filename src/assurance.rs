@@ -285,21 +285,18 @@ pub fn build_assurance_export(
     }
     validate_registry(input.registry)?;
 
+    let spec = input.spec.with_reference_fields(input.registry);
     let modules = module_premises(input.registry)?;
-    let artifacts = project_artifacts(input.spec, input.corpus_root)?;
-    let obligations = project_obligations(input.spec, input.registry, input.corpus_root)?;
+    let artifacts = project_artifacts(&spec, input.corpus_root)?;
+    let obligations = project_obligations(&spec, input.registry, input.corpus_root)?;
     let symbols = project_symbols(input.symbols)?;
-    let mut relations = project_relations(
-        input.spec,
-        input.corpus_root,
-        input.symbols,
-        input.symbol_graph,
-    )?;
+    let mut relations =
+        project_relations(&spec, input.corpus_root, input.symbols, input.symbol_graph)?;
     relations.sort_by(|left, right| relation_key(left).cmp(&relation_key(right)));
     let relation_kinds = project_relation_kinds(input.registry, &relations);
     let unread = named_unread(&input)?;
     let relation_observations =
-        project_relation_observations(input.spec, input.registry, input.corpus_root, &unread)?;
+        project_relation_observations(&spec, input.registry, input.corpus_root, &unread)?;
 
     let export = AssuranceExport {
         format: "quire-assurance".to_string(),
