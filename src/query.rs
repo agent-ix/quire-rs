@@ -512,27 +512,27 @@ pub(crate) fn stray_rows_under(doc: &QuireDocument, heading: &str) -> Vec<(Vec<S
 }
 
 /// The rows outside every table (FR-010) of `section` and of the sections below
-/// it, as body lines with the text of each. `columns` is the width of the last
+/// it, as body lines with the text of each. `above` is the header of the last
 /// table above.
 fn outside_rows_within<'d>(
     section: &'d QuireSection,
-    columns: &mut Option<usize>,
+    above: &mut Option<Vec<String>>,
     out: &mut Vec<(usize, &'d str)>,
 ) {
     let lines: Vec<&str> = section.content.split('\n').collect();
     // The content begins on the line after the heading.
     let first = section.start_line + 1;
-    let tables: Vec<TableLines> = tables_of(section)
-        .iter()
-        .filter(|table| !table.is_ruled_row(&lines, first))
-        .map(|table| table.lines_from(first))
-        .collect();
-    for index in rows_outside_tables(&lines, &tables, *columns) {
+    let mut found = tables_of(section);
+    found.retain(|table| !table.is_ruled_row(&lines, first));
+    let tables: Vec<TableLines> = found.iter().map(|table| table.lines_from(first)).collect();
+    for index in rows_outside_tables(&lines, &tables, above.as_deref()) {
         out.push((first + index, lines[index].trim()));
     }
-    *columns = tables.last().map(|table| table.columns).or(*columns);
+    if let Some(last) = found.pop() {
+        *above = Some(last.table.headers);
+    }
     for child in &section.children {
-        outside_rows_within(child, columns, out);
+        outside_rows_within(child, above, out);
     }
 }
 

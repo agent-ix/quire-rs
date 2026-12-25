@@ -1473,9 +1473,8 @@ impl SectionScan<'_> {
             .collect();
         let extents: Vec<TableLines> = tables.iter().map(|table| table.lines_from(first)).collect();
         let before = self.columns_before(ordinal);
-        let width_before = before.as_ref().map(Vec::len);
         let mut unread: BTreeMap<usize, UnreadRow> = BTreeMap::new();
-        for index in rows_outside_tables(&lines, &extents, width_before) {
+        for index in rows_outside_tables(&lines, &extents, before.as_deref()) {
             let body = first + index;
             let text = lines[index].trim();
             let columns = tables

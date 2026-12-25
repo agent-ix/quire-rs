@@ -175,12 +175,11 @@ Section shape by key type:
   list, fence, table or diagram, then the engine SHALL emit
   `semantic.feature-not-extractable` at that block's first line with `reason`
   the key name.
-- If the section of a table-form key, `associated_types` included, or of an
-  array of scalars holds a row outside every table
-  ([FR-010](./FR-010-query-api.md#row-outside-every-table)), then the engine
-  SHALL emit the error `semantic.row-outside-table` at each such row with
-  `reason` the key name, also when the section holds no table. Under a scalar
-  key such a row is text that is not of the key's form.
+- If the section of a key that is not a scalar holds a row outside every table
+  ([FR-010](./FR-010-query-api.md#row-outside-every-table)), then
+  the engine SHALL emit the error `semantic.row-outside-table` at each such row
+  with `reason` the key name, also when the section holds no table. In the
+  section of a scalar key such a row is refused as text not of the key's form.
 - If an object-valued key's table holds a second data row, then
   the engine SHALL emit `semantic.invalid-model-cell` at it with `reason` `second-row`;
   with no data row, at the header with `reason` `no-row`. An array-valued key

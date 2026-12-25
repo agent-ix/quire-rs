@@ -27,13 +27,13 @@ pub(crate) struct TableLines {
 }
 
 /// The indexes of the lines that are a row outside every table of `tables`,
-/// which are in line order. `columns_above` is the width of a table above
+/// which are in line order. `above` is the header of the last table above
 /// `lines`, for a section read in parts.
 #[implements("FR-010-AC-13")]
 pub(crate) fn rows_outside_tables(
     lines: &[&str],
     tables: &[TableLines],
-    columns_above: Option<usize>,
+    above: Option<&[String]>,
 ) -> Vec<usize> {
     let table_at = |index: usize| {
         tables
@@ -47,14 +47,18 @@ pub(crate) fn rows_outside_tables(
     if !has_candidate {
         return Vec::new();
     }
-    let shown = shown_text(lines);
+    let mut shown = shown_text(lines);
+    hide_wrapped_code(&mut shown);
+    hide_quoted_tables(lines, tables, above, &mut shown);
     let is_header = |index: usize| {
         shown.get(index + 1).is_some_and(|next| {
             next.as_deref()
                 .is_some_and(|next| next.contains('|') && is_separator_row(next.trim()))
         })
     };
-    let mut columns = columns_above.or_else(|| tables.first().map(|table| table.columns));
+    let mut columns = above
+        .map(<[String]>::len)
+        .or_else(|| tables.first().map(|table| table.columns));
     // Whether a Markdown renderer adds the line to the table above it.
     let mut attached = false;
     let mut out = Vec::new();
@@ -143,6 +147,103 @@ fn shown_text<'a>(lines: &[&'a str]) -> Vec<Option<Cow<'a, str>>> {
             Some(text)
         })
         .collect()
+}
+
+/// Whether `text` begins and ends with a pipe, as only a row does.
+fn is_bordered(text: &str) -> bool {
+    text.len() > 1 && text.starts_with('|') && text.ends_with('|') && !text.ends_with("\\|")
+}
+
+/// Reduce each code span that a sentence wraps onto further lines, so that no
+/// line shows a pipe of it. A bordered line is a row all the same.
+fn hide_wrapped_code(shown: &mut [Option<Cow<'_, str>>]) {
+    let is_text = |line: &Option<Cow<'_, str>>| {
+        line.as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && !is_bordered(text))
+            .is_some()
+    };
+    let mut index = 0;
+    while index < shown.len() {
+        let text = shown[index].as_deref().unwrap_or_default();
+        let Some((open, width)) = open_code_span(text).filter(|_| is_text(&shown[index])) else {
+            index += 1;
+            continue;
+        };
+        let close = (index + 1..shown.len())
+            .take_while(|&at| is_text(&shown[at]))
+            .find_map(|at| Some((at, closing_run(shown[at].as_deref()?, width)?)));
+        let Some((last, end)) = close else {
+            index += 1;
+            continue;
+        };
+        let kept = format!("{}x", &text[..open]);
+        shown[index] = Some(Cow::Owned(kept));
+        for line in &mut shown[index + 1..last] {
+            *line = Some(Cow::Borrowed("x"));
+        }
+        let rest = shown[last]
+            .as_deref()
+            .map(|text| format!("x{}", &text[end..]));
+        shown[last] = rest.map(Cow::Owned);
+        // The rest of the last line may open another span.
+        index = last;
+    }
+}
+
+/// The offset and width of the backtick run in `text` that no run of its width
+/// closes.
+fn open_code_span(text: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    while let Some(found) = text[at..].find('`') {
+        let open = at + found;
+        let width = backtick_run(&text[open..]);
+        match closing_run(&text[open + width..], width) {
+            Some(end) => at = open + width + end,
+            None => return Some((open, width)),
+        }
+    }
+    None
+}
+
+/// Hide each whole table in a block quote whose header is not that of a table
+/// of the section: it is quoted material, not rows of the section.
+fn hide_quoted_tables(
+    lines: &[&str],
+    tables: &[TableLines],
+    above: Option<&[String]>,
+    shown: &mut [Option<Cow<'_, str>>],
+) {
+    let cells = |text: &str| split_row_unescaped(&text.replace(['*', '`'], ""));
+    let headers: Vec<Vec<String>> = tables
+        .iter()
+        .filter_map(|table| lines.get(table.header).map(|line| cells(line)))
+        .chain(above.map(|header| header.iter().flat_map(|cell| cells(cell)).collect()))
+        .collect();
+    if headers.is_empty() {
+        return;
+    }
+    let is_quoted_row = |shown: &[Option<Cow<'_, str>>], at: usize| {
+        lines.get(at).is_some_and(|line| unquoted(line).is_some())
+            && shown[at].as_deref().is_some_and(|text| text.contains('|'))
+    };
+    let mut index = 0;
+    while index + 1 < lines.len() {
+        let whole = is_quoted_row(shown, index)
+            && is_quoted_row(shown, index + 1)
+            && shown[index + 1]
+                .as_deref()
+                .is_some_and(|text| is_separator_row(text.trim()));
+        let header = shown[index].as_deref().map(cells).unwrap_or_default();
+        if !whole || headers.contains(&header) {
+            index += 1;
+            continue;
+        }
+        while is_quoted_row(shown, index) {
+            shown[index] = None;
+            index += 1;
+        }
+    }
 }
 
 /// `line` without the `>` marks it begins with; `None` when it has none.
@@ -247,14 +348,21 @@ mod tests {
             ("<!--\n```\n-->\n| s2 | failed |", "| s2 | failed |"),
             ("\u{a0}\n| s2 | b | failed |", "| s2 | b | failed |"),
             ("\n- | s2 | b | failed |", "- | s2 | b | failed |"),
+            ("\nIt`s\n| s2 | b | failed |\nit`s", "| s2 | b | failed |"),
             ("\n1. s2 | b | failed", "1. s2 | b | failed"),
         ] {
             assert_eq!(outside(after), [row], "{after}");
         }
+        let quoted = "\n> | Step | Task | **Result** |\n> |---|---|---|\n> | s2 | b | failed |";
+        assert_eq!(outside(quoted).len(), 2, "{:?}", outside(quoted));
         let lost = "s1 | passed\n---|---\n";
         let lines: Vec<&str> = lost.split('\n').collect();
         assert_eq!(rows_outside_tables(&lines, &[], None), [0]);
-        assert_eq!(rows_outside_tables(&["a | b"], &[], Some(2)), [0]);
+        let header = ["A", "B"].map(str::to_string);
+        assert_eq!(rows_outside_tables(&["a | b"], &[], Some(&header)), [0]);
+        let quoted = ["> | C | D |", "> |---|---|", "> | c | d |"];
+        assert_eq!(rows_outside_tables(&quoted, &[], Some(&header)), []);
+        assert_eq!(rows_outside_tables(&quoted, &[], None), [0, 2]);
     }
 
     #[trace("FR-010-AC-13")]
@@ -278,6 +386,8 @@ mod tests {
             "\n<!-- | s2 | b | failed | -->",
             "\n<!--\n| s2 | b | failed |\n-->",
             "\nText <!-- | s2 |\n| s3 | b | failed | -->",
+            "\nThe set is `forall | exists | map |\ncount` and `x\n|| y | z\n|| w`.",
+            "\n> | Kind | Before | After |\n> |---|---|---|\n> | all | 3 | 5 |",
             "- run a | b",
             "\n- run a | b | c",
         ] {
