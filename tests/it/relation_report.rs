@@ -327,6 +327,8 @@ fn document_verification_derives_from_criterion_statuses() {
             ("RULE-005", rule("RULE-005", Some("gold"), &[], &[])),
             ("RULE-006", rule("RULE-006", Some("gold"), &[], &[])),
             ("RULE-007", rule("RULE-007", Some("gold"), &[], &[])),
+            ("RULE-008", rule("RULE-008", Some("gold"), &[], &[])),
+            ("RULE-009", rule("RULE-009", Some("gold"), &[], &[])),
         ],
         &[],
     );
@@ -338,6 +340,8 @@ fn document_verification_derives_from_criterion_statuses() {
         entry("RULE-005", &[S::Retired]),
         // RULE-006 has no matrix entry at all.
         entry("RULE-007", &[]),
+        entry("RULE-008", &[S::Gated]),
+        entry("RULE-009", &[S::InspectionRecord]),
     ];
     let report = report_over(&dir, &module("relation-report"), &matrix);
     let status = |id: &str| {
@@ -352,6 +356,8 @@ fn document_verification_derives_from_criterion_statuses() {
     assert_eq!(status("RULE-005"), Verification::NotTracked);
     assert_eq!(status("RULE-006"), Verification::NotTracked);
     assert_eq!(status("RULE-007"), Verification::NotTracked);
+    assert_eq!(status("RULE-008"), Verification::Verified);
+    assert_eq!(status("RULE-009"), Verification::Unverified);
     let counts = row(&report, "gold-rule-addresses", "RULE-004")
         .document
         .criteria;

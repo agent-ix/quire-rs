@@ -308,8 +308,8 @@ FR-050's `coverage_matrix` is amended as follows, including for methods in
   accepted records has an empty `record_binders` list, not an absent one.
 - A criterion with one or more accepted record binders has computed status
   `qualified-record`, taking precedence over `method-without-symbol` and the
-  three source-tag statuses. Without an accepted record binder, FR-050's
-  existing four-way static status rule is unchanged. Existing source binders
+  four source-tag statuses. Without an accepted record binder, FR-050's
+  existing static status rule is unchanged. Existing source binders
   remain visible even when `qualified-record` wins; a rejected run does not
   delete them or relabel the declaration as having no source symbol.
 - Exact accepted backing participates in the existing own-obligation-ID
