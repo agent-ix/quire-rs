@@ -515,6 +515,18 @@ pub(crate) fn extract_target_id(target: &str) -> &str {
     rest.rsplit('/').next().unwrap_or(rest)
 }
 
+/// Whether `text` is one reference and nothing else: an id without a slash,
+/// space or fragment, or one well-formed `ix://` address. A table cell that is
+/// not is never looked up, so no part of it is taken for the whole.
+pub(crate) fn is_single_reference(text: &str) -> bool {
+    if text.contains("://") {
+        return ix_link_regex()
+            .find(text)
+            .is_some_and(|found| found.range() == (0..text.len()));
+    }
+    !text.is_empty() && !text.contains(|c: char| c == '/' || c == '#' || c.is_whitespace())
+}
+
 /// The `<org>/<repo>` authority of an `ix://` URI: its first two path
 /// segments, kept as written (comparison to a package is ASCII
 /// case-insensitive, FR-038-AC-10). Only a URI with a third segment names a repo

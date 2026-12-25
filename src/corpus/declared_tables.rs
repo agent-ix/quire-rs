@@ -1070,7 +1070,8 @@ pub(crate) fn undecorated(cell: &str) -> &str {
     linked.map_or(bare, |(text, _)| trim_marks(text))
 }
 
-fn trim_marks(cell: &str) -> &str {
+/// A cell without the code and emphasis marks around it.
+pub(crate) fn trim_marks(cell: &str) -> &str {
     cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace())
 }
 
@@ -1350,7 +1351,49 @@ pub(crate) fn tables_of_sections(
     path: &Path,
     sections: &SectionNames,
 ) -> Vec<SectionTable> {
+    scan_sections(doc, path, sections, false).tables
+}
+
+/// [`tables_of_sections`] as the checks over hand-written tables read it: a
+/// header is read without its code, emphasis or link marks, and every line
+/// that looks like a row and is not read as one is returned too.
+pub(crate) fn plain_tables(
+    doc: &QuireDocument,
+    path: &Path,
+    sections: &SectionNames,
+) -> PlainTables {
+    scan_sections(doc, path, sections, true)
+}
+
+/// What [`plain_tables`] found.
+pub(crate) struct PlainTables {
+    pub tables: Vec<SectionTable>,
+    pub unread: Vec<UnreadRow>,
+}
+
+/// A line of a declared section whose content a table reader would lose.
+pub(crate) struct UnreadRow {
+    /// 1-based document line.
+    pub line: usize,
+    /// The line as written, trimmed.
+    pub text: String,
+    /// The line read under the columns of the table above it; `None` when no
+    /// table is above it, or when it is a row of a table already.
+    pub row: Option<ScannedRow>,
+    /// A table row with text in more cells than the header has, the rest of
+    /// which is cut; otherwise a line that belongs to no table.
+    pub overfull: bool,
+}
+
+fn scan_sections(
+    doc: &QuireDocument,
+    path: &Path,
+    sections: &SectionNames,
+    plain: bool,
+) -> PlainTables {
     let mut scan = SectionScan {
+        plain,
+        unread: Vec::new(),
         path,
         sections,
         // The frontmatter's line count: a body line plus this, plus one, is
@@ -1360,7 +1403,10 @@ pub(crate) fn tables_of_sections(
         out: Vec::new(),
     };
     scan.walk(&doc.sections, None);
-    scan.out
+    PlainTables {
+        tables: scan.out,
+        unread: scan.unread,
+    }
 }
 
 /// The walk behind [`tables_of_sections`].
@@ -1371,6 +1417,9 @@ struct SectionScan<'a> {
     /// How many declared sections were met so far.
     matched: usize,
     out: Vec<SectionTable>,
+    /// Whether this is the reading of [`plain_tables`].
+    plain: bool,
+    unread: Vec<UnreadRow>,
 }
 
 impl SectionScan<'_> {
@@ -1400,32 +1449,109 @@ impl SectionScan<'_> {
         let Some((ordinal, heading)) = inside else {
             return;
         };
-        for found in crate::query::tables_of(section) {
+        let found = crate::query::tables_of(section);
+        if self.plain {
+            self.read_unread(section, &found, ordinal);
+        }
+        for found in found {
             let table = self.scanned(found, ordinal);
             self.out.push((ordinal, heading.to_string(), table));
         }
     }
 
-    fn scanned(&self, found: LocatedTable, section: usize) -> ScannedTable {
-        let columns: Vec<String> = found
+    /// The lines of `section`'s own text that look like rows and that `found`,
+    /// its tables, does not read. Fenced code and HTML comments are not rows.
+    fn read_unread(&mut self, section: &QuireSection, found: &[LocatedTable], ordinal: usize) {
+        // The content begins on the line after the heading.
+        let first = section.start_line + 1;
+        let fenced = crate::query::fenced_lines(&section.content);
+        let mut commented = false;
+        for (index, line) in section.content.split('\n').enumerate() {
+            let body = first + index;
+            let text = line.trim();
+            let in_comment = commented || text.starts_with("<!--");
+            commented = in_comment && !text.contains("-->");
+            if in_comment || fenced[index] {
+                continue;
+            }
+            let cells = crate::query::split_row_unescaped(text);
+            let above = found.iter().rev().find(|table| table.header_line <= body);
+            let columns = above
+                .map(|table| self.columns(table))
+                .or_else(|| self.columns_before(ordinal));
+            let in_table = above.is_some_and(|table| {
+                body <= table.header_line + 1 || table.row_lines.contains(&body)
+            });
+            let unread = |row, overfull| UnreadRow {
+                line: self.line_offset + body + 1,
+                text: text.to_string(),
+                row,
+                overfull,
+            };
+            if in_table {
+                let is_row = above.is_some_and(|table| table.row_lines.contains(&body));
+                let width = columns.map_or(0, |columns| columns.len());
+                if is_row && cells.iter().skip(width).any(|cell| !cell.is_empty()) {
+                    let entry = unread(None, true);
+                    self.unread.push(entry);
+                }
+                continue;
+            }
+            let quoted = text.trim_start_matches(['>', ' ']);
+            let piped =
+                quoted.starts_with('|') || quoted.ends_with('|') && !quoted.ends_with("\\|");
+            let shaped =
+                cells.len() > 1 && columns.as_ref().is_some_and(|c| c.len() == cells.len());
+            if !(piped || shaped) || crate::query::is_separator_row(quoted) {
+                continue;
+            }
+            let row = columns.map(|columns| self.row(&columns, &cells, ordinal, body));
+            let entry = unread(row, false);
+            self.unread.push(entry);
+        }
+    }
+
+    /// The columns of the last table read so far in the section `ordinal`,
+    /// which is above a line of a later subsection.
+    fn columns_before(&self, ordinal: usize) -> Option<Vec<String>> {
+        self.out
+            .iter()
+            .rev()
+            .filter(|(o, _, _)| *o == ordinal)
+            .find_map(|(_, _, table)| match table {
+                ScannedTable::Table { headers, .. } => Some(headers.clone()),
+                ScannedTable::NoTable => None,
+            })
+    }
+
+    fn columns(&self, table: &LocatedTable) -> Vec<String> {
+        table
             .table
             .headers
             .iter()
-            .map(|h| h.trim().to_string())
-            .collect();
+            .map(|h| if self.plain { undecorated(h) } else { h.trim() }.to_string())
+            .collect()
+    }
+
+    fn row(&self, columns: &[String], cells: &[String], section: usize, line: usize) -> ScannedRow {
+        let cells = cells
+            .iter()
+            .map(|cell| cell.trim().to_string())
+            .chain(std::iter::repeat(String::new()));
+        ScannedRow {
+            path: self.path.to_path_buf(),
+            cells: columns.iter().cloned().zip(cells).collect(),
+            columns: columns.to_vec(),
+            section,
+            line: self.line_offset + line + 1,
+        }
+    }
+
+    fn scanned(&self, found: LocatedTable, section: usize) -> ScannedTable {
+        let columns = self.columns(&found);
         let rows = found
             .rows()
-            .map(|(row, line)| ScannedRow {
-                path: self.path.to_path_buf(),
-                cells: columns
-                    .iter()
-                    .cloned()
-                    .zip(row.iter().map(|cell| cell.trim().to_string()))
-                    .collect(),
-                columns: columns.clone(),
-                section,
-                line: self.line_offset + line + 1,
-            })
+            .map(|(row, line)| self.row(&columns, row, section, line))
             .collect();
         ScannedTable::Table {
             line: self.line_offset + found.header_line + 1,

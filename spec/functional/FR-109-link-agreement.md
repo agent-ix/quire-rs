@@ -58,7 +58,7 @@ traceability:
 
 `subject`, `link` and `reaches` are the link of FR-107. Exactly one of `reaches` and `lists` is declared.
 A `lists` table is one under `section` with one `item_column`, and its cells are read as
-[FR-108](./FR-108-row-order.md) reads an item cell; a cell names a record of an archetype in the `to` of
+[FR-108](./FR-108-row-order.md) reads an item cell, its headers and the lines outside its tables; a cell names a record of an archetype in the `to` of
 `subject`.
 
 A linked record **agrees** when the subject is among the records it reaches or lists. It may name others
@@ -76,7 +76,9 @@ For each selected document the engine SHALL report a `trace:<check>` finding, ad
 - each linked record that names no subject, which includes a `lists` section or table that is not there;
 - each dangling edge of `subject`, of `link`, and of `reaches` on a linked record, naming the target as
   authored, and each `lists` cell that names no loaded document. These are reported also when the linked
-  record agrees.
+  record agrees;
+- each part of a linked record's `lists` section that is not read: a line that looks like a row and is in
+  no table, a row with more cells than its header, and a table with more than one `item_column`.
 
 A selected document is therefore either compared with every record it links to or reported. An edge to an
 archetype outside `to` reaches nothing. A finding is reported by the member that holds the `from`

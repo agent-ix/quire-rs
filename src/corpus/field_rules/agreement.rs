@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 
-use super::row_order::reference_of;
+use super::row_order::{reference_of, unread_message};
 use super::{Found, Linked, Run};
-use crate::corpus::declared_tables::{tables_of_sections, ScannedTable};
+use crate::corpus::declared_tables::{plain_tables, trim_marks, ScannedTable};
 use crate::corpus::relation_edges::AgreementLinks;
 use crate::corpus::spec::artifact_key;
 use crate::traceability::{Concerns, ItemTable, LinkAgreement};
@@ -116,6 +116,9 @@ impl Run<'_> {
                     format!("links to '{name}', which names '{target}', which is not loaded"),
                 ));
             }
+            for unread in &concerned.unread {
+                out.push((name.clone(), format!("links to '{name}', which {unread}")));
+            }
             if concerned.slots.is_empty() {
                 if concerned.dangling.is_empty() {
                     let message = format!("links to '{name}', which names no {kinds}");
@@ -160,26 +163,37 @@ impl Run<'_> {
         let doc = self.spec.doc(slot);
         let column = table.item_column.trim();
         let mut out = Linked::default();
-        for (_, _, scanned) in tables_of_sections(doc.body(), &doc.path, &table.section) {
+        let found = plain_tables(doc.body(), &doc.path, &table.section);
+        out.unread.extend(found.unread.iter().map(unread_message));
+        for (_, heading, scanned) in found.tables {
             let ScannedTable::Table { headers, rows, .. } = scanned else {
                 continue;
             };
             let matching = headers.iter().filter(|h| h.eq_ignore_ascii_case(column));
-            if matching.count() != 1 {
-                continue;
-            }
-            for row in &rows {
-                let reference = reference_of(row.cell_raw(column).unwrap_or_default());
-                if reference.is_empty() {
+            match matching.count() {
+                0 => continue,
+                1 => {}
+                _ => {
+                    out.unread.insert(format!(
+                        "has a table under '{heading}' with more than one `{column}` column, \
+                         which is not read"
+                    ));
                     continue;
                 }
-                match self.resolve_cell(slot, reference) {
+            }
+            for row in &rows {
+                let cell = row.cell_raw(column).unwrap_or_default();
+                if trim_marks(cell).is_empty() {
+                    continue;
+                }
+                let reference = reference_of(cell);
+                match reference.and_then(|reference| self.resolve_cell(slot, reference)) {
                     Some(item) if self.is_kind(item, kinds) => {
                         out.slots.insert(item);
                     }
                     Some(_) => {}
                     None => {
-                        out.dangling.insert(reference.to_string());
+                        out.dangling.insert(reference.unwrap_or(cell).to_string());
                     }
                 }
             }

@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use ix_trace_rs::implements;
 
 use super::{Found, Linked, Run};
-use crate::corpus::declared_tables::{tables_of_sections, undecorated, ScannedRow, ScannedTable};
+use crate::corpus::declared_tables::{
+    plain_tables, trim_marks, undecorated, ScannedRow, ScannedTable, UnreadRow,
+};
 use crate::corpus::relation_edges::RelationEdges;
-use crate::corpus::resolve::normalize_lexical;
+use crate::corpus::resolve::{is_single_reference, normalize_lexical};
 use crate::corpus::spec::artifact_key;
 use crate::corpus::walk::LoadedDocument;
 use crate::traceability::RowOrder;
@@ -21,16 +23,56 @@ struct Listed {
     line: usize,
 }
 
-/// The reference an item cell holds: the target of a Markdown link, or the text
-/// without code and emphasis marks.
-pub(super) fn reference_of(cell: &str) -> &str {
-    let bare = cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace());
-    bare.strip_prefix('[')
-        .and_then(|rest| rest.split_once("]("))
-        .and_then(|(_, target)| target.strip_suffix(')'))
-        .and_then(|target| target.split_whitespace().next())
-        .filter(|target| !target.starts_with('#'))
-        .unwrap_or_else(|| undecorated(cell))
+/// The one reference an item cell holds, without code and emphasis marks: an id
+/// or an `ix://` address, or a Markdown link to one of these or to a relative
+/// `.md` path. `None` for anything else, two references included.
+pub(super) fn reference_of(cell: &str) -> Option<&str> {
+    let bare = trim_marks(cell);
+    let Some((text, target)) = link_of(bare) else {
+        return (is_single_reference(bare) && !bare.ends_with(".md")).then_some(bare);
+    };
+    if target.starts_with('#') {
+        // A place in this document: the text names the record.
+        let text = trim_marks(text);
+        return is_single_reference(text).then_some(text);
+    }
+    let path = target.split_once('#').map_or(target, |(path, _)| path);
+    let relative =
+        !path.contains("://") && path.ends_with(".md") && !path.contains(['(', ')', '[', ']']);
+    (relative || is_single_reference(path) || is_single_reference(target)).then_some(target)
+}
+
+/// The text and target of a cell that is one Markdown link and nothing else.
+fn link_of(cell: &str) -> Option<(&str, &str)> {
+    let (text, inside) = cell
+        .strip_prefix('[')?
+        .strip_suffix(')')?
+        .split_once("](")?;
+    if text.contains(['[', ']']) {
+        return None;
+    }
+    let inside = inside.trim();
+    let (target, title) = inside
+        .split_once(char::is_whitespace)
+        .unwrap_or((inside, ""));
+    let title = title.trim();
+    let quoted = ['"', '\''].iter().any(|&quote| {
+        title
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+            .is_some_and(|inner| !inner.contains(quote))
+    });
+    (title.is_empty() || quoted).then_some((text, target))
+}
+
+/// What a finding says of a line a table reader does not read.
+pub(super) fn unread_message(unread: &UnreadRow) -> String {
+    let text = &unread.text;
+    if unread.overfull {
+        format!("has a row with more cells than its header, which are not read: '{text}'")
+    } else {
+        format!("has a line that looks like a table row but is in no table, so it is not read: '{text}'")
+    }
 }
 
 /// An order cell: digits only, so a sign, a point and a word are unreadable.
@@ -122,7 +164,8 @@ impl Run<'_> {
         doc: &LoadedDocument,
         problems: &mut Vec<(Option<usize>, String, String)>,
     ) -> Vec<ScannedRow> {
-        let tables = tables_of_sections(doc.body(), &doc.path, &rule.section);
+        let found = plain_tables(doc.body(), &doc.path, &rule.section);
+        let (tables, unread) = (found.tables, found.unread);
         let Some((_, heading, _)) = tables.first() else {
             return Vec::new();
         };
@@ -174,6 +217,11 @@ impl Run<'_> {
                 format!("has a section '{heading}' whose table lists nothing"),
             ));
         }
+        problems.extend(
+            unread
+                .iter()
+                .map(|line| (Some(line.line), String::new(), unread_message(line))),
+        );
         rows
     }
 
@@ -202,8 +250,7 @@ impl Run<'_> {
                     ),
                 ));
             }
-            let reference = reference_of(cell);
-            if reference.is_empty() {
+            if trim_marks(cell).is_empty() {
                 problems.push((
                     line,
                     String::new(),
@@ -211,11 +258,14 @@ impl Run<'_> {
                 ));
                 continue;
             }
-            let Some(slot) = self.resolve_cell(from, reference) else {
+            let reference = reference_of(cell);
+            let Some(slot) = reference.and_then(|reference| self.resolve_cell(from, reference))
+            else {
+                let named = reference.unwrap_or(cell);
                 problems.push((
                     line,
-                    reference.to_string(),
-                    format!("lists '{reference}', which names no loaded document"),
+                    named.to_string(),
+                    format!("lists '{named}', which names no loaded document"),
                 ));
                 continue;
             };

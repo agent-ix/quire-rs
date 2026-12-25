@@ -54,7 +54,14 @@ must come before it. Both the listed records and the records they reach are docu
 - An order is a whole number, zero or more, without a sign or a point. The numbers decide, not the
   position of the rows, and may have gaps.
 - An item cell holds a document id, an `ix://` address, or a Markdown link to an address, an id or a
-  relative `.md` path, with or without code or emphasis marks. A link's target decides, not its text.
+  relative `.md` path, with or without code or emphasis marks. A link's target decides, not its text. A link
+  to a place in the same document (`#…`) is read as its text. A cell is one such reference and nothing
+  else: two ids, two addresses, a web address, a path or a bare `.md` file name names no loaded document.
+- A column header is read without code, emphasis or link marks.
+- A line of the section that looks like a table row but belongs to no table (after a blank line or a line
+  of text, or without a header) is reported, not read, and so is a row with text in more cells than its
+  header. A line looks like a row when it begins or ends with a pipe, or splits into as many cells as the
+  table above it. Fenced code and HTML comments hold no rows.
 
 ### Findings
 
@@ -70,7 +77,8 @@ by default and at the line of the row where there is one, for:
 - a record listed more than once, whatever its numbers;
 - a row whose order is blank or not such a number, and a row whose item is blank, names no loaded document
   or names a document of an archetype outside `to`;
-- a section with no table that has both columns, and one whose tables have no row.
+- a section with no table that has both columns, and one whose tables have no row;
+- a line that looks like a row and is in no table, and a row with more cells than its header.
 
 Two listed records without a link between them may share a number. A document without the section states
 no order and yields nothing. A cycle among records no table lists is the concern of `acyclic_edges`

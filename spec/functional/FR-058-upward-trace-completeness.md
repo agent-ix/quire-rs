@@ -97,6 +97,10 @@ the same set.
 - Whether the row is well formed, and its target of an allowed kind, is what document validation
   reports; the edge is read either way, as a frontmatter edge is. A row with a blank `Verb` or `Target`
   states no edge.
+- A `Target` is one bare id or one `ix://` address. Anything else, such as two addresses or a web
+  address, is a dangling edge under the whole text.
+- Headers, `Verb` and `Target` are read without code and emphasis marks. A row that a blank line or a line
+  of text has cut off from its table is read under that table's columns.
 - One link stated in both forms is one edge.
 
 The corpus edge set of [FR-026](./FR-026-intra-spec-reference-resolution.md) and the facts of

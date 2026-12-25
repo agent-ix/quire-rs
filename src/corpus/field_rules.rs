@@ -240,6 +240,8 @@ struct Linked {
     slots: BTreeSet<usize>,
     /// The targets of dangling edges, as authored.
     dangling: BTreeSet<String>,
+    /// What a table of the record holds that is not read.
+    unread: BTreeSet<String>,
 }
 
 /// The distinct names, sorted.

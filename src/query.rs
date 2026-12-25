@@ -216,7 +216,7 @@ fn collect_sections<'d>(
 
 // ─── Table parsing ──────────────────────────────────────────────────────
 
-fn is_separator_row(line: &str) -> bool {
+pub(crate) fn is_separator_row(line: &str) -> bool {
     re_table_separator().is_match(line)
 }
 
@@ -359,7 +359,7 @@ fn located_tables(content: &str) -> Vec<LocatedTable> {
 /// For each line of `content`, whether it sits inside a fenced code block
 /// (the fence lines included), by the shared CommonMark model of
 /// [`FenceTracker`]; an unclosed fence runs to the end of the section.
-fn fenced_lines(content: &str) -> Vec<bool> {
+pub(crate) fn fenced_lines(content: &str) -> Vec<bool> {
     let mut tracker = FenceTracker::default();
     content
         .split('\n')

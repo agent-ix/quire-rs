@@ -22,12 +22,13 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
-use super::declared_tables::{mint, rows_of, ExcludeSet, ScanContext};
-use super::resolve::{extract_target_id, Edge, Resolution};
+use super::declared_tables::{
+    mint, plain_tables, trim_marks, ExcludeSet, ScanContext, ScannedRow, ScannedTable,
+};
+use super::resolve::{extract_target_id, is_single_reference, Edge, Resolution};
 use super::spec::{artifact_key, Spec};
 use super::walk::LoadedDocument;
 use crate::registry::Registry;
-use crate::semantic::properties::strip_ticks;
 use crate::semantic::RELATIONSHIPS_TOKEN;
 use crate::traceability::{
     Concerns, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation, SectionNames,
@@ -57,6 +58,22 @@ fn states_rows(doc: &LoadedDocument, registry: &Registry) -> bool {
         .is_some_and(|module| module.mappings.iter().any(|m| m == RELATIONSHIPS_TOKEN))
 }
 
+/// The rows of `doc`'s `## Relationships` tables, with the rows a blank line or
+/// a line of text has cut off from their table.
+fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<ScannedRow> {
+    let found = plain_tables(doc.body(), &doc.path, section);
+    let tables = found
+        .tables
+        .into_iter()
+        .flat_map(|(_, _, table)| match table {
+            ScannedTable::Table { rows, .. } => rows,
+            ScannedTable::NoTable => Vec::new(),
+        });
+    tables
+        .chain(found.unread.into_iter().filter_map(|unread| unread.row))
+        .collect()
+}
+
 /// The edges the corpus states as `## Relationships` rows. Each target is
 /// looked up as a frontmatter target is; whether the row is well formed is
 /// document validation's concern.
@@ -72,16 +89,25 @@ fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
             continue;
         }
         let member = spec.member_of(slot);
-        for row in rows_of(doc.body(), &doc.path, &section) {
-            let cell = |column| strip_ticks(row.cell_raw(column).unwrap_or_default());
+        for row in relationship_rows(doc, &section) {
+            let cell = |column| trim_marks(row.cell_raw(column).unwrap_or_default());
             let (verb, reference) = (cell("Verb"), cell("Target"));
             if verb.is_empty() || reference.is_empty() {
                 continue;
             }
-            let target_slot = spec.reference_slot(member, reference);
+            // Anything but one reference is dangling under its whole text.
+            let single = is_single_reference(reference);
+            let target_slot = single
+                .then(|| spec.reference_slot(member, reference))
+                .flatten();
+            let target = if single {
+                extract_target_id(reference)
+            } else {
+                reference
+            };
             edges.push(Edge {
                 source: artifact_key(doc),
-                target: extract_target_id(reference).to_string(),
+                target: target.to_string(),
                 edge_type: verb.to_string(),
                 resolution: if target_slot.is_some() {
                     Resolution::Resolved

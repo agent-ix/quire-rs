@@ -96,6 +96,7 @@ mod never_run;
 mod no_hidden_recompile;
 mod obligation_criticality;
 mod obligations;
+mod odd_tables;
 mod output_contract;
 #[cfg(feature = "rust-symbols")]
 mod outside_marker_advisory;
