@@ -4,10 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
+use quire_rs::assurance::AssuranceRelation;
 use quire_rs::symbols::trace::SymbolGraph;
+use quire_rs::symbols::SymbolExtraction;
 use quire_rs::{
-    compute_coverage, parse_document, relation_report, validate_corpus, BundlePosture,
-    CorpusMember, LoadedDocument, Registry, RelationReportMember, RepoLoad, Spec,
+    build_assurance_export, compute_coverage, design_join, parse_document, relation_report,
+    validate_bundle, validate_corpus, AssuranceInput, BundlePosture, CorpusMember, LoadedDocument,
+    Registry, RelationReportMember, RepoLoad, Spec,
 };
 
 fn registry() -> Registry {
@@ -34,30 +37,35 @@ fn doc(root: &Path, id: &str, frontmatter: &str, body: &str) -> LoadedDocument {
 
 const SOUP: &str = "type: soup_record\nobject: soup_record\n";
 
-/// Members `acme/a` (FR-001, NFR-001, one SOUP record) and `acme/b` (FR-002).
-fn corpus(soup_frontmatter: &str, soup_body: &str) -> Spec {
-    let [a, b] = roots();
-    let member = |identity: &str, documents| CorpusMember {
+fn member(identity: &str, documents: Vec<LoadedDocument>) -> CorpusMember {
+    CorpusMember {
         identity: Some(identity.to_string()),
         load: RepoLoad {
             documents,
             diagnostics: Vec::new(),
         },
-    };
+    }
+}
+
+/// `acme/a`: FR-001, NFR-001 and one SOUP record.
+fn member_a(soup_frontmatter: &str, soup_body: &str) -> CorpusMember {
+    let [a, _] = roots();
+    let soup = format!("{SOUP}{soup_frontmatter}");
+    member(
+        "acme/a",
+        vec![
+            doc(&a, "FR-001", "type: FR\n", ""),
+            doc(&a, "NFR-001", "type: NFR\n", ""),
+            doc(&a, "SOUP-001", &soup, soup_body),
+        ],
+    )
+}
+
+/// Members `acme/a` and `acme/b` (FR-002).
+fn corpus(soup_frontmatter: &str, soup_body: &str) -> Spec {
+    let [_, b] = roots();
     Spec::from_members(vec![
-        member(
-            "acme/a",
-            vec![
-                doc(&a, "FR-001", "type: FR\n", ""),
-                doc(&a, "NFR-001", "type: NFR\n", ""),
-                doc(
-                    &a,
-                    "SOUP-001",
-                    &format!("{SOUP}{soup_frontmatter}"),
-                    soup_body,
-                ),
-            ],
-        ),
+        member_a(soup_frontmatter, soup_body),
         member("acme/b", vec![doc(&b, "FR-002", "type: FR\n", "")]),
     ])
     .expect("corpus")
@@ -129,6 +137,74 @@ fn a_declared_list_reads_as_body_links_do() {
     // The same targets in the field and the body are one edge each.
     let both = corpus("serves: ix://acme/a/FR-001\n", "[t](ix://acme/a/FR-001)\n");
     assert_eq!(both.with_reference_fields(&registry).edges().len(), 1);
+}
+
+/// The readers that take one repository: bundle validation, the design join
+/// and the assurance export.
+#[trace("FR-026-AC-15", "FR-026-AC-16")]
+#[test]
+fn a_declared_list_reads_as_body_links_do_in_one_repository() {
+    let targets = [
+        "ix://acme/a/FR-001",
+        "ix://acme/a/NFR-001",
+        "ix://acme/a/FR-404",
+    ];
+    let list: String = targets.iter().map(|t| format!("  - {t}\n")).collect();
+    let body: String = targets.iter().map(|t| format!("[t]({t})\n")).collect();
+    let one = |member| Spec::from_members(vec![member]).expect("corpus");
+    let declared = one(member_a(&format!("serves:\n{list}"), ""));
+    let linked = one(member_a("", &body));
+
+    let registry = registry();
+    let [a, _] = roots();
+    let a_spec = a.join("spec");
+
+    let bundle = |spec: &Spec| {
+        let report = validate_bundle(spec, &registry, BundlePosture::Okf, &a_spec, &a);
+        format!("{report:?}")
+    };
+    assert_eq!(bundle(&declared), bundle(&linked));
+
+    let members = [RelationReportMember {
+        root: &a,
+        matrix: &[],
+        unread_sources: &[],
+    }];
+    let join = |spec: &Spec| {
+        let report = design_join(spec, &registry, &members).expect("design join");
+        assert_eq!(report.relations.len(), 1);
+        format!("{report:?}")
+    };
+    assert_eq!(join(&declared), join(&linked));
+
+    // Locator lines differ between a field and a body link, so compare the rest.
+    let symbols = SymbolExtraction::default();
+    let export = |spec: &Spec| {
+        let export = build_assurance_export(AssuranceInput {
+            spec,
+            registry: &registry,
+            corpus_root: &a_spec,
+            symbols: &symbols,
+            symbol_graph: &SymbolGraph::default(),
+        })
+        .expect("assurance export");
+        let relations: Vec<_> = export
+            .relations
+            .into_iter()
+            .filter_map(|relation| match relation {
+                AssuranceRelation::Corpus {
+                    source,
+                    target,
+                    edge_type,
+                    resolution,
+                    ..
+                } => Some((source, target, edge_type, resolution)),
+                AssuranceRelation::Verifies { .. } | AssuranceRelation::Implements { .. } => None,
+            })
+            .collect();
+        (relations, export.relation_observations)
+    };
+    assert_eq!(export(&declared), export(&linked));
 }
 
 #[trace("FR-026-AC-15")]
