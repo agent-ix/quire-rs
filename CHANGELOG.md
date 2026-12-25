@@ -7,11 +7,13 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
-### Field limits and row order (PLAT-3233)
+### Field limits, row order and link agreement (PLAT-3233)
 
 - A module can declare `traceability.field_limits`: an amount or a time a record states is held at or below a limit on the same record or on one it links to, for example a measured time against a target, or an end date against a start plus an interval (FR-107). A value that is missing or unreadable, and a link that reaches nothing, is a finding.
 - A module can declare `traceability.row_order`: the order a table states is held to the links between the records it lists; an omitted, repeated, unknown or cyclic record is a finding (FR-108).
-- `TraceabilityModel` has the new fields `field_limits` and `row_order`, and `DeclarationKind` the new variants `FieldLimit` and `RowOrder`. A struct literal or an exhaustive match must add them.
+- A module can declare `traceability.link_agreement`: the records a record links to must concern the same subject it does, through their own links or as rows of a table (FR-109). A missing, ambiguous or dangling link is a finding.
+- **Changed:** every declaration that names verbs reads `## Relationships` rows as edges, as `acyclic_edges` already did (FR-058-AC-54, AC-55). A `required_relations` entry is satisfied by a row, so a document whose link is a row is no longer reported; a row to an archetype outside `to` is reported as `target-kind-mismatch`. The relation report and the assurance availability read the same edges, and the availability now also reads inverse-authored edges.
+- `TraceabilityModel` has the new fields `field_limits`, `row_order` and `link_agreement`, and `DeclarationKind` the new variants `FieldLimit`, `RowOrder` and `LinkAgreement`. A struct literal or an exhaustive match must add them.
 
 ### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
 

@@ -79,6 +79,7 @@ mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;
+mod link_agreement;
 mod linked_record_conditions;
 mod located_findings;
 mod markdown_validation;
@@ -112,6 +113,7 @@ mod record_carry;
 #[path = "../regression/schema_number_range.rs"]
 mod regression_schema_number_range;
 mod relation_report;
+mod relationship_rows;
 mod release_workflow;
 mod repeated_keys;
 mod required_relations;
