@@ -123,7 +123,6 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
         prefix: package(parsed.root_node(), text).map(Rc::from),
         depth: 0,
         ignored: false,
-        gated: false,
         hidden: false,
         class_test: None,
     };
@@ -167,6 +166,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
             tag_comments: Vec::new(),
             body_calls: Vec::new(),
             ignored: test.is_some_and(|test| ignored || !test.is_enabled),
+            gated: false,
         });
         Below::All(Scope {
             prefix: Some(qualified_name.into()),

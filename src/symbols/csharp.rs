@@ -116,7 +116,6 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
         prefix: None,
         depth: 0,
         ignored: false,
-        gated: false,
     };
     descend(parsed.root_node(), start, |place, scope| {
         let node = place.node();
@@ -160,6 +159,7 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
             tag_comments: Vec::new(),
             body_calls: Vec::new(),
             ignored: is_test && (ignored || attributes.is_skipped),
+            gated: false,
         });
         Below::All(Scope {
             prefix: Some(qualified_name.into()),
