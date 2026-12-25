@@ -265,7 +265,7 @@ const LOCATORS: &str = "    yield_pattern:
           assert:
             columns: [Step, Result]
             key_product:
-              keys: {Step: {section: Names, column: Name}}
+              keys: {Step: {section: Names, column: Label}}
 ";
 
 const UNITS: &str = "    yield_pattern:
@@ -300,7 +300,7 @@ fn found(result: &ValidationResult) -> Vec<(usize, &str)> {
 #[test]
 fn a_row_outside_the_table_of_a_locator_is_an_error_once() {
     let registry = registry(LOCATORS, LOCATORS);
-    let names = "## Names\n\n| Name |\n|---|\n| s1 |\n";
+    let names = "## Names\n\n| Label |\n|---|\n| s1 |\n";
     let steps = "## Steps\n\n| Step | Result |\n|---|---|\n| s1 | passed |\n";
     for kind in [
         "type: Plan\n",
