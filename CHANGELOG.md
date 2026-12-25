@@ -378,7 +378,7 @@ PLAT-2537).
 
 ### Changed
 
-- `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_id`, and
+- `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_ids`, and
   `malformed` is true too for a block that is not closed or does not begin on the
   first line. `StrictCause` has two new variants, `UnreadDocuments` and
   `UnreadSources`, `AssuranceError` one, `InputsUnread`, and `InventoryCauseDetail`

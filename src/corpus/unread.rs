@@ -114,36 +114,34 @@ pub(crate) struct InputFault<'a> {
     pub(crate) path: &'a Path,
     pub(crate) reason: UnreadReason,
     pub(crate) message: String,
-    /// The id that a file without frontmatter states.
-    stated_id: Option<&'a str>,
+    /// The ids that a file without frontmatter states and no loaded document
+    /// has; empty for every other input.
+    stated_ids: &'a [String],
 }
 
 /// `None` for a diagnostic about a document that was read, and for a file that
 /// states no id and so was never meant as a document.
 #[implements("FR-024-AC-13", "FR-024-AC-14")]
 pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
-    let (path, reason, message, stated_id) = match diagnostic {
+    let (path, reason, message, stated_ids): (_, _, _, &[String]) = match diagnostic {
         Diagnostic::DocumentUnreadable { path, reason } => {
-            (path, UnreadReason::Unreadable, reason.clone(), None)
+            (path, UnreadReason::Unreadable, reason.clone(), &[])
         }
         Diagnostic::SearchPathMissing { path } => (
             path,
             UnreadReason::UnreadableDirectory,
             "the directory does not exist".to_string(),
-            None,
+            &[],
         ),
         Diagnostic::SearchPathNotADirectory { path } => (
             path,
             UnreadReason::UnreadableDirectory,
             "this is a file, not a directory".to_string(),
-            None,
+            &[],
         ),
-        Diagnostic::SearchPathUnreadable { path, reason } => (
-            path,
-            UnreadReason::UnreadableDirectory,
-            reason.clone(),
-            None,
-        ),
+        Diagnostic::SearchPathUnreadable { path, reason } => {
+            (path, UnreadReason::UnreadableDirectory, reason.clone(), &[])
+        }
         Diagnostic::DocumentWithoutFrontmatter {
             path,
             malformed: true,
@@ -154,20 +152,15 @@ pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
             "the frontmatter block is not a YAML mapping, is not closed, or does not begin on \
              the first line; the file was not loaded"
                 .to_string(),
-            None,
+            &[],
         ),
         Diagnostic::DocumentWithoutFrontmatter {
-            path,
-            stated_id: Some(id),
-            ..
+            path, stated_ids, ..
         } => (
             path,
             UnreadReason::NoFrontmatter,
-            format!(
-                "no frontmatter block, but the file states the id {id}, which no document that \
-                 was read has"
-            ),
-            Some(id.as_str()),
+            states_unheld(stated_ids.first()?),
+            stated_ids,
         ),
         _ => return None,
     };
@@ -175,8 +168,15 @@ pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
         path,
         reason,
         message,
-        stated_id,
+        stated_ids,
     })
+}
+
+fn states_unheld(id: &str) -> String {
+    format!(
+        "no frontmatter block, but the file states the id {id}, which no document that was read \
+         has"
+    )
 }
 
 impl Spec {
@@ -266,7 +266,14 @@ fn unread_inputs(
     view.load_diagnostics()
         .iter()
         .filter_map(unread_input)
-        .filter(|input| input.stated_id.is_none_or(|id| kinds.has(id)))
+        .filter_map(|mut input| {
+            // A file that states ids is named by the first whose kind counts.
+            if !input.stated_ids.is_empty() {
+                let id = input.stated_ids.iter().find(|id| kinds.has(id))?;
+                input.message = states_unheld(id);
+            }
+            Some(input)
+        })
         .map(|input| {
             let path = written(input.path);
             UnreadInput {

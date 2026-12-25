@@ -1187,6 +1187,16 @@ fn without_an_id_pattern_the_loaded_documents_say_which_kinds_count() {
     let standard = ("spec/ISO-9001.md", "# ISO-9001\n");
     let lost = ("spec/FR-002.md", "# FR-002\n");
     assert_eq!(unread(&[loaded, standard, lost]), ["spec/FR-002.md"]);
+    // The first id a file states need not be the one whose kind counts.
+    let hashing = ("spec/SHA-256-hashing.md", "# FR-002: Hashing\n");
+    let rows = (
+        "spec/ISO-9001.md",
+        "# ISO-9001\n\n| FR-002-AC-1 | It holds |\n",
+    );
+    assert_eq!(
+        unread(&[loaded, hashing, rows]),
+        ["spec/ISO-9001.md", "spec/SHA-256-hashing.md"]
+    );
     // Nothing was read: there is no kind to compare with, and no silence.
     assert_eq!(unread(&[lost]), ["spec/FR-002.md"]);
     assert_eq!(unread(&[standard]), ["spec/ISO-9001.md"]);
