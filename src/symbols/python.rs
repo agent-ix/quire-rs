@@ -638,7 +638,7 @@ fn xfail_run(mark: Node, source: &str, written_out: bool) -> Run {
         None if written_out => Run::Never,
         Some("True") => Run::Never,
         Some("False") => Run::Always,
-        Some(_) => Run::Gated,
+        None | Some(_) => Run::Gated,
     }
 }
 
