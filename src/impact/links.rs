@@ -17,8 +17,8 @@ use super::suites::{is_base_class, tests_of_hook, tests_of_suite, Nesting, TestK
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
 use crate::symbols::trace::{
-    first_attached_line, is_file_symbol, mask_source_string_contents, normalized_trace_id, IdKinds,
-    ImplementsRelation, Mention, MentionBucket,
+    first_attached_line, is_file_symbol, mask_source_string_contents, normalized_trace_id,
+    trace_id_segments, IdKinds, ImplementsRelation, Mention, MentionBucket,
 };
 use crate::symbols::{Symbol, SymbolKind};
 use crate::traceability::SourceLanguage;
@@ -46,7 +46,7 @@ impl SpecIds {
 
     /// The finding for an id that `symbol` names, or `None` when the supplied
     /// specification holds the id.
-    #[implements("FR-099-AC-7", "FR-099-AC-13")]
+    #[implements("FR-099-AC-7", "FR-099-AC-8", "FR-099-AC-13")]
     pub(super) fn finding(
         &self,
         path: &str,
@@ -56,7 +56,9 @@ impl SpecIds {
     ) -> Option<ImpactFinding> {
         let normalized = normalized_trace_id(trace_id);
         let (path, trace_id, symbol) = (path.to_owned(), trace_id.to_owned(), symbol.to_owned());
-        if self.unavailable.contains(&normalized) {
+        if self.unavailable.contains(&normalized)
+            || (!self.available.contains(&normalized) && self.is_of_unread_requirement(&trace_id))
+        {
             Some(ImpactFinding::UnavailableSpecification {
                 path,
                 trace_id,
@@ -73,6 +75,19 @@ impl SpecIds {
         } else {
             None
         }
+    }
+
+    /// Whether `id` is a criterion of a requirement that only an unread page states.
+    #[implements("FR-099-AC-8")]
+    fn is_of_unread_requirement(&self, id: &str) -> bool {
+        let segments = trace_id_segments(id);
+        let [requirement @ .., kind, _] = segments.as_slice() else {
+            return false;
+        };
+        let requirement = requirement.concat();
+        matches!(kind.as_str(), "AC" | "CON" | "VC")
+            && self.unavailable.contains(&requirement)
+            && !self.available.contains(&requirement)
     }
 }
 
