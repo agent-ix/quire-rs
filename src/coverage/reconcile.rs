@@ -315,7 +315,7 @@ pub(super) fn reconcile(
     );
     let row_verifies = row_bindings.row_evidence_relations(graph);
     let mut unbacked_claims: Vec<CoverageMatrixUnbackedClaim> = Vec::new();
-    // FR-050-AC-87: a test that never runs backs nothing.
+    // FR-050-AC-88: a test that never runs backs nothing.
     let backed: BTreeSet<&str> = verifies
         .iter()
         .filter(|relation| !relation.ignored)

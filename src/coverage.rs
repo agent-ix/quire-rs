@@ -1125,7 +1125,7 @@ fn compute_inner(
     // FR-090: the vocabulary of each carried field lives in the same schemas.
     report.carried_vocabulary = crate::corpus::field_rules::carried_vocabulary(registry).values;
     // FR-050-AC-80: a document that was not read is in none of the counts.
-    // FR-050-AC-88: beside them, the ones whose criteria were not read.
+    // FR-050-AC-89: beside them, the ones whose criteria were not read.
     let mut unread = spec.unread_documents(Some(registry), &[root]);
     unread.append(&mut report.unread_documents);
     unread.sort_by(|a, b| (&a.repo, &a.path).cmp(&(&b.repo, &b.path)));

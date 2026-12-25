@@ -1,4 +1,4 @@
-//! FR-050-AC-87/88, FR-051-AC-113: a test that never runs backs nothing, a
+//! FR-050-AC-88/89, FR-051-AC-113: a test that never runs backs nothing, a
 //! gated test is reported as gated, and unread criteria are named.
 
 use std::fs;
@@ -64,7 +64,7 @@ fn test_fn(name: &str, attributes: &str) -> String {
     format!("#[trace(\"FR-001-AC-1\")]\n#[test]\n{attributes}fn {name}() {{}}\n")
 }
 
-#[trace("FR-050-AC-87", "FR-051-AC-113")]
+#[trace("FR-050-AC-88", "FR-051-AC-113")]
 #[test]
 fn a_test_that_never_runs_backs_nothing() {
     let cases: &[(&str, String)] = &[
@@ -110,7 +110,7 @@ fn a_test_that_never_runs_backs_nothing() {
     }
 }
 
-#[trace("FR-050-AC-87", "FR-051-AC-113")]
+#[trace("FR-050-AC-88", "FR-051-AC-113")]
 #[test]
 fn a_module_declaration_that_never_compiles_reaches_its_file() {
     let dead = test_fn("t", "");
@@ -160,7 +160,7 @@ fn a_module_declaration_that_never_compiles_reaches_its_file() {
     assert_eq!(transitive.totals.backed, 0);
 }
 
-#[trace("FR-050-AC-87", "FR-051-AC-113", "FR-050-AC-49")]
+#[trace("FR-050-AC-88", "FR-051-AC-113", "FR-050-AC-49")]
 #[test]
 fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
     for (name, source) in [
@@ -212,7 +212,7 @@ fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
     assert_eq!(status(&twice), CoverageMatrixStatus::Tagged);
 }
 
-#[trace("FR-050-AC-88")]
+#[trace("FR-050-AC-89")]
 #[test]
 fn unread_criteria_are_named_and_refused() {
     for (name, body) in [
@@ -280,7 +280,7 @@ traceability:
     method_column: Verification
 ";
 
-#[trace("FR-050-AC-88")]
+#[trace("FR-050-AC-89")]
 #[test]
 fn a_misspelled_optional_section_is_named_and_an_absent_one_is_not() {
     let root = tmpdir("optional");
@@ -477,7 +477,7 @@ fn a_literal_condition_decides_a_typescript_skip() {
 #[trace("FR-051-AC-115", "FR-051-AC-70")]
 #[test]
 fn a_c_conditional_gates_and_if_0_never_runs() {
-    let source = "#ifndef A_H\n#define A_H\nTEST(S, guarded) {}\n#ifdef FEATURE\n\
+    let source = "#include <gtest/gtest.h>\n#ifndef A_H\n#define A_H\nTEST(S, guarded) {}\n#ifdef FEATURE\n\
                   TEST(S, gated) {}\n#endif\n#if 0\nTEST(S, off) {}\n#endif\n#endif\n";
     let states = run_states("a.cpp", SourceLanguage::Cpp, source);
     assert!(

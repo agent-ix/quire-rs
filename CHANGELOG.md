@@ -9,8 +9,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Tests that never run, and unread criteria (PLAT-3192, PLAT-3193)
 
-- A test that never runs (`#[ignore]`, `#[cfg(any())]`, a `cfg_attr` ignore, an ignored or compiled-out module or file, and the other languages' skip forms) backs nothing in coverage (FR-050-AC-87). A test that runs under some condition only is `gated`: a new field on symbols and binders, and a new `coverage_matrix` status (FR-051-AC-27, AC-113).
-- A requirement whose criteria were not read, for example under a misspelled `Acceptance Criteria` heading, is in `unread_documents` with reason `criteria-not-read`, so a strict verdict fails (FR-050-AC-88). A table under a misspelled second or optional criteria heading is named too.
+- A test that never runs (`#[ignore]`, `#[cfg(any())]`, a `cfg_attr` ignore, an ignored or compiled-out module or file, and the other languages' skip forms) backs nothing in coverage (FR-050-AC-88). A test that runs under some condition only is `gated`: a new field on symbols and binders, and a new `coverage_matrix` status (FR-051-AC-27, AC-113).
+- A requirement whose criteria were not read, for example under a misspelled `Acceptance Criteria` heading, is in `unread_documents` with reason `criteria-not-read`, so a strict verdict fails (FR-050-AC-89). A table under a misspelled second or optional criteria heading is named too.
 - `it.skipIf(true)` never runs. A C or C++ symbol under `#ifdef`, and a test of a cargo target with `required-features`, is `gated` (FR-051-AC-115).
 
 ### Declared reference fields (PLAT-2916)

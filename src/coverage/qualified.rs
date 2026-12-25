@@ -145,7 +145,7 @@ impl<'g> Qualification<'g> {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Whether a test that can run carries that tag (FR-050-AC-87).
+    /// Whether a test that can run carries that tag (FR-050-AC-88).
     pub(super) fn backs(&self, document: &str, id: &str) -> bool {
         self.binders(document, id).iter().any(|r| !r.ignored)
     }

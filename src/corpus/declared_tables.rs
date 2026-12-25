@@ -440,7 +440,7 @@ impl ScanContext {
     /// The documents whose criteria no minting scan could read: those a
     /// target that an `obligations:` source reads selected, whose required
     /// section, table or id column is missing.
-    #[implements("FR-050-AC-88")]
+    #[implements("FR-050-AC-89")]
     pub(crate) fn unread_criteria(&self, model: &TraceabilityModel) -> Vec<UnreadInput> {
         let states_criteria = |name: &str| {
             let mut sources = model.obligations.iter();
@@ -560,7 +560,7 @@ impl DeclaredScope<'_> {
 /// The documents that hold rows under a heading that looks like a misspelled
 /// criteria section: no `obligations:` source of their archetype declares it,
 /// and it differs from a declared name by at most two character edits.
-#[implements("FR-050-AC-88")]
+#[implements("FR-050-AC-89")]
 pub(crate) fn misspelled_criteria(
     spec: &Spec,
     root: &Path,
