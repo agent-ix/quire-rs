@@ -23,6 +23,7 @@ pub mod coverage;
 pub mod diagnostic;
 pub mod error;
 pub mod evidence;
+pub mod evidence_kinds;
 pub mod extract;
 pub mod filament;
 pub mod finding;
@@ -63,7 +64,7 @@ pub use ast::{QuireDocument, QuireSection};
 pub use clauses::{
     check_publishable, diff_clause_sets, ApplicabilityExpr, BindingOutcome, Clause, ClauseBinding,
     ClauseBindingReport, ClauseForce, ClauseRef, ClauseSet, ClauseSetDiff, ClauseSetError,
-    ClauseSetKey, Crosswalk, CrosswalkRelation, RestrictedClauseSet,
+    ClauseSetKey, Crosswalk, CrosswalkRelation, EvidenceNeeds, RestrictedClauseSet,
 };
 pub use parser::{
     extract_frontmatter, parse_body, parse_document, parse_header, FrontmatterResult,
@@ -109,6 +110,8 @@ pub use contract::{
 pub use extract::dsl::{ExtractionDsl, IterateKind, IterateOver, YieldPattern};
 pub use extract::locator::{Locator, LocatorAssert, LocatorKind, LocatorPrimitive};
 pub use extract::{extract, ExtractionResult};
+// Evidence kinds: what a clause asks for and what a record shows (FR-106).
+pub use evidence_kinds::{shown_facts, EvidenceKindDef, FactPlace, Provides};
 pub use finding::{FindingGuidance, FindingNextMove};
 // Canonical Filament core-data extraction (FR-045 / FR-046).
 pub use filament::{

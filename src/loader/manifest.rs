@@ -421,6 +421,11 @@ pub struct Manifest {
     /// drives their advice exactly as this ecosystem's drives ours.
     #[serde(default)]
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
+    /// Mergeable evidence-kind registry (FR-106): kind → {description, facts}.
+    /// Merged across modules first-wins. A type says with `provides` which
+    /// kinds its records are, and a clause asks for a kind with `needs`.
+    #[serde(default)]
+    pub evidence_kinds: BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     /// The optional semantic module block (FR-069), kept raw: the semantic
     /// contract reads it in its own refusal order.
     #[serde(default)]
@@ -531,10 +536,11 @@ impl Archetype {
     /// (`required_sections`, `variants`, `template_ref`). An entry with none is
     /// a Filament presentation row.
     pub fn declares_quire_key(&self) -> bool {
-        const OWNED: [&str; 8] = [
+        const OWNED: [&str; 9] = [
             "grammar_ref",
             "allowed_links",
             "roles",
+            "provides",
             "has_plugin",
             "construct",
             "required_sections",
@@ -611,6 +617,7 @@ impl Archetype {
             id_pattern,
             allowed_links,
             roles,
+            provides: crate::evidence_kinds::Provides::new(),
             has_plugin,
             grammar_ref,
             construct,
@@ -640,6 +647,12 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
             return Err(format!(
                 "verification_catalog entry '{id}' has an empty `{field}`"
             ));
+        }
+    }
+    // FR-106-AC-1: a kind that cannot say what it shows is no kind.
+    for (kind, def) in &manifest.evidence_kinds {
+        if let Some(part) = def.empty_part() {
+            return Err(format!("evidence_kinds entry '{kind}' has {part}"));
         }
     }
     for (id, profile) in &manifest.plain_language_profiles {

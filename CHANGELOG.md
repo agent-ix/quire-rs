@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Evidence kinds
+
+- A clause can ask for a kind of evidence and the facts it has to show, with `needs`, instead of naming record types. A manifest declares kinds under `evidence_kinds`, and a type says with `provides` where its records hold each fact (FR-106).
+- `shown_facts(archetype, document)` gives the facts that one record shows. `Registry::evidence_kinds()` and `CompiledArchetype::provides()` give the declarations.
+- An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides`. It ignores `needs` too, unless it checks clause-set members (PLAT-2959), and then it refuses the clause set. So upgrade the engine before the modules that use them.
+
 ### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
 
 - A path query is `partial` with `partial_source` for a document file that is empty or holds only white space, and for a file of prose without frontmatter in a record folder (FR-103-AC-13). It was `complete`.

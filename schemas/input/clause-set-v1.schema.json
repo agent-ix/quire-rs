@@ -124,6 +124,7 @@
         "styles": true,
         "applicability": { "$ref": "#/$defs/applicability" },
         "expectedOutputs": true,
+        "needs": true,
         "notExcludable": true,
         "reportingObligations": { "type": "array", "items": { "$ref": "#/$defs/reportingObligation" } }
       }
