@@ -64,8 +64,8 @@ fn model() -> &'static TraceabilityModel {
             form(Shell, comment, r"#\s*trace:\s*(.+)$"),
             form(C, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
             form(Cpp, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
-            form(Ada, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
-            form(Go, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
+            form(Ada, None, r"--\s*trace:\s*([A-Za-z0-9, -]+)"),
+            form(Go, comment, r"\A//\s*trace:\s*([A-Za-z0-9, -]+)\z"),
             form(Go, Some(TraceMarkerSyntax::GoCall), r"\Atrace\((.*)\)\z"),
             form(
                 Csharp,
@@ -109,6 +109,7 @@ fn model() -> &'static TraceabilityModel {
             ["FR-001"],
             "a real marker must bind"
         );
+        let mut unbound = Vec::new();
         for (language, path, seed) in [
             (
                 Ada,
@@ -133,15 +134,15 @@ fn model() -> &'static TraceabilityModel {
         ] {
             // The first byte is the selector, not source.
             let extraction = extract_file(path, language, &seed[1..]);
-            assert_eq!(
-                bind(&extraction, &model)
-                    .backed_trace_ids()
-                    .into_iter()
-                    .collect::<Vec<_>>(),
-                ["FR-001-AC-1"],
-                "the {path} seed must bind"
-            );
+            let ids: Vec<String> = bind(&extraction, &model)
+                .backed_trace_ids()
+                .into_iter()
+                .collect();
+            if ids != ["FR-001-AC-1"] {
+                unbound.push(path);
+            }
         }
+        assert_eq!(unbound, [""; 0], "every seed must bind");
         model
     })
 }
