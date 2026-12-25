@@ -53,7 +53,6 @@ pub struct VerifiesRelation {
     /// copied straight from the binding [`Symbol::ignored`].
     pub ignored: bool,
     /// Whether it runs under some condition only (FR-051-AC-27).
-    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
     pub gated: bool,
 }
 

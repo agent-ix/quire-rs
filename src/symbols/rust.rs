@@ -407,6 +407,14 @@ fn walk(
     };
     descend_scopes(root, root_scope, |place, outer| {
         let node = place.node();
+        let mut here = outer.clone();
+        if !is_annotation_node(node) {
+            here.run = here.run.max(outer_run(place, source, false));
+        }
+        if matches!(node.kind(), "declaration_list" | "block") {
+            here.run = here.run.max(inner_run(node, source));
+        }
+        let scope = &here;
         let inside = match node.kind() {
             "function_item" | "function_signature_item" => {
                 // A `fn` IS a container for its own body (PLAT-845): what nests

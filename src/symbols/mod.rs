@@ -488,6 +488,19 @@ pub(crate) struct RawSymbol {
     pub run: Run,
 }
 
+/// Whether a test runs, as far as its source says (FR-051-AC-27). Ordered
+/// from least to most restrictive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Run {
+    /// No form restricts it.
+    #[default]
+    Always,
+    /// It runs under some condition only.
+    Gated,
+    /// It never runs.
+    Never,
+}
+
 /// The language an extension binds to, or `None` for a file the extractor
 /// ignores. A `.h` is C here; [`extract_file`] can read it as C++ instead
 /// (FR-051-AC-71). QSL covers `.native` and `.qsl`. JavaScript is read by the
