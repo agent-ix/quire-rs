@@ -86,7 +86,7 @@ pub(crate) fn messages(report: &BundleReport, reason: &str) -> Vec<String> {
         .collect()
 }
 
-fn allowance(id: &str, fields: &str) -> (&str, String) {
+fn allowance<'a>(id: &'a str, fields: &str) -> (&'a str, String) {
     (id, record(id, "allowance", fields, &[]))
 }
 
