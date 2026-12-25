@@ -19,12 +19,14 @@ pub(crate) struct ModuleDeclaration {
 }
 
 /// Restrict each test by the declarations that reach its file. A file several
-/// declarations reach takes the least restrictive of them.
+/// declarations reach takes the least restrictive of them. `gated_roots` are the
+/// files of the targets that need features (FR-051-AC-115).
 #[implements("FR-051-AC-113")]
 pub(super) fn apply(
     symbols: &mut [Symbol],
     files: &BTreeSet<&str>,
     declarations: &[(String, ModuleDeclaration)],
+    gated_roots: &BTreeSet<String>,
 ) {
     // What each file is declared by, and what each file declares.
     let mut reached: BTreeMap<String, Vec<(&str, Run)>> = BTreeMap::new();
@@ -42,6 +44,16 @@ pub(super) fn apply(
     // A state only grows, so each file is queued at most once per state.
     let mut states: BTreeMap<&str, Run> = BTreeMap::new();
     let mut queue: VecDeque<&str> = reached.keys().map(String::as_str).collect();
+    for root in gated_roots {
+        states.insert(root, Run::Gated);
+        queue.extend(
+            declares
+                .get(root.as_str())
+                .into_iter()
+                .flatten()
+                .map(String::as_str),
+        );
+    }
     while let Some(file) = queue.pop_front() {
         let Some(by) = reached.get(file) else {
             continue;

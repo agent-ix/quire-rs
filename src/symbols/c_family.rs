@@ -375,6 +375,46 @@ fn is_disabled(place: Place<'_, '_>, source: &str) -> bool {
     }
 }
 
+/// Whether the node at `place` stands in a conditional that the source does not
+/// decide, the include guard of the file apart.
+#[implements("FR-051-AC-115")]
+fn is_gated(mut place: Place<'_, '_>, source: &str) -> bool {
+    while let Some(parent) = place.parent() {
+        let node = parent.node();
+        let undecided = match node.kind() {
+            "preproc_if" => !matches!(
+                node.child_by_field_name("condition")
+                    .map(|condition| node_text(condition, source)),
+                Some("0" | "1")
+            ),
+            "preproc_ifdef" => !is_include_guard(node, source),
+            _ => false,
+        };
+        if undecided {
+            return true;
+        }
+        place = parent;
+    }
+    false
+}
+
+/// Whether `conditional` is `#ifndef G` followed by `#define G`.
+fn is_include_guard(conditional: Node<'_>, source: &str) -> bool {
+    let Some(name) = conditional.child_by_field_name("name") else {
+        return false;
+    };
+    let name = node_text(name, source);
+    conditional
+        .child(0)
+        .is_some_and(|directive| directive.kind() == "#ifndef")
+        && conditional.named_child(1).is_some_and(|define| {
+            define.kind() == "preproc_def"
+                && define
+                    .child_by_field_name("name")
+                    .is_some_and(|defined| node_text(defined, source) == name)
+        })
+}
+
 /// Whether `node` names the type of a `new` expression or a trailing return
 /// type. C++ defines no type there; the braces hold an initialiser or a body.
 fn is_type_mention(place: Place<'_, '_>) -> bool {
@@ -809,7 +849,13 @@ impl Reading<'_> {
             container: container.map(str::to_owned),
             tag_comments: comments,
             body_calls: Vec::new(),
-            run: if ignored { Run::Never } else { Run::Always },
+            run: if ignored {
+                Run::Never
+            } else if kind != SymbolKind::Container && is_gated(place, self.source) {
+                Run::Gated
+            } else {
+                Run::Always
+            },
         }
     }
 }

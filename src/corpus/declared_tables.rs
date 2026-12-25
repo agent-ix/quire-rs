@@ -557,6 +557,110 @@ impl DeclaredScope<'_> {
     }
 }
 
+/// The documents that hold rows under a heading that looks like a misspelled
+/// criteria section: no `obligations:` source of their archetype declares it,
+/// and it differs from a declared name by at most two character edits.
+#[implements("FR-050-AC-88")]
+pub(crate) fn misspelled_criteria(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+) -> Vec<UnreadInput> {
+    let model_exclude = ExcludeSet::compile_validated(&model.exclude);
+    let sources: Vec<_> = model
+        .obligations
+        .iter()
+        .filter_map(|source| {
+            let target = source.target.as_ref().and_then(|name| {
+                let mut targets = model.trace_targets.iter();
+                targets.find(|target| &target.name == name)
+            });
+            let (archetype, sections, exclude) = match target {
+                Some(target) => (&target.archetype, target.section.as_ref()?, &target.exclude),
+                None => (
+                    source.archetype.as_ref()?,
+                    source.section.as_ref()?,
+                    &source.exclude,
+                ),
+            };
+            let exclude = ExcludeSet::compile_validated(exclude);
+            Some((archetype.as_str(), sections, exclude))
+        })
+        .collect();
+    let mut unread = Vec::new();
+    for doc in spec.documents() {
+        let own: Vec<_> = sources
+            .iter()
+            .filter(|(archetype, _, exclude)| {
+                doc.concept_type() == Some(*archetype)
+                    && !exclude.excludes(root, &doc.path)
+                    && !model_exclude.excludes(root, &doc.path)
+            })
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        let found = document_headings(doc.body()).into_iter().find(|heading| {
+            if own.iter().any(|(_, sections, _)| sections.matches(heading)) {
+                return false;
+            }
+            let near = own
+                .iter()
+                .flat_map(|(_, sections, _)| sections.names())
+                .any(|name| !name.contains('*') && edits_within(heading, name, 2));
+            near && tables_of_sections(
+                doc.body(),
+                &doc.path,
+                &SectionNames::from(heading.as_str()),
+            )
+            .iter()
+            .any(|(_, _, table)| {
+                matches!(table, ScannedTable::Table { rows, .. } if !rows.is_empty())
+            })
+        });
+        if let Some(heading) = found {
+            let document = relative_path(root, &doc.path);
+            unread.push(UnreadInput {
+                message: format!(
+                    "its criteria were not read: the heading '{heading}' looks like a \
+                     misspelled criteria section"
+                ),
+                path: document,
+                repo: None,
+                reason: UnreadReason::CriteriaNotRead,
+            });
+        }
+    }
+    unread
+}
+
+/// Whether `a` and `b`, ignoring case, differ by at most `limit` insertions,
+/// deletions and substitutions of one character.
+fn edits_within(a: &str, b: &str, limit: usize) -> bool {
+    let a: Vec<char> = a.to_lowercase().chars().collect();
+    let b: Vec<char> = b.to_lowercase().chars().collect();
+    if a.len().abs_diff(b.len()) > limit {
+        return false;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = i;
+        let mut left = i + 1;
+        for (cell, y) in row.iter_mut().skip(1).zip(&b) {
+            let above = *cell;
+            left = (diagonal + usize::from(x != y))
+                .min(above + 1)
+                .min(left + 1);
+            diagonal = above;
+            *cell = left;
+        }
+        if let Some(first) = row.first_mut() {
+            *first = i + 1;
+        }
+    }
+    row.last().is_some_and(|edits| *edits <= limit)
+}
+
 /// Scan the tables under the declared `sections` for every corpus document of
 /// `scope`'s archetype, in corpus order.
 ///

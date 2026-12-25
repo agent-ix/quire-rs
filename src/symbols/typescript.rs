@@ -1275,16 +1275,41 @@ impl Callee {
     }
 
     /// The callee with `.name` after it. A `.skip`, `.todo` or `.fixme` modifier
-    /// anywhere in the chain means it never runs; `.skipIf(cond)` and `.runIf(cond)`
-    /// gate it.
+    /// anywhere in the chain means it never runs.
     fn member(self, name: &str) -> Self {
         Self {
             names_a_suite: self.names_a_suite || SUITE_NAMES.contains(&name),
             run: self.run.max(match name {
                 "skip" | "todo" | "fixme" => Run::Never,
-                "skipIf" | "runIf" => Run::Gated,
                 _ => Run::Always,
             }),
+        }
+    }
+
+    /// The callee after `call`, a `.skipIf(cond)` or `.runIf(cond)` call: a
+    /// literal condition decides it, any other gates it.
+    fn conditioned(self, call: Node, source: &str) -> Self {
+        let modifier = call
+            .child_by_field_name("function")
+            .and_then(|function| function.child_by_field_name("property"))
+            .map(|property| node_text(property, source));
+        let runs_when = match modifier {
+            Some("skipIf") => "false",
+            Some("runIf") => "true",
+            _ => return self,
+        };
+        let condition = call
+            .child_by_field_name("arguments")
+            .and_then(|arguments| arguments.named_child(0))
+            .map(|condition| node_text(condition, source));
+        let run = match condition {
+            Some("true" | "false") if condition == Some(runs_when) => Run::Always,
+            Some("true" | "false") => Run::Never,
+            _ => Run::Gated,
+        };
+        Self {
+            run: self.run.max(run),
+            ..self
         }
     }
 }
@@ -1328,6 +1353,7 @@ impl Callees {
         };
         for node in chain.into_iter().rev() {
             if node.kind() == "call_expression" {
+                callee = callee.map(|callee| callee.conditioned(node, source));
                 self.0.insert(node.id(), callee);
             } else {
                 callee = callee

@@ -239,6 +239,17 @@ fn unread_criteria_are_named_and_refused() {
         assert_eq!(unread, [("FR-001.md", "criteria-not-read")], "{name}");
         assert!(report.require_all_read().is_err(), "{name}");
     }
+    let good = format!("## Acceptance Criteria\n\n{TABLE}");
+    let dropped = TABLE.replace("AC-1", "AC-2");
+    for (name, heading) in [
+        ("second", "Acceptance Criterias"),
+        ("optional", "Constraint"),
+    ] {
+        let body = format!("{good}\n## {heading}\n\n{dropped}");
+        let report = report(name, &body, &[]);
+        assert_eq!(report.unread_documents.len(), 1, "{name}");
+        assert!(report.require_all_read().is_err(), "{name}");
+    }
     let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
     assert!(control.unread_documents.is_empty());
 }
@@ -393,4 +404,49 @@ fn an_empty_googletest_prefix_leaves_its_file_readable() {
             "{broken}"
         );
     }
+}
+
+#[cfg(feature = "typescript-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_literal_condition_decides_a_typescript_skip() {
+    let source = "it.skipIf(true)('skip-true', () => {});\nit.runIf(false)('run-false', () => {});\n\
+                  it.skipIf(false)('skip-false', () => {});\nit.runIf(true)('run-true', () => {});\n";
+    expect(
+        run_states("a.test.ts", SourceLanguage::Typescript, source),
+        &[
+            ("skip-true", true, false),
+            ("run-false", true, false),
+            ("skip-false", false, false),
+            ("run-true", false, false),
+        ],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-115", "FR-051-AC-70")]
+#[test]
+fn a_c_conditional_gates_and_if_0_never_runs() {
+    let source = "#ifndef A_H\n#define A_H\nvoid guarded(void) {}\n#ifdef FEATURE\n\
+                  void gated(void) {}\n#endif\n#if 0\nvoid off(void) {}\n#endif\n#endif\n";
+    expect(
+        run_states("a.c", SourceLanguage::C, source),
+        &[("guarded", false, false), ("gated", false, true)],
+    );
+}
+
+#[trace("FR-051-AC-115")]
+#[test]
+fn a_cargo_target_with_required_features_is_gated() {
+    let manifest = "[package]\nname = \"p\"\n\n[[test]]\nname = \"slow\"\n\
+                    required-features = [\"f\"]\n";
+    let report = criteria(
+        &[
+            ("Cargo.toml", manifest),
+            ("tests/slow/main.rs", "mod inner;\n"),
+            ("tests/slow/inner.rs", &test_fn("t", "")),
+        ],
+        "required-features",
+    );
+    assert_eq!(status(&report), CoverageMatrixStatus::Gated);
 }

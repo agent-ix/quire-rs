@@ -80,6 +80,8 @@ pub(crate) mod java;
 pub(crate) mod macro_marks;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 mod macro_names;
+#[cfg(feature = "rust-symbols")]
+mod manifest;
 mod modules;
 #[cfg(feature = "python-symbols")]
 pub mod python;
@@ -845,6 +847,8 @@ pub fn extract_tree_scoped(
             pending.push((entry.relative, Pending::Symlink));
         } else if let (Some(language), true) = (language, entry.regular_file) {
             pending.push((entry.relative, Pending::Source(language, entry.path)));
+        } else if entry.regular_file && entry.path.ends_with("Cargo.toml") {
+            pending.push((entry.relative, Pending::Manifest(entry.path)));
         }
     }
     excluded_source_files += pruned_template_files.load(std::sync::atomic::Ordering::Relaxed);
@@ -866,6 +870,8 @@ enum Pending {
     Source(SourceLanguage, std::path::PathBuf),
     /// A symlink: reported, never followed or read (FR-051-AC-54).
     Symlink,
+    /// A `Cargo.toml`, read for the targets that need features.
+    Manifest(std::path::PathBuf),
 }
 
 /// Read the surviving paths into `out` in path order, so the symbols,
@@ -878,8 +884,14 @@ fn read_pending(
 ) -> SymbolExtraction {
     pending.sort();
     let mut declarations = Vec::new();
+    #[cfg_attr(not(feature = "rust-symbols"), allow(unused_mut))]
+    let mut gated_roots = std::collections::BTreeSet::new();
     for (rel, entry) in pending {
         match entry {
+            #[cfg(feature = "rust-symbols")]
+            Pending::Manifest(abs) => gated_roots.extend(manifest::gated_roots(&rel, &abs)),
+            #[cfg(not(feature = "rust-symbols"))]
+            Pending::Manifest(_) => {}
             Pending::Symlink => out.diagnostics.push(SymbolDiagnostic {
                 reason: format!(
                     "symlink-not-followed: {rel} is a symbolic link; it is not followed and \
@@ -907,7 +919,7 @@ fn read_pending(
         }
     }
     let files = out.files.iter().map(|file| file.path.as_str()).collect();
-    modules::apply(&mut out.symbols, &files, &declarations);
+    modules::apply(&mut out.symbols, &files, &declarations, &gated_roots);
     out
 }
 

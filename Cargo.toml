@@ -54,6 +54,7 @@ test = true
 workspace = true
 
 [dependencies]
+toml = { version = "^0.8", optional = true }
 # Tilde-pinned per NFR-009 for load-bearing parser primitives;
 # caret-pinned for ecosystem-standard helpers.
 serde = { version = "^1", features = ["derive"] }
@@ -176,7 +177,7 @@ python = ["dep:pyo3"]
 # why. `src/symbols/mod.rs` records Rust as an unavailable language when this
 # feature is off and coverage refuses to run (FR-051-AC-29), rather than
 # failing to compile or reporting zero symbols.
-rust-symbols = ["dep:quire-code-extraction", "quire-code-extraction/rust"]
+rust-symbols = ["dep:quire-code-extraction", "quire-code-extraction/rust", "dep:toml"]
 # The Python symbol adapter (FR-051, PLAT-868), same shape as `rust-symbols`
 # one language over: gated so the `wasm` build can opt out (tree-sitter-python
 # carries the identical C-toolchain cross-compilation problem `rust-symbols`'s
