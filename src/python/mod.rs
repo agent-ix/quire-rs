@@ -1126,9 +1126,9 @@ fn compile_object_types(value: Value) -> PyResult<BTreeMap<String, Arc<CompiledA
 fn quire_error_to_pyerr(e: QuireError) -> PyErr {
     // Route by variant; default to the base exception.
     match &e {
-        QuireError::SchemaViolation { .. } | QuireError::MissingField { .. } => {
-            QuireValidationError::new_err(e.to_string())
-        }
+        QuireError::SchemaViolation { .. }
+        | QuireError::MissingField { .. }
+        | QuireError::AmbiguousTarget { .. } => QuireValidationError::new_err(e.to_string()),
         QuireError::UnknownArchetype { .. }
         | QuireError::ArchetypeCollision { .. }
         | QuireError::ModuleCollision { .. }

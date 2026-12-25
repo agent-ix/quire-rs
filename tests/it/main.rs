@@ -143,6 +143,8 @@ mod source_symbols;
 #[cfg(feature = "rust-symbols")]
 mod source_walk;
 mod spec_dogfood;
+mod stress_coverage;
+mod stress_resolve_write;
 mod strict_decision;
 mod trace_dogfood;
 mod trace_reference_kinds;

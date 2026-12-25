@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Odd input: repeated names and comment openers (PLAT-2708)
+
+- `update_section` and `update_block` return `QuireError::AmbiguousTarget` (Python `QuireValidationError`) and write nothing when more than one section answers to the name; they wrote to the first.
+- Coverage reports `repeated-row-id` for an id that one trace target mints on two lines of one document, and `strict_decision` fails it with `repeated-row-ids` (`StrictCause::RepeatedRowIds`). A strict run that passed can newly fail.
+- A `<!--` in an inline code span, or one after other text that nothing closes, is text: it hides no heading, stray row or prose.
+
 ### Undeclared clause-set members (PLAT-2959)
 
 - A clause-set file with a member that `schemas/input/clause-set-v1.schema.json` does not declare now fails to load, at every level of the file (FR-073-AC-15). A JSON file that gives a key twice now fails too (FR-073-AC-16), and so does a file that cannot be read whole, such as one with a YAML tag or a lone surrogate (FR-073-AC-18). A clause `title` is a declared member and still loads.

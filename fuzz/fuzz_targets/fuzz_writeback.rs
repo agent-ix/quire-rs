@@ -9,7 +9,7 @@ mod support;
 use libfuzzer_sys::fuzz_target;
 use quire_rs::{
     extract_frontmatter, parse_document, section, sections, update_block, update_section,
-    QuireDocument,
+    QuireDocument, QuireError,
 };
 
 const NEW: &str = "replaced\n";
@@ -46,7 +46,20 @@ fuzz_target!(|data: &[u8]| {
             .get(at + 1)
             .map_or(raw.len(), |next| base + starts[next.start_line]);
 
-        let same = update_section(&document, &candidate.heading, &raw[start..end]).expect("found");
+        // Lookup also folds case and section numbers, so the reported count may
+        // exceed the number of identical headings.
+        let namesakes = flat
+            .iter()
+            .filter(|s| s.heading == candidate.heading)
+            .count();
+        let same = match update_section(&document, &candidate.heading, &raw[start..end]) {
+            Err(QuireError::AmbiguousTarget { count, .. }) => {
+                assert!(count > 1 && count >= namesakes);
+                continue;
+            }
+            result => result.expect("found"),
+        };
+        assert_eq!(namesakes, 1, "a repeated heading was written");
         assert_eq!(
             same, raw,
             "a rewrite with the same content changed the document"
@@ -79,14 +92,21 @@ fuzz_target!(|data: &[u8]| {
         }
 
         if let Some(id) = &candidate.block_id {
-            let first = flat.iter().position(|s| s.block_id.as_ref() == Some(id));
-            if first == Some(at) {
-                let block = &raw[heading_start..end];
-                let same = update_block(&document, id, block).expect("found");
-                assert_eq!(
-                    same, raw,
-                    "a rewrite with the same block changed the document"
-                );
+            let holders = flat
+                .iter()
+                .filter(|s| s.block_id.as_ref() == Some(id))
+                .count();
+            let block = &raw[heading_start..end];
+            match update_block(&document, id, block) {
+                Err(QuireError::AmbiguousTarget { count, .. }) => assert_eq!(count, holders),
+                result => {
+                    assert_eq!(holders, 1, "a repeated block id was written");
+                    assert_eq!(
+                        result.expect("found"),
+                        raw,
+                        "a rewrite with the same block changed the document"
+                    );
+                }
             }
         }
     }
