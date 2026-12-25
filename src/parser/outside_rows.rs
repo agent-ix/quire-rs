@@ -361,7 +361,7 @@ mod tests {
         let header = ["A", "B"].map(str::to_string);
         assert_eq!(rows_outside_tables(&["a | b"], &[], Some(&header)), [0]);
         let quoted = ["> | C | D |", "> |---|---|", "> | c | d |"];
-        assert_eq!(rows_outside_tables(&quoted, &[], Some(&header)), []);
+        assert!(rows_outside_tables(&quoted, &[], Some(&header)).is_empty());
         assert_eq!(rows_outside_tables(&quoted, &[], None), [0, 2]);
     }
 
