@@ -296,6 +296,19 @@ mod tests {
         assert!(matches!(err, QuireError::MissingField { .. }));
     }
 
+    #[trace("FR-022-AC-2")]
+    // the heading after the block stays a heading.
+    #[test]
+    fn update_block_without_a_final_newline_keeps_the_next_heading() {
+        let md = "## Behavior {#blk-a}\nold\n## Acceptance {#blk-b}\n- AC-1\n";
+        let doc = parse_document(md);
+        let out = update_block(&doc, "blk-a", "## Behavior {#blk-a}\nnew").expect("ok");
+        assert_eq!(
+            out,
+            "## Behavior {#blk-a}\nnew\n## Acceptance {#blk-b}\n- AC-1\n"
+        );
+    }
+
     // Stable round-trip property: update_block followed by
     // parse_document of the result gives back a doc whose block_id is
     // preserved.
