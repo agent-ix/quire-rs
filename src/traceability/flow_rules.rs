@@ -130,6 +130,13 @@ pub struct FlowStep {
     pub direction: EdgeSide,
     /// Accepted archetypes at the other end.
     pub to: Vec<String>,
+    /// Endpoint tests a reached document must pass to be kept (FR-105).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::endpoint_tests::deserialize_require"
+    )]
+    pub require: Vec<super::EndpointTest>,
 }
 
 /// A module-declared corrective model change.
