@@ -736,6 +736,7 @@ fn validate_view_findings(
         registry,
         reference_root,
         &criteria.flow_edges,
+        criteria.evaluation_date,
         &mut report,
     );
 

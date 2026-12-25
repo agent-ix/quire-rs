@@ -39,9 +39,12 @@ pub struct Registry {
     /// A surface-supplied `grammar_severity` map layered over the
     /// module-declared one (FR-048-AC-5, `--severity`). Held beside `Arc<Inner>`
     /// rather than inside it so a registry stays cheap to clone and `Inner`
-    /// stays non-`Clone` — the loaded module set is immutable, and this is the
-    /// one policy knob a caller may vary per invocation.
+    /// stays non-`Clone` — the loaded module set is immutable, and this and
+    /// the evaluation date are the policy a caller may vary per invocation.
     severity_override: Option<crate::grammar::GrammarSeverityMap>,
+    /// A surface-supplied evaluation date for `in_effect` endpoint tests
+    /// (FR-104); `None` reads the current UTC day once per run.
+    evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
 
 struct Inner {
@@ -399,6 +402,7 @@ impl Registry {
                 path_diagnostics,
             }),
             severity_override: None,
+            evaluation_date: None,
             semantic_validation_contexts: Arc::new(std::collections::BTreeMap::new()),
         };
         registry.semantic_validation_contexts =
@@ -615,8 +619,33 @@ impl Registry {
         Self {
             inner: Arc::clone(&self.inner),
             severity_override: Some(severity),
+            evaluation_date: self.evaluation_date,
             semantic_validation_contexts: Arc::clone(&self.semantic_validation_contexts),
         }
+    }
+
+    /// Return a registry whose `in_effect` endpoint tests compare validity
+    /// intervals with `date` instead of the current UTC day (FR-104), so a
+    /// test or a re-run of an old report is reproducible. Shares the loaded
+    /// module set.
+    #[must_use]
+    pub fn with_evaluation_date(&self, date: crate::traceability::EvaluationDate) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            severity_override: self.severity_override.clone(),
+            evaluation_date: Some(date),
+            semantic_validation_contexts: Arc::clone(&self.semantic_validation_contexts),
+        }
+    }
+
+    /// The evaluation date of this run: the supplied one, else the current UTC
+    /// day, else `None` on a target with no clock (FR-104). Callers read it
+    /// once per validation, report or export.
+    #[must_use]
+    #[implements("FR-104-AC-6")]
+    pub fn evaluation_date(&self) -> Option<crate::traceability::EvaluationDate> {
+        self.evaluation_date
+            .or_else(crate::traceability::EvaluationDate::today_utc)
     }
 
     /// Merged observable-result verb registry (FR-047), first-wins across

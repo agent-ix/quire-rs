@@ -77,6 +77,7 @@ mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;
+mod linked_record_conditions;
 mod located_findings;
 mod markdown_validation;
 #[cfg(all(

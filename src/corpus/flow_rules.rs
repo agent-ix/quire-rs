@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -14,8 +15,8 @@ use super::walk::LoadedDocument;
 use crate::grammar::{GrammarSeverity, GrammarSeverityLevel};
 use crate::registry::Registry;
 use crate::traceability::{
-    fold_selector_value, EdgeSide, FlowCondition, FlowConditionTest, FlowRemediation, FlowRule,
-    FlowStep,
+    first_exclusion, fold_selector_value, EdgeSide, EvaluationDate, FlowCondition,
+    FlowConditionTest, FlowRemediation, FlowRule, FlowStep,
 };
 
 /// Serialized generic flow report consumed by downstream tools (FR-096).
@@ -117,12 +118,31 @@ pub struct FlowDenial {
     pub subject: FlowSubjectRef,
     /// Authored matched facts, grouped by archetype.
     pub matched: BTreeMap<String, Vec<FlowDocumentRef>>,
+    /// Documents a step's `require` test removed (FR-104); omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<FlowExcluded>,
     /// Suggested remediation details, in rule declaration order.
     pub remediations: Vec<FlowDenialRemediation>,
     /// Why the rule exists.
     pub rationale: String,
     /// Applied check severity.
     pub severity: &'static str,
+}
+
+/// A document a step's `require` test removed from a denied rule (FR-104).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct FlowExcluded {
+    /// Authored artifact id, or stable corpus key when absent.
+    pub id: String,
+    /// Declared corpus-member identity, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// The document's archetype.
+    pub archetype: String,
+    /// The field the excluding test read.
+    pub field: String,
+    /// Why the test excluded it.
+    pub reason: String,
 }
 
 /// One remediation applicable to a specific denial.
@@ -217,6 +237,7 @@ pub(crate) fn validate_flow_rules(
     registry: &Registry,
     root: &Path,
     edges: &FlowEdges,
+    on: Option<EvaluationDate>,
     report: &mut BundleReport,
 ) {
     let Some(model) = registry.traceability() else {
@@ -244,8 +265,8 @@ pub(crate) fn validate_flow_rules(
             if excluded.excludes(root, &doc.path) {
                 continue;
             }
-            if let Some(matched) = evaluate_rule(spec, edges, rule, subject) {
-                let message = denial_message(spec, model, rule, subject, matched);
+            if let Some(denied) = evaluate_rule(spec, edges, rule, subject, on) {
+                let message = denial_message(spec, model, rule, subject, denied);
                 report.route(
                     severity,
                     GrammarSeverity::Warning,
@@ -268,6 +289,7 @@ pub(crate) fn flow_report(
     registry: &Registry,
     edges: &FlowEdges,
     roots: &[&Path],
+    on: Option<EvaluationDate>,
 ) -> Option<FlowReport> {
     let model = registry.traceability()?;
     if model.flow_rules.is_empty() {
@@ -300,6 +322,14 @@ pub(crate) fn flow_report(
                         .insert(condition.field.clone());
                 }
                 for step in steps {
+                    for archetype in &step.1.to {
+                        for test in &step.1.require {
+                            field_reads
+                                .entry(archetype.clone())
+                                .or_default()
+                                .insert(test.field().to_string());
+                        }
+                    }
                     for archetype in &step.0 {
                         edge_reads.entry(archetype.clone()).or_default().insert((
                             step.1.edge.clone(),
@@ -413,15 +443,17 @@ pub(crate) fn flow_report(
             if excluded.excludes(root, &subject_doc.path) {
                 continue;
             }
-            let Some(matched) = evaluate_rule(corpus, edges, rule, subject) else {
+            let Some(denied) = evaluate_rule(corpus, edges, rule, subject, on) else {
                 continue;
             };
-            let groups = group_matched(corpus, matched);
+            let excluded = excluded_refs(corpus, &denied.excluded);
+            let groups = group_matched(corpus, denied.matched);
             denials.push(FlowDenial {
                 rule: rule.name.clone(),
                 check: rule.check.clone(),
                 subject: subject_ref(corpus, subject),
                 matched: groups,
+                excluded,
                 remediations: denial_remediations(model, rule),
                 rationale: rule.rationale.clone(),
                 severity: severity.as_str(),
@@ -484,35 +516,50 @@ fn fact_edges_for(
     facts.into_iter().collect()
 }
 
+/// Documents a step's `require` test removed (FR-104): slot, the test's field
+/// and the reason.
+type Excluded = BTreeSet<(usize, String, String)>;
+
+/// A subject a rule denies: the matched facts and the documents `require`
+/// tests removed while the rule was evaluated.
+struct Denied {
+    matched: BTreeSet<usize>,
+    excluded: Excluded,
+}
+
 fn evaluate_rule(
     spec: &Spec,
     edges: &FlowEdges,
     rule: &FlowRule,
     subject: usize,
-) -> Option<BTreeSet<usize>> {
+    on: Option<EvaluationDate>,
+) -> Option<Denied> {
     let mut matched = BTreeSet::new();
+    let mut excluded = Excluded::new();
     for condition in &rule.match_conditions {
-        let (holds, documents) = evaluate_condition(spec, edges, subject, condition);
+        let (holds, documents) =
+            evaluate_condition(spec, edges, subject, condition, on, &mut excluded);
         if !holds {
             return None;
         }
         matched.extend(documents);
     }
-    if rule
-        .unless_any
-        .iter()
-        .any(|condition| evaluate_condition(spec, edges, subject, condition).0)
-    {
-        return None;
+    for condition in &rule.unless_any {
+        if evaluate_condition(spec, edges, subject, condition, on, &mut excluded).0 {
+            return None;
+        }
     }
-    Some(matched)
+    Some(Denied { matched, excluded })
 }
 
+#[implements("FR-104-AC-7")]
 fn evaluate_condition(
     spec: &Spec,
     edges: &FlowEdges,
     subject: usize,
     condition: &FlowCondition,
+    on: Option<EvaluationDate>,
+    excluded: &mut Excluded,
 ) -> (bool, BTreeSet<usize>) {
     let mut endpoints = BTreeSet::new();
     for path in &condition.paths {
@@ -521,17 +568,21 @@ fn evaluate_condition(
             let mut next = BTreeSet::new();
             let incoming = step.direction == crate::traceability::EdgeSide::Incoming;
             for slot in current {
-                next.extend(
-                    edges
-                        .neighbors(slot, step, incoming)
-                        .iter()
-                        .copied()
-                        .filter(|other| {
-                            spec.doc(*other)
-                                .concept_type()
-                                .is_some_and(|kind| step.to.iter().any(|to| to == kind))
-                        }),
-                );
+                for &other in edges.neighbors(slot, step, incoming) {
+                    let doc = spec.doc(other);
+                    if !doc
+                        .concept_type()
+                        .is_some_and(|kind| step.to.iter().any(|to| to == kind))
+                    {
+                        continue;
+                    }
+                    if let Some((test, why)) = first_exclusion(&step.require, doc.frontmatter(), on)
+                    {
+                        excluded.insert((other, test.field().to_string(), why.to_string()));
+                        continue;
+                    }
+                    next.insert(other);
+                }
             }
             current = next;
         }
@@ -629,14 +680,30 @@ fn denial_message(
     model: &crate::traceability::TraceabilityModel,
     rule: &FlowRule,
     subject: usize,
-    matched: BTreeSet<usize>,
+    denied: Denied,
 ) -> String {
     let subject = document_ref(spec, subject);
     let id = match subject.repo {
         Some(repo) => format!("{repo}::{}", subject.id),
         None => subject.id,
     };
-    let matched = group_matched(spec, matched)
+    let excluded = excluded_refs(spec, &denied.excluded);
+    let excluded = if excluded.is_empty() {
+        String::new()
+    } else {
+        let named: Vec<String> = excluded
+            .into_iter()
+            .map(|entry| {
+                let id = match entry.repo {
+                    Some(repo) => format!("{repo}::{}", entry.id),
+                    None => entry.id,
+                };
+                format!("{}: {id} ({} {})", entry.archetype, entry.field, entry.reason)
+            })
+            .collect();
+        format!(" [excluded: {}]", named.join("; "))
+    };
+    let matched = group_matched(spec, denied.matched)
         .into_iter()
         .map(|(archetype, documents)| {
             let ids = documents
@@ -653,18 +720,44 @@ fn denial_message(
         .join("; ");
     if rule.remediations.is_empty() {
         format!(
-            "flow rule '{}' denied '{id}': {} [matched: {matched}]",
+            "flow rule '{}' denied '{id}': {} [matched: {matched}]{excluded}",
             rule.name, rule.rationale,
         )
     } else {
         format!(
-            "flow rule '{}' denied '{id}': {} [matched: {matched}] [remediations: {}]",
+            "flow rule '{}' denied '{id}': {} [matched: {matched}]{excluded} [remediations: {}]",
             rule.name,
             rule.rationale,
             serde_json::to_string(&denial_remediations(model, rule))
                 .expect("flow remediation report types serialize")
         )
     }
+}
+
+/// The excluded documents of a denial, sorted by repo, id, field, reason.
+fn excluded_refs(spec: &Spec, excluded: &Excluded) -> Vec<FlowExcluded> {
+    let mut out: Vec<FlowExcluded> = excluded
+        .iter()
+        .map(|(slot, field, reason)| {
+            let reference = document_ref(spec, *slot);
+            FlowExcluded {
+                id: reference.id,
+                repo: reference.repo,
+                archetype: spec
+                    .doc(*slot)
+                    .concept_type()
+                    .unwrap_or_default()
+                    .to_string(),
+                field: field.clone(),
+                reason: reason.clone(),
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (&a.repo, &a.id, &a.field, &a.reason).cmp(&(&b.repo, &b.id, &b.field, &b.reason))
+    });
+    out.dedup();
+    out
 }
 
 fn denial_remediations(
@@ -761,7 +854,9 @@ mod tests {
             .neighbors
             .insert((subject, "links".into(), false), endpoints);
 
-        let matched = evaluate_rule(&spec, &edges, &rule, subject).expect("denial");
+        let matched = evaluate_rule(&spec, &edges, &rule, subject, None)
+            .expect("denial")
+            .matched;
         assert_eq!(matched.len(), 1);
         assert_eq!(
             spec.doc(*matched.iter().next().unwrap())

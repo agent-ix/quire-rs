@@ -20,10 +20,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+mod endpoint_tests;
 mod field_rules;
 mod flow_rules;
 mod prune;
 
+pub(crate) use endpoint_tests::first_exclusion;
+pub use endpoint_tests::{DateError, EndpointCheck, EndpointTest, EvaluationDate, Exclusion};
 pub use field_rules::{
     CarriedField, ConsistencyRule, FieldConsistency, HopDirection, OrderFrom, RequiredField,
     ViaHop, VocabularyRule,
@@ -660,6 +663,11 @@ pub struct RequiredRelation {
     /// frontmatter `field` holds one of `values` (FR-058-AC-49..50).
     #[serde(rename = "to_where", skip_serializing_if = "Option::is_none")]
     pub to_selector: Option<WhereSelector>,
+    /// Optional endpoint tests every counterpart must pass to satisfy the
+    /// relation (FR-104). Empty means none. Validated once, when the
+    /// declaration is deserialized.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to_require: Vec<EndpointTest>,
     /// Optional edge conditions narrowing the obligation to `from` documents
     /// that have an edge matching at least one of them (FR-058-AC-30..35).
     /// Empty means no narrowing. Validated once, when the declaration is
@@ -695,6 +703,9 @@ struct RawRequiredRelation {
     /// `to_where: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, rename = "to_where", deserialize_with = "deserialize_present")]
     to_selector: Option<serde_json::Value>,
+    /// `to_require: null` stays `Some(Null)` so it is rejected, not read as absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    to_require: Option<serde_json::Value>,
     /// `when_any: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     when_any: Option<serde_json::Value>,
@@ -719,6 +730,15 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
                 WhereSelector::parse_key("required_relations", &raw.name, "to_where", value)
             })
             .transpose()?;
+        let to_require = match raw.to_require.as_ref() {
+            Some(value) => EndpointTest::parse_list(value).map_err(|why| {
+                format!(
+                    "traceability: required_relations entry '{}' has an invalid `to_require`: {why}",
+                    raw.name
+                )
+            })?,
+            None => Vec::new(),
+        };
         let when_any = match raw.when_any.as_ref() {
             Some(value) => EdgeCondition::parse_list(&raw.name, value)?,
             None => Vec::new(),
@@ -738,6 +758,7 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             exclude: raw.exclude,
             selector,
             to_selector,
+            to_require,
             when_any,
             record_keys,
         })

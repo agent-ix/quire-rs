@@ -3,14 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use crate::loader::compile::CompiledArchetype;
 use crate::loader::declarations::Drop;
 use crate::loader::LoadedModule;
 use crate::traceability::{
-    fold_selector_value, DeclarationKind, FlowCondition, FlowConditionTest, FlowRemediation,
-    FlowRule, FlowStep, TraceabilityModel,
+    fold_selector_value, DeclarationKind, EndpointCheck, FlowCondition, FlowConditionTest,
+    FlowRemediation, FlowRule, FlowStep, TraceabilityModel,
 };
 use crate::vocab::EdgeTypeDef;
 
@@ -226,6 +227,7 @@ fn validate_condition(
             for target in &step.to {
                 require_archetype("step to", rule, target, archetypes)?;
             }
+            validate_step_require(rule, step, archetypes)?;
             current = step.to.clone();
         }
         let mut field_declared = false;
@@ -278,6 +280,61 @@ fn validate_condition(
                             .map(|(name, _)| name.as_str())
                             .collect::<Vec<_>>()
                             .join(", ")
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse a step `require` test whose field no step `to` archetype declares,
+/// or whose `none_of` value is outside that field's enum (FR-104-AC-8). An
+/// absent field passes every test, so a misspelt one would let every reached
+/// document count.
+#[implements("FR-104-AC-8")]
+fn validate_step_require(
+    rule: &str,
+    step: &FlowStep,
+    archetypes: &BTreeMap<String, Arc<CompiledArchetype>>,
+) -> Result<(), String> {
+    for test in &step.require {
+        let field = test.field();
+        let mut declared = false;
+        let mut enums: Vec<Vec<String>> = Vec::new();
+        for target in &step.to {
+            let Some(archetype) = archetypes.get(target) else {
+                continue;
+            };
+            let Some(schema) = archetype.frontmatter_schema.as_deref() else {
+                continue;
+            };
+            if !schema_declares(schema, field) {
+                continue;
+            }
+            declared = true;
+            let values = flow_schema_enum(archetype, field).map_err(|error| {
+                format!("traceability: flow_rules entry '{rule}' `require` field '{field}' {error}")
+            })?;
+            enums.extend(values);
+        }
+        if !declared {
+            return Err(format!(
+                "traceability: flow_rules entry '{rule}' `require` field '{field}' is not declared \
+                 by any step archetype ({})",
+                step.to.join(", ")
+            ));
+        }
+        if let (EndpointCheck::NoneOf(values), false) = (test.check(), enums.is_empty()) {
+            for value in values {
+                let admitted = enums.iter().flatten().any(|candidate| {
+                    fold_selector_value(candidate) == fold_selector_value(value)
+                });
+                if !admitted {
+                    return Err(format!(
+                        "traceability: flow_rules entry '{rule}' `require` value '{value}' is \
+                         outside the enum of field '{field}' on step archetypes ({})",
+                        step.to.join(", ")
                     ));
                 }
             }
