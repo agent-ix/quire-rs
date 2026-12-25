@@ -10,8 +10,8 @@ use crate::loader::compile::CompiledArchetype;
 use crate::loader::declarations::Drop;
 use crate::loader::LoadedModule;
 use crate::traceability::{
-    fold_selector_value, DeclarationKind, EndpointCheck, FlowCondition, FlowConditionTest,
-    FlowRemediation, FlowRule, FlowStep, TraceabilityModel,
+    fold_selector_value, DeclarationKind, EndpointCheck, EndpointTest, FlowCondition,
+    FlowConditionTest, FlowRemediation, FlowRule, FlowStep, RequiredRelation, TraceabilityModel,
 };
 use crate::vocab::EdgeTypeDef;
 
@@ -289,10 +289,10 @@ fn validate_condition(
 }
 
 /// Refuse a step `require` test whose field no step `to` archetype declares,
-/// or whose `none_of` value is outside that field's enum (FR-104-AC-8). An
+/// or whose `none_of` value is outside that field's enum (FR-105-AC-8). An
 /// absent field passes every test, so a misspelt one would let every reached
 /// document count.
-#[implements("FR-104-AC-8")]
+#[implements("FR-105-AC-8")]
 fn validate_step_require(
     rule: &str,
     step: &FlowStep,
@@ -300,24 +300,12 @@ fn validate_step_require(
 ) -> Result<(), String> {
     for test in &step.require {
         let field = test.field();
-        let mut declared = false;
-        let mut enums: Vec<Vec<String>> = Vec::new();
-        for target in &step.to {
-            let Some(archetype) = archetypes.get(target) else {
-                continue;
-            };
-            let Some(schema) = archetype.frontmatter_schema.as_deref() else {
-                continue;
-            };
-            if !schema_declares(schema, field) {
-                continue;
-            }
-            declared = true;
-            let values = flow_schema_enum(archetype, field).map_err(|error| {
-                format!("traceability: flow_rules entry '{rule}' `require` field '{field}' {error}")
-            })?;
-            enums.extend(values);
-        }
+        let declared = step.to.iter().any(|target| {
+            archetypes
+                .get(target)
+                .and_then(|archetype| archetype.frontmatter_schema.as_deref())
+                .is_some_and(|schema| schema_declares(schema, field))
+        });
         if !declared {
             return Err(format!(
                 "traceability: flow_rules entry '{rule}' `require` field '{field}' is not declared \
@@ -325,22 +313,76 @@ fn validate_step_require(
                 step.to.join(", ")
             ));
         }
-        if let (EndpointCheck::NoneOf(values), false) = (test.check(), enums.is_empty()) {
-            for value in values {
-                let admitted = enums.iter().flatten().any(|candidate| {
-                    fold_selector_value(candidate) == fold_selector_value(value)
-                });
-                if !admitted {
-                    return Err(format!(
-                        "traceability: flow_rules entry '{rule}' `require` value '{value}' is \
-                         outside the enum of field '{field}' on step archetypes ({})",
-                        step.to.join(", ")
-                    ));
-                }
-            }
+        let outside = value_outside_enum(test, step.to.iter().map(String::as_str), archetypes)
+            .map_err(|error| {
+                format!("traceability: flow_rules entry '{rule}' `require` field '{field}' {error}")
+            })?;
+        if let Some(value) = outside {
+            return Err(format!(
+                "traceability: flow_rules entry '{rule}' `require` value '{value}' is outside the \
+                 enum of field '{field}' on step archetypes ({})",
+                step.to.join(", ")
+            ));
         }
     }
     Ok(())
+}
+
+/// The first `none_of` value of `test` outside the enum its field declares on
+/// `kinds`; `None` when every value is admitted or no kind declares an enum.
+/// The error is an unresolved schema reference.
+fn value_outside_enum<'t, 'k>(
+    test: &'t EndpointTest,
+    kinds: impl IntoIterator<Item = &'k str>,
+    archetypes: &BTreeMap<String, Arc<CompiledArchetype>>,
+) -> Result<Option<&'t str>, String> {
+    let EndpointCheck::NoneOf(values) = test.check() else {
+        return Ok(None);
+    };
+    let mut admitted: Vec<String> = Vec::new();
+    for archetype in kinds.into_iter().filter_map(|kind| archetypes.get(kind)) {
+        admitted.extend(
+            flow_schema_enum(archetype, test.field())?
+                .into_iter()
+                .flatten()
+                .map(|value| fold_selector_value(&value)),
+        );
+    }
+    Ok(values
+        .iter()
+        .map(String::as_str)
+        .find(|value| !admitted.is_empty() && !admitted.contains(&fold_selector_value(value))))
+}
+
+/// Why `relation` is refused for a `to_require` value outside its field's enum
+/// on the `to` archetypes, or on every loaded archetype under `to: []`
+/// (FR-105-AC-8). Such a value matches no record, so the test would let the
+/// counterparts it was written to exclude count.
+#[implements("FR-105-AC-8")]
+pub(super) fn to_require_outside_enum(
+    relation: &RequiredRelation,
+    archetypes: &BTreeMap<String, Arc<CompiledArchetype>>,
+) -> Option<String> {
+    let kinds: Vec<&str> = if relation.to.is_empty() {
+        archetypes.keys().map(String::as_str).collect()
+    } else {
+        relation.to.iter().map(String::as_str).collect()
+    };
+    relation.to_require.iter().find_map(|test| {
+        let field = test.field();
+        match value_outside_enum(test, kinds.iter().copied(), archetypes) {
+            Ok(None) => None,
+            Ok(Some(value)) => Some(format!(
+                "traceability: required_relations entry '{}' `to_require` value '{value}' is \
+                 outside the enum of field '{field}' on counterpart archetypes",
+                relation.name
+            )),
+            Err(error) => Some(format!(
+                "traceability: required_relations entry '{}' `to_require` field '{field}' {error}",
+                relation.name
+            )),
+        }
+    })
 }
 
 fn validate_remediation_declaration(

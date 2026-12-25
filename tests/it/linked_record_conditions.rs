@@ -1,6 +1,6 @@
-//! FR-104 — per-endpoint tests on linked records (`to_require` on a required
+//! FR-105 — per-endpoint tests on linked records (`to_require` on a required
 //! relation, `require` on a flow step) and the evaluation date. Archetypes,
-//! verbs and fields come from the manifests written here (FR-104-CON-1).
+//! verbs and fields come from the manifests written here (FR-105-CON-1).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -128,7 +128,7 @@ fn cleanup(paths: &[&Path]) {
     }
 }
 
-#[trace("FR-104-AC-1")]
+#[trace("FR-105-AC-1")]
 #[test]
 fn tc_a_rejected_control_leaves_its_risk_untreated_and_no_status_still_counts() {
     let dir = module("rej", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
@@ -151,7 +151,7 @@ fn tc_a_rejected_control_leaves_its_risk_untreated_and_no_status_still_counts() 
     cleanup(&[&root, &dir]);
 }
 
-#[trace("FR-104-AC-2")]
+#[trace("FR-105-AC-2")]
 #[test]
 fn tc_an_unreadable_status_never_counts() {
     let dir = module("unread", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
@@ -164,7 +164,11 @@ fn tc_an_unreadable_status_never_counts() {
         ("R-map", "status: {a: 1}\n", Some("unreadable")),
         ("R-empty", "status: []\n", Some("unreadable")),
         ("R-mixed", "status: [draft, 1]\n", Some("unreadable")),
-        ("R-listed", "status: [draft, rejected]\n", Some("holds 'rejected'")),
+        (
+            "R-listed",
+            "status: [draft, rejected]\n",
+            Some("holds 'rejected'"),
+        ),
         ("R-other", "status: [draft, approved]\n", None),
     ];
     for (risk, fm, _) in &cases {
@@ -191,7 +195,7 @@ fn tc_an_unreadable_status_never_counts() {
     cleanup(&[&root, &dir]);
 }
 
-#[trace("FR-104-AC-3", "FR-104-AC-4")]
+#[trace("FR-105-AC-3", "FR-105-AC-4")]
 #[test]
 fn tc_a_control_counts_only_while_its_interval_covers_the_evaluation_date() {
     let dir = module("interval", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
@@ -199,7 +203,11 @@ fn tc_a_control_counts_only_while_its_interval_covers_the_evaluation_date() {
     let root = tmpdir("interval");
     let cases = [
         ("R-open", "", None),
-        ("R-starts-today", "validity_interval: {start: \"2026-12-24\"}\n", None),
+        (
+            "R-starts-today",
+            "validity_interval: {start: \"2026-12-24\"}\n",
+            None,
+        ),
         (
             "R-ends-tomorrow",
             "validity_interval: {start: \"2026-01-01\", end: \"2026-12-25\"}\n",
@@ -280,7 +288,7 @@ fn mixed_corpus(tag: &str) -> (PathBuf, PathBuf, Registry) {
     (dir, root, registry)
 }
 
-#[trace("FR-104-AC-5")]
+#[trace("FR-105-AC-5")]
 #[test]
 fn tc_one_good_control_among_excluded_ones_treats_the_risk() {
     let (dir, root, registry) = mixed_corpus("mixed");
@@ -296,7 +304,7 @@ fn tc_one_good_control_among_excluded_ones_treats_the_risk() {
     cleanup(&[&root, &dir]);
 }
 
-#[trace("FR-104-AC-6")]
+#[trace("FR-105-AC-6")]
 #[test]
 fn tc_the_supplied_evaluation_date_decides_and_defaults_to_today() {
     let dir = module("date", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
@@ -322,7 +330,7 @@ fn tc_the_supplied_evaluation_date_decides_and_defaults_to_today() {
     cleanup(&[&root, &dir]);
 }
 
-#[trace("FR-104-AC-7")]
+#[trace("FR-105-AC-7")]
 #[test]
 fn tc_a_flow_step_require_leaves_a_threat_with_only_excluded_controls_denied() {
     let dir = module("flow", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
@@ -386,7 +394,7 @@ fn dropped(dir: &Path, root: &Path) -> Vec<String> {
     messages(&report, "declared-model-dropped")
 }
 
-#[trace("FR-104-AC-8")]
+#[trace("FR-105-AC-8")]
 #[test]
 fn tc_a_malformed_endpoint_test_drops_only_its_declaration() {
     let root = tmpdir("drop");
@@ -413,38 +421,98 @@ fn tc_a_malformed_endpoint_test_drops_only_its_declaration() {
         let texts = dropped(&dir, &root);
         assert_eq!(texts.len(), 2, "{bad}: {texts:?}");
         assert!(
-            texts.iter().any(|t| t.contains("required_relation 'risk-has-treatment'")
-                && t.contains("`to_require`")),
+            texts
+                .iter()
+                .any(|t| t.contains("required_relation 'risk-has-treatment'")
+                    && t.contains("`to_require`")),
             "{bad}: {texts:?}"
         );
         assert!(
-            texts.iter().any(|t| t.contains("flow_rule 'threat-has-treatment'")
-                && t.contains("`require`")),
+            texts
+                .iter()
+                .any(|t| t.contains("flow_rule 'threat-has-treatment'") && t.contains("`require`")),
             "{bad}: {texts:?}"
         );
         cleanup(&[&dir]);
     }
 
     // A misspelt step field, and a value outside the field's enum.
-    let enum_schema =
-        r#"{"type":"object","properties":{"status":{"enum":["draft","approved","rejected"]},"validity_interval":{}}}"#;
+    let enum_schema = r#"{"type":"object","properties":{"status":{"enum":["draft","approved","rejected"]},"validity_interval":{}}}"#;
     for (tag, step) in [
-        ("field", "        require:\n        - {field: statu, none_of: [rejected]}\n"),
-        ("enum", "        require:\n        - {field: status, none_of: [refused]}\n"),
+        (
+            "field",
+            "        require:\n        - {field: statu, none_of: [rejected]}\n",
+        ),
+        (
+            "enum",
+            "        require:\n        - {field: status, none_of: [refused]}\n",
+        ),
     ] {
         let dir = module(&format!("drop-{tag}"), "", step, enum_schema);
         let texts = dropped(&dir, &root);
         assert_eq!(texts.len(), 1, "{texts:?}");
-        assert!(texts[0].contains("flow_rule 'threat-has-treatment'"), "{texts:?}");
+        assert!(
+            texts[0].contains("flow_rule 'threat-has-treatment'"),
+            "{texts:?}"
+        );
         assert!(texts[0].contains("`require`"), "{texts:?}");
         cleanup(&[&dir]);
     }
+    // A relation value outside the enum would let every rejected control count.
+    let typo = "    to_require:\n    - {field: status, none_of: [rejectd]}\n";
+    let dir = module("drop-to-enum", typo, "", enum_schema);
+    let texts = dropped(&dir, &root);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(
+        texts[0].contains("required_relation 'risk-has-treatment'"),
+        "{texts:?}"
+    );
+    assert!(
+        texts[0].contains("`to_require` value 'rejectd'"),
+        "{texts:?}"
+    );
+    cleanup(&[&dir]);
+
     let dir = module("drop-ok", TO_REQUIRE, REQUIRE, enum_schema);
     assert!(dropped(&dir, &root).is_empty());
     cleanup(&[&root, &dir]);
 }
 
-#[trace("FR-104-AC-9")]
+#[trace("FR-084-AC-32", "FR-105-AC-10")]
+#[test]
+fn tc_to_rejected_orders_both_causes_together_by_id() {
+    let both = "    to_where: {field: kind, values: [technical]}\n    to_require:\n    - {field: status, none_of: [rejected]}\n";
+    let dir = module("order", both, REQUIRE, CTL_SCHEMA);
+    let registry = registry_on(&dir, "2026-12-24");
+    let root = tmpdir("order");
+    record(&root, "R-1", "Risk");
+    ctl(&root, "C-1", "kind: technical\nstatus: rejected\n", "R-1");
+    ctl(&root, "C-2", "kind: process\n", "R-1");
+    let spec = Spec::from_path(&root);
+    let report = relation_report(
+        &spec,
+        &registry,
+        &[RelationReportMember {
+            root: &root,
+            matrix: &[],
+            unread_sources: &[],
+        }],
+        &[],
+    )
+    .expect("report");
+    let entries: Vec<(&str, &str, bool)> = report.relations[0].rows[0]
+        .to_rejected
+        .iter()
+        .map(|e| (e.id.as_str(), e.field.as_str(), e.reason.is_some()))
+        .collect();
+    assert_eq!(
+        entries,
+        vec![("C-1", "status", true), ("C-2", "kind", false)]
+    );
+    cleanup(&[&root, &dir]);
+}
+
+#[trace("FR-105-AC-9")]
 #[test]
 fn tc_a_to_require_field_nothing_declares_is_reported() {
     let misspelt = "    to_require:\n    - {field: statu, none_of: [rejected]}\n";
@@ -460,12 +528,16 @@ fn tc_a_to_require_field_nothing_declares_is_reported() {
     assert!(texts[0].contains("`to_require` field 'statu'"), "{texts:?}");
 
     let dir_ok = module("live", TO_REQUIRE, REQUIRE, CTL_SCHEMA);
-    let report = validate_bundle_at(&root, &registry_on(&dir_ok, "2026-12-24"), BundlePosture::Okf);
+    let report = validate_bundle_at(
+        &root,
+        &registry_on(&dir_ok, "2026-12-24"),
+        BundlePosture::Okf,
+    );
     assert!(messages(&report, "undeclared-relation-vocabulary").is_empty());
     cleanup(&[&root, &dir, &dir_ok]);
 }
 
-#[trace("FR-104-AC-10")]
+#[trace("FR-105-AC-10")]
 #[test]
 fn tc_the_report_row_and_the_assurance_projection_agree_with_the_finding() {
     let (dir, root, registry) = mixed_corpus("rep");

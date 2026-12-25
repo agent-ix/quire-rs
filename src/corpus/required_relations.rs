@@ -210,9 +210,9 @@ fn check_declaration_is_live(
 
 /// Report a `to_require` field that no accepted `to` archetype (any loaded
 /// archetype under `to: []`) declares in its frontmatter schema and no document
-/// of those kinds carries (FR-104-AC-9). An absent field passes every test, so a
+/// of those kinds carries (FR-105-AC-9). An absent field passes every test, so a
 /// misspelt one would silently let every counterpart count.
-#[implements("FR-104-AC-9")]
+#[implements("FR-105-AC-9")]
 fn check_to_require_is_live(
     spec: &Spec,
     registry: &Registry,
@@ -234,7 +234,8 @@ fn check_to_require_is_live(
                 .is_some_and(|schema| declares_property(schema, field))
         });
         let carried = || {
-            let carries = |d: &LoadedDocument| d.frontmatter().is_some_and(|fm| fm.contains_key(field));
+            let carries =
+                |d: &LoadedDocument| d.frontmatter().is_some_and(|fm| fm.contains_key(field));
             if relation.to.is_empty() {
                 spec.documents().iter().any(carries)
             } else {
@@ -563,9 +564,9 @@ fn seen_satisfies(
 }
 
 /// Whether the counterpart at `slot` passes every `to_require` test
-/// (FR-104). With none every counterpart does; a dangling edge has no
+/// (FR-105). With none every counterpart does; a dangling edge has no
 /// frontmatter and never does.
-#[implements("FR-104-AC-1", "FR-104-AC-5", "FR-104-AC-10")]
+#[implements("FR-105-AC-1", "FR-105-AC-5", "FR-105-AC-10")]
 pub(crate) fn passes_to_require(
     spec: &Spec,
     slot: Option<usize>,
@@ -582,7 +583,7 @@ pub(crate) fn passes_to_require(
 
 /// The counterparts of an accepted kind, selected by `to_where`, that a
 /// `to_require` test excludes, with the test's field and the reason, by repo
-/// then id (FR-104).
+/// then id (FR-105).
 pub(crate) fn excluded_by_to_require(
     spec: &Spec,
     relation: &RequiredRelation,

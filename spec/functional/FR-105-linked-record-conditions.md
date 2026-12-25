@@ -1,5 +1,5 @@
 ---
-id: FR-104
+id: FR-105
 title: "Linked-record conditions: per-endpoint tests and validity on an evaluation date"
 type: FR
 relationships:
@@ -12,7 +12,7 @@ relationships:
   - target: "ix://agent-ix/quire-rs/spec/stakeholder/StR-006"
     type: "traces_to"
 ---
-# FR-104: Linked-record conditions: per-endpoint tests and validity on an evaluation date
+# FR-105: Linked-record conditions: per-endpoint tests and validity on an evaluation date
 
 Tracked by Linear PLAT-3195.
 
@@ -134,6 +134,9 @@ duplicate entry, and `in_effect` other than `true`.
 
 A flow step `require` field that no archetype in the step's `to` declares in its frontmatter schema
 drops the rule, and so does a `none_of` value outside that field's `enum`, the lookup of FR-096. A
+`to_require` `none_of` value outside the field's `enum` on the `to` archetypes (every loaded archetype
+when `to: []`) drops the relation by the same lookup; a field no such archetype gives an `enum` leaves
+its values unchecked. A
 `to_require` field that is neither a frontmatter property of an accepted `to` archetype (of any loaded
 archetype when `to: []`) nor carried by any document of those kinds reports under
 `trace:undeclared-relation-vocabulary`, as a dead `where` field does (FR-058-AC-22).
@@ -142,23 +145,23 @@ archetype when `to: []`) nor carried by any document of those kinds reports unde
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-104-AC-1 | A relation with `to_require: [{field: status, none_of: [rejected]}]` reports a risk whose only treating control has `status: Rejected ` and names the control, `status` and the value; a control stating no `status`, or `status: approved`, satisfies it. | Test |
-| FR-104-AC-2 | Under `none_of`, a counterpart whose field is null, blank, a number, a mapping, an empty list or a list holding a non-string is excluded as unreadable and named; a list holding `rejected` is excluded; a list holding only other values passes. | Test |
-| FR-104-AC-3 | On evaluation date `D`, `in_effect` counts a counterpart with no interval, `start: D`, and `end: D+1`, and excludes one with `end: D` (expired), `start: D+1` (not yet valid), and a date-time `start` later on `D`; a date-time with an offset is compared in UTC. | Test |
-| FR-104-AC-4 | `in_effect` excludes as unreadable, naming the reason, a value that is not a mapping, an empty mapping, an `end` with no `start`, a null `end`, an unknown key, an impossible date, a date-time without an offset, and an `end` at or before `start`. | Test |
-| FR-104-AC-5 | A risk treated by one rejected control, one expired control and one good control is satisfied; with the good control removed it is reported naming both excluded controls with their reasons. | Test |
-| FR-104-AC-6 | The same corpus validated with two supplied evaluation dates gives the result each date implies, identically on repeated runs; with no supplied date the evaluation date is the current UTC day. | Test |
-| FR-104-AC-7 | A flow rule whose `unless_any` step to `control` carries `require` denies a threat whose only control is rejected or expired, naming the control under `excluded` in the finding and the flow report, and does not deny a threat with a control that passes. | Test |
-| FR-104-AC-8 | Each malformed `to_require` and `require` listed under load-time validation drops only its relation or rule, naming it and the key; a flow `require` field no step `to` archetype declares, or a `none_of` value outside its enum, drops the rule. | Test |
-| FR-104-AC-9 | A relation whose `to_require` field no accepted archetype declares and no counterpart-kind document carries reports `trace:undeclared-relation-vocabulary` naming the relation and the field. | Test |
-| FR-104-AC-10 | A dangling edge never satisfies a relation with `to_require`, even with `to: []`; the FR-084 row of an excluded-only risk is `uncovered`, lists no link, lists the counterpart in `to_rejected` with its reason, and the assurance projection reports it `Missing`. | Test |
+| FR-105-AC-1 | A relation with `to_require: [{field: status, none_of: [rejected]}]` reports a risk whose only treating control has `status: Rejected ` and names the control, `status` and the value; a control stating no `status`, or `status: approved`, satisfies it. | Test |
+| FR-105-AC-2 | Under `none_of`, a counterpart whose field is null, blank, a number, a mapping, an empty list or a list holding a non-string is excluded as unreadable and named; a list holding `rejected` is excluded; a list holding only other values passes. | Test |
+| FR-105-AC-3 | On evaluation date `D`, `in_effect` counts a counterpart with no interval, `start: D`, and `end: D+1`, and excludes one with `end: D` (expired), `start: D+1` (not yet valid), and a date-time `start` later on `D`; a date-time with an offset is compared in UTC. | Test |
+| FR-105-AC-4 | `in_effect` excludes as unreadable, naming the reason, a value that is not a mapping, an empty mapping, an `end` with no `start`, a null `end`, an unknown key, an impossible date, a date-time without an offset, and an `end` at or before `start`. | Test |
+| FR-105-AC-5 | A risk treated by one rejected control, one expired control and one good control is satisfied; with the good control removed it is reported naming both excluded controls with their reasons. | Test |
+| FR-105-AC-6 | The same corpus validated with two supplied evaluation dates gives the result each date implies, identically on repeated runs; with no supplied date the evaluation date is the current UTC day. | Test |
+| FR-105-AC-7 | A flow rule whose `unless_any` step to `control` carries `require` denies a threat whose only control is rejected or expired, naming the control under `excluded` in the finding and the flow report, and does not deny a threat with a control that passes. | Test |
+| FR-105-AC-8 | Each malformed `to_require` and `require` listed under load-time validation drops only its relation or rule, naming it and the key; a flow `require` field no step `to` archetype declares, or a `none_of` value outside its enum, drops the rule; a `to_require` `none_of` value outside its enum drops the relation. | Test |
+| FR-105-AC-9 | A relation whose `to_require` field no accepted archetype declares and no counterpart-kind document carries reports `trace:undeclared-relation-vocabulary` naming the relation and the field. | Test |
+| FR-105-AC-10 | A dangling edge never satisfies a relation with `to_require`, even with `to: []`; the FR-084 row of an excluded-only risk is `uncovered`, lists no link, lists the counterpart in `to_rejected` with its reason, and the assurance projection reports it `Missing`. | Test |
 
 ## Constraints
 
 | ID | Constraint | Type | Validation |
 |----|-----------|------|------------|
-| FR-104-CON-1 | The engine SHALL hold no frontmatter field name or value for `to_require` or `require`; the manifest declares both. | Design | Inspection |
-| FR-104-CON-2 | The evaluation date SHALL be the only input beyond the corpus and its modules that a check, report or projection reads. | Design | Inspection |
+| FR-105-CON-1 | The engine SHALL hold no frontmatter field name or value for `to_require` or `require`; the manifest declares both. | Design | Inspection |
+| FR-105-CON-2 | The evaluation date SHALL be the only input beyond the corpus and its modules that a check, report or projection reads. | Design | Inspection |
 
 ## Dependencies
 

@@ -276,7 +276,8 @@ pub struct KindMismatchEntry {
     pub accepted: Vec<String>,
 }
 
-/// A counterpart of an accepted kind that `to_where` rejects.
+/// A counterpart of an accepted kind that `to_where` rejects or a `to_require`
+/// test excludes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToRejectedEntry {
     /// The counterpart's id.
@@ -284,12 +285,12 @@ pub struct ToRejectedEntry {
     /// The counterpart's member identity, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// The `to_where` field.
+    /// The `to_where` field, or the failed `to_require` test's field.
     pub field: String,
     /// The counterpart's value for it as authored; absent when it has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
-    /// Why a `to_require` test excluded the counterpart (FR-104); absent for a
+    /// Why a `to_require` test excluded the counterpart (FR-105); absent for a
     /// `to_where` rejection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -853,7 +854,7 @@ impl Context<'_> {
             .as_ref()
             .map(|selector| selector.field().to_string())
             .unwrap_or_default();
-        let to_rejected: Vec<ToRejectedEntry> = rejected_by_to_where(corpus, relation, &seen)
+        let mut to_rejected: Vec<ToRejectedEntry> = rejected_by_to_where(corpus, relation, &seen)
             .into_iter()
             .map(|(other, _)| entry(other, to_where_field.clone(), None))
             .chain(
@@ -862,6 +863,8 @@ impl Context<'_> {
                     .map(|(other, field, why)| entry(other, field, Some(why.to_string()))),
             )
             .collect();
+        // Each source is ordered; the row orders both together.
+        to_rejected.sort_by(|a, b| (&a.repo, &a.id).cmp(&(&b.repo, &b.id)));
         for found in &seen {
             let reading = found.reading;
             match found.counterpart {
@@ -910,7 +913,9 @@ impl Context<'_> {
             .collect();
         // A relation with `to_where` is never satisfied by a dangling edge, so
         // it is not listed as a link either.
-        if relation.to.is_empty() && relation.to_selector.is_none() && relation.to_require.is_empty()
+        if relation.to.is_empty()
+            && relation.to_selector.is_none()
+            && relation.to_require.is_empty()
         {
             linked.extend(
                 dangling

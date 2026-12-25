@@ -375,7 +375,7 @@ pub(crate) struct RelationContext {
     pub(crate) flow_edges: super::flow_rules::FlowEdges,
     /// The hops of each `field_consistency` entry (FR-091), by entry name.
     hops: BTreeMap<String, FieldHops>,
-    /// The run's evaluation date, read once (FR-104).
+    /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
 

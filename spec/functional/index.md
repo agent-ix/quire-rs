@@ -99,4 +99,4 @@ description: "Index of artifacts in this directory."
 * [FR-101: Crosswalk sets: versioned mappings between two clause sets, held apart from both](./FR-101-crosswalk-sets.md)
 * [FR-102: Clause text overlay: a holder's own clause text attached by clause id, for reading only](./FR-102-clause-text-overlay.md)
 * [FR-103: Versioned path queries over a resolved corpus](./FR-103-versioned-path-queries.md)
-* [FR-104: Linked-record conditions: per-endpoint tests and validity on an evaluation date](./FR-104-linked-record-conditions.md)
+* [FR-105: Linked-record conditions: per-endpoint tests and validity on an evaluation date](./FR-105-linked-record-conditions.md)

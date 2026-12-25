@@ -1,9 +1,9 @@
-//! Per-endpoint tests on linked records and the evaluation date (FR-104).
+//! Per-endpoint tests on linked records and the evaluation date (FR-105).
 //!
 //! A required relation's `to_require` and a flow step's `require` hold a list
 //! of these tests. Each reads one top-level frontmatter field of one endpoint;
 //! the endpoint counts only when it passes every test. The field and the
-//! values come from the manifest (FR-104-CON-1).
+//! values come from the manifest (FR-105-CON-1).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -18,7 +18,7 @@ use super::fold_selector_value;
 const SECONDS_PER_DAY: i64 = 86_400;
 
 /// A UTC calendar day: the date `in_effect` tests compare validity intervals
-/// with (FR-104). Held as days since 1970-01-01.
+/// with (FR-105). Held as days since 1970-01-01.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EvaluationDate(i64);
 
@@ -33,7 +33,7 @@ impl EvaluationDate {
     /// The current UTC day, or `None` on a target with no clock
     /// (`wasm32-unknown-unknown`), where reading one would panic.
     #[must_use]
-    #[implements("FR-104-AC-6")]
+    #[implements("FR-105-AC-6")]
     pub fn today_utc() -> Option<Self> {
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
@@ -54,7 +54,9 @@ impl EvaluationDate {
     #[must_use]
     pub fn from_ymd(year: i64, month: u32, day: u32) -> Option<Self> {
         (1..=12).contains(&month).then_some(())?;
-        (1..=days_in_month(year, month)).contains(&day).then_some(())?;
+        (1..=days_in_month(year, month))
+            .contains(&day)
+            .then_some(())?;
         Some(Self(days_from_civil(year, month, day)))
     }
 
@@ -224,7 +226,7 @@ pub enum EndpointCheck {
     InEffect,
 }
 
-/// One validated endpoint test (FR-104). Fields are private, so every value
+/// One validated endpoint test (FR-105). Fields are private, so every value
 /// passed [`EndpointTest::parse_list`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointTest {
@@ -234,7 +236,7 @@ pub struct EndpointTest {
     folded: BTreeSet<String>,
 }
 
-/// Why a test excluded an endpoint (FR-104).
+/// Why a test excluded an endpoint (FR-105).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exclusion {
     /// The field holds a `none_of` value, as authored.
@@ -276,7 +278,7 @@ impl EndpointTest {
 
     /// Parse a non-empty list of tests. The error says why, without naming
     /// the declaration that holds it.
-    #[implements("FR-104-AC-8")]
+    #[implements("FR-105-AC-8")]
     pub(crate) fn parse_list(raw: &Value) -> Result<Vec<Self>, String> {
         let items = match raw {
             Value::Array(items) if !items.is_empty() => items,
@@ -340,7 +342,7 @@ impl EndpointTest {
 
     /// Why this test excludes the endpoint with `frontmatter` on `on`, or
     /// `None` when the endpoint passes.
-    #[implements("FR-104-AC-1", "FR-104-AC-2", "FR-104-AC-3", "FR-104-AC-4")]
+    #[implements("FR-105-AC-1", "FR-105-AC-2", "FR-105-AC-3", "FR-105-AC-4")]
     pub(crate) fn exclusion(
         &self,
         frontmatter: Option<&Map<String, Value>>,
@@ -354,7 +356,11 @@ impl EndpointTest {
     }
 
     fn none_of_exclusion(&self, value: &Value) -> Option<Exclusion> {
-        let unreadable = || Some(Exclusion::Unreadable(format!("{value} is not a value to compare")));
+        let unreadable = || {
+            Some(Exclusion::Unreadable(format!(
+                "{value} is not a value to compare"
+            )))
+        };
         let held = |text: &str| {
             self.folded
                 .contains(&fold_selector_value(text))
@@ -457,7 +463,7 @@ impl Serialize for EndpointTest {
     }
 }
 
-/// Deserialize a flow step's `require` list (FR-104).
+/// Deserialize a flow step's `require` list (FR-105).
 pub(super) fn deserialize_require<'de, D>(d: D) -> Result<Vec<EndpointTest>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -479,20 +485,34 @@ mod tests {
     }
 
     fn in_effect(interval: serde_json::Value, on: &str) -> Option<Exclusion> {
-        let test = &EndpointTest::parse_list(&json!([{"field": "v", "in_effect": true}])).unwrap()[0];
+        let test =
+            &EndpointTest::parse_list(&json!([{"field": "v", "in_effect": true}])).unwrap()[0];
         let fm = json!({ "v": interval });
         test.exclusion(fm.as_object(), Some(day(on)))
     }
 
     #[test]
-    #[trace("FR-104-AC-6")]
+    #[trace("FR-105-AC-6")]
     fn dates_round_trip_and_impossible_dates_are_refused() {
-        for text in ["1970-01-01", "2000-02-29", "2026-12-24", "1969-12-31", "2400-12-31"] {
+        for text in [
+            "1970-01-01",
+            "2000-02-29",
+            "2026-12-24",
+            "1969-12-31",
+            "2400-12-31",
+        ] {
             assert_eq!(day(text).to_string(), text);
         }
         assert_eq!(day("2026-12-24").next(), day("2026-12-25"));
         assert_eq!(day("2026-12-31").next(), day("2027-01-01"));
-        for bad in ["2026-02-29", "2026-13-01", "2026-00-10", "2026-1-01", "", "2026-12-24Z"] {
+        for bad in [
+            "2026-02-29",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-1-01",
+            "",
+            "2026-12-24Z",
+        ] {
             assert!(bad.parse::<EvaluationDate>().is_err(), "{bad}");
         }
         let today = EvaluationDate::today_utc().expect("this host has a clock");
@@ -500,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-104-AC-3")]
+    #[trace("FR-105-AC-3")]
     fn an_interval_counts_only_when_it_covers_the_whole_evaluation_day() {
         let on = "2026-12-24";
         assert_eq!(in_effect(json!({"start": "2026-12-24"}), on), None);
@@ -521,7 +541,10 @@ mod tests {
             Some(Exclusion::NotYetValid("2026-12-24T09:00:00Z".into()))
         );
         // 2026-12-24T01:00:00+02:00 is 2026-12-23T23:00:00Z: in effect all day.
-        assert_eq!(in_effect(json!({"start": "2026-12-24T01:00:00+02:00"}), on), None);
+        assert_eq!(
+            in_effect(json!({"start": "2026-12-24T01:00:00+02:00"}), on),
+            None
+        );
         // 2026-12-24T23:30:00-01:00 is 2026-12-25T00:30:00Z: covers the day.
         assert_eq!(
             in_effect(
@@ -530,7 +553,8 @@ mod tests {
             ),
             None
         );
-        let test = &EndpointTest::parse_list(&json!([{"field": "v", "in_effect": true}])).unwrap()[0];
+        let test =
+            &EndpointTest::parse_list(&json!([{"field": "v", "in_effect": true}])).unwrap()[0];
         assert_eq!(test.exclusion(json!({}).as_object(), None), None);
         assert_eq!(
             test.exclusion(json!({"v": {"start": "2026-01-01"}}).as_object(), None),
@@ -539,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-104-AC-4")]
+    #[trace("FR-105-AC-4")]
     fn a_malformed_interval_is_unreadable_and_never_counts() {
         let cases = [
             json!("2026-01-01"),
@@ -556,12 +580,15 @@ mod tests {
         ];
         for case in cases {
             let got = in_effect(case.clone(), "2026-12-24");
-            assert!(matches!(got, Some(Exclusion::Unreadable(_))), "{case}: {got:?}");
+            assert!(
+                matches!(got, Some(Exclusion::Unreadable(_))),
+                "{case}: {got:?}"
+            );
         }
     }
 
     #[test]
-    #[trace("FR-104-AC-8")]
+    #[trace("FR-105-AC-8")]
     fn a_malformed_test_list_is_refused() {
         for raw in [
             json!(null),

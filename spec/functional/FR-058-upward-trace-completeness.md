@@ -52,7 +52,7 @@ module's declared `traceability.required_relations`, each entry naming:
 | `where` | Optional. Narrows the obligation to `from` documents whose frontmatter `field` holds one of the declared `values` |
 | `when_any` | Optional. Narrows the obligation to `from` documents that have an edge matching at least one declared condition: `verb`, `direction`, and `other` kinds |
 | `to_where` | Optional. Narrows which documents at the other end satisfy the relation to those whose frontmatter `field` holds one of the declared `values` |
-| `to_require` | Optional. Endpoint tests every counterpart must pass to satisfy the relation: `none_of` a value, or `in_effect` on the evaluation date ([FR-104](./FR-104-linked-record-conditions.md)) |
+| `to_require` | Optional. Endpoint tests every counterpart must pass to satisfy the relation: `none_of` a value, or `in_effect` on the evaluation date ([FR-105](./FR-105-linked-record-conditions.md)) |
 | `record_keys` | Optional. A non-empty list of record key names the two-way report ([FR-084](./FR-084-two-way-relation-coverage-report.md)) carries from each document's composed record; absent means no record is carried |
 
 A rule that must combine several far-end conditions is not a `required_relations` entry; it is a `flow_rules`

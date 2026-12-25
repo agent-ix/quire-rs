@@ -664,7 +664,7 @@ pub struct RequiredRelation {
     #[serde(rename = "to_where", skip_serializing_if = "Option::is_none")]
     pub to_selector: Option<WhereSelector>,
     /// Optional endpoint tests every counterpart must pass to satisfy the
-    /// relation (FR-104). Empty means none. Validated once, when the
+    /// relation (FR-105). Empty means none. Validated once, when the
     /// declaration is deserialized.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to_require: Vec<EndpointTest>,

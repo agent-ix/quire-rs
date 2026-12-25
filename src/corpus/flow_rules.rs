@@ -118,7 +118,7 @@ pub struct FlowDenial {
     pub subject: FlowSubjectRef,
     /// Authored matched facts, grouped by archetype.
     pub matched: BTreeMap<String, Vec<FlowDocumentRef>>,
-    /// Documents a step's `require` test removed (FR-104); omitted when empty.
+    /// Documents a step's `require` test removed (FR-105); omitted when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<FlowExcluded>,
     /// Suggested remediation details, in rule declaration order.
@@ -129,7 +129,7 @@ pub struct FlowDenial {
     pub severity: &'static str,
 }
 
-/// A document a step's `require` test removed from a denied rule (FR-104).
+/// A document a step's `require` test removed from a denied rule (FR-105).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct FlowExcluded {
     /// Authored artifact id, or stable corpus key when absent.
@@ -516,7 +516,7 @@ fn fact_edges_for(
     facts.into_iter().collect()
 }
 
-/// Documents a step's `require` test removed (FR-104): slot, the test's field
+/// Documents a step's `require` test removed (FR-105): slot, the test's field
 /// and the reason.
 type Excluded = BTreeSet<(usize, String, String)>;
 
@@ -552,7 +552,7 @@ fn evaluate_rule(
     Some(Denied { matched, excluded })
 }
 
-#[implements("FR-104-AC-7")]
+#[implements("FR-105-AC-7")]
 fn evaluate_condition(
     spec: &Spec,
     edges: &FlowEdges,
@@ -698,7 +698,10 @@ fn denial_message(
                     Some(repo) => format!("{repo}::{}", entry.id),
                     None => entry.id,
                 };
-                format!("{}: {id} ({} {})", entry.archetype, entry.field, entry.reason)
+                format!(
+                    "{}: {id} ({} {})",
+                    entry.archetype, entry.field, entry.reason
+                )
             })
             .collect();
         format!(" [excluded: {}]", named.join("; "))

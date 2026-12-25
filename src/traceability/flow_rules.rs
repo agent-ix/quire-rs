@@ -130,7 +130,7 @@ pub struct FlowStep {
     pub direction: EdgeSide,
     /// Accepted archetypes at the other end.
     pub to: Vec<String>,
-    /// Endpoint tests a reached document must pass to be kept (FR-104).
+    /// Endpoint tests a reached document must pass to be kept (FR-105).
     #[serde(
         default,
         skip_serializing_if = "Vec::is_empty",

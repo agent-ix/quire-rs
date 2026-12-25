@@ -15,7 +15,6 @@ use serde_json::Value;
 
 use crate::corpus::declared_tables::ExcludeSet;
 use crate::corpus::required_relations::to_where_selects;
-use crate::traceability::{first_exclusion, EvaluationDate};
 use crate::corpus::unread::require_all_read;
 use crate::corpus::{InputsUnread, Resolution, Spec, UnreadInput};
 use crate::diagnostic::Diagnostic;
@@ -23,6 +22,7 @@ use crate::registry::Registry;
 use crate::symbols::trace::SymbolGraph;
 use crate::symbols::SymbolExtraction;
 use crate::traceability::RelationDirection;
+use crate::traceability::{first_exclusion, EvaluationDate};
 
 /// Published, hand-authored v1 contract.
 pub const ASSURANCE_V1_SCHEMA: &str = include_str!("../schemas/output/assurance-v1.schema.json");
@@ -817,7 +817,7 @@ fn required_relation_satisfied(
                 .is_some_and(|document| to_where_selects(document, selector))
         })
     };
-    // FR-104-AC-10: a dangling edge never passes `to_require`.
+    // FR-105-AC-10: a dangling edge never passes `to_require`.
     let required = |other: &str, resolution: Resolution| {
         relation.to_require.is_empty()
             || (resolution == Resolution::Resolved

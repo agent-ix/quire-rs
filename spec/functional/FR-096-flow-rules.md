@@ -96,7 +96,7 @@ Exactly one of `path` and `any_path` is given, and exactly one of `any_of`, `abs
 A **step** is `{edge, direction, to}`: `edge` is a verb, `direction` is `outgoing` (the current
 document is the source) or `incoming` (it is the target), and `to` is a non-empty list of
 archetypes. An optional `require` list of endpoint tests keeps only the reached documents that pass
-them ([FR-104](./FR-104-linked-record-conditions.md)). A step follows the resolved edges of the verb from the current document to documents of
+them ([FR-105](./FR-105-linked-record-conditions.md)). A step follows the resolved edges of the verb from the current document to documents of
 one of the `to` archetypes. Edge resolution is that of FR-058, including declared inverses
 (FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md));
 an edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
@@ -284,7 +284,7 @@ renders it; the engine writes no QSL, and the lowering of the report into a solv
   each `{"name", "description", "change"}` where `change` contains exactly one of `adds`, `sets` or
   `removes` using the declared remediation action shape; `severity` is the resolved FR-057 severity
   of the key. The validation finding includes the same detailed remediation objects. A denial of a
-  rule whose steps carry `require` also has `excluded` (FR-104), omitted when empty.
+  rule whose steps carry `require` also has `excluded` (FR-105), omitted when empty.
 - **`remediations`**: the declared remediations, in declaration order across members, each
   `{"name", "description", "adds" | "sets" | "removes"}` with exactly its one change key. It is the sixth
   and last top-level key (quire-cli FR-044 renders the document key for key).
@@ -355,7 +355,7 @@ other work. The CLI flag, its human rendering and exit codes belong to `quire-cl
 | FR-096-CON-2 | The engine SHALL hold no archetype, verb, direction, field name or field value for `flow_rules` or `remediations`; the manifest declares all of them and the vocabulary a value is checked against comes from the archetype's frontmatter schema. | Design | Inspection |
 | FR-096-CON-3 | A rule SHALL read only authored frontmatter values and resolved edges. No code path derives a category, trust level, agreement state, safeguard or remediation adequacy. | Design | Inspection |
 | FR-096-CON-4 | The engine SHALL NOT apply a remediation, write a document, or compile QSL. | Design | Inspection |
-| FR-096-CON-5 | Evaluation SHALL be a pure function of the loaded corpus, its modules and the evaluation date of FR-104, with no shared mutable state ([NFR-006](../non-functional/NFR-006-determinism.md)). | Design | Inspection |
+| FR-096-CON-5 | Evaluation SHALL be a pure function of the loaded corpus, its modules and the evaluation date of FR-105, with no shared mutable state ([NFR-006](../non-functional/NFR-006-determinism.md)). | Design | Inspection |
 
 > **CR-001 note (2026-11-16):** PLAT-1479 extends denial remediation output to include the declared description and exact change object, both in the flow report and the validation finding. The report's top-level remediation vocabulary remains unchanged; a denial includes only the remediation names declared by its rule and preserves that rule's order.
 

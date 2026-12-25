@@ -43,7 +43,7 @@ pub struct Registry {
     /// the evaluation date are the policy a caller may vary per invocation.
     severity_override: Option<crate::grammar::GrammarSeverityMap>,
     /// A surface-supplied evaluation date for `in_effect` endpoint tests
-    /// (FR-104); `None` reads the current UTC day once per run.
+    /// (FR-105); `None` reads the current UTC day once per run.
     evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
 
@@ -625,7 +625,7 @@ impl Registry {
     }
 
     /// Return a registry whose `in_effect` endpoint tests compare validity
-    /// intervals with `date` instead of the current UTC day (FR-104), so a
+    /// intervals with `date` instead of the current UTC day (FR-105), so a
     /// test or a re-run of an old report is reproducible. Shares the loaded
     /// module set.
     #[must_use]
@@ -639,10 +639,10 @@ impl Registry {
     }
 
     /// The evaluation date of this run: the supplied one, else the current UTC
-    /// day, else `None` on a target with no clock (FR-104). Callers read it
+    /// day, else `None` on a target with no clock (FR-105). Callers read it
     /// once per validation, report or export.
     #[must_use]
-    #[implements("FR-104-AC-6")]
+    #[implements("FR-105-AC-6")]
     pub fn evaluation_date(&self) -> Option<crate::traceability::EvaluationDate> {
         self.evaluation_date
             .or_else(crate::traceability::EvaluationDate::today_utc)
