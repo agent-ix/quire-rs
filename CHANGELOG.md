@@ -7,6 +7,11 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A redefined Unity macro (PLAT-2608)
+
+- In 0.73.0 and 0.73.1, built with `c-symbols`, a C file that defines or undefines `RUN_TEST`, `UNITY_BEGIN` or `UNITY_END` could show a criterion as tagged by a test that never runs: its registrations still made tests. Such a file now holds no Unity test (FR-051-AC-83). Check C coverage results of those two versions again.
+- The finding for a GoogleTest, CppUTest or Unity fixture macro that the file defines or undefines names the line of the directive.
+
 ### Field limits, row order and link agreement (PLAT-3233)
 
 - A module can declare `traceability.field_limits`: an amount or a time a record states is held at or below a limit on the same record or on one it links to, for example a measured time against a target, or an end date against a start plus an interval (FR-107). A value that is missing or unreadable, and a link that reaches nothing, is a finding.
