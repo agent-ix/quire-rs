@@ -163,7 +163,7 @@ impl<'a> OccurrenceLoader<'a> {
             .into_iter()
             .map(|unread| unread.path)
             .collect();
-        unread.extend(lost_records(&view, self.registry, root, &prefix));
+        unread.extend(lost_records(&view, self.registry, root, &prefix, walked));
         let written = |path: &str| relative_path(Path::new(""), &prefix.join(path));
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())

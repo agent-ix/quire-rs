@@ -886,6 +886,38 @@ fn a_blank_file_or_prose_in_a_record_folder_is_partial_and_prose_elsewhere_is_no
     // With nothing loaded the path is still written from the repository.
     assert_eq!(gaps(&[("spec/lost.md", PROSE)]), ["spec/lost.md"]);
     assert_eq!(gaps(&[("spec/empty.md", "")]), ["spec/empty.md"]);
+
+    // A member below its repository root has its own record folders.
+    let member = |files: &[(&str, &str)]| {
+        let dir = tree(files);
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        partial_paths(&dir.path().join("m"))
+    };
+    assert_eq!(member(&[("m/spec/access.md", PROSE)]), ["m/spec/access.md"]);
+    assert_eq!(
+        member(&[
+            ("m/spec/roles/node.md", record),
+            ("m/spec/grants/lost.md", PROSE),
+        ]),
+        ["m/spec/grants/lost.md"]
+    );
+    assert_eq!(
+        member(&[("m/node.md", record), ("m/docs/guide.md", PROSE)]),
+        Vec::<String>::new()
+    );
+    // Without `.git`: a walk of `spec` itself, and a member of which nothing
+    // was loaded.
+    let dir = tree(&[
+        ("spec/roles/node.md", record),
+        ("spec/grants/lost.md", PROSE),
+    ]);
+    assert_eq!(partial_paths(&dir.path().join("spec")), ["grants/lost.md"]);
+    let dir = tree(&[("m/spec/access.md", PROSE)]);
+    let walk = dir.path().join("m");
+    assert_eq!(
+        partial_paths(&walk),
+        [walk.join("spec/access.md").to_str().unwrap()]
+    );
 }
 
 /// With no document and no `.git` nothing says where the walk or the repository

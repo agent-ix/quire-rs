@@ -251,13 +251,24 @@ fn written_from(path: &Path, root: &Path, prefix: &Path) -> String {
 /// The files of one member that lost a record and state no id: each one that
 /// is blank, and each one of prose in a record folder. Paths are written as by
 /// [`unread_in`].
+///
+/// `walked` is the walk root, `None` where no walked document says where it
+/// is. Record folders are decided on the path below it.
 #[implements("FR-103-AC-13")]
 pub(crate) fn lost_records(
     view: &Spec,
     registry: &Registry,
     root: &Path,
     prefix: &Path,
+    walked: Option<&Path>,
 ) -> Vec<String> {
+    let in_spec = walked.is_some_and(is_named_spec);
+    // With nothing loaded and no walk root, any `spec` directory may be the member's.
+    let any_spec = walked.is_none() && view.documents().is_empty();
+    let below = |path: &Path| {
+        let below = path.strip_prefix(walked.unwrap_or(root)).unwrap_or(path);
+        relative_path(Path::new(""), below)
+    };
     let folders: BTreeSet<String> = view
         .documents()
         .iter()
@@ -269,7 +280,7 @@ pub(crate) fn lost_records(
                 .is_some_and(|kind| registry.archetype(kind).is_some())
         })
         .map(|document| {
-            let path = relative_path(Path::new(""), &prefix.join(document.provenance_path()));
+            let path = relative_path(Path::new(""), document.provenance_path());
             folder_of(&path).to_string()
         })
         .collect();
@@ -280,8 +291,12 @@ pub(crate) fn lost_records(
         .iter()
         .filter_map(|diagnostic| match diagnostic {
             Diagnostic::DocumentWithoutFrontmatter { path, blank, .. } => {
+                let below = below(path);
                 let path = written_from(path, root, prefix);
-                (*blank || is_lost_prose(&path, &folders)).then_some(path)
+                let spec = in_spec
+                    || path.starts_with("spec/")
+                    || (any_spec && folder_of(&path).split('/').any(|name| name == "spec"));
+                (*blank || is_lost_prose(&below, spec, &folders)).then_some(path)
             }
             _ => None,
         })
@@ -293,13 +308,21 @@ fn folder_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// Is the file of prose at `path` in a record folder, and not a `README.md`?
-/// The member root, the folder `""`, counts only for the files in it.
-fn is_lost_prose(path: &str, folders: &BTreeSet<String>) -> bool {
+/// Is the walk root `walked` a directory called `spec`, as given or as resolved?
+fn is_named_spec(walked: &Path) -> bool {
+    let named = |path: &Path| path.file_name().is_some_and(|name| name == "spec");
+    named(walked) || walked.canonicalize().is_ok_and(|resolved| named(&resolved))
+}
+
+/// Is the file of prose at `path`, written from the walk root, in a record
+/// folder, and not a `README.md`? `in_spec` says that it is in the member's
+/// `spec`. The member root, the folder `""`, counts only for the files in it.
+fn is_lost_prose(path: &str, in_spec: bool, folders: &BTreeSet<String>) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let folder = folder_of(path);
     !name.eq_ignore_ascii_case("README.md")
-        && (path.starts_with("spec/")
+        && (in_spec
+            || path.starts_with("spec/")
             || folders.contains(folder)
             || std::iter::successors(Some(folder), |below| Some(folder_of(below)))
                 .take_while(|above| !above.is_empty())
