@@ -166,7 +166,8 @@ const TEST_ATTRIBUTES: [&str; 3] = ["test", "rstest", "wasm_bindgen_test"];
 /// broken function *body* still extracts every symbol in it, including that
 /// function itself — the false-positive whole-file rejection this port
 /// exists to end.
-pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
+#[cfg(test)]
+fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     parse_with_modules(source).map(|(symbols, _)| symbols)
 }
 
