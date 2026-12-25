@@ -75,8 +75,9 @@ coverage run), a `reason` and a `message`:
   the first cell is the id of an element (`FR-002-AC-1`), or is an id in a row
   that names such an element in another cell. The id counts when no loaded
   document has it as its own id, and when its kind (`FR`) is one that an archetype's `id_pattern` or a loaded document
-  uses. Where the corpus uses no kind at all, with no `id_pattern` and no loaded document under a numbered id,
-  there is nothing to compare with, and every id whose kind ends in a capital letter counts. An id that the file states in a table row does not count either when a
+  uses. Where no document was loaded and no `id_pattern` names a kind,
+  every id whose kind ends in a capital letter counts. Where documents were loaded and none has a numbered id,
+  and no `id_pattern` names a kind, the corpus uses no kind and no id counts. An id that the file states in a table row does not count either when a
   loaded document has it in the first cell of a row; an overview that lists
   `FR-002` does not stand in for a file whose name or heading states it. A file
   that states no such id is not a document and not unread: a README, an index of loaded documents, a note.
