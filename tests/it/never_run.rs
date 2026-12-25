@@ -385,6 +385,62 @@ fn python_skip_forms_are_ignored_or_gated() {
     );
 }
 
+#[cfg(feature = "python-symbols")]
+#[trace("FR-051-AC-27", "FR-050-AC-88")]
+#[test]
+fn python_keyword_conditions_and_class_marks_are_read() {
+    let keyword = "import pytest\nimport unittest\n\n\
+        @pytest.mark.skipif(condition=True, reason='x')\ndef test_kw_true():\n    pass\n\n\
+        @pytest.mark.skipif(reason='x', condition=False)\ndef test_kw_false():\n    pass\n\n\
+        @pytest.mark.skipif(condition=sys.flag, reason='x')\ndef test_kw_cond():\n    pass\n\n\
+        @pytest.mark.skipif(reason='x')\ndef test_no_condition():\n    pass\n\n\
+        @unittest.skipIf(condition=True, reason='x')\ndef test_if_true():\n    pass\n\n\
+        @unittest.skipIf(condition=False, reason='x')\ndef test_if_false():\n    pass\n\n\
+        @unittest.skipUnless(condition=False, reason='x')\ndef test_unless_false():\n    pass\n\n\
+        @unittest.skipUnless(condition=True, reason='x')\ndef test_unless_true():\n    pass\n";
+    expect(
+        run_states("test_k.py", SourceLanguage::Python, keyword),
+        &[
+            ("test_kw_true", true, false),
+            ("test_kw_false", false, false),
+            ("test_kw_cond", false, true),
+            ("test_no_condition", true, false),
+            ("test_if_true", true, false),
+            ("test_if_false", false, false),
+            ("test_unless_false", true, false),
+            ("test_unless_true", false, false),
+        ],
+    );
+    let classes = "import pytest\n\n\
+        class TestSkipped:\n    pytestmark = pytest.mark.skip(reason='x')\n\
+        \x20   def test_skipped(self):\n        pass\n\
+        \x20   class TestInner:\n        def test_inner(self):\n            pass\n\n\
+        class TestListed:\n    pytestmark = [pytest.mark.slow, pytest.mark.skipif(condition=True)]\n\
+        \x20   def test_listed(self):\n        pass\n\n\
+        class TestGated:\n    pytestmark = (pytest.mark.skipif(sys.flag, reason='x'),)\n\
+        \x20   def test_gated(self):\n        pass\n\n\
+        class TestRuns:\n    pytestmark = [pytest.mark.slow, pytest.mark.skipif(False)]\n\
+        \x20   def test_runs(self):\n        pass\n\n\
+        def test_outside():\n    pass\n";
+    expect(
+        run_states("test_l.py", SourceLanguage::Python, classes),
+        &[
+            ("test_skipped", true, false),
+            ("test_inner", true, false),
+            ("test_listed", true, false),
+            ("test_gated", false, true),
+            ("test_runs", false, false),
+            ("test_outside", false, false),
+        ],
+    );
+    let module = "import pytest\npytestmark = [pytest.mark.skipif(condition=True, reason='x')]\n\
+                  def test_module_never():\n    pass\n";
+    expect(
+        run_states("test_m.py", SourceLanguage::Python, module),
+        &[("test_module_never", true, false)],
+    );
+}
+
 #[cfg(feature = "typescript-symbols")]
 #[trace("FR-051-AC-27")]
 #[test]

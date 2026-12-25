@@ -176,13 +176,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
     // module's own statements in the tree, so the same text inside a string
     // (a docstring quoting it) or inside any nested block is not an
     // assignment to the module's `pytestmark`.
-    let root = parsed.root_node();
-    let mut cursor = root.walk();
-    let module_run = root
-        .named_children(&mut cursor)
-        .map(|statement| pytestmark_run(statement, source))
-        .max()
-        .unwrap_or_default();
+    let module_run = block_run(parsed.root_node(), source);
 
     let mut walker = Walk::new(&lines, source, &module, module_run);
     walker.walk(parsed.root_node());
@@ -399,8 +393,8 @@ impl<'a> Walk<'a> {
         let class = here.class.as_deref();
         let (container, qualified_name) = qualify(class, self.module, &name);
         // `@pytest.mark.skip(...)`/`@unittest.skip(...)` on a class or
-        // function marks it ignored (CR-187, FR-051-AC-27); `skipif`/`xfail`
-        // are controls and never match this predicate.
+        // function marks it ignored; a conditional mark says what [`conditional_run`]
+        // reads (CR-187, FR-051-AC-27).
         let decorated = (span_node.kind() == "decorated_definition").then_some(span_node);
         let own_run = decorated
             .map(decorators_of)
@@ -433,7 +427,10 @@ impl<'a> Walk<'a> {
                 // encloses, but only a test class is a suite, so only a test
                 // class's own record carries the flag (FR-051-AC-27 scopes
                 // `ignored` to test-kind and suite-kind symbols).
-                let class_run = own_run.max(enclosing_run);
+                let body = def_node.child_by_field_name("body");
+                let class_run = own_run
+                    .max(enclosing_run)
+                    .max(body.map_or(Run::Always, |body| block_run(body, self.source)));
                 let is_suite = !matches!(test_class, TestClass::None);
                 self.out.push(RawSymbol {
                     attributes: decorator_candidates(decorated, self.source),
@@ -457,7 +454,7 @@ impl<'a> Walk<'a> {
                         run: class_run,
                     })),
                 };
-                Some((def_node.child_by_field_name("body")?, inside))
+                Some((body?, inside))
             }
             "function_definition" => {
                 if at_module_level {
@@ -557,75 +554,100 @@ fn decorators_of(decorated: Node) -> Vec<Node> {
 }
 
 /// What a conditional mark says: `skipif`/`skipIf`/`skipUnless` gate the test,
-/// or never let it run when the written condition is a literal that says so;
-/// `xfail(run=False)` as [`xfail_run`] reads it. A plain `xfail` runs.
-/// `mark` is a `decorator` node or a `pytestmark` entry.
+/// or never let it run when the condition is a literal that says so or a
+/// `skipif` has none; `xfail(run=False)` as [`xfail_run`] reads it. A plain
+/// `xfail` runs. `mark` is a `decorator` node or a `pytestmark` entry.
 #[implements("FR-051-AC-27")]
 fn conditional_run(mark: Node, source: &str) -> Run {
     let Ok(text) = mark.utf8_text(source.as_bytes()) else {
         return Run::Always;
     };
-    let (head, arguments) = text.split_once('(').unwrap_or((text, ""));
-    let head = head.trim_start_matches('@').trim();
+    let head = text.split('(').next().unwrap_or(text);
     let name = head.rsplit('.').next().unwrap_or_default();
-    let first = arguments
-        .split([',', ')'])
-        .next()
-        .unwrap_or_default()
-        .trim();
-    let skips_when = match name {
+    let skips_when = match name.trim_start_matches('@').trim() {
         "skipif" | "skipIf" => true,
         "skipUnless" => false,
         "xfail" => return xfail_run(mark, source),
         _ => return Run::Always,
     };
-    match first {
-        "True" | "False" if (first == "True") == skips_when => Run::Never,
-        "True" | "False" => Run::Always,
+    match MarkArguments::of(mark, source).condition {
+        // pytest skips unconditionally when a `skipif` states no condition.
+        None if skips_when => Run::Never,
+        Some(value @ ("True" | "False")) if (value == "True") == skips_when => Run::Never,
+        Some("True" | "False") => Run::Always,
         _ => Run::Gated,
     }
 }
 
+/// The arguments of a mark that decide whether its test runs.
+#[derive(Default)]
+struct MarkArguments<'a> {
+    /// `condition=`, else the first positional argument.
+    condition: Option<&'a str>,
+    /// `run=False` is written.
+    run_false: bool,
+}
+
+impl<'a> MarkArguments<'a> {
+    fn of(mark: Node, source: &'a str) -> Self {
+        let call = match mark.kind() {
+            "decorator" => mark.named_child(0),
+            _ => Some(mark),
+        };
+        let mut found = Self::default();
+        let Some(arguments) = call.and_then(|call| call.child_by_field_name("arguments")) else {
+            return found;
+        };
+        let text = |node: Node| node.utf8_text(source.as_bytes()).ok();
+        let mut keyword = None;
+        let mut cursor = arguments.walk();
+        for argument in arguments.named_children(&mut cursor) {
+            match argument.kind() {
+                "comment" => {}
+                "keyword_argument" => {
+                    let value = argument.child_by_field_name("value").and_then(text);
+                    match argument.child_by_field_name("name").and_then(text) {
+                        Some("condition") => keyword = value,
+                        Some("run") => found.run_false = value == Some("False"),
+                        _ => {}
+                    }
+                }
+                _ => found.condition = found.condition.or_else(|| text(argument)),
+            }
+        }
+        found.condition = keyword.or(found.condition);
+        found
+    }
+}
+
 /// An `xfail` mark stops its test only with `run=False`, and then only when its
-/// condition (the first positional argument, or `condition=`) holds: never run
-/// with none or a literal `True`, run with a literal `False`, gated otherwise.
+/// condition holds: never run with none or a literal `True`, run with a literal
+/// `False`, gated otherwise.
 #[implements("FR-051-AC-27")]
 fn xfail_run(mark: Node, source: &str) -> Run {
-    let call = match mark.kind() {
-        "decorator" => mark.named_child(0),
-        _ => Some(mark),
-    };
-    let Some(arguments) = call.and_then(|call| call.child_by_field_name("arguments")) else {
-        return Run::Always;
-    };
-    let text = |node: Node| node.utf8_text(source.as_bytes()).ok();
-    let mut condition = None;
-    let mut run_false = false;
-    let mut cursor = arguments.walk();
-    for argument in arguments.named_children(&mut cursor) {
-        match argument.kind() {
-            "comment" => {}
-            "keyword_argument" => {
-                let value = argument.child_by_field_name("value").and_then(text);
-                match argument.child_by_field_name("name").and_then(text) {
-                    Some("condition") => condition = value,
-                    Some("run") => run_false = value == Some("False"),
-                    _ => {}
-                }
-            }
-            _ => condition = condition.or_else(|| text(argument)),
-        }
-    }
-    match condition {
-        _ if !run_false => Run::Always,
+    let arguments = MarkArguments::of(mark, source);
+    match arguments.condition {
+        _ if !arguments.run_false => Run::Always,
         None | Some("True") => Run::Never,
         Some("False") => Run::Always,
         Some(_) => Run::Gated,
     }
 }
 
-/// Whether `statement` (a module-level statement) is a
-/// `pytestmark = pytest.mark.skip(...)` assignment (CR-187, FR-051-AC-27).
+/// The most restrictive `pytestmark` assigned directly in `block`, a module or
+/// a class body.
+#[implements("FR-051-AC-27")]
+fn block_run(block: Node, source: &str) -> Run {
+    let mut cursor = block.walk();
+    block
+        .named_children(&mut cursor)
+        .map(|statement| pytestmark_run(statement, source))
+        .max()
+        .unwrap_or_default()
+}
+
+/// What `statement` says when it is a `pytestmark = ...` assignment
+/// (CR-187, FR-051-AC-27).
 /// Compares the head exactly, not by prefix: `pytest.mark.skipif(...)` shares
 /// a prefix with `skip` but is a control that may still run, and must not
 /// match.
