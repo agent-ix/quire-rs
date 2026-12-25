@@ -346,9 +346,9 @@ fn is_number(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The kinds of artifact id that a corpus uses, or `None` when it uses none: no
-/// module declares one and no loaded document has a numbered id. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
-/// without frontmatter is only a name.
+/// The kinds of artifact id that a corpus uses, or `None` when nothing says
+/// which: no module declares one and no document was loaded. An id of another
+/// kind (`ISO-9001`, `RFC-2119`) in a file without frontmatter is only a name.
 struct IdKinds<'a>(Option<BTreeSet<&'a str>>);
 
 impl<'a> IdKinds<'a> {
@@ -358,10 +358,12 @@ impl<'a> IdKinds<'a> {
             .flat_map(Registry::active_archetypes)
             .filter_map(|archetype| pattern_kind(archetype.carry_over.id_pattern.as_deref()?))
             .collect();
+        let mut loaded = false;
         for document in view.documents() {
+            loaded = true;
             kinds.extend(id_kind(&document.id));
         }
-        Self((!kinds.is_empty()).then_some(kinds))
+        Self((loaded || !kinds.is_empty()).then_some(kinds))
     }
 
     fn has(&self, id: &str) -> bool {

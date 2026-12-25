@@ -1608,3 +1608,31 @@ fn a_recursive_schema_over_a_deep_document_is_validated() {
         },
     );
 }
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-75")]
+#[test]
+fn cpp_templates_in_a_variable_type_are_read_to_the_stated_depths() {
+    let at_file_level = form(
+        "deep.cpp",
+        "",
+        "A<",
+        "int",
+        ">",
+        " x;\nint after() { return 1; }\n",
+    );
+    let in_a_body = form(
+        "deep.cpp",
+        "void f() { ",
+        "A<",
+        "int",
+        ">",
+        " x; }\nint after() { return 1; }\n",
+    );
+    for (form, levels) in [(&at_file_level, 8), (&in_a_body, 768)] {
+        let extraction = extract_with([(form.file, form.text(levels))]);
+        assert_eq!(errors(&extraction, form.file), [""; 0], "{levels}");
+        assert!(names(&extraction, form.file).contains(&"after".to_string()));
+    }
+    is_reported(&[at_file_level], 16, "unresolvable declaration structure");
+}

@@ -401,18 +401,31 @@ fn required_module_name<'s>(declarator: Node, source: &'s str) -> Option<&'s str
 }
 
 /// Whether `node` can be an argument of a marker: an id written out, or a name
-/// for one. An argument that holds code is none, which also keeps the text of
-/// all candidates of a file in proportion to its length (FR-051-AC-75).
+/// for one, or a list of those. An argument that holds code is none, which also
+/// keeps the text of all candidates of a file in proportion to its length
+/// (FR-051-AC-75).
 fn is_marker_argument(node: Node) -> bool {
-    let is_leaf = |node: Node| matches!(node.kind(), "string" | "identifier" | "number");
+    if node.kind() != "array" {
+        return is_marker_value(node);
+    }
     let mut cursor = node.walk();
+    let all = node
+        .named_children(&mut cursor)
+        .all(|child| child.kind() == "comment" || is_marker_value(child));
+    all
+}
+
+/// One value of a marker's arguments, alone or in a list.
+fn is_marker_value(node: Node) -> bool {
     match node.kind() {
-        "template_string" => node
-            .named_children(&mut cursor)
-            .all(|child| child.kind() != "template_substitution"),
-        "array" => node
-            .named_children(&mut cursor)
-            .all(|child| child.kind() == "comment" || is_leaf(child)),
+        "string" | "identifier" | "number" => true,
+        "template_string" => {
+            let mut cursor = node.walk();
+            let written = node
+                .named_children(&mut cursor)
+                .all(|child| child.kind() != "template_substitution");
+            written
+        }
         "member_expression" => {
             let mut object = node.child_by_field_name("object");
             while let Some(inner) = object.filter(|o| o.kind() == "member_expression") {
@@ -420,7 +433,35 @@ fn is_marker_argument(node: Node) -> bool {
             }
             object.is_some_and(|o| matches!(o.kind(), "identifier" | "this"))
         }
-        _ => is_leaf(node),
+        _ => false,
+    }
+}
+
+/// Write the template literals among `arguments` as strings in `text`, which
+/// starts at the byte `from` of the file, so that a marker form and
+/// `marker_ids` read the id and not its backticks. One that holds a quote stays
+/// as written. The length of the text does not change.
+fn quote_template_literals(text: &mut String, from: usize, arguments: Node, source: &str) {
+    let mut cursor = arguments.walk();
+    for argument in arguments.named_children(&mut cursor) {
+        let mut inner = argument.walk();
+        let values = if argument.kind() == "array" {
+            argument.named_children(&mut inner).collect()
+        } else {
+            vec![argument]
+        };
+        for value in values {
+            if value.kind() != "template_string" || node_text(value, source).contains(['"', '\'']) {
+                continue;
+            }
+            let start = value.start_byte() - from;
+            let end = value.end_byte() - from;
+            for quote in [start..start + 1, end - 1..end] {
+                if text.get(quote.clone()) == Some("`") {
+                    text.replace_range(quote, "\"");
+                }
+            }
+        }
     }
 }
 
@@ -448,7 +489,11 @@ fn marker_call(call: Node, source: &str, namespaces: &BTreeSet<&str>) -> Option<
             .named_children(&mut cursor)
             .all(|child| child.kind() == "comment" || is_marker_argument(child));
     let line = name.start_position().row + 1;
-    written_out.then(|| marker_text(source, name.start_byte(), line, call))
+    written_out.then(|| {
+        let mut marker = marker_text(source, name.start_byte(), line, call);
+        quote_template_literals(&mut marker.text, name.start_byte(), arguments, source);
+        marker
+    })
 }
 
 /// Whether `arguments` hold exactly one value.
