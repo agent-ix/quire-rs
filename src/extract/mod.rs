@@ -18,6 +18,8 @@ pub mod interpolate;
 mod key_product;
 pub mod locator;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use indexmap::IndexMap;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
@@ -314,6 +316,48 @@ pub fn iteration_units(doc: &QuireDocument, iter: &IterateOver) -> Vec<UnitConte
             .flat_map(|root| iterate_table_row_units(doc, root))
             .collect(),
     }
+}
+
+/// The rows outside every table (FR-010) of the sections whose table rows
+/// `dsl` reads, by body line. Extraction yields no value for them.
+#[implements("FR-032-AC-16")]
+pub(crate) fn unread_rows(doc: &QuireDocument, dsl: &ExtractionDsl) -> BTreeMap<usize, String> {
+    fn add(rows: Vec<(usize, &str)>, out: &mut BTreeMap<usize, String>) {
+        out.extend(
+            rows.into_iter()
+                .map(|(line, text)| (line, text.to_string())),
+        );
+    }
+    fn read(
+        doc: &QuireDocument,
+        locators: &IndexMap<String, Locator>,
+        out: &mut BTreeMap<usize, String>,
+    ) {
+        let sections: BTreeSet<&str> = locators
+            .values()
+            .flat_map(Locator::table_sections)
+            .collect();
+        for section in sections {
+            add(crate::query::outside_rows_under(doc, section), out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    let pattern = &dsl.yield_pattern;
+    if let Some(locators) = &pattern.r#match {
+        read(doc, locators, &mut out);
+    }
+    if let Some(iter) = &pattern.iterate_over {
+        if iter.kind == IterateKind::TableRow {
+            let roots = sections_by_path(&doc.sections, &iter.section_path);
+            add(crate::query::outside_rows_of(roots), &mut out);
+        }
+        if let Some(locators) = &pattern.per_match {
+            for unit in iteration_units(doc, iter) {
+                read(&unit.scope, locators, &mut out);
+            }
+        }
+    }
+    out
 }
 
 /// Build a `QuireDocument` view scoped to `section` (and its

@@ -102,6 +102,11 @@ Form recognition:
 - A typed table with a header and no rows SHALL yield `fields` `available`
   and empty; a section with prose and no block yields `unavailable` with
   reason `no-block` and the warning `semantic.properties-no-block`.
+- If a section with a typed form, or one with no form at all, holds a row
+  outside every table ([FR-010](./FR-010-query-api.md#row-outside-every-table)),
+  then the engine SHALL emit the error `semantic.row-outside-table` at each
+  such row, which is a row error (below). A legacy form is not read, so its
+  rows are not either.
 - If any row or fence line carries an `error`, then the engine SHALL set
   `fields` `unavailable` with reason `row-errors` listing the loci and SHALL
   NOT emit a partial array; a consumer never receives a type missing a field.
@@ -295,6 +300,7 @@ with `semantic.internal-invalid-decl`, never be dropped.
 | FR-070-AC-14 | Under a module whose `imports` name `acme/time-units` and `acme/other-units`, and a `BundleIndex` whose `importedArtifacts` hold unit `ms` of package `acme/time-units` (title `Millisecond`), unit `ms` of package `acme/other-units`, and dimension `Time` of `acme/time-units`, and whose own bundle holds unit `s`: `Quantity<s>` yields `ix://<org>/<repo>/type/s`; `Quantity<Millisecond>` yields `ix://acme/time-units/type/ms`; `Quantity<acme/time-units::ms>` yields `ix://acme/time-units/type/ms` and `Quantity<acme/other-units::ms>` yields `ix://acme/other-units/type/ms`; the bare `Quantity<ms>` yields `semantic.ambiguous-type` naming both packages; once the own bundle also holds a unit `ms`, bare `Quantity<ms>` yields the own identity; `Quantity<acme/time-units::Time>` (a dimension) and `Quantity<acme/none::ms>` (package not in `imports`) yield the placeholder with `unknown-token`, and a package in `imports` (for example `acme/missing`) that no corpus provides yields `import-unresolved`; a dimension token `Time` yields `ix://acme/time-units/type/Time`, and a dimension `Time` also held by the own bundle yields the own identity, distinct from the imported one in the same record; with `importedArtifacts` absent and a non-empty own bundle, `Quantity<acme/time-units::ms>` yields the placeholder with `import-unresolved`; under an entirely empty index every unresolved token, qualified or bare, has the single reason `no-bundle-index`: `Quantity<acme/time-units::ms>` (package in `imports`), `Quantity<acme/none::ms>` (package not in `imports`) and `Quantity<ms>` each yield the placeholder with `no-bundle-index` and never `unknown-token` or `import-unresolved`. | Test |
 | FR-070-AC-15 | The engine's kernel scalar names are exactly the members of the `enum` in the embedded semantic-core `KernelScalar` schema. A `Float32` or `Float64` `Type` cell, with or without a unit, and an operation parameter or `Returns:` of either, resolves to that `KernelScalar` with no diagnostic; `Float65` is `semantic.unresolved-type`. | Test |
 | FR-070-AC-16 | A `<Name> [<unit>]` `Type` cell is accepted, adding `unit` with no diagnostic, when `<Name>` is `Integer`, `Decimal(p,s)`, `Float32`, `Float64`, `Timestamp` or `Duration` (the `agent-ix/filament-core-data` FR-032 `unitAllowed` members), and is `agent-ix.semantic-core.UNIT_NOT_ALLOWED` for every other kernel scalar. | Test |
+| FR-070-AC-17 | (PLAT-3233) A field row below a blank line in the typed table, and one beside a `sysml` fence, each yield `semantic.row-outside-table` at the row and `fields` `unavailable`; a section with such rows only yields it instead of `semantic.properties-no-block`. A legacy table with one yields the legacy warning only. | Test |
 
 ## Dependencies
 

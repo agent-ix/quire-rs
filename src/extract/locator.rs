@@ -62,6 +62,32 @@ impl Locator {
         }
     }
 
+    /// The named sections whose table rows the locator reads, those of a
+    /// `key_product` source included.
+    pub(crate) fn table_sections(&self) -> Vec<&str> {
+        let chain = match self {
+            Self::Primitive(primitive) => std::slice::from_ref(primitive),
+            Self::Fallback(chain) => chain.as_slice(),
+        };
+        let mut sections = Vec::new();
+        for primitive in chain {
+            let LocatorPrimitive::TableRow {
+                under_section,
+                assert,
+                ..
+            } = primitive
+            else {
+                continue;
+            };
+            sections.extend(under_section.as_deref());
+            if let Some(rule) = assert.as_ref().and_then(|a| a.key_product.as_ref()) {
+                let sources = rule.keys.values().chain(rule.references.values());
+                sections.extend(sources.map(|source| source.section.as_str()));
+            }
+        }
+        sections
+    }
+
     /// Whether the canonical position declares `required: true`.
     pub fn required(&self) -> bool {
         self.canonical().required()

@@ -60,8 +60,7 @@ must come before it. Both the listed records and the records they reach are docu
 - A column header is read without code, emphasis or link marks.
 - A line of the section that looks like a table row but belongs to no table (after a blank line or a line
   of text, or without a header) is reported, not read, and so is a row with text in more cells than its
-  header. A line looks like a row when it begins or ends with a pipe, or splits into as many cells as the
-  table above it. Fenced code and HTML comments hold no rows.
+  header. [FR-010](./FR-010-query-api.md#row-outside-every-table) defines such a line.
 
 ### Findings
 

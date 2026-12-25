@@ -101,6 +101,7 @@ mod odd_tables;
 mod output_contract;
 #[cfg(feature = "rust-symbols")]
 mod outside_marker_advisory;
+mod outside_rows;
 mod parser_golden;
 mod parser_parity;
 mod parser_real_documents;

@@ -175,6 +175,11 @@ Section shape by key type:
   list, fence, table or diagram, then the engine SHALL emit
   `semantic.feature-not-extractable` at that block's first line with `reason`
   the key name.
+- If the section of a key that is not a scalar holds a row outside every table
+  ([FR-010](./FR-010-query-api.md#row-outside-every-table)), then
+  the engine SHALL emit the error `semantic.row-outside-table` at each such row
+  with `reason` the key name, also when the section holds no table. In the
+  section of a scalar key such a row is refused as text not of the key's form.
 - If an object-valued key's table holds a second data row, then
   the engine SHALL emit `semantic.invalid-model-cell` at it with `reason` `second-row`;
   with no data row, at the header with `reason` `no-row`. An array-valued key
@@ -329,6 +334,7 @@ Model-table keys (quoin FR-123):
 | FR-081-AC-23 | A record key whose schema is a plain object carrying `allOf` `if`/`then` rules (a decision whose `decided_by` is required when the decision is `accepted` or `not_accepted` and refused when `undecided`) is read as an object key from a parsed document's one-row table, an empty `Decided By` cell omitting `decided_by`: `accepted \| ok \| A. Person` and `undecided \| ok \|` yield records that validate, and `accepted \| ok \|` and `undecided \| ok \| A. Person` yield records that fail record validation, all with no diagnostic. | Test |
 | FR-081-AC-24 | The located carrier derives aggregate members only from accepted composite rows, keeps their row data, and refuses an obsolete aggregate Members table at its header without changing authoritative relation availability. A target failing the member-role rule makes only the members projection unavailable. Authored Population Members still emit their separate population declaration. | Test |
 | FR-081-AC-25 | (PLAT-2901) A `## Layout` fence that gives a key twice in one mapping, such as `size` in one of its fields, yields `semantic.feature-not-extractable` that names the key and both document lines, and no layout. | Test |
+| FR-081-AC-26 | (PLAT-3233) A row of a table-form record key below a blank line, below a line of text or under a `###` heading yields `semantic.row-outside-table` at the row, the key is `unavailable`, and document validation fails, so a record cannot pass without the row; a section whose table lost its separator line yields it for each row and no `record-key-no-block` warning. A second table, a second section with the heading, and a list or fence stay refused. A sentence, a commented row and a row quoted in inline code beside the table yield nothing. | Test |
 
 ## Dependencies
 

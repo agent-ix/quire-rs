@@ -11,6 +11,7 @@
 #![deny(clippy::disallowed_types)]
 
 pub mod frontmatter;
+pub(crate) mod outside_rows;
 pub mod repeated_keys;
 pub mod slice;
 pub mod slug;

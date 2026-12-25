@@ -169,6 +169,10 @@ Gating and table shape:
 - If the `## Relationships` section holds no table, list, or fence, then
   the engine SHALL emit the warning `semantic.relationships-no-block` at
   the heading line with `reason` `no-block`.
+- If the section holds a row outside every table
+  ([FR-010](./FR-010-query-api.md#row-outside-every-table)), then the engine
+  SHALL emit the error `semantic.row-outside-table` at each such row with
+  `reason` `relationships`, also when the section holds no table.
 
 Rows, with backticks around a cell stripped:
 
@@ -373,6 +377,7 @@ Availability:
 | FR-076-AC-27 | The old and new relationship schemas resolve to their respective wire shapes by identifier, using the existing shared definitions for the selected carrier. | Test |
 | FR-076-AC-28 | A format-2 table on a value object with no locator or relation projection is refused once as `semantic.record-invalid` naming `relations` at the authored header, both with and without rows and also through document validation. A declared table locator, generic or typed relation projection, or derived aggregate member projection admits the empty table. Format 1 still emits its positional empty relation stream. | Test |
 | FR-076-AC-29 | CR-PLAT-1400. Filament extraction with `edgeTypes` lowers a relationship to a target whose type satisfies the source's allowed role, with the registered category and composition, qualified identity, and `available` relations under `dataJson.semantic`. Unknown verbs, inverse labels, missing source link rules and disallowed targets retain their row refusals. Omitting `edgeTypes` produces the legacy advisory and unavailable state with no relations. | Test |
+| FR-076-AC-30 | (PLAT-3233) A `## Relationships` row below a blank line yields `semantic.row-outside-table` at the row and `availability.relations` `unavailable`; a section with such rows only yields it instead of `semantic.relationships-no-block`. | Test |
 
 ## Dependencies
 

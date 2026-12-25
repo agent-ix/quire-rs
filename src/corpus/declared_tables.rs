@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::spec::Spec;
 use super::unread::{UnreadInput, UnreadReason};
 use crate::ast::{QuireDocument, QuireSection};
+use crate::parser::outside_rows::{rows_outside_tables, TableLines};
 use crate::query::LocatedTable;
 use crate::registry::Registry;
 use crate::traceability::{
@@ -1460,66 +1461,60 @@ impl SectionScan<'_> {
     }
 
     /// The lines of `section`'s own text that look like rows and that `found`,
-    /// its tables, does not read. Fenced code and HTML comments are not rows.
+    /// its tables, does not read: the rows outside every table (FR-010) and
+    /// the rows with text beyond the last column.
     fn read_unread(&mut self, section: &QuireSection, found: &[LocatedTable], ordinal: usize) {
         // The content begins on the line after the heading.
         let first = section.start_line + 1;
-        let fenced = crate::query::fenced_lines(&section.content);
-        let mut commented = false;
         let lines: Vec<&str> = section.content.split('\n').collect();
-        // A row with a `---` rule under it parses as the header of an empty
-        // table; it is a row nobody reads all the same.
-        let ruled = |table: &LocatedTable| {
-            table.row_lines.is_empty()
-                && lines
-                    .get(table.header_line + 1 - first)
-                    .is_some_and(|separator| !separator.contains('|'))
-        };
-        for (index, line) in lines.iter().enumerate() {
+        let tables: Vec<&LocatedTable> = found
+            .iter()
+            .filter(|table| !table.is_ruled_row(&lines, first))
+            .collect();
+        let extents: Vec<TableLines> = tables.iter().map(|table| table.lines_from(first)).collect();
+        let before = self.columns_before(ordinal);
+        let mut unread: BTreeMap<usize, UnreadRow> = BTreeMap::new();
+        for index in rows_outside_tables(&lines, &extents, before.as_deref()) {
             let body = first + index;
-            let text = line.trim();
-            let in_comment = commented || text.starts_with("<!--");
-            commented = in_comment && !text.contains("-->");
-            if in_comment || fenced[index] {
-                continue;
-            }
-            let cells = crate::query::split_row_unescaped(text);
-            let above = found
+            let text = lines[index].trim();
+            let columns = tables
                 .iter()
                 .rev()
-                .find(|table| table.header_line <= body && !ruled(table));
-            let columns = above
+                .find(|table| table.header_line <= body)
                 .map(|table| self.columns(table))
-                .or_else(|| self.columns_before(ordinal));
-            let in_table = above.is_some_and(|table| {
-                body <= table.header_line + 1 || table.row_lines.contains(&body)
-            });
-            let unread = |row, overfull| UnreadRow {
-                line: self.line_offset + body + 1,
-                text: text.to_string(),
-                row,
-                overfull,
-            };
-            if in_table {
-                let is_row = above.is_some_and(|table| table.row_lines.contains(&body));
-                let width = columns.map_or(0, |columns| columns.len());
-                if is_row && cells.iter().skip(width).any(|cell| !cell.is_empty()) {
-                    let entry = unread(None, true);
-                    self.unread.push(entry);
-                }
-                continue;
-            }
-            let quoted = text.trim_start_matches(['>', ' ']);
-            let piped =
-                quoted.starts_with('|') || quoted.ends_with('|') && !quoted.ends_with("\\|");
-            let shaped =
-                cells.len() > 1 && columns.as_ref().is_some_and(|c| c.len() == cells.len());
-            if !(piped || shaped) || crate::query::is_separator_row(quoted) {
-                continue;
-            }
+                .or_else(|| before.clone());
+            let cells = crate::query::split_row_unescaped(text);
             let row = columns.map(|columns| self.row(&columns, &cells, ordinal, body));
-            let entry = unread(row, false);
-            self.unread.push(entry);
+            unread.insert(body, self.unread_row(body, text, row, false));
+        }
+        for table in tables {
+            let width = table.table.headers.len();
+            for &body in &table.row_lines {
+                let text = lines[body - first].trim();
+                if text.starts_with("<!--") {
+                    continue;
+                }
+                let cells = crate::query::split_row_unescaped(text);
+                if cells.iter().skip(width).any(|cell| !cell.is_empty()) {
+                    unread.insert(body, self.unread_row(body, text, None, true));
+                }
+            }
+        }
+        self.unread.extend(unread.into_values());
+    }
+
+    fn unread_row(
+        &self,
+        body: usize,
+        text: &str,
+        row: Option<ScannedRow>,
+        overfull: bool,
+    ) -> UnreadRow {
+        UnreadRow {
+            line: self.line_offset + body + 1,
+            text: text.to_string(),
+            row,
+            overfull,
         }
     }
 

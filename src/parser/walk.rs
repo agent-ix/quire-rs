@@ -112,12 +112,12 @@ fn find_comment_open(text: &str) -> Option<usize> {
     }
 }
 
-fn backtick_run(text: &str) -> usize {
+pub(super) fn backtick_run(text: &str) -> usize {
     text.len() - text.trim_start_matches('`').len()
 }
 
 /// The offset just past the first run of exactly `width` backticks.
-fn closing_run(text: &str, width: usize) -> Option<usize> {
+pub(super) fn closing_run(text: &str, width: usize) -> Option<usize> {
     let mut at = 0;
     while let Some(found) = text[at..].find('`') {
         let run = backtick_run(&text[at + found..]);
@@ -243,7 +243,7 @@ fn fence_run(line: &str, container: usize) -> Option<(FenceKind, usize, &str)> {
 
 /// A list marker starting a line.
 #[derive(Debug, Clone, Copy)]
-struct Marker {
+pub(super) struct Marker {
     /// Column of the marker.
     col: usize,
     /// Column the item's content starts at.
@@ -265,7 +265,7 @@ impl Marker {
 /// The list marker (a bullet, or up to nine digits followed by `.` or `)`,
 /// then whitespace or the end of the line) that starts `line`, if any. A
 /// thematic break is not a marker.
-fn list_marker(line: &str) -> Option<Marker> {
+pub(super) fn list_marker(line: &str) -> Option<Marker> {
     if is_thematic_break(line) {
         return None;
     }
@@ -319,7 +319,7 @@ fn is_thematic_break(line: &str) -> bool {
 /// A line that starts a block other than a paragraph without being a list
 /// item or a fence: an ATX heading, a block quote or a thematic break. Such a
 /// line is never a lazy paragraph continuation.
-fn starts_other_block(line: &str) -> bool {
+pub(super) fn starts_other_block(line: &str) -> bool {
     let (_, bytes) = leading_columns(line);
     let text: &str = &line[bytes..];
     let hashes: usize = text.bytes().take_while(|&b| b == b'#').count();
@@ -457,7 +457,7 @@ impl<'a> FenceTracker<'a> {
 /// Parse an ATX heading line per the TS/Py regex `^(#{1,6})\s+(.+)$`,
 /// returning `(level, stripped_text)` or `None` if `line` is not a
 /// heading. Leading whitespace before `#` is NOT permitted.
-fn parse_heading(line: &str) -> Option<(usize, String)> {
+pub(super) fn parse_heading(line: &str) -> Option<(usize, String)> {
     let bytes: &[u8] = line.as_bytes();
     let mut hashes: usize = 0;
     while hashes < bytes.len() && bytes[hashes] == b'#' {

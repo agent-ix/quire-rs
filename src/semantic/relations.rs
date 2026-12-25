@@ -19,9 +19,9 @@ use super::clauses::SourceLocus;
 use super::context::SemanticContext;
 use super::contract::SemanticSeverity;
 use super::decl::{is_identifier, Multiplicity};
-use super::model::{entry_errors, line_span, ModelFeature, Section};
+use super::model::{entry_errors, line_span, row_outside_table, ModelFeature, Section};
 use super::properties::{map_multiplicity, strip_ticks};
-use super::scan::{blocks_in, level2_headings, lines, Block, Table};
+use super::scan::{blocks_in, level2_headings, lines, rows_outside, Block, Table};
 use super::target::{is_id_segment, resolve_target, OwnArtifact, Target, Unresolved};
 use super::{KindAvailability, SemanticDiagnostic};
 use crate::extract::locator::{Locator, LocatorPrimitive};
@@ -1205,6 +1205,7 @@ pub(crate) fn extract_path_rows(
     read_relations(raw, ctx, Some(frontmatter), body, true)
 }
 
+#[implements("FR-076-AC-30")]
 fn read_relations(
     raw: &str,
     ctx: &SemanticContext,
@@ -1293,7 +1294,19 @@ fn read_relations(
             .push(Finding::SecondSection.diagnostic(ctx, &lines, section, *line, None));
     }
     let blocks = blocks_in(&lines, heading + 1, *end);
-    if blocks.is_empty() {
+    let outside = rows_outside(&lines, heading + 1, *end, &blocks);
+    for &line in &outside {
+        // The row is an occurrence no table carries.
+        out.incomplete_occurrences |= retain_occurrences;
+        out.diagnostics.push(row_outside_table(
+            ctx,
+            &lines,
+            section,
+            RELATIONSHIPS_TOKEN,
+            line,
+        ));
+    }
+    if blocks.is_empty() && outside.is_empty() {
         out.diagnostics
             .push(Finding::NoBlock.diagnostic(ctx, &lines, section, *heading, None));
         out.availability = Some(settle(&out.diagnostics, KindAvailability::not_applicable()));

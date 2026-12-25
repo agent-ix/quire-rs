@@ -16,9 +16,14 @@ use super::decl::{
     is_identifier, Constraint, ConstraintKeyword, DecimalPolicy, FieldDecl, Multiplicity,
     NumericConstraintValue, TypeRef, TypeRefTarget, KERNEL_SCALARS, UNIT_TARGETS,
 };
-use super::model::{line_span, not_extractable, FieldFeatureDecl, ModelFeature, Presence, Section};
+use super::model::{
+    line_span, not_extractable, row_outside_table, FieldFeatureDecl, ModelFeature, Presence,
+    Section,
+};
 use super::resolver::compile_module_schema;
-use super::scan::{blocks_in, comma_list, level2_sections, lines, Block, Fence, Table};
+use super::scan::{
+    blocks_in, comma_list, level2_sections, lines, rows_outside, Block, Fence, Table,
+};
 use super::units::{resolve_token, Resolution, TokenKind, UnitToken};
 use super::{KindAvailability, SemanticDiagnostic};
 
@@ -98,7 +103,18 @@ pub(crate) fn strip_ticks(cell: &str) -> &str {
         .trim()
 }
 
+/// The reason of a section whose rows carry the errors of `diagnostics`.
+fn row_errors(diagnostics: &[SemanticDiagnostic]) -> String {
+    let loci: Vec<String> = diagnostics
+        .iter()
+        .filter(|d| d.is_error())
+        .filter_map(|d| d.line.map(|l| l.to_string()))
+        .collect();
+    format!("row-errors: lines {}", loci.join(", "))
+}
+
 /// Extract `## Properties` for a document under `ctx` (FR-070 Behavior).
+#[implements("FR-070-AC-17")]
 pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
     let lines = lines(raw);
     let sections = level2_sections(&lines, "Properties");
@@ -153,7 +169,20 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
             Some(_) => {} // legacy after legacy: still legacy (first block's form)
         }
     }
+    if first.is_none_or(|(_, typed)| typed) {
+        diagnostics.extend(
+            rows_outside(&lines, start + 1, end, &blocks)
+                .into_iter()
+                .map(|line| {
+                    let section = Section::Heading("Properties");
+                    row_outside_table(ctx, &lines, section, "row-outside-table", line)
+                }),
+        );
+    }
     let Some((block, typed)) = first else {
+        if !diagnostics.is_empty() {
+            return FieldsOutcome::unavailable(&row_errors(&diagnostics), diagnostics);
+        }
         // A heading with prose only: no declaration block to read.
         diagnostics.push(SemanticDiagnostic::new(
             "semantic.properties-no-block",
@@ -270,16 +299,8 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
         .collect();
     validate_decls(&fields, &mut diagnostics);
     if diagnostics.iter().any(SemanticDiagnostic::is_error) {
-        let loci: Vec<String> = diagnostics
-            .iter()
-            .filter(|d| d.is_error())
-            .filter_map(|d| d.line.map(|l| l.to_string()))
-            .collect();
         return FieldsOutcome {
-            availability: KindAvailability::unavailable(format!(
-                "row-errors: lines {}",
-                loci.join(", ")
-            )),
+            availability: KindAvailability::unavailable(row_errors(&diagnostics)),
             fields: None,
             form: Some(form),
             block_line,

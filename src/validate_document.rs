@@ -32,6 +32,7 @@ use crate::extract::assert_eval::{evaluate_assert, unread_tables, AssertReason};
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
+use crate::parser::outside_rows::OUTSIDE_TABLE;
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
 use crate::validation_stack::validating;
 
@@ -179,6 +180,12 @@ pub fn validate_document(archetype: &CompiledArchetype, doc_text: &str) -> Valid
     if let Some(dsl) = archetype.body_extraction() {
         validate_body(archetype, &doc, dsl, line_offset, &mut errors);
     }
+    errors.extend(unread_row_errors(
+        archetype,
+        &doc,
+        line_offset,
+        &BTreeSet::new(),
+    ));
     check_heading_uniqueness(&doc, line_offset, &mut errors);
 
     let mut warnings: Vec<ValidationWarning> = Vec::new();
@@ -1063,6 +1070,19 @@ fn validate_in_registry_core(
         );
     }
 
+    // The semantic layer reads some of the same tables, and so may both
+    // archetypes: each line is reported once.
+    let mut reported: BTreeSet<usize> = errors
+        .iter()
+        .filter(|error| matches!(error.reason, ValidationReason::Semantic))
+        .filter_map(|error| error.line)
+        .collect();
+    for reader in std::iter::once(archetype).chain(object_archetype) {
+        let found = unread_row_errors(reader, &doc, line_offset, &reported);
+        reported.extend(found.iter().filter_map(|error| error.line));
+        errors.extend(found);
+    }
+
     let resolved_links = registry.resolve_allowed_links(archetype, object_archetype);
     // Skip the check entirely when neither axis declares any vocabulary —
     // an undeclared archetype must not flag every edge (open vocabulary).
@@ -1253,6 +1273,31 @@ fn unread_table_errors(
         .map(|failure| ValidationError {
             message: format!("[{}] {}", archetype.name, failure.message),
             line: failure.line.map(|line| to_doc_line(line_offset, line)),
+            reason: ValidationReason::Assert,
+        })
+        .collect()
+}
+
+/// The rows that `archetype` reads the tables of and that are in no table
+/// (FR-032-AC-16). A line that already carries a finding of `reported` is left
+/// out.
+#[implements("FR-032-AC-16")]
+fn unread_row_errors(
+    archetype: &CompiledArchetype,
+    doc: &QuireDocument,
+    line_offset: usize,
+    reported: &BTreeSet<usize>,
+) -> Vec<ValidationError> {
+    let Some(dsl) = archetype.body_extraction() else {
+        return Vec::new();
+    };
+    crate::extract::unread_rows(doc, dsl)
+        .into_iter()
+        .map(|(line, text)| (to_doc_line(line_offset, line), text))
+        .filter(|(line, _)| !reported.contains(line))
+        .map(|(line, text)| ValidationError {
+            message: format!("[{}] a line {OUTSIDE_TABLE}: '{text}'", archetype.name),
+            line: Some(line),
             reason: ValidationReason::Assert,
         })
         .collect()

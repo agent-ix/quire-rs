@@ -337,6 +337,11 @@ Tables:
 - Any other cell error is `semantic.invalid-model-cell` at the row.
 - A second declared table of the same feature in one artifact is
   `semantic.duplicate-section` at its header line and fails that feature.
+- A row outside every table
+  ([FR-010](./FR-010-query-api.md#row-outside-every-table)) in a section that a
+  declared table locator names is `semantic.row-outside-table` at the row, with
+  `reason` the feature of the section's first locator, and fails that feature,
+  also when the section is extracted as text besides.
 
 Declaration references:
 
@@ -646,6 +651,7 @@ General:
 | FR-075-AC-29 | A `Guard` cell `captured` declared by no invariant yields `semantic.dangling-clause-ref` and no `guardExpression`; the same cell naming a declared clause yields `guard` and no expression; with no bundle index, a row with an expression `Guard` and a valid `Emits` yields the AC-26 outcome for `Emits` unchanged. | Test |
 | FR-075-AC-30 | Under `mappings: [effect-frames]`, an operation with `Pre: x > 1 and y(a, b)` and a `Modifies:` line yields an `operationFrames` entry whose `pre` is empty (the expression is not comma-split into ids), while the same operation with `Pre: a, b` over declared clauses yields `pre` `[a, b]`. | Test |
 | FR-075-AC-31 | With declared table locators for `Stages`, `Stage Capability Bindings`, and `Stage Outcomes`, stages retain their authored IDs, values, and source spans; their `order` values are unique and contiguous from 1 in row order; outcomes attach to the stage named by `Stage ID`, require a non-empty `Description` projected as `doc`, and preserve authored order; an outcome ID may repeat across different stages, but a repeated `(Stage ID, Outcome ID)` is `semantic.duplicate-model-entry` with reason `duplicate-stage-outcome-id`; capability and process references resolve to indexed SemanticIds; zero, malformed and gapped orders, missing local stages, unknown targets, wrong-kind targets, missing descriptions and same-stage duplicate outcome IDs produce stable diagnostics and make model unavailable. | Test |
+| FR-075-AC-32 | (PLAT-3233) A row below a blank line in a declared `Steps` table yields `semantic.row-outside-table` at the row and `availability.model` `unavailable`, and no record key `steps` is copied; the same line in a section that no locator declares yields none. | Test |
 
 ## Dependencies
 

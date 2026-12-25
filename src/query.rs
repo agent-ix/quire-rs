@@ -17,6 +17,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{QuireDocument, QuireSection};
+use crate::parser::outside_rows::{rows_outside_tables, TableLines};
 use crate::parser::walk::{FenceTracker, LineKind};
 
 /// The document's concept **type** — the discriminator that selects which
@@ -169,6 +170,15 @@ pub(crate) fn normalize_heading(heading: &str) -> String {
     stripped.trim().to_string()
 }
 
+/// A column or property name as `record-sections` matches it: lower case, and
+/// without spaces, hyphens and underscores.
+pub(crate) fn normalize_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Case-insensitive match (with section-number prefix normalization).
 /// TS `query.ts:matchesHeading` parity — note the FR-010 doc text says
 /// "case-sensitive" but FR-010-AC-2 mandates TS parity; we follow TS.
@@ -296,6 +306,26 @@ pub(crate) struct LocatedTable {
 }
 
 impl LocatedTable {
+    /// The lines the table takes, counted from the line `first`.
+    pub(crate) fn lines_from(&self, first: usize) -> TableLines {
+        let header = self.header_line - first;
+        TableLines {
+            header,
+            // The header, the separator and the rows are consecutive lines.
+            end: header + 2 + self.row_lines.len(),
+            columns: self.table.headers.len(),
+        }
+    }
+
+    /// Whether the table is one row with a `---` rule below it: the rule reads
+    /// as a separator, so the row parses as the header of an empty table.
+    pub(crate) fn is_ruled_row(&self, lines: &[&str], first: usize) -> bool {
+        self.row_lines.is_empty()
+            && lines
+                .get(self.header_line + 1 - first)
+                .is_some_and(|separator| !separator.contains('|'))
+    }
+
     /// The index of the column headed `name`, the case ignored.
     pub(crate) fn column_ignoring_case(&self, name: &str) -> Option<usize> {
         self.table
@@ -396,11 +426,19 @@ pub(crate) fn tables_within(section: &QuireSection) -> Vec<LocatedTable> {
 /// included, in document order (FR-010-AC-12).
 #[implements("FR-010-AC-12")]
 pub(crate) fn tables_under(doc: &QuireDocument, heading: &str) -> Vec<LocatedTable> {
-    fn collect(sections: &[QuireSection], heading: &str, out: &mut Vec<LocatedTable>) {
+    outermost_named(doc, heading)
+        .into_iter()
+        .flat_map(tables_within)
+        .collect()
+}
+
+/// Every section headed `heading`, in document order, but none below another:
+/// it is already inside that one.
+fn outermost_named<'d>(doc: &'d QuireDocument, heading: &str) -> Vec<&'d QuireSection> {
+    fn collect<'d>(sections: &'d [QuireSection], heading: &str, out: &mut Vec<&'d QuireSection>) {
         for section in sections {
-            // A match below a match is already inside it.
             if matches_heading(section, heading) {
-                out.extend(tables_within(section));
+                out.push(section);
             } else {
                 collect(&section.children, heading, out);
             }
@@ -479,6 +517,50 @@ pub(crate) fn stray_rows_under(doc: &QuireDocument, heading: &str) -> Vec<(Vec<S
     }
     let mut out = Vec::new();
     collect(&doc.sections, heading, false, &mut out);
+    out
+}
+
+/// The rows outside every table (FR-010) of `section` and of the sections below
+/// it, as body lines with the text of each. `above` is the header of the last
+/// table above.
+fn outside_rows_within<'d>(
+    section: &'d QuireSection,
+    above: &mut Option<Vec<String>>,
+    out: &mut Vec<(usize, &'d str)>,
+) {
+    let lines: Vec<&str> = section.content.split('\n').collect();
+    // The content begins on the line after the heading.
+    let first = section.start_line + 1;
+    let mut found = tables_of(section);
+    found.retain(|table| !table.is_ruled_row(&lines, first));
+    let tables: Vec<TableLines> = found.iter().map(|table| table.lines_from(first)).collect();
+    for index in rows_outside_tables(&lines, &tables, above.as_deref()) {
+        out.push((first + index, lines[index].trim()));
+    }
+    if let Some(last) = found.pop() {
+        *above = Some(last.table.headers);
+    }
+    for child in &section.children {
+        outside_rows_within(child, above, out);
+    }
+}
+
+/// The rows outside every table of the sections that [`tables_under`] reads.
+pub(crate) fn outside_rows_under<'d>(
+    doc: &'d QuireDocument,
+    heading: &str,
+) -> Vec<(usize, &'d str)> {
+    outside_rows_of(outermost_named(doc, heading))
+}
+
+/// The rows outside every table of `sections`, each with those below it.
+pub(crate) fn outside_rows_of<'d>(
+    sections: impl IntoIterator<Item = &'d QuireSection>,
+) -> Vec<(usize, &'d str)> {
+    let mut out = Vec::new();
+    for section in sections {
+        outside_rows_within(section, &mut None, &mut out);
+    }
     out
 }
 

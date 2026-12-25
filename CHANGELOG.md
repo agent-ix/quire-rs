@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Table rows that no table holds (PLAT-3233)
+
+- **Changed:** a line that looks like a table row but is in no table, for example below a blank line, is an error in every section whose table rows are read into a record (FR-010-AC-13). It was dropped in silence, so a record could pass without a failed step. Record sections, `Properties`, `Relationships`, operation parameters and declared model tables report `semantic.row-outside-table`; other `table_row` locators report reason `assert` (FR-032-AC-16). A document that passed can newly fail. Join the row to its table, or put an example in a code block.
+
 ### A redefined Unity macro (PLAT-2608)
 
 - In 0.73.0 and 0.73.1, built with `c-symbols`, a C file that defines or undefines `RUN_TEST`, `UNITY_BEGIN` or `UNITY_END` could show a criterion as tagged by a test that never runs: its registrations still made tests. Such a file now holds no Unity test (FR-051-AC-83). Check C coverage results of those two versions again.

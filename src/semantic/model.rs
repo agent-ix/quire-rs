@@ -22,7 +22,7 @@ use super::properties::{
 };
 use super::record::RecordSchema;
 use super::relations::RelationVocabulary;
-use super::scan::{blocks_in, level2_headings, lines, split_row_spans, Block, Table};
+use super::scan::{blocks_in, level2_headings, lines, rows_outside, split_row_spans, Block, Table};
 use super::systems::{
     self, AllocationRecord, ConnectionRecord, PartRecord, PortRecord, SystemsDecl,
 };
@@ -32,6 +32,7 @@ use super::{AvailabilityState, KindAvailability, ResolvedReference, SemanticDiag
 use crate::extract::assert_eval::headers_conform;
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
+use crate::parser::outside_rows::OUTSIDE_TABLE;
 
 /// Every model feature FR-075 extracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,6 +541,31 @@ impl Section<'_> {
             Self::Operation(op) => format!("`## Operations` / `### {op}`"),
         }
     }
+}
+
+/// `semantic.row-outside-table`: the row at `line` of `section` is in no table
+/// (FR-010), so nothing reads it.
+pub(crate) fn row_outside_table(
+    ctx: &SemanticContext,
+    lines: &[&str],
+    section: Section<'_>,
+    reason: &str,
+    line: usize,
+) -> SemanticDiagnostic {
+    let text = lines.get(line - 1).map_or("", |text| text.trim());
+    let mut d = err(
+        "semantic.row-outside-table",
+        line,
+        format!(
+            "artifact {} has a line in {} at line {line} {OUTSIDE_TABLE}: '{text}'",
+            ctx.path,
+            section.display(),
+        ),
+    )
+    .with_reason(reason);
+    d.source_span = Some(line_span(ctx, lines, line));
+    d.section = Some(section.label());
+    d
 }
 
 /// `semantic.feature-not-extractable` (FR-075 Behavior): the artifact
@@ -1469,6 +1495,7 @@ fn block_line(block: &Block) -> usize {
 
 #[implements("FR-075-AC-31")]
 #[implements("FR-075-AC-21")]
+#[implements("FR-075-AC-32")]
 #[implements("FR-081-AC-24")]
 fn table_features(
     lines: &[&str],
@@ -1547,6 +1574,17 @@ fn table_features(
             }
             continue;
         };
+        for line in rows_outside(lines, start + 1, *end, &blocks) {
+            out.declared = true;
+            out.diagnostics.push(row_outside_table(
+                ctx,
+                lines,
+                Section::Heading(heading),
+                first_owner.feature.name(),
+                line,
+            ));
+            failed.push(first_owner.feature);
+        }
         for block in &blocks {
             if ctx.declared_sections.contains(heading)
                 && matches!(block, Block::Fence(_) | Block::List { .. })
