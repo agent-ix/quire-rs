@@ -18,7 +18,7 @@ relationships:
 
 - `make cargo-audit` runs the check on the local host. `make hardening` includes it; `make ci` does not.
 - The `audit:` job of `.github/workflows/ci.yml` runs the same command. The workflow starts by manual dispatch only, so no pull request, push or schedule runs the check and it blocks no merge.
-- Ignoring an advisory requires an explicit `[advisories.ignore]` entry in `deny.toml` with a one-line rationale (same convention as ECAZ).
+- Ignoring an advisory for this check requires an `[advisories]` `ignore` entry in `.cargo/audit.toml` with a one-line rationale. `cargo-audit` does not read the `[advisories]` table of `deny.toml`; that table applies to `cargo deny check advisories`, which no target or job runs.
 
 ## Rationale
 
@@ -34,7 +34,7 @@ Supply-chain attacks on Rust crates have happened (e.g. `bincode` advisories, `s
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | NFR-014-AC-1 | `make cargo-audit` and the `audit:` job of `.github/workflows/ci.yml` run `cargo audit` on the locked dependency graph. | Inspection |
-| NFR-014-AC-2 | An advisory ignored via `deny.toml` has a one-line rationale comment. | Inspection |
+| NFR-014-AC-2 | An advisory ignored in `.cargo/audit.toml` has a one-line rationale comment; with no such file, none is ignored. | Inspection |
 | NFR-014-AC-3 | `cargo audit` exits non-zero and names the advisory for a lockfile that holds a crate with a known vulnerability (e.g. `time` 0.1.43, RUSTSEC-2020-0071). | Demonstration |
 
 ## Measurement and Evaluation
@@ -43,7 +43,7 @@ Supply-chain attacks on Rust crates have happened (e.g. `bincode` advisories, `s
 |--------|--------|-----------|--------|
 | Unaddressed RustSec advisories matching `Cargo.lock` | 0 | 0 | sca-sbom (cargo-audit) |
 | Local target and hosted job run the same command | Pass | Pass | Inspection |
-| Ignored advisory carries one-line rationale in `deny.toml` | Pass | Pass | Inspection |
+| Ignored advisory carries one-line rationale in `.cargo/audit.toml` | Pass | Pass | Inspection |
 | A planted vulnerable crate fails the check | Pass | Pass | sca-sbom (cargo-audit) |
 
 ## Verification
