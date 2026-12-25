@@ -1,0 +1,9 @@
+	package body A_Tests is
+
+   --  trace: FR-001-AC-1
+   procedure Test_Adds (T : in out Test) is
+   begin
+      null;
+   end Test_Adds;
+
+end A_Tests;

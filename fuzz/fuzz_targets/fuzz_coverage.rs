@@ -3,8 +3,9 @@
 //! coverage and the strict decision. A line `%%%%` separates the two.
 //!
 //! The totals are the count of the minted targets, nothing is backed without a
-//! verifying symbol, and a strict run passes only when there is a target and no
-//! row that must be backed is unbacked.
+//! verifying symbol, and a strict run passes only when there is a target, no row
+//! that must be backed is unbacked, no status is contradicted and no row or input
+//! is left out of the counts.
 
 #[path = "../support/mod.rs"]
 mod support;
@@ -73,9 +74,20 @@ fn judge(text: &str, source: &str) {
 
     let must_be_backed = report.unbacked_rows.iter().any(|row| !row.strict_exempt);
     let targets = report.totals.total + report.totals.retired;
+    // FR-050-AC-84: rows or inputs the counts leave out also fail a strict run.
+    let left_out = !report.unread_documents.is_empty()
+        || !report.unread_sources.is_empty()
+        || report
+            .diagnostics
+            .iter()
+            .any(|found| match found.reason.as_str() {
+                "id-outside-id-column" | "repeated-frontmatter-key" => true,
+                "obligation-row-states-nothing" => found.value.is_some(),
+                _ => false,
+            });
     assert_eq!(
         strict_decision(&report, &[], WaiverPolicy::Reject).is_ok(),
-        targets > 0 && !must_be_backed && report.status_lies.is_empty(),
+        targets > 0 && !must_be_backed && report.status_lies.is_empty() && !left_out,
         "the strict verdict does not follow from the report"
     );
     assert_eq!(

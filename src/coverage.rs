@@ -39,7 +39,9 @@ mod reconcile;
 mod row_binding;
 
 use declarations::criteria_counts;
-use diagnostics::{catch_all_documents, hollow_denominators, repeated_key_diagnostics};
+use diagnostics::{
+    catch_all_documents, hollow_denominators, repeated_key_diagnostics, repeated_row_diagnostics,
+};
 use reconcile::reconcile;
 
 /// Why a coverage run produced no report.
@@ -670,6 +672,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-target-has-no-children",
     "range-in-trace-tag",
     "repeated-frontmatter-key",
+    "repeated-row-id",
     "section-holds-no-table",
     "section-matches-nothing",
     "status-column-matches-nothing",
@@ -1146,6 +1149,9 @@ fn compute_inner(
     report
         .diagnostics
         .extend(repeated_key_diagnostics(spec, model, root));
+    report
+        .diagnostics
+        .extend(repeated_row_diagnostics(&report.minted_targets));
     for diagnostic in &mut report.diagnostics {
         diagnostic.guidance = Some(diagnostics::guidance_for(diagnostic));
     }

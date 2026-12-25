@@ -167,6 +167,11 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
     let mut in_comment = false;
     let mut active_alert = false;
     let mut in_table = false;
+    let last_close = body
+        .split('\n')
+        .enumerate()
+        .filter_map(|(index, line)| line.contains("-->").then_some(index))
+        .last();
     let mut lines = body.split('\n').enumerate().peekable();
 
     while let Some((index, raw_line)) = lines.next() {
@@ -187,7 +192,11 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
             continue;
         }
 
-        let visible = strip_html_comments(quoted, &mut in_comment);
+        let visible = strip_html_comments(
+            quoted,
+            &mut in_comment,
+            last_close.is_some_and(|close| close > index),
+        );
         let trimmed = visible.trim();
         if quote_depth == 0 {
             active_alert = false;
@@ -609,7 +618,7 @@ fn is_alert_marker(line: &str) -> bool {
     line.starts_with("[!") && line.ends_with(']') && line.len() > 3
 }
 
-fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
+fn strip_html_comments(line: &str, in_comment: &mut bool, closed_later: bool) -> String {
     let mut rest = line;
     let mut out = String::new();
     loop {
@@ -621,12 +630,13 @@ fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
             *in_comment = false;
             continue;
         }
-        let Some(start) = rest.find("<!--") else {
+        let from = line.len() - rest.len();
+        let Some(start) = crate::parser::walk::comment_opener(line, from, closed_later) else {
             out.push_str(rest);
             return out;
         };
-        out.push_str(&rest[..start]);
-        rest = &rest[start + 4..];
+        out.push_str(&line[from..start]);
+        rest = &line[start + 4..];
         *in_comment = true;
     }
 }

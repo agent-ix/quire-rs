@@ -44,12 +44,9 @@ fn headings(text: &str) -> Vec<String> {
 
 /// Every heading in the document, at **every** depth.
 ///
-/// Resolution by name is first-match-wins and searches the whole tree, so
-/// `# St` and `### St` are one name with two homes — a `# St` top-level section
-/// and a `### St` nested under a different parent collide. That ambiguity is
-/// what [`quire_rs::update_block`] and FR-020's stable block ids exist to
-/// resolve; it is not something `update_section` can be asked to fix. Counting
-/// only top-level headings made this property assert against the wrong section.
+/// Resolution by name searches the whole tree, so a `# St` top-level section
+/// and a `### St` nested under another parent are one name with two homes, and
+/// `update_section` refuses it with `AmbiguousTarget` (FR-022-AC-9).
 fn all_headings(sections: &[quire_rs::QuireSection], out: &mut Vec<String>) {
     for s in sections {
         out.push(s.heading.clone());
@@ -82,9 +79,8 @@ proptest! {
     fn tc896_rewriting_a_section_with_its_own_content_is_the_identity(text in any_document()) {
         let doc = parse_document(&text);
         for section in &doc.sections {
-            // A duplicate heading resolves to the first match, so rewriting by
-            // name is only well-defined when the name is unique. That is
-            // FR-035's concern, not this property's.
+            // A repeated heading names no target, so only a unique name is
+            // written.
             if !is_unambiguous(&doc, &section.heading) {
                 continue;
             }

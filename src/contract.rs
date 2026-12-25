@@ -609,6 +609,10 @@ edge_types:
         let s1 = c.template();
         let s2 = c.template();
         assert_eq!(s1, s2, "template must be deterministic");
+        assert!(
+            s1.starts_with("<!-- FR authoring template -->\n"),
+            "heading comment: {s1}"
+        );
         assert!(s1.contains("## Description"));
         assert!(s1.contains("## Specification"));
         assert!(!s1.contains("TODO"), "template must not seed TODO defaults");

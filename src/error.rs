@@ -117,6 +117,10 @@ pub enum QuireError {
     #[error("MissingField: required DSL key '{key}' (locator: {locator})")]
     MissingField { key: String, locator: String },
 
+    /// A write named a section that more than one section answers to.
+    #[error("AmbiguousTarget: {count} sections answer to '{key}'; nothing was written")]
+    AmbiguousTarget { key: String, count: usize },
+
     /// A `body_extraction` DSL failed structural validation at load
     /// time (`match` XOR `iterate_over`, unknown key, missing `from:`).
     #[error("DslValidationError [{archetype}]: {reason}")]

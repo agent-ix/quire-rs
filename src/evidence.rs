@@ -783,6 +783,8 @@ pub enum StrictCause {
     /// At least one document gives a frontmatter key more than once, so the
     /// report is computed without the values before the last.
     RepeatedFrontmatterKeys,
+    /// At least one document gives one id on two lines, so it is counted twice.
+    RepeatedRowIds,
     /// At least one live reference row is unbacked.
     UnbackedRows,
     /// At least one complete status contradicts its backing.
@@ -895,6 +897,10 @@ fn left_out(report: &CoverageReport) -> impl Iterator<Item = StrictCause> + '_ {
         (
             StrictCause::RepeatedFrontmatterKeys,
             has(|found| found.reason == "repeated-frontmatter-key"),
+        ),
+        (
+            StrictCause::RepeatedRowIds,
+            has(|found| found.reason == "repeated-row-id"),
         ),
     ]
     .into_iter()
