@@ -265,8 +265,10 @@ mod with_adapters {
     fn a_call_on_the_line_of_a_closing_brace_is_no_mark() {
         let source = "struct s { int a; } IX_IMPLEMENTS(\"FR-001-AC-1\");\nvoid f(void) { }\n";
         let model = model(Vec::new(), forms("IX_IMPLEMENTS"));
-        for path in ["a.c", "a.cpp"] {
-            assert!(bind(&extract(path, source), &model).implements.is_empty());
+        // Not C without the macro, so the file is reported unread as well.
+        for (path, language) in [("a.c", SourceLanguage::C), ("a.cpp", SourceLanguage::Cpp)] {
+            let extraction = extract_file(path, language, source);
+            assert!(bind(&extraction, &model).implements.is_empty(), "{path}");
         }
     }
 
