@@ -40,13 +40,18 @@ relationships:
 > still **not** harvested (that heuristic is what ADR 0007 removes); converting a
 > bare code into an explicit link is [FR-039](./FR-039-unlinked-reference-detection.md)'s job.
 
+> **CR note (declared reference fields, PLAT-2916, 2026-12-24):** this FR gains a fourth
+> edge-stub source, a frontmatter field that a module declares as a reference field through
+> `body_extraction.emit_edges` ([FR-011](./FR-011-body-extraction-dsl.md)-AC-19), and
+> **FR-026-AC-15..16**. A field that no module declares contributes nothing.
+
 ## Description
 
 At corpus construction ([FR-025](./FR-025-spec-corpus-model.md)), `quire-rs` SHALL resolve each document's reference stubs against the loaded set, producing a resolved edge set. Resolution is the join step that makes the reverse-edge and orphan queries of [FR-027](./FR-027-whole-spec-query-api.md) possible. It is bounded to the loaded corpus — it never reaches outside the set ([StR-006-AC-4](../stakeholder/StR-006-whole-spec-corpus.md)).
 
 ### Edge stub sources
 
-A reference stub is harvested from three places already parsed/loaded by the engine:
+A reference stub is harvested from four places already parsed/loaded by the engine:
 
 1. **Frontmatter `relationships`** — each entry contributes `{ source_id, target_id, edge_type, cardinality? }`. `target_id` is extracted from the entry's `target` (an `ix://` URI or a bare id); `edge_type` is the entry's `type` (e.g. `implements`, `requires`, `exercises`, `supersedes`).
 2. **`ix://` body links** — links in the markdown body whose URI resolves to an artifact id contribute `{ source_id, target_id, edge_type: "references" }`. `ix://` is the **external / cross-repo** form (ADR 0007).
@@ -54,7 +59,22 @@ A reference stub is harvested from three places already parsed/loaded by the eng
 
    The navigation document `index.md` is excluded as a relative-path **source**: its relative links list the bundle contents and MUST NOT flood the graph with `references` edges.
 
-All three sources feed one unified edge set ([US-013-AC-2](../usecase/US-013-agent-resolves-intra-spec-refs.md)). When the **same** `(source_id, target_id, edge_type)` triple is declared by more than one source (e.g. a frontmatter `relationships` entry and a body link, or an `ix://` and a relative-path link to the same target), the resolver SHALL record it **once** (deduplicated) so it is not double-counted in `referencing`/`outgoing`. A frontmatter-declared `implements` edge and a body `references` edge between the same pair are distinct triples (different `edge_type`) and both are kept.
+4. **Declared reference fields**: a module declares one with an `emit_edges` entry of a document's archetype (`type`) or object type (`object`) whose `target` is a `frontmatter_field` Locator, or a fallback chain of them:
+
+   ```yaml
+   body_extraction:
+     yield_pattern:
+       match: {}
+     emit_edges:
+       - type: references
+         target: { from: frontmatter_field, path: [serves], required: false }
+   ```
+
+   Each non-empty string of the field (a scalar, or each element of a list) contributes `{ source_id, target_id, edge_type: <type> }`, with `target_id` and authority read as for any `ix://` or bare target. The field is read from the frontmatter alone, whether or not the DSL yields a record. An `emit_edges` entry with a literal `target`, or with a Locator that reads the body, contributes no corpus stub. Like a body link, such a stub is not an authored relationship, so the edge-target vocabulary does not apply to it.
+
+   Declarations come from a module registry, so this source applies wherever the corpus is read together with one.
+
+All four sources feed one unified edge set ([US-013-AC-2](../usecase/US-013-agent-resolves-intra-spec-refs.md)). When the **same** `(source_id, target_id, edge_type)` triple is declared by more than one source (e.g. a frontmatter `relationships` entry and a body link, or an `ix://` and a relative-path link to the same target), the resolver SHALL record it **once** (deduplicated) so it is not double-counted in `referencing`/`outgoing`. A frontmatter-declared `implements` edge and a body `references` edge between the same pair are distinct triples (different `edge_type`) and both are kept.
 
 ### Resolution rule
 
@@ -125,6 +145,8 @@ must contribute nothing, not an edge to `repo`.
 | FR-026-AC-12 | Every `ix://` shape the ecosystem authors matches the grammar and still contributes its stub: `org/repo/ID`, `org/repo/spec/class/ID`, `org/repo`, `org/repo/spec/class/subdir/ID`, a target that is a declared object slug rather than an artifact id, an `object_type/Name` pair, a non-`agent-ix` authority, and a `#fragment`. Closing delimiters (`)`, `>`) still end the URI in `[t](ix://…)` and `<ix://…>` form. | Test |
 | FR-026-AC-13 | A `ix://` occurrence that does not satisfy the grammar contributes **no** stub and **no** dangling diagnostic: the bare protocol `` `ix://` `` written in prose about the link format (the reported defect — its harvested target was the closing backtick), a single-segment URI, the `<org>`/`<ID>` and `{code}` documentation templates, an `ix://([^)]+)` regex quoted in prose, and a URI truncated by an elided segment (`ix://org/repo/...`), which is discarded whole rather than matching its first two segments. | Test |
 | FR-026-AC-14 | Every clause of the relative-destination filter is checked **one exclusion at a time**: an empty destination, any `scheme://` form, a bare `#anchor`, `mailto:`, `tel:`, and a non-`.md` extension each yield no stub, including where the excluded form also carries a `.md` tail. AC-9 stated this and nothing tested it — the gap was found by mutating each `&&` in the filter to `\|\|` with no test failing (CR-071). | Test |
+| FR-026-AC-15 | A frontmatter field declared as a reference field (source 4), scalar or list, gives the same edges, dangling diagnostics, bundle findings and coverage rows as the same targets written as `ix://` body links, also for an NFR target and for a target in a second corpus member; an unresolvable value is the same finding as a dangling link; a target in both the field and a body link is one edge; a field that no loaded module declares gives no edge. | Test |
+| FR-026-AC-16 | Bundle validation (one and several members), coverage, the relation report, the design join and the assurance export read the declared fields of the registry they are given. `Spec::with_reference_fields(registry)` gives the same edge set to a caller that reads edges itself. | Test |
 
 ## Constraints
 
