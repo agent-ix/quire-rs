@@ -21,6 +21,9 @@ use crate::corpus::spec::{artifact_key, fold_identity};
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::ArtifactId;
 use crate::diagnostic::Diagnostic;
+use crate::extract::dsl::EdgeTarget;
+use crate::extract::locator::frontmatter_targets;
+use crate::registry::Registry;
 
 /// A resolved or dangling reference between two artifacts.
 #[derive(Debug, Clone)]
@@ -100,6 +103,9 @@ pub(crate) struct Index<'a> {
     pub identity_mode: bool,
     /// Per member: its declared identity as given.
     pub declared: &'a [Option<std::sync::Arc<str>>],
+    /// Per document slot: the targets of its declared reference fields. Empty
+    /// when no declaration is applied.
+    pub declared_references: &'a [Vec<(String, String)>],
 }
 
 /// Output of [`resolve`]: the edge set + forward/reverse indices +
@@ -184,6 +190,15 @@ pub(crate) fn resolve(ix: &Index<'_>) -> ResolveOutput {
             add(
                 Reference::authored(target_raw),
                 "references".to_string(),
+                false,
+            );
+        }
+        // Declared reference fields: like a body link, not an authored
+        // relationship (FR-026 source 4).
+        for (target_raw, edge_type) in ix.declared_references.get(slot).into_iter().flatten() {
+            add(
+                Reference::authored(target_raw.clone()),
+                edge_type.clone(),
                 false,
             );
         }
@@ -347,6 +362,41 @@ fn harvest_frontmatter(doc: &LoadedDocument) -> Vec<(String, String)> {
     rels.iter()
         .filter_map(crate::concept::relationship)
         .map(|(target, verb)| (target.to_string(), verb.to_string()))
+        .collect()
+}
+
+/// `(target, edge_type)` pairs from the frontmatter fields that the document's
+/// archetype (`type`) or object type (`object`) declares as reference fields
+/// through `body_extraction.emit_edges`. Read from the header tier, whether or
+/// not the DSL yields a record.
+#[implements("FR-026-AC-15")]
+pub(crate) fn declared_references(
+    doc: &LoadedDocument,
+    registry: &Registry,
+) -> Vec<(String, String)> {
+    let Some(fm) = doc.frontmatter() else {
+        return Vec::new();
+    };
+    ["type", "object"]
+        .into_iter()
+        .filter_map(|key| fm.get(key)?.as_str())
+        .filter_map(|name| {
+            registry
+                .archetype(name)?
+                .body_extraction()?
+                .emit_edges
+                .as_deref()
+        })
+        .flatten()
+        .filter_map(|emit| match &emit.target {
+            EdgeTarget::Locator(locator) => Some((frontmatter_targets(Some(fm), locator)?, emit)),
+            EdgeTarget::Static(_) => None,
+        })
+        .flat_map(|(targets, emit)| {
+            targets
+                .into_iter()
+                .map(|target| (target, emit.edge_type.clone()))
+        })
         .collect()
 }
 
@@ -574,6 +624,7 @@ mod tests {
             identities: &BTreeMap::new(),
             identity_mode: false,
             declared: &[None],
+            declared_references: &[],
         })
     }
 

@@ -1093,6 +1093,7 @@ fn compute_inner(
     if let Some(evidence) = &mut evidence {
         evidence.check_context(spec, model, root);
     }
+    let spec = &*spec.with_reference_fields(registry);
     let (mut report, minting_census, declared_ids) =
         reconcile(spec, model, graph, root, registry, evidence.as_ref());
     // CR-028: the criteria counts are computed here rather than inside
