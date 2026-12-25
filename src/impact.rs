@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::corpus::UnreadReason;
 #[cfg(feature = "rust-symbols")]
 use crate::symbols::descent::{descend, Below, Place};
+use crate::symbols::lines::Spans;
 use crate::symbols::{
     extract_file, is_ignored_go, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
     SymbolExtraction, SymbolKind,
@@ -519,16 +520,11 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
         || new_revision.is_none();
     if extraction_available {
         let graph = trace::bind(&local_extraction, input.traceability);
+        let spans = Spans::new(&local_extraction);
         let symbol_sources: Vec<(&Symbol, String)> = local_extraction
             .symbols
             .iter()
-            .map(|symbol| {
-                let source = local_extraction
-                    .source_of(&symbol.path)
-                    .map(|source| symbol.attached_source(source))
-                    .unwrap_or_default();
-                (symbol, source)
-            })
+            .map(|symbol| (symbol, spans.of(symbol).unwrap_or_default()))
             .collect();
         let test_sources: Vec<(&Symbol, String)> = symbol_sources
             .iter()
@@ -838,13 +834,14 @@ fn changed_json_items(
 #[implements("FR-099-AC-10")]
 fn rust_items(path: &str, source: &str) -> BTreeMap<String, String> {
     let extraction = extract_file(path, SourceLanguage::Rust, source);
+    let spans = Spans::new(&extraction);
     extraction
         .symbols
         .iter()
         .map(|symbol| {
             (
                 symbol.qualified_name.clone(),
-                symbol.attached_source(source),
+                spans.of(symbol).unwrap_or_default(),
             )
         })
         .collect()
@@ -2870,6 +2867,88 @@ mod tests {
                 value["kind"] == kind && value["symbol"] == symbol && value["side"] == side
             });
         assert!(found, "no {kind} finding naming {symbol} on {side}");
+    }
+
+    #[trace("FR-099-AC-8")]
+    #[test]
+    fn a_criterion_of_an_unread_requirement_is_unverifiable() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = model_with_implements_form(root.path());
+        let model = registry.traceability().unwrap();
+        let ids = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| (*id).to_owned())
+                .collect::<BTreeSet<_>>()
+        };
+        let kind = |link: &str, available: &[&str], unavailable: &[&str]| {
+            let base = snapshot("base", "");
+            let head = snapshot(
+                "head",
+                &format!("#[implements(\"{link}\")]\nfn changed() {{}}\n"),
+            );
+            let report = analyze(ImpactInput {
+                base: Some(&base),
+                head: Some(&head),
+                changes: &[FileChange {
+                    path: "src/lib.rs".into(),
+                    base: None,
+                    head: Some(LineRange { start: 1, end: 2 }),
+                }],
+                traceability: model,
+                available_spec_ids: &ids(available),
+                unavailable_spec_ids: &ids(unavailable),
+                caller_search_depth: None,
+            })
+            .unwrap();
+            report
+                .findings
+                .iter()
+                .map(|item| serde_json::to_value(item).unwrap())
+                .find(|value| value["trace_id"] == link)
+                .map(|value| value["kind"].as_str().unwrap().to_owned())
+        };
+
+        for link in ["FR-902-AC-1", "FR-902-CON-2", "StR-902-VC-1", "fr_902_ac_1"] {
+            let requirement = if link.starts_with("StR") {
+                "StR-902"
+            } else {
+                "FR-902"
+            };
+            assert_eq!(
+                kind(link, &[], &[requirement]).as_deref(),
+                Some("unavailable_specification"),
+                "{link}"
+            );
+        }
+        // The page of FR-902 was read and states no such criterion.
+        assert_eq!(
+            kind("FR-902-AC-9", &["FR-902", "FR-902-AC-1"], &["FR-903"]).as_deref(),
+            Some("unresolved_id")
+        );
+        assert_eq!(
+            kind("FR-902-AC-9", &["FR-902"], &["FR-902"]).as_deref(),
+            Some("unresolved_id")
+        );
+        // A page that could not be read is named by its file name.
+        for link in ["FR-902", "FR-902-AC-1"] {
+            assert_eq!(
+                kind(link, &[], &["FR-902-some-title"]).as_deref(),
+                Some("unavailable_specification"),
+                "{link}"
+            );
+        }
+        assert_eq!(
+            kind("FR-902-AC-9", &["FR-902"], &["FR-902-some-title"]).as_deref(),
+            Some("unresolved_id")
+        );
+        // Another requirement, and the same number in another repository, stay unresolved.
+        for link in ["FR-9020-AC-1", "FSpec-FR-902-AC-1"] {
+            assert_eq!(
+                kind(link, &[], &["FR-902"]).as_deref(),
+                Some("unresolved_id"),
+                "{link}"
+            );
+        }
     }
 
     #[trace("FR-099-AC-7")]

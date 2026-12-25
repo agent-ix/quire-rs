@@ -29,6 +29,7 @@ mod coverage_rollup;
 mod cross_repo;
 mod csharp_symbols;
 mod declaration_drop;
+mod declared_reference_fields;
 #[cfg(any(
     feature = "c-symbols",
     feature = "cpp-symbols",

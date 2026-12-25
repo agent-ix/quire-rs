@@ -1,0 +1,44 @@
+# FR-026-AC-15 fixture: `soup_record` declares its `serves` frontmatter list as
+# a reference field; nothing declares `supersedes`.
+name: traceability-declared-reference-fields
+version: 0.1.0
+description: A declared frontmatter reference field (quire-rs FR-026)
+artifact_types:
+- name: FR
+  defaults:
+    id_pattern: FR-{next:03d}
+- name: NFR
+  defaults:
+    id_pattern: NFR-{next:03d}
+object_types:
+- name: soup_record
+  body_extraction:
+    yield_pattern:
+      match: {}
+    emit_edges:
+    - type: references
+      target:
+        from: frontmatter_field
+        path: [serves]
+        required: false
+traceability:
+  design_relations: [soup-serves-requirement]
+  required_relations:
+  - name: soup-serves-requirement
+    from: soup_record
+    edges: [references]
+    to: [FR, NFR]
+    direction: outgoing
+    check: soup-serves-no-requirement
+  - name: fr-is-served
+    from: FR
+    edges: [references]
+    to: [soup_record]
+    direction: incoming
+    check: fr-unserved
+  - name: nfr-is-served
+    from: NFR
+    edges: [references]
+    to: [soup_record]
+    direction: incoming
+    check: nfr-unserved

@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::lean_bindings::LeanDeclaration;
+use super::lines::{LinesBefore, Spans};
+use super::owners::Owners;
 use super::{stable_id, SourceFile, Symbol, SymbolExtraction, SymbolKind};
 use crate::filament::{CoreGraphEdgeRef, CoreGraphNodeRef};
 use crate::traceability::{SourceLanguage, TraceMarkerForm, TraceabilityModel};
@@ -860,6 +862,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
     // in its file, so the same occurrence is read more than once.
     let mut production_ranges: Vec<(RangeInTraceTag, SymbolKind, usize)> = Vec::new();
 
+    let spans = Spans::new(extraction);
     for symbol in &extraction.symbols {
         graph.defined_in.push((
             symbol.id.clone(),
@@ -887,7 +890,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
             shell.bind_symbol(symbol, &mut graph);
             continue;
         }
-        let Some(source) = extraction.source_of(&symbol.path) else {
+        let Some(span) = spans.of(symbol) else {
             continue;
         };
         // A production symbol carries `implements`, an evidence symbol carries
@@ -899,7 +902,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
             // is: `bind_implements` only appends, so the delta is exactly "did
             // this production symbol carry a marker".
             let before = graph.implements.len();
-            let implements_ranges = bind_implements(symbol, source, model, &patterns, &mut graph);
+            let implements_ranges = bind_implements(symbol, &span, model, &patterns, &mut graph);
             production_ranges.extend(
                 implements_ranges
                     .into_iter()
@@ -913,7 +916,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
             // range inside it binds nothing either; it is reported like any
             // other (FR-051-AC-28).
             let (_, ranges) =
-                verifies_form_ids(symbol, source, model, &patterns, &mut BTreeSet::new());
+                verifies_form_ids(symbol, &span, model, &patterns, &mut BTreeSet::new());
             production_ranges.extend(
                 ranges
                     .into_iter()
@@ -928,7 +931,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         // ever appends to `verifies`, so the length delta is exactly "did this
         // candidate bind" — and the count stays correct if the binder grows
         // another form.
-        let generic_tags = generic_tags(symbol, source);
+        let generic_tags = generic_tags(symbol, &span);
         let generic_tag_locus = generic_tags.first().map(|tag| UnboundSymbol {
             path: tag.path.clone(),
             line: tag.line,
@@ -945,7 +948,7 @@ pub fn bind(extraction: &SymbolExtraction, model: &TraceabilityModel) -> SymbolG
         let ranges_before = graph.range_diagnostics.len();
         bind_symbol(
             symbol,
-            source,
+            &span,
             model,
             &patterns,
             &mut graph,
@@ -1188,12 +1191,20 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
     let pattern = generic_id_pattern();
     let mut mentions = Vec::new();
 
+    let mut symbols_by_path: BTreeMap<&str, Vec<&Symbol>> = BTreeMap::new();
+    for symbol in &extraction.symbols {
+        symbols_by_path
+            .entry(symbol.path.as_str())
+            .or_default()
+            .push(symbol);
+    }
+
     for file in &extraction.files {
-        let symbols_in_file: Vec<&Symbol> = extraction
-            .symbols
-            .iter()
-            .filter(|s| s.path == file.path)
-            .collect();
+        let mut owners = Owners::new(
+            symbols_by_path
+                .remove(file.path.as_str())
+                .unwrap_or_default(),
+        );
 
         for (idx, text) in file.source.lines().enumerate() {
             let line = idx + 1;
@@ -1211,7 +1222,7 @@ fn find_mentions(extraction: &SymbolExtraction, graph: &SymbolGraph) -> Vec<Ment
                     continue;
                 }
 
-                let owner = innermost_symbol_at(&symbols_in_file, line, matched.start() + 1);
+                let owner = owners.at(line, matched.start() + 1);
 
                 if let Some(symbol) = owner {
                     if claimed.contains(&(symbol.id.as_str(), normalized_trace_id(&trace_id))) {
@@ -1526,35 +1537,6 @@ fn python_docstring_lines(
     Some(first..=last)
 }
 
-/// The innermost symbol in `symbols` (already filtered to one file) whose
-/// span contains the token at `line` and `column`, or `None` when no symbol's
-/// span does.
-///
-/// The greatest first line wins, because the more deeply nested declaration
-/// starts later. At an equal first line the symbol of the whole file loses to
-/// everything and any other container loses to what it can hold. Two
-/// declarations on one line are told apart by the column.
-fn innermost_symbol_at<'a>(
-    symbols: &[&'a Symbol],
-    line: usize,
-    column: usize,
-) -> Option<&'a Symbol> {
-    symbols
-        .iter()
-        .filter(|s| first_attached_line(s) <= line && line <= s.end_line)
-        .max_by_key(|s| {
-            (
-                first_attached_line(s),
-                !is_file_symbol(s),
-                s.kind != super::SymbolKind::Container,
-                (s.line, s.column) <= (line, column),
-                s.line,
-                s.column,
-            )
-        })
-        .copied()
-}
-
 /// The first line of `symbol` with everything attached to it. The decorators of
 /// an exported TypeScript class stand above the span that extraction gives it.
 pub(crate) fn first_attached_line(symbol: &Symbol) -> usize {
@@ -1667,7 +1649,7 @@ fn without_unread_comments<'a>(
 /// name there: a name is not an annotation, so an id a title or identifier
 /// carries adds to no census count (CR-215, FR-050-AC-44).
 #[implements("FR-051-AC-19", "FR-051-AC-61")]
-fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
+fn generic_tags(symbol: &Symbol, span: &str) -> Vec<UnmatchedTag> {
     let pattern = generic_id_pattern();
     if reads_attached_nodes(symbol.language) {
         return symbol
@@ -1692,8 +1674,8 @@ fn generic_tags(symbol: &Symbol, source: &str) -> Vec<UnmatchedTag> {
     let count = symbol.line.saturating_sub(start).max(1);
     let name = symbol.bare_name();
     let mut tags = Vec::new();
-    for (index, text) in source.lines().enumerate().skip(start).take(count) {
-        let line = index + 1;
+    for (index, text) in span.lines().take(count).enumerate() {
+        let line = start + index + 1;
         let mut scanned = text.to_string();
         if line == symbol.line {
             for name in [symbol.qualified_name.as_str(), name] {
@@ -1751,7 +1733,7 @@ fn declared_forms(model: &TraceabilityModel, language: &str) -> Vec<String> {
 /// once per occurrence, against the innermost symbol that carries it.
 fn bind_implements(
     symbol: &Symbol,
-    source: &str,
+    span: &str,
     model: &TraceabilityModel,
     patterns: &CompiledTracePatterns,
     graph: &mut SymbolGraph,
@@ -1760,7 +1742,6 @@ fn bind_implements(
     if model.trace_tags.implements.is_empty() {
         return ranges;
     }
-    let span = symbol.attached_source(source);
     for marker in &model.trace_tags.implements {
         if marker.language != symbol.language {
             continue;
@@ -1825,10 +1806,11 @@ fn bind_implements(
                 .map(|comment| (comment.text.as_str(), comment.line))
                 .collect(),
             None | Some(crate::traceability::TraceMarkerSyntax::Comment) => {
-                vec![(span.as_str(), symbol.leading_line)]
+                vec![(span, symbol.leading_line)]
             }
         };
         for (candidate, line) in candidates {
+            let mut lines = LinesBefore::new(candidate);
             let mut partial = false;
             for caps in re.captures_iter(candidate) {
                 if marker.syntax.is_some()
@@ -1852,7 +1834,7 @@ fn bind_implements(
                 let Some(args) = caps.get(1) else { continue };
                 let mut bound_ids = Vec::new();
                 for trace_id in marker_ids(args.as_str()) {
-                    if let Some(mut range) = marker_range(symbol, candidate, &caps, &trace_id) {
+                    if let Some(mut range) = marker_range(symbol, &mut lines, &caps, &trace_id) {
                         range.line = line + range.line.saturating_sub(symbol.leading_line);
                         ranges.push(range);
                         continue;
@@ -1874,9 +1856,7 @@ fn bind_implements(
                 {
                     // The authored line of the ids, not of the match: a pattern
                     // opening with `^\s*` starts on a preceding blank line.
-                    let offset = caps
-                        .get(1)
-                        .map_or(0, |ids| candidate[..ids.start()].matches('\n').count());
+                    let offset = caps.get(1).map_or(0, |ids| lines.at(ids.start()));
                     graph.legacy_implements.push(LegacyImplementsUse {
                         path: symbol.path.clone(),
                         symbol: symbol.qualified_name.clone(),
@@ -2506,12 +2486,11 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
 #[implements("FR-051-AC-4", "FR-051-AC-61")]
 fn verifies_form_ids(
     symbol: &Symbol,
-    source: &str,
+    span: &str,
     model: &TraceabilityModel,
     patterns: &CompiledTracePatterns,
     comment_bound: &mut CommentBound,
 ) -> (Vec<(String, String)>, Vec<RangeInTraceTag>) {
-    let span = symbol.attached_source(source);
     let mut out = Vec::new();
     let mut ranges = Vec::new();
     for marker in &model.trace_tags.markers {
@@ -2522,8 +2501,9 @@ fn verifies_form_ids(
             continue;
         };
         let template_opens = writes_a_comment(marker, symbol.language);
-        for candidate in marker_candidates(symbol, marker, re, &span) {
+        for candidate in marker_candidates(symbol, marker, re, span) {
             let text = candidate.text.as_ref();
+            let mut lines = LinesBefore::new(text);
             for caps in candidate.matches(re, symbol.language, template_opens) {
                 if marker.syntax.is_some()
                     && !caps
@@ -2534,7 +2514,7 @@ fn verifies_form_ids(
                 }
                 let Some(args) = caps.get(1) else { continue };
                 for trace_id in marker_ids(args.as_str()) {
-                    if let Some(mut range) = marker_range(symbol, text, &caps, &trace_id) {
+                    if let Some(mut range) = marker_range(symbol, &mut lines, &caps, &trace_id) {
                         range.line =
                             candidate.line + range.line.saturating_sub(symbol.leading_line);
                         ranges.push(range);
@@ -2544,7 +2524,7 @@ fn verifies_form_ids(
                         let at = args.start() + args.as_str().find(&trace_id).unwrap_or(0);
                         comment_bound.insert((
                             symbol.path.clone(),
-                            candidate.line + text[..at].matches('\n').count(),
+                            candidate.line + lines.at(at),
                             normalized_trace_id(&trace_id),
                         ));
                     }
@@ -2816,7 +2796,7 @@ pub(crate) fn range_pattern() -> &'static Regex {
 /// the endpoints from.
 fn marker_range(
     symbol: &Symbol,
-    span: &str,
+    lines: &mut LinesBefore,
     caps: &regex::Captures<'_>,
     trace_id: &str,
 ) -> Option<RangeInTraceTag> {
@@ -2831,7 +2811,7 @@ fn marker_range(
     Some(RangeInTraceTag {
         path: symbol.path.clone(),
         symbol: symbol.qualified_name.clone(),
-        line: symbol.leading_line + span[..start].matches('\n').count(),
+        line: symbol.leading_line + lines.at(start),
         range_text: trace_id.to_string(),
     })
 }
@@ -2846,7 +2826,7 @@ fn range_occurrence(range: &RangeInTraceTag) -> RangeOccurrence {
 
 fn bind_symbol(
     symbol: &Symbol,
-    source: &str,
+    span: &str,
     model: &TraceabilityModel,
     patterns: &CompiledTracePatterns,
     graph: &mut SymbolGraph,
@@ -2855,7 +2835,7 @@ fn bind_symbol(
     // Every attachment of a trace id to this symbol, in discovery order. The id
     // is bound once no matter how many forms attached it (FR-051-AC-6).
     let mut attachments: BTreeMap<String, Vec<VerifiesRelation>> = BTreeMap::new();
-    let (forms, ranges) = verifies_form_ids(symbol, source, model, patterns, comment_bound);
+    let (forms, ranges) = verifies_form_ids(symbol, span, model, patterns, comment_bound);
     graph.range_diagnostics.extend(ranges);
     for (trace_id, form) in forms {
         attachments

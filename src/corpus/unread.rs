@@ -114,36 +114,34 @@ pub(crate) struct InputFault<'a> {
     pub(crate) path: &'a Path,
     pub(crate) reason: UnreadReason,
     pub(crate) message: String,
-    /// The id that a file without frontmatter states.
-    stated_id: Option<&'a str>,
+    /// The ids that a file without frontmatter states and no loaded document
+    /// has; empty for every other input.
+    stated_ids: &'a [String],
 }
 
 /// `None` for a diagnostic about a document that was read, and for a file that
 /// states no id and so was never meant as a document.
 #[implements("FR-024-AC-13", "FR-024-AC-14")]
 pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
-    let (path, reason, message, stated_id) = match diagnostic {
+    let (path, reason, message, stated_ids): (_, _, _, &[String]) = match diagnostic {
         Diagnostic::DocumentUnreadable { path, reason } => {
-            (path, UnreadReason::Unreadable, reason.clone(), None)
+            (path, UnreadReason::Unreadable, reason.clone(), &[])
         }
         Diagnostic::SearchPathMissing { path } => (
             path,
             UnreadReason::UnreadableDirectory,
             "the directory does not exist".to_string(),
-            None,
+            &[],
         ),
         Diagnostic::SearchPathNotADirectory { path } => (
             path,
             UnreadReason::UnreadableDirectory,
             "this is a file, not a directory".to_string(),
-            None,
+            &[],
         ),
-        Diagnostic::SearchPathUnreadable { path, reason } => (
-            path,
-            UnreadReason::UnreadableDirectory,
-            reason.clone(),
-            None,
-        ),
+        Diagnostic::SearchPathUnreadable { path, reason } => {
+            (path, UnreadReason::UnreadableDirectory, reason.clone(), &[])
+        }
         Diagnostic::DocumentWithoutFrontmatter {
             path,
             malformed: true,
@@ -154,20 +152,15 @@ pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
             "the frontmatter block is not a YAML mapping, is not closed, or does not begin on \
              the first line; the file was not loaded"
                 .to_string(),
-            None,
+            &[],
         ),
         Diagnostic::DocumentWithoutFrontmatter {
-            path,
-            stated_id: Some(id),
-            ..
+            path, stated_ids, ..
         } => (
             path,
             UnreadReason::NoFrontmatter,
-            format!(
-                "no frontmatter block, but the file states the id {id}, which no document that \
-                 was read has"
-            ),
-            Some(id.as_str()),
+            states_unheld(stated_ids.first()?),
+            stated_ids,
         ),
         _ => return None,
     };
@@ -175,8 +168,15 @@ pub(crate) fn unread_input(diagnostic: &Diagnostic) -> Option<InputFault<'_>> {
         path,
         reason,
         message,
-        stated_id,
+        stated_ids,
     })
+}
+
+fn states_unheld(id: &str) -> String {
+    format!(
+        "no frontmatter block, but the file states the id {id}, which no document that was read \
+         has"
+    )
 }
 
 impl Spec {
@@ -266,7 +266,14 @@ fn unread_inputs(
     view.load_diagnostics()
         .iter()
         .filter_map(unread_input)
-        .filter(|input| input.stated_id.is_none_or(|id| kinds.has(id)))
+        .filter_map(|mut input| {
+            // A file that states ids is named by the first whose kind counts.
+            if !input.stated_ids.is_empty() {
+                let id = input.stated_ids.iter().find(|id| kinds.has(id))?;
+                input.message = states_unheld(id);
+            }
+            Some(input)
+        })
         .map(|input| {
             let path = written(input.path);
             UnreadInput {
@@ -346,10 +353,17 @@ fn is_number(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The kinds of artifact id that a corpus uses, or `None` when it uses none: no
-/// module declares one and no loaded document has a numbered id. An id of another kind (`ISO-9001`, `RFC-2119`) in a file
-/// without frontmatter is only a name.
-struct IdKinds<'a>(Option<BTreeSet<&'a str>>);
+/// The kinds of id under which a standard is named.
+const STANDARD_KINDS: [&str; 5] = ["IEC", "IEEE", "ISO", "ISO-IEC", "RFC"];
+
+/// The kinds of artifact id that a corpus uses, from its modules and its loaded
+/// documents. Where it uses some, an id of another kind (`ISO-9001`,
+/// `RFC-2119`) in a file without frontmatter is only a name.
+struct IdKinds<'a> {
+    used: BTreeSet<&'a str>,
+    /// A document was loaded.
+    loaded: bool,
+}
 
 impl<'a> IdKinds<'a> {
     fn of(view: &'a Spec, registry: Option<&'a Registry>) -> Self {
@@ -358,21 +372,28 @@ impl<'a> IdKinds<'a> {
             .flat_map(Registry::active_archetypes)
             .filter_map(|archetype| pattern_kind(archetype.carry_over.id_pattern.as_deref()?))
             .collect();
+        let mut loaded = false;
         for document in view.documents() {
+            loaded = true;
             kinds.extend(id_kind(&document.id));
         }
-        Self((!kinds.is_empty()).then_some(kinds))
+        Self {
+            used: kinds,
+            loaded,
+        }
     }
 
     fn has(&self, id: &str) -> bool {
         let Some(kind) = id_kind(id) else {
             return false;
         };
-        match &self.0 {
-            Some(kinds) => kinds.contains(kind),
-            // `FR-2` and `StR-2` read as ids, `Step-2` as words.
-            None => kind.ends_with(|c: char| c.is_ascii_uppercase()),
+        if !self.used.is_empty() {
+            return self.used.contains(kind);
         }
+        // `FR-2` and `StR-2` read as ids, `Step-2` as words. With nothing
+        // loaded even a standard's name counts: the corpus is not empty.
+        kind.ends_with(|c: char| c.is_ascii_uppercase())
+            && !(self.loaded && STANDARD_KINDS.contains(&kind))
     }
 }
 
@@ -395,7 +416,7 @@ impl StatedId {
 }
 
 /// The id at the start of `text`, after any punctuation such as a backtick.
-fn leading_id(text: &str) -> Option<StatedId> {
+pub(crate) fn leading_id(text: &str) -> Option<StatedId> {
     let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
     let end = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
@@ -620,11 +641,27 @@ mod tests {
         for pattern in ["", "FR", "-{next}", "{id}-{next}", "{next:03d}"] {
             assert_eq!(pattern_kind(pattern), None, "{pattern}");
         }
-        // The corpus uses no kind at all: the shape decides.
-        let any = IdKinds(None);
-        assert!(any.has("StR-2"));
-        assert!(!any.has("Step-2"));
-        assert!(!any.has("FR"));
+        // The corpus uses no kind at all: the shape decides, and once a
+        // document was loaded the name of a standard is left out.
+        for loaded in [false, true] {
+            let any = IdKinds {
+                used: Default::default(),
+                loaded,
+            };
+            assert!(any.has("StR-2"));
+            assert!(any.has("SENSOR-1"));
+            assert!(!any.has("Step-2"));
+            assert!(!any.has("FR"));
+            for standard in [
+                "IEC-62443",
+                "IEEE-754",
+                "ISO-9001",
+                "ISO-IEC-27001",
+                "RFC-2119",
+            ] {
+                assert_eq!(any.has(standard), !loaded, "{standard}");
+            }
+        }
     }
 
     #[trace("FR-024-AC-13")]

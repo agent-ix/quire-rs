@@ -272,6 +272,7 @@ pub fn validate_bundle(
     document_root: &Path,
     reference_root: &Path,
 ) -> BundleReport {
+    let spec = &*spec.with_reference_fields(registry);
     let criteria = RelationContext::build(spec, registry, &[reference_root]);
     let mut report = dropped_declaration_report(registry);
     let part = validate_view(
@@ -334,6 +335,7 @@ pub fn validate_corpus(
         });
     }
     let mut report = dropped_declaration_report(registry);
+    let corpus = &*corpus.with_reference_fields(registry);
     let reference_roots: Vec<&Path> = roots.iter().map(|(_, reference)| *reference).collect();
     let criteria = RelationContext::build(corpus, registry, &reference_roots);
     for (member, (document_root, reference_root)) in roots.iter().enumerate() {
@@ -501,6 +503,22 @@ fn address_local_id(id: &str) -> Option<&str> {
     )
 }
 
+impl Spec {
+    /// The semantic bundle index corpus validation checks member `member`
+    /// against: the member's identity and own artifacts, plus every other
+    /// member's identity and artifact inventory (FR-085). `None` when
+    /// `member` is past the last member.
+    #[implements("FR-085-AC-29")]
+    pub fn member_semantic_index(
+        &self,
+        member: usize,
+        registry: &Registry,
+    ) -> Option<crate::semantic::BundleIndex> {
+        (member < self.member_count())
+            .then(|| semantic_index_of(&self.member_view(member), registry))
+    }
+}
+
 /// The semantic bundle index of one view (FR-070 Inputs): the view's own
 /// artifacts, plus every other member's identity and artifact inventory so a
 /// typed `ix://` reference into a sibling member resolves (FR-085). The one
@@ -508,7 +526,7 @@ fn address_local_id(id: &str) -> Option<&str> {
 /// relationship rows the acyclic check walks (FR-058).
 pub(crate) fn semantic_index_of(spec: &Spec, registry: &Registry) -> crate::semantic::BundleIndex {
     let mut index = crate::semantic::BundleIndex::from_documents(
-        spec.bundle_package().unwrap_or_default(),
+        spec.view_identity().unwrap_or_default(),
         spec.documents()
             .iter()
             .filter_map(|doc| Some((doc.frontmatter()?, doc.raw()))),
@@ -842,7 +860,7 @@ fn validate_edge_targets(
 
 /// Per-document checks: base concept contract + (Strict only) full
 /// archetype validation against a known type.
-#[implements("FR-038-AC-14", "FR-024-AC-22")]
+#[implements("FR-038-AC-14", "FR-024-AC-16", "FR-024-AC-22")]
 fn validate_concept(
     doc: &LoadedDocument,
     registry: &Registry,
@@ -854,6 +872,24 @@ fn validate_concept(
 ) {
     let ty = doc.concept_type().filter(|name| !name.is_empty());
     let artifact = ty.and_then(|name| registry.archetype(name));
+    // Trace targets and relations select by the exact name, so a type that
+    // finds its archetype only by ignoring case is passed over by them.
+    if let (Some(ty), Some(found)) = (ty, artifact) {
+        if found.name != ty {
+            report.bridged(
+                GrammarSeverity::Warning,
+                BundleFinding::bridged(
+                    "unknown-type",
+                    doc.path.clone(),
+                    format!(
+                        "the type `{ty}` differs from the archetype `{}` only in letter case, \
+                         so no declaration selects the document",
+                        found.name
+                    ),
+                ),
+            );
+        }
+    }
     // Strict validation of a known type performs the same checks in the
     // registry document path. Report each violation once.
     if posture == BundlePosture::Okf || artifact.is_none() {

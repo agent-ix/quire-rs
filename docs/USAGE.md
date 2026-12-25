@@ -330,6 +330,10 @@ title:
 A DSL may declare `emit_edges` to produce relationship edges as a side effect of extraction
 (see `ExtractionResult.edges`).
 
+A `target` that is a `frontmatter_field` locator also names a reference field of the corpus:
+every string of the field, scalar or list, is an edge from the document, as an `ix://` body link
+is (FR-026-AC-15). For example `target: { from: frontmatter_field, path: [serves] }`.
+
 ### Running extraction
 
 ```rust

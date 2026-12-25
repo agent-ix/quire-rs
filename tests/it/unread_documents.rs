@@ -385,9 +385,8 @@ fn each_unread_document_is_named_by_every_report() {
             .iter()
             .filter(|finding| finding.reason == reason && finding.path == dir.path().join(path))
             .count();
-        // Validation reads a document whatever its type is, and has its own
-        // finding for an unknown one.
-        if reason != "unknown-type" && named != 1 {
+        // A document without a type has the missing-`type` finding instead.
+        if name != "no type over an id of a known one" && named != 1 {
             wrong.push(format!("{name}: validate names it {named} time(s)"));
         }
         // A directory without permission would keep the tempdir alive.
@@ -1189,13 +1188,58 @@ fn without_an_id_pattern_the_loaded_documents_say_which_kinds_count() {
     let standard = ("spec/ISO-9001.md", "# ISO-9001\n");
     let lost = ("spec/FR-002.md", "# FR-002\n");
     assert_eq!(unread(&[loaded, standard, lost]), ["spec/FR-002.md"]);
+    // The first id a file states need not be the one whose kind counts.
+    let hashing = ("spec/SHA-256-hashing.md", "# FR-002: Hashing\n");
+    let rows = (
+        "spec/ISO-9001.md",
+        "# ISO-9001\n\n| FR-002-AC-1 | It holds |\n",
+    );
+    assert_eq!(
+        unread(&[loaded, hashing, rows]),
+        ["spec/ISO-9001.md", "spec/SHA-256-hashing.md"]
+    );
     // Nothing was read: there is no kind to compare with, and no silence.
     assert_eq!(unread(&[lost]), ["spec/FR-002.md"]);
+    assert_eq!(unread(&[standard]), ["spec/ISO-9001.md"]);
+    // Documents were read and none has a numbered id: only the name of a
+    // standard is left out.
+    let named = ("spec/pump.md", "---\nid: SENSOR\n---\n# Pump\n");
+    let page = ("spec/sensor.md", "# SENSOR-1\n");
+    assert_eq!(
+        unread(&[named, standard, lost, page]),
+        ["spec/FR-002.md", "spec/sensor.md"]
+    );
+}
+
+/// Validation finds the archetype in any letter case, so this is the one unread
+/// document that no other finding of a document's type names.
+#[trace("FR-024-AC-16")]
+#[test]
+fn validate_names_a_type_that_differs_only_in_letter_case() {
+    let cased = repository(|root| {
+        write(
+            root,
+            "spec/RULE-002.md",
+            LOST.replace("type: Rule", "type: rule"),
+        )
+    });
+    let exact = repository(|root| write(root, "spec/RULE-002.md", LOST));
+    for posture in [BundlePosture::Okf, BundlePosture::Strict] {
+        let named = |dir: &TempDir| {
+            validate_bundle_at(&dir.path().join("spec"), &registry(), posture)
+                .warnings
+                .iter()
+                .filter(|finding| finding.reason == "unknown-type")
+                .count()
+        };
+        assert_eq!(named(&cased), 1, "{posture:?}");
+        assert_eq!(named(&exact), 0, "{posture:?}");
+    }
 }
 
 /// A spec root that is not there, or is a file, was not read: no report over
 /// it is complete.
-#[trace("FR-024-AC-7", "FR-024-AC-17")]
+#[trace("FR-024-AC-7")]
 #[test]
 fn a_document_root_that_is_no_directory_is_unread() {
     let dir = TempDir::new().expect("tempdir");

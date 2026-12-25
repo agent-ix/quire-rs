@@ -660,6 +660,23 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
         gaps_of(load("# SENSOR-1\n\nThe sensor.\n")),
         [gap("spec/sensor.md")]
     );
+    // The first id a file states is of a kind that does not count, a later one
+    // is of a kind that does.
+    let numbered = "---\nid: FR-001\nobject: node\ntype: node\n---\n# First\n";
+    for (path, text) in [
+        ("spec/SHA-256-hashing.md", "# FR-002: Hashing\n"),
+        (
+            "spec/ISO-9001.md",
+            "# ISO-9001\n\n| FR-002-AC-1 | It holds |\n",
+        ),
+    ] {
+        let load = load_documents(vec![
+            (PathBuf::from("spec/historian.md"), target.to_owned()),
+            (PathBuf::from("spec/FR-001.md"), numbered.to_owned()),
+            (PathBuf::from(path), text.to_owned()),
+        ]);
+        assert_eq!(gaps_of(load), [gap(path)], "{path}");
+    }
     // A document of a type in the wrong letter case, and one with a relationship
     // that cannot be read.
     for (from, to) in [

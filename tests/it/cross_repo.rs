@@ -1151,3 +1151,31 @@ fn a_loop_of_relationship_rows_through_two_members_is_one_cycle() {
         "{hits:?}"
     );
 }
+
+#[trace("FR-085-AC-29")]
+#[test]
+fn a_members_semantic_index_names_itself_and_lists_the_other_members() {
+    let (a, b) = two_repo_fixture();
+    let corpus = corpus(&[(&a, "o/a"), (&b, "o/b")]);
+    let index = corpus
+        .member_semantic_index(0, &registry())
+        .expect("member 0 is loaded");
+
+    assert_eq!(index.package, "o/a");
+    let own: Vec<&str> = index.artifacts.iter().map(|x| x.id.as_str()).collect();
+    assert_eq!(own, ["REQ-001", "REQ-002", "REQ-003"]);
+    assert_eq!(index.corpus_members, ["o/b"]);
+    let imported: Vec<(&str, &str, Option<&str>)> = index
+        .imported_artifacts
+        .iter()
+        .map(|x| (x.package.as_str(), x.id.as_str(), x.object.as_deref()))
+        .collect();
+    assert_eq!(
+        imported,
+        [
+            ("o/b", "HAZ-001", Some("Haz")),
+            ("o/b", "NOTE-001", Some("Note")),
+        ]
+    );
+    assert!(corpus.member_semantic_index(2, &registry()).is_none());
+}

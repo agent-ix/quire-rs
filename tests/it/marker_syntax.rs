@@ -1071,7 +1071,7 @@ fn the_advisory_names_a_line_that_binds() {
 /// A form that spells the path reads a qualified attribute once, not once as
 /// written and once more in its short spelling.
 #[test]
-#[trace("FR-051-AC-6")]
+#[trace("FR-051-AC-82")]
 fn a_qualified_attribute_that_its_form_spells_is_read_once() {
     let markers = vec![form(
         "rust-qualified",
@@ -1093,7 +1093,7 @@ fn a_qualified_attribute_that_its_form_spells_is_read_once() {
 /// though its pattern starts at the word.
 #[cfg(feature = "ada-symbols")]
 #[test]
-#[trace("FR-051-AC-78")]
+#[trace("FR-051-AC-85")]
 fn an_ada_form_whose_template_writes_a_comment_binds_below_the_opener() {
     let markers = vec![json!({
         "name": "ada-line", "language": "ada",
@@ -1109,4 +1109,65 @@ fn an_ada_form_whose_template_writes_a_comment_binds_below_the_opener() {
     let graph = bind(&extraction, registry.traceability().unwrap());
     let bound: Vec<_> = graph.verifies.iter().map(|r| r.trace_id.as_str()).collect();
     assert_eq!(bound, ["FR-001-AC-1"]);
+}
+
+#[trace("FR-051-AC-76", "FR-051-AC-77")]
+#[test]
+fn a_typescript_list_or_template_literal_marker_binds_each_id() {
+    let cases: &[Case] = &[
+        (
+            "a lone template literal",
+            "it(\"t\", () => { trace(`FR-001-AC-1`); });\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "a template literal in a list",
+            "it(\"t\", () => { trace([`FR-001-AC-1`, \"FR-001-AC-2\"]); });\n",
+            &[("t", "FR-001-AC-1"), ("t", "FR-001-AC-2")],
+        ),
+        (
+            "a dotted name in a list",
+            "it(\"t\", () => { trace([Req.login, \"FR-001-AC-1\", /* c */ 2]); });\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+        (
+            "around the registration",
+            "trace(`FR-001-AC-1`)(it(\"t\", () => {}));\n",
+            &[("t", "FR-001-AC-1")],
+        ),
+    ];
+    assert_claims(open_forms, "tests/a.test.ts", cases);
+    let refused: &[Case] = &[
+        (
+            "an object in a list",
+            "it(\"t\", () => { trace([{ id: 1 }, \"FR-001-AC-1\"]); });\n",
+            &[],
+        ),
+        (
+            "a list in a list",
+            "it(\"t\", () => { trace([[\"FR-001-AC-1\"]]); });\n",
+            &[],
+        ),
+        (
+            "a substitution in a list",
+            "it(\"t\", () => { trace([`FR-${n}`, \"FR-001-AC-1\"]); });\n",
+            &[],
+        ),
+        (
+            "a cast",
+            "it(\"t\", () => { trace(\"FR-001-AC-1\" as Id); });\n",
+            &[],
+        ),
+        (
+            "a boolean",
+            "it(\"t\", () => { trace(\"FR-001-AC-1\", true); });\n",
+            &[],
+        ),
+        (
+            "a computed value",
+            "it(\"t\", () => { trace(\"FR-001\" + \"-AC-1\"); });\n",
+            &[],
+        ),
+    ];
+    assert_claims(open_forms, "tests/a.test.ts", refused);
 }

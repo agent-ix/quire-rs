@@ -7,6 +7,29 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Declared reference fields (PLAT-2916)
+
+- A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.
+- `emit_edges` reads each element of a frontmatter list; it dropped the list before. A whole-value `{{ … }}` marker is no target (FR-011-AC-19).
+
+### A criterion of an unread requirement (PLAT-2550)
+
+- `impact` reports a link to a criterion, such as `FR-902-AC-1`, as `unavailable_specification` when the id of its requirement is in `unavailable_spec_ids` and not in `available_spec_ids`. It was `unresolved_id` (FR-099-AC-8).
+
+### Large source files (PLAT-2763)
+
+- Extracting one file and binding its tags takes time in proportion to the size of the file. It grew with the square of the number of declarations in Rust, Python, TypeScript, JavaScript, C, C++ and shell files (FR-051-AC-112). `cargo bench --bench symbols` gives the times.
+
+### A member's semantic bundle index (PLAT-3052)
+
+- `Spec::member_semantic_index(member, registry)` returns the `BundleIndex` corpus validation checks that member against.
+
+### AP-201 follow-up review findings (PLAT-2550)
+
+- A TypeScript `trace` marker with a template literal, alone or in a list, or with a dotted name in a list, binds its ids.
+- `validate_bundle` warns `unknown-type` for a document whose `type` differs from an archetype's name only in letter case. A run that fails on warnings can newly fail.
+- Where documents are loaded, none has a numbered id and no `id_pattern` names a kind, a file without frontmatter such as `ISO-9001.md` (kind `IEC`, `IEEE`, `ISO`, `ISO-IEC` or `RFC`) is no longer unread; one that states another id, such as `FR-002` or `SENSOR-1`, still is.
+
 ### Unread inputs and trace markers: review findings (PLAT-2550, PLAT-2556)
 
 - With no `id_pattern`, only the kinds of the loaded documents make a file without frontmatter unread, so a page such as `ISO-9001.md` beside them is not one.
@@ -372,7 +395,7 @@ PLAT-2537).
 
 ### Changed
 
-- `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_id`, and
+- `Diagnostic::DocumentWithoutFrontmatter` has a third field, `stated_ids`, and
   `malformed` is true too for a block that is not closed or does not begin on the
   first line. `StrictCause` has two new variants, `UnreadDocuments` and
   `UnreadSources`, `AssuranceError` one, `InputsUnread`, and `InventoryCauseDetail`

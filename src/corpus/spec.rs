@@ -11,6 +11,7 @@
 //! resolution (FR-026) and the whole-spec query API (FR-027) are added
 //! by the `resolve`/`query` modules on top of this skeleton.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::Path;
@@ -18,10 +19,11 @@ use std::sync::Arc;
 
 use ix_trace_rs::implements;
 
-use crate::corpus::resolve::{ix_authority, resolve, Edge, Index};
+use crate::corpus::resolve::{declared_references, ix_authority, resolve, Edge, Index};
 use crate::corpus::walk::{load_repo, LoadedDocument, RepoLoad};
 use crate::corpus::ArtifactId;
 use crate::diagnostic::Diagnostic;
+use crate::registry::Registry;
 
 /// One repository supplied to a multi-repository corpus (FR-085): a loaded
 /// repository plus the `<org>/<repo>` identity the caller declares for it.
@@ -113,6 +115,9 @@ pub(crate) struct SpecInner {
     /// Frontmatter type → document slots. `BTreeMap` keeps `by_type`
     /// iteration deterministic (NFR-006).
     pub(crate) by_type: BTreeMap<String, Vec<usize>>,
+    /// Per document slot: the `(target, edge_type)` pairs of the declared
+    /// reference fields; empty when none are applied.
+    declared_references: Vec<Vec<(String, String)>>,
     /// Resolved + dangling reference edges (FR-026), grouped by source member.
     pub(crate) edges: Vec<Edge>,
     /// source slot → edge slots (includes dangling).
@@ -140,6 +145,7 @@ impl SpecInner {
             identities: &self.identities,
             identity_mode: declared.iter().any(Option::is_some),
             declared: &declared,
+            declared_references: &self.declared_references,
         });
         self.diagnostics.truncate(self.resolved_from);
         self.diagnostics.extend(resolved.diagnostics);
@@ -270,6 +276,7 @@ impl Spec {
             holders,
             identities,
             by_type,
+            declared_references: Vec::new(),
             edges: Vec::new(),
             outgoing: BTreeMap::new(),
             incoming: BTreeMap::new(),
@@ -309,6 +316,33 @@ impl Spec {
         Ok(Spec {
             inner: Arc::new(inner),
             scope: None,
+        })
+    }
+
+    /// This corpus resolved with the reference fields `registry` declares
+    /// (FR-026 source 4) as well as the sources every corpus reads. Borrowed
+    /// when the declarations add nothing. The registry-aware entry points apply
+    /// it themselves; a caller reading edges directly applies it first.
+    #[implements("FR-026-AC-16")]
+    pub fn with_reference_fields(&self, registry: &Registry) -> Cow<'_, Spec> {
+        let mut declared: Vec<Vec<(String, String)>> = self
+            .inner
+            .documents
+            .iter()
+            .map(|doc| declared_references(doc, registry))
+            .collect();
+        if declared.iter().all(Vec::is_empty) {
+            declared.clear();
+        }
+        if declared == self.inner.declared_references {
+            return Cow::Borrowed(self);
+        }
+        let mut inner = (*self.inner).clone();
+        inner.declared_references = declared;
+        inner.resolve_edges();
+        Cow::Owned(Spec {
+            inner: Arc::new(inner),
+            scope: self.scope,
         })
     }
 

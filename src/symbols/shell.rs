@@ -35,7 +35,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, MAX_SCOPES};
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
 
 /// What one `.sh` file yields.
 pub(crate) struct Parsed {
@@ -255,14 +255,15 @@ fn walk(
 }
 
 /// The contiguous own-line comment lines ending on the line just above `line`.
+#[implements("FR-051-AC-112")]
 fn block_above(comments: &[Comment], line: usize) -> Vec<SourceAttribute> {
     let mut block: Vec<SourceAttribute> = Vec::new();
     let mut expected = line.saturating_sub(1);
-    for comment in comments.iter().rev() {
-        if comment.attribute.line > expected || !comment.own_line {
-            continue;
-        }
-        if comment.attribute.line != expected || expected == 0 {
+    // Comments are in source order, so the block is the run just before `line`.
+    let end = comments.partition_point(|comment| comment.attribute.line < line);
+    for comment in comments[..end].iter().rev() {
+        steps::count(1);
+        if !comment.own_line || comment.attribute.line != expected {
             break;
         }
         block.push(comment.attribute.clone());
