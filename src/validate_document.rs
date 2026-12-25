@@ -1149,46 +1149,13 @@ fn frontmatter_id(doc: &QuireDocument) -> Option<&str> {
 /// The frontmatter `object:` value when present and a non-empty string.
 /// The archetype whose semantic module reads a document's sections: its
 /// frontmatter `object:` archetype, when that archetype's module has a
-/// `semantic` block (FR-072). Document validation and the relationship rows
-/// of [`relationship_rows`] both ask this.
+/// `semantic` block (FR-072).
 fn semantic_archetype<'r>(
     registry: &'r crate::Registry,
     doc: &QuireDocument,
 ) -> Option<(&'r CompiledArchetype, &'r crate::semantic::SemanticModule)> {
     let arch = registry.archetype(frontmatter_object(doc)?)?;
     Some((arch, registry.semantic_module(&arch.module)?))
-}
-
-/// The `## Relationships` rows of `doc_text` that resolve, as `(verb, target
-/// identity)` pairs in row order: the rows the semantic layer reads for the
-/// document's semantic archetype (FR-076), qualified under `bundle_package`
-/// and resolved against `bundle_index` exactly as document validation does.
-/// Empty when no semantic archetype reads the document. The acyclic check
-/// (FR-058) walks them, so a hierarchy authored in tables forms a graph as
-/// frontmatter edges do.
-pub(crate) fn relationship_rows(
-    registry: &crate::Registry,
-    doc_text: &str,
-    bundle_package: &str,
-    bundle_index: &crate::semantic::BundleIndex,
-) -> Vec<(String, String)> {
-    let doc = crate::parse_document(doc_text);
-    let Some((arch, module)) = semantic_archetype(registry, &doc) else {
-        return Vec::new();
-    };
-    let (ctx, _) = semantic_context(
-        registry,
-        arch,
-        module,
-        Some(bundle_package),
-        Some(bundle_index),
-    );
-    crate::semantic::relations::extract_relations(doc_text, &ctx)
-        .relations
-        .into_iter()
-        .flatten()
-        .map(|row| (row.decl.verb, row.decl.target))
-        .collect()
 }
 
 fn frontmatter_object(doc: &QuireDocument) -> Option<&str> {

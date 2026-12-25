@@ -24,18 +24,17 @@ use super::declared_tables::ExcludeSet;
 use super::relation_edges::{Match, RelationContext, RelationEdges};
 use ix_trace_rs::implements;
 
+use super::resolve::Edge;
 use super::spec::Spec;
-use super::validate::{pack, semantic_index_of, BundleFinding, BundleReport};
+use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
-use crate::ix_ref::IxRef;
 use crate::registry::Registry;
 use crate::traceability::{
-    first_exclusion, fold_selector_value, EdgeCondition, EdgeSide, EvaluationDate, Exclusion,
-    RelationDirection, RequiredRelation, WhereSelector,
+    first_exclusion, fold_selector_value, EvaluationDate, Exclusion, RelationDirection,
+    RequiredRelation, WhereSelector,
 };
-use crate::validate_document::relationship_rows;
 
 /// The `trace:` check token of a resolved edge whose target kind is outside a
 /// relation's `to` (FR-085).
@@ -105,7 +104,7 @@ pub(crate) fn validate_required_relations(
         }
     }
     for verb in &model.acyclic_edges {
-        check_acyclic(spec, registry, verb, &mut findings);
+        check_acyclic(spec, context.rows(), verb, &mut findings);
     }
 
     findings.sort();
@@ -348,7 +347,7 @@ fn check_relation(
 
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
 
-    for Obliged { slot, value } in obliged(spec, relation, root, model_exclude) {
+    for Obliged { slot, value } in obliged(spec, edges, relation, root, model_exclude) {
         let doc = spec.doc(slot);
         // The authored value is kept for the finding text (AC-20).
         let selected_value = value.and_then(serde_json::Value::as_str);
@@ -506,6 +505,7 @@ pub(crate) struct Obliged<'a> {
 /// three select the same population.
 pub(crate) fn obliged<'a>(
     spec: &'a Spec,
+    edges: &RelationEdges,
     relation: &RequiredRelation,
     root: &Path,
     model_exclude: &ExcludeSet,
@@ -522,7 +522,7 @@ pub(crate) fn obliged<'a>(
             },
             None => None,
         };
-        if !relation.when_any.is_empty() && !in_scope_by_edge(spec, slot, &relation.when_any) {
+        if !relation.when_any.is_empty() && !edges.holds_condition(slot) {
             continue;
         }
         if exclude.excludes(root, &doc.path) || model_exclude.excludes(root, &doc.path) {
@@ -624,27 +624,6 @@ fn sort_by_repo_then_id(spec: &Spec, slots: &mut Vec<usize>) {
     slots.dedup();
 }
 
-/// Whether any `when_any` condition holds for the document at `slot`: an edge
-/// of the condition's verb and direction to or from a resolved document of one
-/// of its `other` kinds. A dangling edge holds no condition.
-fn in_scope_by_edge(spec: &Spec, slot: usize, conditions: &[EdgeCondition]) -> bool {
-    let kind_is = |other: Option<usize>, kinds: &[String]| {
-        other
-            .and_then(|s| spec.doc(s).concept_type())
-            .is_some_and(|ty| kinds.iter().any(|k| k == ty))
-    };
-    conditions.iter().any(|c| match c.direction() {
-        EdgeSide::Incoming => spec
-            .edges_to(slot)
-            .iter()
-            .any(|e| e.edge_type == c.verb() && kind_is(Some(e.source_slot), c.other())),
-        EdgeSide::Outgoing => spec
-            .edges_from(slot)
-            .iter()
-            .any(|e| e.edge_type == c.verb() && kind_is(e.target_slot, c.other())),
-    })
-}
-
 /// Whether the document at the other end of an edge is an accepted kind.
 ///
 /// A **dangling** edge (`slot` is `None`) cannot satisfy a relation whose
@@ -721,7 +700,7 @@ pub(crate) fn rejected_by_to_where<'a>(
 #[implements("FR-058-AC-53")]
 fn check_acyclic(
     spec: &Spec,
-    registry: &Registry,
+    rows: &[Edge],
     verb: &str,
     out: &mut Vec<(PathBuf, String, String, String)>,
 ) {
@@ -743,11 +722,11 @@ fn check_acyclic(
     };
     let mut slots: BTreeMap<String, usize> = BTreeMap::new();
     let mut pairs: Vec<(String, String)> = Vec::new();
-    let frontmatter = spec.corpus_edges().iter().filter_map(|edge| {
+    let resolved = spec.corpus_edges().iter().chain(rows).filter_map(|edge| {
         let target = edge.target_slot.filter(|_| edge.edge_type == verb)?;
         Some((edge.source_slot, target))
     });
-    for (source, target) in frontmatter.chain(row_edges(spec, registry, verb)) {
+    for (source, target) in resolved {
         let (from, to) = (label(source), label(target));
         slots.insert(from.clone(), source);
         slots.insert(to.clone(), target);
@@ -795,49 +774,6 @@ fn check_acyclic(
             ),
         ));
     }
-}
-
-/// The `## Relationships` rows over `verb` across the whole corpus that
-/// resolve to a loaded document, as `(source slot, target slot)`.
-///
-/// Each row is read by the semantic layer exactly as document validation reads
-/// it (FR-076), under its member's identity and that member's bundle index, and
-/// its target identity is located with the lookup frontmatter edges use
-/// (`Spec::reference_member`). A member that declares no identity has no rows
-/// to read, as in validation (`no-bundle-package`). A row whose target names no
-/// loaded document leaves the corpus and cannot close a cycle.
-fn row_edges(spec: &Spec, registry: &Registry, verb: &str) -> Vec<(usize, usize)> {
-    let mut edges = Vec::new();
-    for member in 0..spec.member_count() {
-        let Some(package) = spec.member_identity(member) else {
-            continue;
-        };
-        let view = spec.member_view(member);
-        let mut index = None;
-        for slot in spec.member_slots(member) {
-            let raw = spec.doc(slot).raw();
-            // Only a document that spells the verb can hold a row over it.
-            if !raw.contains(verb) {
-                continue;
-            }
-            let index = index.get_or_insert_with(|| semantic_index_of(&view, registry));
-            for (row_verb, target) in relationship_rows(registry, raw, package, index) {
-                if row_verb != verb {
-                    continue;
-                }
-                let Some(id) = IxRef::parse(&target).map(|parsed| parsed.path().to_string()) else {
-                    continue;
-                };
-                let target_slot = spec
-                    .reference_member(member, &target)
-                    .and_then(|owner| spec.member_view(owner).slot_of(&id));
-                if let Some(target_slot) = target_slot {
-                    edges.push((slot, target_slot));
-                }
-            }
-        }
-    }
-    edges
 }
 
 /// The shortest cycle containing `start`, as ids in traversal order, or `None`.

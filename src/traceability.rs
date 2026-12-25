@@ -21,12 +21,17 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 mod endpoint_tests;
+mod field_limits;
 mod field_rules;
 mod flow_rules;
 mod prune;
 
-pub(crate) use endpoint_tests::first_exclusion;
+pub(crate) use endpoint_tests::{first_exclusion, parse_instant, Instant};
 pub use endpoint_tests::{DateError, EndpointCheck, EndpointTest, EvaluationDate, Exclusion};
+pub use field_limits::{
+    AddedAmount, Concerns, DurationUnit, FieldLimit, FieldPath, ItemTable, Limit, LinkAgreement,
+    RecordLink, RowOrder,
+};
 pub use field_rules::{
     CarriedField, ConsistencyRule, FieldConsistency, HopDirection, OrderFrom, RequiredField,
     ViaHop, VocabularyRule,
@@ -506,6 +511,17 @@ pub struct TraceabilityModel {
     /// Stated values that must be in a carried field's vocabulary (FR-091).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vocabulary: Vec<VocabularyRule>,
+    /// Stated amounts and times held to a limit (FR-107).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_limits: Vec<FieldLimit>,
+    /// Tables whose order follows the links between the records they list
+    /// (FR-108).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_order: Vec<RowOrder>,
+    /// Linked records that must concern the subject of the record linking to
+    /// them (FR-109).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub link_agreement: Vec<LinkAgreement>,
     /// Generic rules evaluated over authored fields and resolved relations (FR-096).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_rules: Vec<FlowRule>,
@@ -531,7 +547,7 @@ pub struct TraceabilityModel {
 
 /// The keys a `traceability:` section may hold. A key outside this set is a
 /// manifest written for a newer engine.
-pub(crate) const SECTION_KEYS: [&str; 22] = [
+pub(crate) const SECTION_KEYS: [&str; 25] = [
     "exclude",
     "source_exclude",
     "trace_targets",
@@ -550,6 +566,9 @@ pub(crate) const SECTION_KEYS: [&str; 22] = [
     "field_consistency",
     "required_fields",
     "vocabulary",
+    "field_limits",
+    "row_order",
+    "link_agreement",
     "flow_rules",
     "path_policies",
     "path_families",
@@ -2007,6 +2026,9 @@ impl TraceabilityModel {
             && self.field_consistency.is_empty()
             && self.required_fields.is_empty()
             && self.vocabulary.is_empty()
+            && self.field_limits.is_empty()
+            && self.row_order.is_empty()
+            && self.link_agreement.is_empty()
             && self.flow_rules.is_empty()
             && self.path_policies.is_empty()
             && self.path_families.is_empty()

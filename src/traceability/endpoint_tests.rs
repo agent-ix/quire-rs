@@ -94,9 +94,38 @@ impl fmt::Display for EvaluationDate {
 
 /// A point in time, UTC, ordered by seconds then nanoseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Instant {
+pub(crate) struct Instant {
     seconds: i64,
     nanos: u32,
+}
+
+impl Instant {
+    /// This time `seconds` later, or `None` when that is out of range.
+    pub(crate) fn later_by(self, seconds: u64) -> Option<Self> {
+        Some(Self {
+            seconds: self.seconds.checked_add(i64::try_from(seconds).ok()?)?,
+            nanos: self.nanos,
+        })
+    }
+}
+
+/// The RFC 3339 UTC form, with a fraction only when there is one.
+impl fmt::Display for Instant {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let day = EvaluationDate(self.seconds.div_euclid(SECONDS_PER_DAY));
+        let second = self.seconds.rem_euclid(SECONDS_PER_DAY);
+        write!(
+            f,
+            "{day}T{:02}:{:02}:{:02}",
+            second / 3600,
+            second / 60 % 60,
+            second % 60
+        )?;
+        if self.nanos != 0 {
+            write!(f, ".{:09}", self.nanos)?;
+        }
+        f.write_str("Z")
+    }
 }
 
 fn is_leap(year: i64) -> bool {
@@ -165,7 +194,7 @@ fn parse_date(text: &str) -> Option<EvaluationDate> {
 
 /// A calendar date (00:00:00 UTC of that day) or an RFC 3339 date-time with
 /// `Z` or a numeric offset.
-fn parse_instant(text: &str) -> Option<Instant> {
+pub(crate) fn parse_instant(text: &str) -> Option<Instant> {
     let date = parse_date(text.get(..10)?)?;
     let rest = text.as_bytes().get(10..)?;
     if rest.is_empty() {

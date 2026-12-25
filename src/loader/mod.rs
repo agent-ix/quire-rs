@@ -1965,6 +1965,23 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
                 merged.vocabulary.push(rule.clone());
             }
         }
+        // FR-107/FR-108/FR-109: entries of one name with different bodies were dropped
+        // as a conflict, so what is left under a name is identical.
+        for rule in &m.field_limits {
+            if !merged.field_limits.iter().any(|r| r.name == rule.name) {
+                merged.field_limits.push(rule.clone());
+            }
+        }
+        for rule in &m.row_order {
+            if !merged.row_order.iter().any(|r| r.name == rule.name) {
+                merged.row_order.push(rule.clone());
+            }
+        }
+        for rule in &m.link_agreement {
+            if !merged.link_agreement.iter().any(|r| r.name == rule.name) {
+                merged.link_agreement.push(rule.clone());
+            }
+        }
         // FR-096: flow declarations and their remediation vocabulary merge
         // first-wins by name, like the other named traceability entries.
         for rule in &m.flow_rules {

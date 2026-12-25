@@ -179,6 +179,43 @@ fn conflict(
     }
 }
 
+/// Drop every entry of `kind` whose name two modules declare with different
+/// bodies. Identical entries are one declaration.
+fn differing_bodies<T: PartialEq>(
+    modules: &[LoadedModule],
+    drops: &mut Vec<Drop>,
+    kind: DeclarationKind,
+    entries_of: impl Fn(&crate::traceability::TraceabilityModel) -> &Vec<T>,
+    name_of: impl Fn(&T) -> &str,
+) {
+    let mut named: BTreeMap<&str, Vec<(usize, &T)>> = BTreeMap::new();
+    for (index, module) in modules.iter().enumerate() {
+        for entry in entries_of(&module.traceability) {
+            named
+                .entry(name_of(entry))
+                .or_default()
+                .push((index, entry));
+        }
+    }
+    for (name, entries) in named {
+        if entries.iter().any(|(_, entry)| *entry != entries[0].1) {
+            let declaring = entries.iter().map(|(index, _)| *index).collect();
+            conflict(
+                modules,
+                drops,
+                kind,
+                name,
+                &declaring,
+                &declaring,
+                &format!(
+                    "{} entry '{name}' is declared with different bodies",
+                    kind.section()
+                ),
+            );
+        }
+    }
+}
+
 /// Conflicts between modules where no declaration can be chosen: every
 /// conflicting declaration is dropped.
 fn cross_module_conflicts(modules: &[LoadedModule]) -> Vec<Drop> {
@@ -231,6 +268,27 @@ fn cross_module_conflicts(modules: &[LoadedModule]) -> Vec<Drop> {
             );
         }
     }
+    differing_bodies(
+        modules,
+        &mut drops,
+        DeclarationKind::FieldLimit,
+        |model| &model.field_limits,
+        |rule| rule.name.as_str(),
+    );
+    differing_bodies(
+        modules,
+        &mut drops,
+        DeclarationKind::RowOrder,
+        |model| &model.row_order,
+        |rule| rule.name.as_str(),
+    );
+    differing_bodies(
+        modules,
+        &mut drops,
+        DeclarationKind::LinkAgreement,
+        |model| &model.link_agreement,
+        |rule| rule.name.as_str(),
+    );
     for (name, entries) in carried {
         if entries.iter().any(|(_, key)| *key != entries[0].1) {
             let declaring = entries.iter().map(|(index, _)| *index).collect();

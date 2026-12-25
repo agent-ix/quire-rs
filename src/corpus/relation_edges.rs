@@ -8,7 +8,9 @@
 //!   the opposite end, through the registry's inverse index (CR-416);
 //! * a dangling edge whose target is an acceptance-criterion id minted by one
 //!   document of the target's member is read as an edge to that document, with
-//!   the criterion id kept on the reading (CR-417).
+//!   the criterion id kept on the reading (CR-417);
+//! * a `## Relationships` row is read as an edge beside the frontmatter ones
+//!   (FR-058-AC-54, AC-55).
 //!
 //! Nothing here is engine knowledge: the verbs come from the relation, the
 //! counterparts from the inverse index, and the criterion ids from the trace
@@ -18,11 +20,128 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::declared_tables::{mint, ExcludeSet, ScanContext};
-use super::resolve::{Edge, Resolution};
-use super::spec::Spec;
+use ix_trace_rs::implements;
+
+use super::declared_tables::{
+    mint, plain_tables, trim_marks, ExcludeSet, ScanContext, ScannedRow, ScannedTable,
+};
+use super::resolve::{extract_target_id, is_single_reference, Edge, Resolution};
+use super::spec::{artifact_key, Spec};
+use super::walk::LoadedDocument;
 use crate::registry::Registry;
-use crate::traceability::{RelationDirection, RequiredRelation, TraceTarget};
+use crate::semantic::RELATIONSHIPS_TOKEN;
+use crate::traceability::{
+    Concerns, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation, SectionNames,
+    TraceTarget, TraceabilityModel,
+};
+
+/// The section whose rows state edges (FR-076).
+const RELATIONSHIPS_SECTION: &str = "Relationships";
+
+/// Whether any declaration of `model` reads edges by verb.
+fn reads_edges(model: &TraceabilityModel) -> bool {
+    !(model.required_relations.is_empty()
+        && model.acyclic_edges.is_empty()
+        && model.field_consistency.is_empty()
+        && model.field_limits.is_empty()
+        && model.row_order.is_empty()
+        && model.link_agreement.is_empty())
+}
+
+/// Whether the rows of `doc`'s `## Relationships` table state its links: its
+/// object type belongs to a semantic module that declares the mapping.
+fn states_rows(doc: &LoadedDocument, registry: &Registry) -> bool {
+    doc.frontmatter()
+        .and_then(|frontmatter| frontmatter.get("object")?.as_str())
+        .and_then(|object| registry.archetype(object))
+        .and_then(|archetype| registry.semantic_module(&archetype.module))
+        .is_some_and(|module| module.mappings.iter().any(|m| m == RELATIONSHIPS_TOKEN))
+}
+
+/// The rows of `doc`'s `## Relationships` tables, with the rows a blank line or
+/// a line of text has cut off from their table.
+fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<ScannedRow> {
+    let found = plain_tables(doc.body(), &doc.path, section);
+    let tables = found
+        .tables
+        .into_iter()
+        .flat_map(|(_, _, table)| match table {
+            ScannedTable::Table { rows, .. } => rows,
+            ScannedTable::NoTable => Vec::new(),
+        });
+    tables
+        .chain(found.unread.into_iter().filter_map(|unread| unread.row))
+        .collect()
+}
+
+/// The edges the corpus states as `## Relationships` rows. Each target is
+/// looked up as a frontmatter target is; whether the row is well formed is
+/// document validation's concern.
+#[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55")]
+fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
+    let section = SectionNames::from(RELATIONSHIPS_SECTION);
+    let mut edges = Vec::new();
+    for slot in (0..spec.member_count()).flat_map(|member| spec.member_slots(member)) {
+        let doc = spec.doc(slot);
+        // The raw text is searched first: most documents hold no such section,
+        // and reading one parses its body.
+        if !doc.raw().contains(RELATIONSHIPS_SECTION) || !states_rows(doc, registry) {
+            continue;
+        }
+        let member = spec.member_of(slot);
+        for row in relationship_rows(doc, &section) {
+            let cell = |column| trim_marks(row.cell_raw(column).unwrap_or_default());
+            let (verb, reference) = (cell("Verb"), cell("Target"));
+            if verb.is_empty() || reference.is_empty() {
+                continue;
+            }
+            // Anything but one reference is dangling under its whole text.
+            let single = is_single_reference(reference);
+            let target_slot = single
+                .then(|| spec.reference_slot(member, reference))
+                .flatten();
+            let target = if single {
+                extract_target_id(reference)
+            } else {
+                reference
+            };
+            edges.push(Edge {
+                source: artifact_key(doc),
+                target: target.to_string(),
+                edge_type: verb.to_string(),
+                resolution: if target_slot.is_some() {
+                    Resolution::Resolved
+                } else {
+                    Resolution::Dangling
+                },
+                authorities: Vec::new(),
+                source_repo: spec.member_identity(member).map(str::to_string),
+                target_repo: target_slot
+                    .and_then(|target| spec.member_identity(spec.member_of(target)))
+                    .map(str::to_string),
+                references: vec![reference.to_string()],
+                authored_relationship: true,
+                source_slot: slot,
+                target_slot,
+            });
+        }
+    }
+    edges
+}
+
+/// The edges a declaration reads: the corpus edge set and the edges stated as
+/// rows.
+#[derive(Clone, Copy)]
+struct Authored<'a> {
+    spec: &'a Spec,
+    rows: &'a [Edge],
+}
+
+impl<'a> Authored<'a> {
+    fn iter(self) -> impl Iterator<Item = &'a Edge> {
+        self.spec.corpus_edges().iter().chain(self.rows)
+    }
+}
 
 /// Who minted a criterion id within one member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +166,8 @@ impl CriterionIndex {
     /// Mint the criterion ids of every member of `spec`. `roots` holds each
     /// member's repository root in member order; a member without one reads
     /// the first.
-    pub(crate) fn build(spec: &Spec, registry: &Registry, roots: &[&Path]) -> Self {
+    fn build(authored: Authored<'_>, registry: &Registry, roots: &[&Path]) -> Self {
+        let spec = authored.spec;
         let Some(model) = registry.traceability() else {
             return Self::default();
         };
@@ -58,8 +178,7 @@ impl CriterionIndex {
             .filter_map(|name| model.target(name))
             .collect();
         // Only a dangling edge is ever read through a criterion id.
-        let any_dangling = spec
-            .corpus_edges()
+        let any_dangling = authored
             .iter()
             .any(|edge| edge.resolution == Resolution::Dangling);
         if targets.is_empty() || !any_dangling {
@@ -217,26 +336,67 @@ pub(crate) struct RelationEdges {
     readings: Vec<Reading>,
     by_source: BTreeMap<usize, Vec<usize>>,
     by_target: BTreeMap<usize, Vec<usize>>,
+    /// The documents some `when_any` condition of the relation holds for;
+    /// empty for a declaration without one.
+    in_scope: BTreeSet<usize>,
+}
+
+/// The documents some condition of a `when_any` holds for: an edge of the
+/// condition's verb and direction to or from a loaded document of one of its
+/// `other` kinds. A dangling edge holds no condition.
+fn in_scope(authored: Authored<'_>, conditions: &[EdgeCondition]) -> BTreeSet<usize> {
+    let mut slots = BTreeSet::new();
+    if conditions.is_empty() {
+        return slots;
+    }
+    let is_kind = |slot: usize, kinds: &[String]| {
+        let kind = authored.spec.doc(slot).concept_type();
+        kinds.iter().any(|name| Some(name.as_str()) == kind)
+    };
+    for edge in authored.iter() {
+        let Some(target) = edge.target_slot else {
+            continue;
+        };
+        for condition in conditions.iter().filter(|c| c.verb() == edge.edge_type) {
+            let (holder, other) = match condition.direction() {
+                EdgeSide::Incoming => (target, edge.source_slot),
+                EdgeSide::Outgoing => (edge.source_slot, target),
+            };
+            if is_kind(other, condition.other()) {
+                slots.insert(holder);
+            }
+        }
+    }
+    slots
 }
 
 impl RelationEdges {
-    pub(crate) fn new(
-        spec: &Spec,
+    fn new(
+        authored: Authored<'_>,
         registry: &Registry,
         criteria: &CriterionIndex,
         relation: &RequiredRelation,
     ) -> Self {
-        Self::over_verbs(spec, registry, criteria, &relation.edges)
+        Self {
+            in_scope: in_scope(authored, &relation.when_any),
+            ..Self::over_verbs(authored, registry, criteria, &relation.edges)
+        }
+    }
+
+    /// Whether a `when_any` condition of the relation holds for `slot`.
+    pub(crate) fn holds_condition(&self, slot: usize) -> bool {
+        self.in_scope.contains(&slot)
     }
 
     /// The edges that carry any of `verbs`, read in the orientation each is
     /// listed (the one reader behind a relation and a field-consistency hop).
-    pub(crate) fn over_verbs(
-        spec: &Spec,
+    fn over_verbs(
+        authored: Authored<'_>,
         registry: &Registry,
         criteria: &CriterionIndex,
         verbs: &[String],
     ) -> Self {
+        let spec = authored.spec;
         let inverse = registry.inverse_index();
         // A pair listed by both labels is read one way only, as its forward
         // verb: reading it both ways would count one edge between one pair
@@ -266,7 +426,7 @@ impl RelationEdges {
 
         type Key = (Option<usize>, Option<usize>, String, Option<String>);
         let mut merged: BTreeMap<Key, Reading> = BTreeMap::new();
-        for edge in spec.corpus_edges() {
+        for edge in authored.iter() {
             let Some(forms) = forms.get(edge.edge_type.as_str()) else {
                 continue;
             };
@@ -332,6 +492,7 @@ impl RelationEdges {
             readings,
             by_source,
             by_target,
+            in_scope: BTreeSet::new(),
         }
     }
 
@@ -369,12 +530,20 @@ impl RelationEdges {
 /// rather than per relation per member view.
 #[derive(Debug, Default)]
 pub(crate) struct RelationContext {
+    /// The edges stated as `## Relationships` rows (FR-058).
+    rows: Vec<Edge>,
     criteria: CriterionIndex,
     edges: BTreeMap<String, RelationEdges>,
     /// Resolved edge graph read by generic flow-rule paths (FR-096).
     pub(crate) flow_edges: super::flow_rules::FlowEdges,
     /// The hops of each `field_consistency` entry (FR-091), by entry name.
     hops: BTreeMap<String, FieldHops>,
+    /// The `link` of each `field_limits` entry that has one (FR-107).
+    limit_links: BTreeMap<String, RelationEdges>,
+    /// The `after` link of each `row_order` entry (FR-108).
+    order_links: BTreeMap<String, RelationEdges>,
+    /// The links of each `link_agreement` entry (FR-109).
+    agreement_links: BTreeMap<String, AgreementLinks>,
     /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
@@ -387,11 +556,26 @@ pub(crate) struct FieldHops {
     pub(crate) target: RelationEdges,
 }
 
+/// The edges a `link_agreement` entry reads. `reaches` is absent when the
+/// entry reads a table instead.
+#[derive(Debug)]
+pub(crate) struct AgreementLinks {
+    pub(crate) subject: RelationEdges,
+    pub(crate) link: RelationEdges,
+    pub(crate) reaches: Option<RelationEdges>,
+}
+
 impl RelationContext {
     /// Read every declared relation's edges. `roots` is each member's
     /// repository root, in member order.
     pub(crate) fn build(spec: &Spec, registry: &Registry, roots: &[&Path]) -> Self {
-        let criteria = CriterionIndex::build(spec, registry, roots);
+        let rows = if registry.traceability().is_some_and(reads_edges) {
+            row_edges(spec, registry)
+        } else {
+            Vec::new()
+        };
+        let authored = Authored { spec, rows: &rows };
+        let criteria = CriterionIndex::build(authored, registry, roots);
         let edges = registry
             .traceability()
             .map(|model| {
@@ -401,7 +585,7 @@ impl RelationContext {
                     .map(|relation| {
                         (
                             relation.name.clone(),
-                            RelationEdges::new(spec, registry, &criteria, relation),
+                            RelationEdges::new(authored, registry, &criteria, relation),
                         )
                     })
                     .collect()
@@ -415,13 +599,39 @@ impl RelationContext {
                     .iter()
                     .map(|rule| {
                         let via = rule.via.as_ref().map(|via| {
-                            RelationEdges::over_verbs(spec, registry, &criteria, &via.edges)
+                            RelationEdges::over_verbs(authored, registry, &criteria, &via.edges)
                         });
                         let target =
-                            RelationEdges::over_verbs(spec, registry, &criteria, &rule.edges);
+                            RelationEdges::over_verbs(authored, registry, &criteria, &rule.edges);
                         (rule.name.clone(), FieldHops { via, target })
                     })
                     .collect()
+            })
+            .unwrap_or_default();
+        let linked =
+            |edges: &[String]| RelationEdges::over_verbs(authored, registry, &criteria, edges);
+        let (limit_links, order_links, agreement_links) = registry
+            .traceability()
+            .map(|model| {
+                let limits = model.field_limits.iter().filter_map(|rule| {
+                    Some((rule.name.clone(), linked(&rule.link.as_ref()?.edges)))
+                });
+                let orders = model
+                    .row_order
+                    .iter()
+                    .map(|rule| (rule.name.clone(), linked(&rule.after.edges)));
+                let agreements = model.link_agreement.iter().map(|rule| {
+                    let links = AgreementLinks {
+                        subject: linked(&rule.subject.edges),
+                        link: linked(&rule.link.edges),
+                        reaches: match &rule.concerns {
+                            Concerns::Reaches(link) => Some(linked(&link.edges)),
+                            Concerns::Lists(_) => None,
+                        },
+                    };
+                    (rule.name.clone(), links)
+                });
+                (limits.collect(), orders.collect(), agreements.collect())
             })
             .unwrap_or_default();
         Self {
@@ -429,6 +639,10 @@ impl RelationContext {
             edges,
             flow_edges: super::flow_rules::FlowEdges::build(spec, registry),
             hops,
+            limit_links,
+            order_links,
+            agreement_links,
+            rows,
             evaluation_date: registry.evaluation_date(),
         }
     }
@@ -436,6 +650,26 @@ impl RelationContext {
     /// The hops of the `field_consistency` entry `name`.
     pub(crate) fn hops_for(&self, name: &str) -> Option<&FieldHops> {
         self.hops.get(name)
+    }
+
+    /// The edges of the `link` of the `field_limits` entry `name`.
+    pub(crate) fn limit_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.limit_links.get(name)
+    }
+
+    /// The edges of the `after` link of the `row_order` entry `name`.
+    pub(crate) fn order_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.order_links.get(name)
+    }
+
+    /// The links of the `link_agreement` entry `name`.
+    pub(crate) fn agreement_links(&self, name: &str) -> Option<&AgreementLinks> {
+        self.agreement_links.get(name)
+    }
+
+    /// The edges stated as `## Relationships` rows, across the whole corpus.
+    pub(crate) fn rows(&self) -> &[Edge] {
+        &self.rows
     }
 
     /// Whether every spelling of the dangling `edge` reads as an edge to a

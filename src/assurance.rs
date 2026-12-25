@@ -14,15 +14,14 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::corpus::declared_tables::ExcludeSet;
-use crate::corpus::required_relations::to_where_selects;
+use crate::corpus::relation_edges::RelationContext;
+use crate::corpus::required_relations::{is_satisfied, obliged};
 use crate::corpus::unread::require_all_read;
 use crate::corpus::{InputsUnread, Resolution, Spec, UnreadInput};
 use crate::diagnostic::Diagnostic;
 use crate::registry::Registry;
 use crate::symbols::trace::SymbolGraph;
 use crate::symbols::SymbolExtraction;
-use crate::traceability::RelationDirection;
-use crate::traceability::{first_exclusion, EvaluationDate};
 
 /// Published, hand-authored v1 contract.
 pub const ASSURANCE_V1_SCHEMA: &str = include_str!("../schemas/output/assurance-v1.schema.json");
@@ -755,14 +754,13 @@ fn project_relation_observations(
         return Ok(Vec::new());
     };
     let model_exclude = ExcludeSet::compile_validated(&model.exclude);
-    let on = registry.evaluation_date();
+    let context = RelationContext::build(spec, registry, &[root]);
     let mut observations = Vec::new();
     for relation in &model.required_relations {
-        let subjects: Vec<_> =
-            crate::corpus::required_relations::obliged(spec, relation, root, &model_exclude)
-                .into_iter()
-                .map(|obliged| spec.doc(obliged.slot))
-                .collect();
+        let Some(edges) = context.edges_for(relation) else {
+            continue;
+        };
+        let subjects = obliged(spec, edges, relation, root, &model_exclude);
         if subjects.is_empty() {
             observations.push(AssuranceRelationObservation {
                 declaration: relation.name.clone(),
@@ -772,11 +770,17 @@ fn project_relation_observations(
                 reason: None,
             });
         } else {
-            for subject in subjects {
+            for slot in subjects.into_iter().map(|obliged| obliged.slot) {
                 observations.push(AssuranceRelationObservation {
                     declaration: relation.name.clone(),
-                    subject: Some(subject.id.clone()),
-                    availability: if required_relation_satisfied(spec, relation, &subject.id, on) {
+                    subject: Some(spec.doc(slot).id.clone()),
+                    availability: if is_satisfied(
+                        spec,
+                        edges,
+                        relation,
+                        slot,
+                        context.evaluation_date,
+                    ) {
                         RelationAvailability::Available
                     } else {
                         RelationAvailability::Missing
@@ -804,53 +808,6 @@ fn project_relation_observations(
     });
     observations.dedup();
     Ok(observations)
-}
-
-fn required_relation_satisfied(
-    spec: &Spec,
-    relation: &crate::traceability::RequiredRelation,
-    subject: &str,
-    on: Option<EvaluationDate>,
-) -> bool {
-    let selected = |other: &str| {
-        relation.to_selector.as_ref().is_none_or(|selector| {
-            spec.by_id(other)
-                .is_some_and(|document| to_where_selects(document, selector))
-        })
-    };
-    // FR-105-AC-10: a dangling edge never passes `to_require`.
-    let required = |other: &str, resolution: Resolution| {
-        relation.to_require.is_empty()
-            || (resolution == Resolution::Resolved
-                && spec.by_id(other).is_some_and(|document| {
-                    first_exclusion(&relation.to_require, document.frontmatter(), on).is_none()
-                }))
-    };
-    let accepts = |other: &str, resolution: Resolution| {
-        (relation.to.is_empty()
-            || (resolution == Resolution::Resolved
-                && spec
-                    .by_id(other)
-                    .and_then(|document| document.concept_type())
-                    .is_some_and(|kind| relation.to.iter().any(|target| target == kind))))
-            && selected(other)
-            && required(other, resolution)
-    };
-    let outgoing = || {
-        spec.outgoing(subject).iter().any(|edge| {
-            relation.edges.contains(&edge.edge_type) && accepts(&edge.target, edge.resolution)
-        })
-    };
-    let incoming = || {
-        spec.referencing(subject).iter().any(|edge| {
-            relation.edges.contains(&edge.edge_type) && accepts(&edge.source, Resolution::Resolved)
-        })
-    };
-    match relation.direction {
-        RelationDirection::Outgoing => outgoing(),
-        RelationDirection::Incoming => incoming(),
-        RelationDirection::Either => outgoing() || incoming(),
-    }
 }
 
 fn symbol_locator(path: &str, line: usize) -> Result<AssuranceLocator, AssuranceError> {

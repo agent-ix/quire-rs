@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use super::field_limits::{check_field_limit, check_link_agreement, check_row_order};
 use super::field_rules::{
     check_carried_field, check_field_consistency, check_required_field, check_vocabulary_rule,
 };
@@ -62,6 +63,12 @@ pub enum DeclarationKind {
     RequiredField,
     /// One `vocabulary` entry.
     Vocabulary,
+    /// One `field_limits` entry.
+    FieldLimit,
+    /// One `row_order` entry.
+    RowOrder,
+    /// One `link_agreement` entry.
+    LinkAgreement,
     /// One `flow_rules` entry.
     FlowRule,
     /// One traceability table assertion.
@@ -110,6 +117,9 @@ impl DeclarationKind {
             Self::FieldConsistency => "field_consistency",
             Self::RequiredField => "required_field",
             Self::Vocabulary => "vocabulary",
+            Self::FieldLimit => "field_limit",
+            Self::RowOrder => "row_order",
+            Self::LinkAgreement => "link_agreement",
             Self::FlowRule => "flow_rule",
             Self::TableAssertion => "table_assertion",
             Self::Remediation => "remediation",
@@ -141,6 +151,9 @@ impl DeclarationKind {
             Self::FieldConsistency => "field_consistency",
             Self::RequiredField => "required_fields",
             Self::Vocabulary => "vocabulary",
+            Self::FieldLimit => "field_limits",
+            Self::RowOrder => "row_order",
+            Self::LinkAgreement => "link_agreement",
             Self::FlowRule => "flow_rules",
             Self::TableAssertion => "table_assertions",
             Self::Remediation => "remediations",
@@ -529,6 +542,30 @@ impl TraceabilityModel {
             check_vocabulary_rule,
             &mut out,
         );
+        self.field_limits = screen(
+            DeclarationKind::FieldLimit,
+            std::mem::take(&mut self.field_limits),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_field_limit,
+            &mut out,
+        );
+        self.row_order = screen(
+            DeclarationKind::RowOrder,
+            std::mem::take(&mut self.row_order),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_row_order,
+            &mut out,
+        );
+        self.link_agreement = screen(
+            DeclarationKind::LinkAgreement,
+            std::mem::take(&mut self.link_agreement),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_link_agreement,
+            &mut out,
+        );
         self.flow_rules = screen(
             DeclarationKind::FlowRule,
             std::mem::take(&mut self.flow_rules),
@@ -717,6 +754,9 @@ impl TraceabilityModel {
             K::FieldConsistency => self.field_consistency.retain(|d| d.name != item),
             K::RequiredField => self.required_fields.retain(|d| d.name != item),
             K::Vocabulary => self.vocabulary.retain(|d| d.name != item),
+            K::FieldLimit => self.field_limits.retain(|d| d.name != item),
+            K::RowOrder => self.row_order.retain(|d| d.name != item),
+            K::LinkAgreement => self.link_agreement.retain(|d| d.name != item),
             K::FlowRule => self.flow_rules.retain(|d| d.name != item),
             K::TableAssertion => self.table_assertions.retain(|d| d.name() != item),
             K::Remediation => self.remediations.retain(|d| d.name != item),

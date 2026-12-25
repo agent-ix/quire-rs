@@ -73,14 +73,38 @@ transitively refines itself states nothing, and no per-document check can see it
 is a property of the graph. Each cycle SHALL be reported **once**, keyed on its smallest member, so
 a three-node cycle is one finding rather than three.
 
-The graph the check walks is every edge over the verb, however it is authored. Frontmatter edges
-and the `## Relationships` rows a semantic archetype reads (FR-076) are one graph: a hierarchy
-authored as typed rows, such as units naming their parent unit, SHALL be checked as a hierarchy
-authored in frontmatter is. A row counts as an edge once it resolves exactly as document validation
-resolves it, including a target in another corpus member (FR-085); a row that does not resolve
-leaves the corpus and closes no cycle. Rows are read in every posture, as frontmatter edges are, so
-the check does not depend on `--strict`. A cycle through two repositories is reported once, its
+The graph the check walks is every edge over the verb, however it is authored ([Edges authored as
+rows](#edges-authored-as-rows)), so a hierarchy authored as typed rows, such as units naming their
+parent unit, SHALL be checked as a hierarchy authored in frontmatter is. A row whose target is not
+loaded leaves the corpus and closes no cycle. A cycle through two repositories is reported once, its
 path naming each node by repository.
+
+### Edges authored as rows
+
+A module can have a document state its links as rows of its `## Relationships` table (FR-076) and refuse
+the same link in frontmatter. A declaration that read frontmatter alone would report such a document as
+having no link, or find nothing to check. So every declaration that names verbs SHALL read both forms as
+one set of edges: `required_relations` with its `when_any`, `acyclic_edges`, the hops of
+[FR-091](./FR-091-ordered-field-consistency.md) and the links of [FR-107](./FR-107-field-limits.md),
+[FR-108](./FR-108-row-order.md) and [FR-109](./FR-109-link-agreement.md). The
+[FR-084](./FR-084-two-way-relation-coverage-report.md) report and the FR-068 assurance availability read
+the same set.
+
+- Rows are read from a document whose object type belongs to a semantic module that declares the
+  `relationships` mapping, in every posture. A table of any other document states no edge.
+- A row is an edge from its document, over its `Verb`, to its `Target`, looked up as a frontmatter target
+  is, in another corpus member too (FR-085). A `Target` that names no loaded document is a dangling edge.
+- Whether the row is well formed, and its target of an allowed kind, is what document validation
+  reports; the edge is read either way, as a frontmatter edge is. A row with a blank `Verb` or `Target`
+  states no edge.
+- A `Target` is one bare id or one `ix://` address. Anything else, such as two addresses or a web
+  address, is a dangling edge under the whole text.
+- Headers, `Verb` and `Target` are read without code and emphasis marks. A row that a blank line or a line
+  of text has cut off from its table is read under that table's columns.
+- One link stated in both forms is one edge.
+
+The corpus edge set of [FR-026](./FR-026-intra-spec-reference-resolution.md) and the facts of
+`flow_rules` ([FR-096](./FR-096-flow-rules.md)) are unchanged and hold no row.
 
 ### Narrowing the obligation by a field value
 
@@ -490,6 +514,8 @@ case that needs no help.
 | FR-058-AC-51 | A relation with `to_where` whose obliged document has only a rejected counterpart yields a finding naming `to_where`, the field, the accepted values, and each rejected counterpart with its value (`pre_control`, or `absent`), under `incoming` and `either`; a relation without `to_where` is byte-identical. | Test |
 | FR-058-AC-52 | The FR-084 row `linked` and the FR-068 assurance availability honour `to_where` exactly as the finding does, so a row is never `covered` without a link nor `Available` where the finding reports; with `to: []` and `to_where`, an uncovered row lists no dangling link. | Test |
 | FR-058-AC-53 | A loop of `## Relationships` rows over a verb in `acyclic_edges`, inside one repository or through two, is reported once as `cyclic-<verb>` with its path; the loop is reported under the OKF posture as under strict; the same rows as a tree, or a loop broken by a row that does not resolve, report nothing. | Test |
+| FR-058-AC-54 | A document whose only link is a `## Relationships` row satisfies a `required_relations` entry over the row's verb, under `outgoing` for the row's document and under `incoming` for its target, in one repository and through two; without the row, or with its target not loaded, it is reported. The FR-084 row is `covered` and the FR-068 availability `Available` exactly when there is no finding. A row over the verb of a `when_any` condition puts its document in scope. | Test |
+| FR-058-AC-55 | A hop or link of `field_consistency`, `field_limits`, `row_order` and `link_agreement` authored as a row is followed as one in frontmatter is, a row whose target is not loaded is reported where a dangling edge is, and a link stated in both forms yields one finding. The same table in a document of a module without the `relationships` mapping states no edge. | Test |
 
 ## Constraints
 

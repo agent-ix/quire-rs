@@ -724,7 +724,7 @@ impl Context<'_> {
         };
         for (member, input) in self.members.iter().enumerate() {
             let view = self.corpus.member_view(member);
-            for obliged in obliged(&view, relation, input.root, model_exclude) {
+            for obliged in obliged(&view, edges, relation, input.root, model_exclude) {
                 rows.push(self.row(relation, edges, obliged.slot, obliged.value, records));
             }
         }

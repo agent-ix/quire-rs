@@ -1,10 +1,15 @@
-//! Carried fields and field-value rules (FR-090, FR-091).
+//! Carried fields and field-value rules (FR-090, FR-091, FR-107, FR-108, FR-109).
 //!
-//! Four declarations, all module data. This file holds no archetype, field,
+//! Seven declarations, all module data; the limits, row orders and link agreements
+//! are evaluated in [`limits`], [`row_order`] and [`agreement`]. This file holds no archetype, field,
 //! verb, rank or value: each is read from the declaring module's manifest, and
 //! the rank order of a value is the position in an `enum` of a frontmatter
 //! schema (as FR-059 reads a vocabulary). It reports; it never assigns, fills
 //! in, suggests or writes a value.
+
+mod agreement;
+mod limits;
+mod row_order;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +17,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::declared_tables::ExcludeSet;
-use super::relation_edges::RelationContext;
+use super::relation_edges::{RelationContext, RelationEdges};
 use super::spec::Spec;
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
@@ -20,8 +25,8 @@ use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{
-    fold_selector_value, FieldConsistency, RequiredField, TraceabilityModel, VocabularyRule,
-    WhereSelector,
+    fold_selector_value, FieldConsistency, RecordLink, RequiredField, TraceabilityModel,
+    VocabularyRule, WhereSelector,
 };
 
 /// The `trace:` check token of a stated value outside its ranking `enum`.
@@ -82,13 +87,14 @@ pub(crate) fn carried_vocabulary(registry: &Registry) -> CarriedVocabulary {
 
 /// One finding before routing. The field order is the report order
 /// (FR-091): `check`, `from` document path, lowest `via` id, target id, all
-/// lexical, so it does not depend on the order documents were read.
+/// lexical, then line, so it does not depend on the order documents were read.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Found {
     check: String,
     path: PathBuf,
     via: String,
     target: String,
+    line: Option<usize>,
     message: String,
 }
 
@@ -103,11 +109,11 @@ struct Run<'a> {
     found: Vec<Found>,
 }
 
-/// Implements: FR-090, FR-091
-/// Check the declared carried fields, field consistency, required fields and
-/// vocabulary rules.
+/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109
+/// Check the declared carried fields, field consistency, required fields,
+/// vocabulary rules, field limits, row orders and link agreements.
 ///
-/// A no-op when the module declares none of the four (FR-091-AC-6), so a module
+/// A no-op when the module declares none of them (FR-091-AC-6), so a module
 /// that has not adopted them sees byte-identical output. Every finding is
 /// advisory unless the FR-057 registry says otherwise.
 pub(crate) fn validate_field_rules(
@@ -124,6 +130,9 @@ pub(crate) fn validate_field_rules(
         && model.field_consistency.is_empty()
         && model.required_fields.is_empty()
         && model.vocabulary.is_empty()
+        && model.field_limits.is_empty()
+        && model.row_order.is_empty()
+        && model.link_agreement.is_empty()
     {
         return;
     }
@@ -153,6 +162,19 @@ pub(crate) fn validate_field_rules(
         run.check_vocabulary_is_live(model, rule);
         run.vocabulary(rule);
     }
+    for rule in &model.field_limits {
+        run.check_limit_is_live(rule);
+        run.field_limit(rule);
+    }
+    for rule in &model.row_order {
+        let problems = run.undeclared(rule.from.iter().chain(&rule.after.to));
+        run.report_problems("row_order", &rule.name, problems);
+        run.row_order(rule);
+    }
+    for rule in &model.link_agreement {
+        run.check_agreement_is_live(rule);
+        run.link_agreement(rule);
+    }
 
     run.found.sort();
     run.found.dedup();
@@ -161,7 +183,8 @@ pub(crate) fn validate_field_rules(
         report.route(
             severity,
             GrammarSeverity::Warning,
-            BundleFinding::in_pack(pack::TRACE, found.check, found.path, found.message),
+            BundleFinding::in_pack(pack::TRACE, found.check, found.path, found.message)
+                .at_line(found.line),
         );
     }
 }
@@ -210,6 +233,17 @@ fn standing(doc: &LoadedDocument, key: &str, order: &[String]) -> Standing {
     }
 }
 
+/// What one record links to through a [`RecordLink`].
+#[derive(Default)]
+struct Linked {
+    /// The records reached, of the link's archetypes, each once.
+    slots: BTreeSet<usize>,
+    /// The targets of dangling edges, as authored.
+    dangling: BTreeSet<String>,
+    /// What a table of the record holds that is not read.
+    unread: BTreeSet<String>,
+}
+
 /// The distinct names, sorted.
 fn sorted(names: &[String]) -> Vec<&str> {
     names
@@ -227,6 +261,7 @@ impl Run<'_> {
             path: self.root.to_path_buf(),
             via: String::new(),
             target: String::new(),
+            line: None,
             message,
         });
     }
@@ -241,6 +276,42 @@ impl Run<'_> {
             }
             _ => id.clone(),
         }
+    }
+
+    /// What the record at `slot` reaches through `link`. An edge to a record of
+    /// another archetype reaches nothing; a dangling one is kept apart.
+    fn linked(&self, link: &RecordLink, edges: &RelationEdges, slot: usize) -> Linked {
+        let mut out = Linked::default();
+        for found in edges.matches(link.direction.as_relation(), slot) {
+            match found.counterpart {
+                Some(target) if self.is_kind(target, &link.to) => {
+                    out.slots.insert(target);
+                }
+                Some(_) => {}
+                None => {
+                    let authored = &found.reading.authored;
+                    let reference = found.reading.reference.as_ref().unwrap_or(authored);
+                    out.dangling.insert(reference.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `selector` selects `doc` (FR-058-AC-12); without one every
+    /// document is selected.
+    fn selects(selector: Option<&WhereSelector>, doc: &LoadedDocument) -> bool {
+        selector.is_none_or(|selector| {
+            doc.frontmatter()
+                .and_then(|frontmatter| frontmatter.get(selector.field()))
+                .is_some_and(|value| selector.selects(value))
+        })
+    }
+
+    /// Whether the document at `slot` is of one of `archetypes`.
+    fn is_kind(&self, slot: usize, archetypes: &[String]) -> bool {
+        let kind = self.spec.doc(slot).concept_type();
+        archetypes.iter().any(|name| Some(name.as_str()) == kind)
     }
 
     /// Slots of the documents of `archetypes` this view sees, minus the
@@ -480,6 +551,7 @@ impl Run<'_> {
             path: doc.path.clone(),
             via: String::new(),
             target: doc.id.clone(),
+            line: None,
             message: format!(
                 "'{}' states {field} '{value}', which is outside the enum '{owner}' ranks by, so \
                  it is not compared",
@@ -545,6 +617,7 @@ impl Run<'_> {
                     path: from.path.clone(),
                     via: via_ids.first().cloned().unwrap_or_default(),
                     target: target_id.clone(),
+                    line: None,
                     message: format!(
                         "'{}' states {} '{from_value}', below {} '{to_value}' stated by \
                          '{target_id}'{through} — declared by '{}'",
@@ -578,6 +651,7 @@ impl Run<'_> {
                     path: doc.path.clone(),
                     via: String::new(),
                     target: doc.id.clone(),
+                    line: None,
                     message: format!(
                         "'{}' states no `{}` — declared by '{}'",
                         doc.id, rule.field, rule.name
@@ -608,6 +682,7 @@ impl Run<'_> {
                 path: doc.path.clone(),
                 via: String::new(),
                 target: doc.id.clone(),
+                line: None,
                 message: format!(
                     "'{}' states {} '{}', which is not in the carried vocabulary of '{}' [{}] — \
                      declared by '{}'",
