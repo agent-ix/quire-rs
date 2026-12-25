@@ -492,6 +492,7 @@ fn tc906_an_unexecutable_relation_is_rejected_at_load() {
         exclude: vec![],
         selector: None,
         to_selector: None,
+        to_require: vec![],
         when_any: vec![],
         record_keys: None,
     };
@@ -567,6 +568,7 @@ fn tc907_duplicate_relation_names_with_different_bodies_are_dropped() {
         exclude: vec![],
         selector: None,
         to_selector: None,
+        to_require: vec![],
         when_any: vec![],
         record_keys: None,
     };

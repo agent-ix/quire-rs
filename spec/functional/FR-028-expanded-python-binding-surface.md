@@ -64,7 +64,7 @@ For service/parser runtimes, the module SHALL expose `ExtractionContext`:
 The module SHALL expose:
 
 - `QuireBaseError(Exception)` — base class.
-- `QuireValidationError(QuireBaseError)` — `SchemaViolation`, `MissingField`.
+- `QuireValidationError(QuireBaseError)` — `SchemaViolation`, `MissingField`, `AmbiguousTarget`.
 - `QuireSchemaError(QuireBaseError)` — `UnknownArchetype`, `ArchetypeCollision`, `ModuleCollision`, `ArchetypeLoadError`, `ManifestError`, `InvalidSearchPath`, schema read / compile failures.
 - `QuireParseError(QuireBaseError)` — `DslValidationError` and "no body_extraction DSL" sentinel.
 

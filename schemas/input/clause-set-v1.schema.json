@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "clause-set-v1",
+  "description": "The members a clause-set file may hold, at every level (FR-073). Values of members the engine reads are checked by the engine; the types of the others are checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": true,
+    "authority": true,
+    "id": true,
+    "title": true,
+    "version": true,
+    "rights": { "$ref": "#/$defs/rights" },
+    "source": { "$ref": "#/$defs/source" },
+    "classificationDimensions": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/dimension" }
+    },
+    "outputCatalog": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/output" }
+    },
+    "clauses": { "type": "array", "items": { "$ref": "#/$defs/clause" } },
+    "crosswalks": { "type": "array", "items": { "$ref": "#/$defs/crosswalk" } },
+
+    "scope": { "$ref": "#/$defs/scope" },
+    "labels": { "$ref": "#/$defs/stringMap" },
+    "verification": { "$ref": "#/$defs/verification" },
+    "reportingObligationSchema": { "type": "string" },
+    "applicabilitySources": { "$ref": "#/$defs/sourceRecords" },
+    "crosswalkSources": { "$ref": "#/$defs/sourceRecords" },
+    "forceSources": { "$ref": "#/$defs/sourceRecords" },
+    "levelSources": { "$ref": "#/$defs/sourceRecords" },
+    "numberSources": { "$ref": "#/$defs/sourceRecords" },
+    "objectiveReferences": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/objectiveReference" }
+    },
+    "cprtCrosswalks": { "type": "array", "items": { "$ref": "#/$defs/cprtCrosswalk" } },
+    "unmappedSourceClauses": { "$ref": "#/$defs/strings" }
+  },
+  "$defs": {
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "stringMap": { "type": "object", "additionalProperties": { "type": "string" } },
+    "rights": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "structure": true,
+        "text": true,
+        "clearance_ref": true,
+        "licence": { "type": "string" },
+        "attribution": { "type": "string" },
+        "share_alike": { "type": "string" }
+      }
+    },
+    "source": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "title": true,
+        "identifier": true,
+        "officialUrl": true,
+        "applicationDates": { "type": "array", "items": { "$ref": "#/$defs/applicationDate" } },
+        "applicationExceptions": { "type": "array", "items": { "$ref": "#/$defs/applicationException" } },
+        "amendments": { "type": "array", "items": { "$ref": "#/$defs/amendment" } }
+      }
+    },
+    "applicationDate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "date": { "type": "string" },
+        "source": { "type": "string" },
+        "clauses": { "$ref": "#/$defs/strings" },
+        "provisions": { "type": "string" },
+        "scope": { "type": "string" },
+        "amendedBy": { "type": "string" }
+      }
+    },
+    "applicationException": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "date": { "type": "string" },
+        "source": { "type": "string" },
+        "text": { "type": "string" }
+      }
+    },
+    "amendment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "act": { "type": "string" },
+        "appliesFrom": { "type": "string" },
+        "article": { "type": "string" },
+        "clauses": { "$ref": "#/$defs/strings" },
+        "identifier": { "type": "string" },
+        "officialUrl": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "values": true, "order": true }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "kind": true, "description": true, "producers": true }
+    },
+    "clause": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": true,
+        "force": true,
+        "title": true,
+        "text": true,
+        "subjects": true,
+        "obligatedActors": true,
+        "approvalRoles": true,
+        "styles": true,
+        "applicability": { "$ref": "#/$defs/applicability" },
+        "expectedOutputs": true,
+        "needs": true,
+        "notExcludable": true,
+        "reportingObligations": { "type": "array", "items": { "$ref": "#/$defs/reportingObligation" } }
+      }
+    },
+    "applicability": {
+      "type": ["object", "null"],
+      "properties": {
+        "op": { "type": "string" },
+        "term": { "$ref": "#/$defs/applicability" },
+        "terms": { "type": "array", "items": { "$ref": "#/$defs/applicability" } }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["op"], "properties": { "op": { "enum": ["all", "any"] } } },
+          "then": { "additionalProperties": false, "properties": { "op": true, "terms": true } }
+        },
+        {
+          "if": { "required": ["op"], "properties": { "op": { "const": "not" } } },
+          "then": { "additionalProperties": false, "properties": { "op": true, "term": true } }
+        },
+        {
+          "if": { "required": ["op"], "properties": { "op": { "enum": ["eq", "at_least"] } } },
+          "then": { "additionalProperties": false, "properties": { "op": true, "dimension": true, "value": true } }
+        },
+        {
+          "if": { "required": ["op"], "properties": { "op": { "const": "in" } } },
+          "then": { "additionalProperties": false, "properties": { "op": true, "dimension": true, "values": true } }
+        }
+      ]
+    },
+    "crosswalk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sourceClause": true,
+        "target": { "$ref": "#/$defs/clauseRef" },
+        "relation": true,
+        "rationale": true
+      }
+    },
+    "clauseRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "set": { "$ref": "#/$defs/clauseSetKey" }, "clause": true }
+    },
+    "clauseSetKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "authority": true, "id": true, "version": true }
+    },
+    "reportingObligation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "regime": { "type": "string" },
+        "stage": { "type": "string" },
+        "deadline": { "$ref": "#/$defs/deadline" },
+        "recipient": { "type": "string" },
+        "recipientKinds": { "$ref": "#/$defs/strings" },
+        "contents": { "$ref": "#/$defs/strings" },
+        "citations": { "$ref": "#/$defs/strings" },
+        "conditions": { "$ref": "#/$defs/strings" },
+        "note": { "type": "string" }
+      }
+    },
+    "deadline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "type": "string" },
+        "hours": { "type": "integer" },
+        "days": { "type": "integer" },
+        "months": { "type": "integer" },
+        "awareHours": { "type": "integer" },
+        "ordinaryHours": { "type": "integer" },
+        "trustHours": { "type": "integer" },
+        "stage": { "type": "string" },
+        "occurrence": { "type": "string" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "type": "string" },
+        "selection": { "type": "string" },
+        "omissions": { "type": "array", "items": { "$ref": "#/$defs/omission" } },
+        "comparison": { "$ref": "#/$defs/comparison" }
+      }
+    },
+    "omission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "what": { "type": "string" },
+        "ids": { "$ref": "#/$defs/strings" },
+        "reason": { "type": "string" },
+        "heldBy": { "$ref": "#/$defs/strings" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "type": "string" },
+        "reason": { "type": "string" },
+        "edition": { "type": "string" },
+        "method": { "type": "string" },
+        "date": { "type": "string" },
+        "comparedBy": { "type": "string" },
+        "sourceIds": { "type": "integer" },
+        "record": { "type": "string" }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "date": { "type": "string" },
+        "outcome": { "type": "string" },
+        "verifier": { "type": "string" }
+      }
+    },
+    "sourceRecords": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string" },
+          "url": { "type": "string" },
+          "edition": { "type": "string" },
+          "read": { "type": "string" },
+          "limits": { "type": "string" },
+          "statement": { "type": "string" },
+          "level": { "type": "string" },
+          "dimension": { "type": "string" },
+          "ids": { "$ref": "#/$defs/strings" },
+          "identifiers": { "$ref": "#/$defs/strings" },
+          "levels": { "$ref": "#/$defs/strings" },
+          "values": { "$ref": "#/$defs/strings" }
+        }
+      }
+    },
+    "objectiveReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "section": { "type": "string" }, "dataItems": { "$ref": "#/$defs/strings" } }
+    },
+    "cprtCrosswalk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sourceElementId": { "type": "string" },
+        "relation": { "type": "string" },
+        "rationale": { "type": "string" },
+        "target": { "$ref": "#/$defs/clauseRef" },
+        "normalization": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "string" },
+            "method": { "type": "string" },
+            "reason": { "type": "string" }
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "direction": { "type": "string" },
+            "focalElement": { "type": "string" },
+            "referenceElement": { "type": "string" },
+            "row": { "type": "integer" },
+            "worksheet": { "type": "string" },
+            "workbook": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string" },
+                "released": { "type": "string" },
+                "title": { "type": "string" },
+                "url": { "type": "string" },
+                "version": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

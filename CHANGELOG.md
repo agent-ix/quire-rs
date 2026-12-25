@@ -11,7 +11,23 @@ bumps; once 1.0 ships, semver is strict.
 
 - A clause can ask for a kind of evidence and the facts it has to show, with `needs`, instead of naming record types. A manifest declares kinds under `evidence_kinds`, and a type says with `provides` where its records hold each fact (FR-106).
 - `shown_facts(archetype, document)` gives the facts that one record shows. `Registry::evidence_kinds()` and `CompiledArchetype::provides()` give the declarations.
-- An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides` and `needs`, so upgrade the engine before the module that declares the kinds.
+- An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides`. It ignores `needs` too, unless it checks clause-set members (PLAT-2959), and then it refuses the clause set. So upgrade the engine before the modules that use them.
+
+### Tests that never run, and unread criteria (PLAT-3192, PLAT-3193)
+
+- A test that never runs (`#[ignore]`, `#[cfg(any())]`, a `cfg_attr` ignore, an ignored or compiled-out module or file, and the other languages' skip forms) backs nothing in coverage (FR-050-AC-88). A test that runs under some condition only is `gated`: a new field on symbols and binders, and a new `coverage_matrix` status (FR-051-AC-27, AC-113).
+- A requirement whose criteria were not read, for example under a misspelled `Acceptance Criteria` heading, is in `unread_documents` with reason `criteria-not-read`, so a strict verdict fails (FR-050-AC-89). A table under a misspelled second or optional criteria heading is named too.
+- `it.skipIf(true)` never runs. A C or C++ symbol under `#ifdef`, and a test of a cargo target with `required-features`, is `gated` (FR-051-AC-115).
+
+### Odd input: repeated names and comment openers (PLAT-2708)
+
+- `update_section` and `update_block` return `QuireError::AmbiguousTarget` (Python `QuireValidationError`) and write nothing when more than one section answers to the name; they wrote to the first.
+- Coverage reports `repeated-row-id` for an id that one trace target mints on two lines of one document, and `strict_decision` fails it with `repeated-row-ids` (`StrictCause::RepeatedRowIds`). A strict run that passed can newly fail.
+- A `<!--` in an inline code span, or one after other text that nothing closes, is text: it hides no heading, stray row or prose.
+
+### Undeclared clause-set members (PLAT-2959)
+
+- A clause-set file with a member that `schemas/input/clause-set-v1.schema.json` does not declare now fails to load, at every level of the file (FR-073-AC-15). A JSON file that gives a key twice now fails too (FR-073-AC-16), and so does a file that cannot be read whole, such as one with a YAML tag or a lone surrogate (FR-073-AC-18). A clause `title` is a declared member and still loads.
 
 ### Declared reference fields (PLAT-2916)
 

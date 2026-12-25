@@ -19,7 +19,7 @@ use quire_rs::traceability::{
     SourceLanguage, TraceMarkerForm, TraceMarkerSyntax, TraceabilityModel,
 };
 
-const FILES: [(SourceLanguage, &str); 9] = [
+const FILES: [(SourceLanguage, &str); 13] = [
     (SourceLanguage::Rust, "a.rs"),
     (SourceLanguage::Python, "test_a.py"),
     (SourceLanguage::Typescript, "a.test.ts"),
@@ -29,6 +29,10 @@ const FILES: [(SourceLanguage, &str); 9] = [
     (SourceLanguage::C, "a.h"),
     (SourceLanguage::Cpp, "a.cpp"),
     (SourceLanguage::Qsl, "a.native"),
+    (SourceLanguage::Ada, "a.adb"),
+    (SourceLanguage::Csharp, "ATests.cs"),
+    (SourceLanguage::Java, "ATest.java"),
+    (SourceLanguage::Go, "a_test.go"),
 ];
 
 fn form(
@@ -41,7 +45,8 @@ fn form(
         name: format!("{}-form", language.as_str()),
         language,
         pattern: pattern.to_string(),
-        template: None,
+        template: (syntax == Some(TraceMarkerSyntax::GoCall))
+            .then(|| "trace(t, {ids})".to_string()),
         entry_paths: (language == SourceLanguage::Shell)
             .then(|| vec!["scripts/audits/**/*.sh".to_string()]),
     }
@@ -50,7 +55,7 @@ fn form(
 fn model() -> &'static TraceabilityModel {
     static MODEL: OnceLock<TraceabilityModel> = OnceLock::new();
     MODEL.get_or_init(|| {
-        use SourceLanguage::{Cpp, Python, Qsl, Rust, Shell, Typescript, C};
+        use SourceLanguage::{Ada, Cpp, Csharp, Go, Java, Python, Qsl, Rust, Shell, Typescript, C};
         let comment = Some(TraceMarkerSyntax::Comment);
         let mut model = TraceabilityModel::default();
         model.trace_tags.markers = vec![
@@ -60,6 +65,19 @@ fn model() -> &'static TraceabilityModel {
             form(Shell, comment, r"#\s*trace:\s*(.+)$"),
             form(C, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
             form(Cpp, comment, r"trace:\s*([A-Za-z0-9, -]+)"),
+            form(Ada, None, r"--\s*trace:\s*([A-Za-z0-9, -]+)"),
+            form(Go, comment, r"\A//\s*trace:\s*([A-Za-z0-9, -]+)\z"),
+            form(Go, Some(TraceMarkerSyntax::GoCall), r"\Atrace\((.*)\)\z"),
+            form(
+                Csharp,
+                Some(TraceMarkerSyntax::CsharpAttribute),
+                r"\ATrace\((.*)\)\z",
+            ),
+            form(
+                Java,
+                Some(TraceMarkerSyntax::JavaAnnotation),
+                r"\A@Trace\((.*)\)\z",
+            ),
         ];
         model.trace_tags.implements = vec![
             form(
@@ -92,6 +110,37 @@ fn model() -> &'static TraceabilityModel {
             ["FR-001"],
             "a real marker must bind"
         );
+        let mut unbound = Vec::new();
+        for (language, path, seed) in [
+            (
+                Ada,
+                "a.adb",
+                include_str!("../corpus/fuzz_extract_symbols/ada-markers"),
+            ),
+            (
+                Csharp,
+                "ATests.cs",
+                include_str!("../corpus/fuzz_extract_symbols/csharp-markers"),
+            ),
+            (
+                Java,
+                "ATest.java",
+                include_str!("../corpus/fuzz_extract_symbols/java-markers"),
+            ),
+            (
+                Go,
+                "a_test.go",
+                include_str!("../corpus/fuzz_extract_symbols/go-markers"),
+            ),
+        ] {
+            // The first byte is the selector, not source.
+            let extraction = extract_file(path, language, &seed[1..]);
+            let graph = bind(&extraction, &model);
+            if !graph.backed_trace_ids().into_iter().eq(["FR-001-AC-1"]) {
+                unbound.push(path);
+            }
+        }
+        assert_eq!(unbound, [""; 0], "every seed must bind");
         model
     })
 }

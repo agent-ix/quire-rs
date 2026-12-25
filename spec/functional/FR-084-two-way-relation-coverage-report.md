@@ -66,7 +66,7 @@ A row carries:
 | `linked` | The documents on the other end of an accepted edge, ordered by repo, then id |
 | `dangling` | Accepted-verb edges whose target is absent, each naming the reference as authored |
 | `kind_mismatch` | Accepted-verb edges whose target resolved to an archetype outside `to`, each naming the target and its archetype |
-| `to_rejected` | Present only when a relation's `to_where` rejected a counterpart of an accepted kind: each names the counterpart, the field and its value as authored |
+| `to_rejected` | Present only when a relation's `to_where` rejected, or a `to_require` test excluded ([FR-105](./FR-105-linked-record-conditions.md)), a counterpart of an accepted kind: each names the counterpart, the field and its value as authored, and for a `to_require` exclusion the reason |
 
 A `linked` entry carries the document's `id`, `path`, `archetype`, `repo` when present, the accepted
 verb, and its own `verification`.
@@ -179,7 +179,7 @@ value exactly as authored. The shapes of the remaining objects are:
 - **`dangling` entry**: `{"reference", "verb"}`, `reference` the target as authored.
 - **`kind_mismatch` entry**: `{"id", "repo", "archetype", "verb", "accepted"}` with `repo` omitted
   when the member has no identity, `archetype` omitted when the target has no `type`, and `accepted` the relation's `to` as declared.
-- **`to_rejected` entry**: `{"id", "repo", "field", "value"}` with `repo` omitted when the member has no identity and `value` omitted when the counterpart has no value for `field`; the key is emitted on a row only when non-empty, after `kind_mismatch`, ordered by repo then id.
+- **`to_rejected` entry**: `{"id", "repo", "field", "value", "reason"}` with `repo` omitted when the member has no identity, `value` omitted when the counterpart has no value for `field`, and `reason` present only for a `to_require` exclusion ([FR-105](./FR-105-linked-record-conditions.md)); the key is emitted on a row only when non-empty, after `kind_mismatch`, its entries from both causes ordered together by repo then id.
 
 Ordering inside a row: `linked` resolved entries by repo then id, followed by dangling
 entries by `reference` then `verb`; `dangling` by `reference` then `verb`; `kind_mismatch` by repo,

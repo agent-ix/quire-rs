@@ -12,6 +12,8 @@
 //! heading walk, `extract_diagrams`, the `code_block` locator, list-item
 //! minting and table detection.
 
+use ix_trace_rs::implements;
+
 /// A heading found by [`walk_headings`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heading {
@@ -38,6 +40,7 @@ pub fn walk_headings(lines: &[&str]) -> Vec<Heading> {
     let mut out: Vec<Heading> = Vec::new();
     let mut tracker = FenceTracker::default();
     let mut in_comment = false;
+    let last_close = lines.iter().rposition(|line| line.contains("-->"));
     for (i, line) in lines.iter().enumerate() {
         // A line inside a multi-line `<!-- ... -->` block is comment text, not
         // a heading: a template that quotes `## Heading` in its instructions
@@ -58,16 +61,72 @@ pub fn walk_headings(lines: &[&str]) -> Vec<Heading> {
                 block_id,
             });
         }
-        in_comment = opens_comment(line);
+        in_comment = opens_comment(line, last_close.is_some_and(|close| close > i));
     }
     out
 }
 
-/// Whether `line` opens an HTML comment that stays open past the line's end:
-/// its last `<!--` has no `-->` after it.
-fn opens_comment(line: &str) -> bool {
-    line.rfind("<!--")
-        .is_some_and(|open| !line[open + 4..].contains("-->"))
+/// Whether `line` opens an HTML comment that stays open past the line's end.
+fn opens_comment(line: &str, closed_later: bool) -> bool {
+    let mut at = 0;
+    while let Some(open) = comment_opener(line, at, closed_later) {
+        match line[open + 4..].find("-->") {
+            Some(close) => at = open + 4 + close + 3,
+            None => return true,
+        }
+    }
+    false
+}
+
+/// The offset in `line`, at or after `from`, of the next `<!--` that opens a
+/// comment. One that starts the line or is closed on it always does. One after
+/// other text is literal text unless a later line closes it.
+#[implements("FR-007-AC-10")]
+pub(crate) fn comment_opener(line: &str, from: usize, closed_later: bool) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let open = at + find_comment_open(&line[at..])?;
+        if closed_later || line[..open].trim().is_empty() || line[open + 4..].contains("-->") {
+            return Some(open);
+        }
+        at = open + 4;
+    }
+}
+
+/// The first `<!--` in `text` that is not inside an inline code span.
+#[implements("FR-007-AC-10")]
+fn find_comment_open(text: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        let rest = &text[at..];
+        let comment = rest.find("<!--")?;
+        match rest.find('`') {
+            Some(tick) if tick < comment => {
+                let width = backtick_run(&rest[tick..]);
+                let body = at + tick + width;
+                // A run with no closing run of its length opens no span.
+                at = body + closing_run(&text[body..], width).unwrap_or(0);
+            }
+            _ => return Some(at + comment),
+        }
+    }
+}
+
+fn backtick_run(text: &str) -> usize {
+    text.len() - text.trim_start_matches('`').len()
+}
+
+/// The offset just past the first run of exactly `width` backticks.
+fn closing_run(text: &str, width: usize) -> Option<usize> {
+    let mut at = 0;
+    while let Some(found) = text[at..].find('`') {
+        let run = backtick_run(&text[at + found..]);
+        at += found + run;
+        if run == width {
+            return Some(at);
+        }
+    }
+    None
 }
 
 /// Strip a trailing Pandoc-style block attribute `{#id}` from

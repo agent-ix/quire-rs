@@ -9,6 +9,7 @@
 //! All functions are pure and re-entrant. Regexes are compiled once
 //! per call site via [`std::sync::OnceLock`].
 
+use crate::parser::walk::comment_opener;
 use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
@@ -171,7 +172,7 @@ pub(crate) fn normalize_heading(heading: &str) -> String {
 /// Case-insensitive match (with section-number prefix normalization).
 /// TS `query.ts:matchesHeading` parity — note the FR-010 doc text says
 /// "case-sensitive" but FR-010-AC-2 mandates TS parity; we follow TS.
-fn matches_heading(section: &QuireSection, query: &str) -> bool {
+pub(crate) fn matches_heading(section: &QuireSection, query: &str) -> bool {
     normalize_heading(&section.heading).to_lowercase() == normalize_heading(query).to_lowercase()
 }
 
@@ -427,7 +428,9 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
     };
     let mut out = Vec::new();
     let mut in_comment = false;
-    for (index, line) in section.content.split('\n').enumerate() {
+    let lines: Vec<&str> = section.content.split('\n').collect();
+    let last_close = lines.iter().rposition(|line| line.contains("-->"));
+    for (index, line) in lines.into_iter().enumerate() {
         if fenced[index] || in_table(index) {
             continue;
         }
@@ -436,9 +439,14 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
             && line.contains('|')
             && !line.starts_with("    ")
             && !line.starts_with('\t');
-        let mut rest = line;
-        while let Some(at) = rest.find(if in_comment { "-->" } else { "<!--" }) {
-            rest = &rest[at + if in_comment { 3 } else { 4 }..];
+        let closed_later = last_close.is_some_and(|close| close > index);
+        let mut from = 0;
+        while let Some(at) = if in_comment {
+            line[from..].find("-->").map(|at| from + at)
+        } else {
+            comment_opener(line, from, closed_later)
+        } {
+            from = at + if in_comment { 3 } else { 4 };
             in_comment = !in_comment;
         }
         if is_row {

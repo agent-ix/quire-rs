@@ -22,6 +22,7 @@ use crate::registry::Registry;
 use crate::symbols::trace::SymbolGraph;
 use crate::symbols::SymbolExtraction;
 use crate::traceability::RelationDirection;
+use crate::traceability::{first_exclusion, EvaluationDate};
 
 /// Published, hand-authored v1 contract.
 pub const ASSURANCE_V1_SCHEMA: &str = include_str!("../schemas/output/assurance-v1.schema.json");
@@ -641,7 +642,8 @@ fn project_relations(
             freshness: AssuranceFreshness::NotApplicable,
         });
     }
-    for relation in &graph.verifies {
+    // FR-050-AC-88: a test that never runs verifies nothing.
+    for relation in graph.verifies.iter().filter(|relation| !relation.ignored) {
         relations.push(AssuranceRelation::Verifies {
             source: relation.symbol_id.clone(),
             target: relation.trace_id.clone(),
@@ -753,6 +755,7 @@ fn project_relation_observations(
         return Ok(Vec::new());
     };
     let model_exclude = ExcludeSet::compile_validated(&model.exclude);
+    let on = registry.evaluation_date();
     let mut observations = Vec::new();
     for relation in &model.required_relations {
         let subjects: Vec<_> =
@@ -773,7 +776,7 @@ fn project_relation_observations(
                 observations.push(AssuranceRelationObservation {
                     declaration: relation.name.clone(),
                     subject: Some(subject.id.clone()),
-                    availability: if required_relation_satisfied(spec, relation, &subject.id) {
+                    availability: if required_relation_satisfied(spec, relation, &subject.id, on) {
                         RelationAvailability::Available
                     } else {
                         RelationAvailability::Missing
@@ -807,12 +810,21 @@ fn required_relation_satisfied(
     spec: &Spec,
     relation: &crate::traceability::RequiredRelation,
     subject: &str,
+    on: Option<EvaluationDate>,
 ) -> bool {
     let selected = |other: &str| {
         relation.to_selector.as_ref().is_none_or(|selector| {
             spec.by_id(other)
                 .is_some_and(|document| to_where_selects(document, selector))
         })
+    };
+    // FR-105-AC-10: a dangling edge never passes `to_require`.
+    let required = |other: &str, resolution: Resolution| {
+        relation.to_require.is_empty()
+            || (resolution == Resolution::Resolved
+                && spec.by_id(other).is_some_and(|document| {
+                    first_exclusion(&relation.to_require, document.frontmatter(), on).is_none()
+                }))
     };
     let accepts = |other: &str, resolution: Resolution| {
         (relation.to.is_empty()
@@ -822,6 +834,7 @@ fn required_relation_satisfied(
                     .and_then(|document| document.concept_type())
                     .is_some_and(|kind| relation.to.iter().any(|target| target == kind))))
             && selected(other)
+            && required(other, resolution)
     };
     let outgoing = || {
         spec.outgoing(subject).iter().any(|edge| {
