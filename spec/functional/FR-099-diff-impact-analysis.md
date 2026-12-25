@@ -244,6 +244,10 @@ engine.
 - The engine SHALL distinguish an id that fails to resolve in supplied
   specification artifacts, an id whose specification is unavailable, and a
   source marker that does not bind to the symbol.
+- A criterion id (`-AC-n`, `-CON-n` or `-VC-n`) that no supplied list holds SHALL be
+  reported as one whose specification is unavailable when the id of its requirement is
+  unavailable and not available: the unread page can state the criterion. When the
+  requirement id is available, the page was read and the id fails to resolve.
 - Each such finding SHALL name the qualified name of the changed symbol it
   belongs to and the revision side (base or head) of that symbol.
 - The engine SHALL report a path-qualified or otherwise non-binding Rust
@@ -393,7 +397,7 @@ engine.
 | FR-099-AC-5 | Every selected test and related symbol carries a complete reason chain from a changed path and line range through the relevant symbol and exact relation id; a directly edited test carries its direct-change chain. | Test |
 | FR-099-AC-6 | Requirement-level ids match only the same normalized requirement-level id and do not expand to criterion ids; criterion ids match only the same normalized criterion id; repository-prefixed ids remain distinct from local ids. | Test |
 | FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. Each such finding names its changed symbol and revision side. | Test |
-| FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. | Test |
+| FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. A criterion id of an unavailable requirement is unverifiable; a criterion that a read requirement does not state fails to resolve. | Test |
 | FR-099-AC-9 | For Rust, caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
 | FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. Only Rust tests are selected, also when a test in another language names the changed item. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
@@ -418,6 +422,10 @@ engine.
 | FR-099-AC-30 | In a build with `go-symbols`, a changed `.go` file gives changed symbols, directly edited tests, tests verifying an exact id that changed code implements, other code implementing it, unlinked symbols, and an unresolved-id finding for a wrong id in an `//ix:implements` directive or in a marker call. A changed `var` or `const` is an unmapped change. Two `init` functions of a file are told apart by line. A generated Go file (`// Code generated ... DO NOT EDIT.` before its package clause) is analyzed, its symbols are never reported as unlinked, and its tests are selected as others are. Its unmapped lines stay unmapped, and with a caller-search depth the linked callers of a changed function of it are found and their tests selected. A `.go` file that FR-051-AC-110 removes from the source is not analyzed and names that reason. In a build without the feature the file has the status that its language is not in this build | Test |
 | FR-099-AC-31 | A selected Go test has the filter kind `go_test` and the arguments of `go test` that run it: package folder and `-run`, `-bench` for a benchmark, `-run` for a fuzz target. With a module below the repository root, or with two modules, `-C` names the module. A test file under `//go:build integration` has `-tags=integration`, one under `a \|\| b` has `-tags=a`, and one under `go1.24` in a module of Go 1.25 needs no tag. A file under `linux`, `!cgo && race` or `go1.99`, one named `x_windows_test.go`, and one under `a && !a` have no filter, and the report names the term that prevents it. A test below no `go.mod` has no filter | Test |
 | FR-099-AC-32 | Given a caller-search depth and a changed unlinked Go function or method, the linked callers are found through `F()` in the same package, `pkg.F()` in another package of the module, and `x.M()` on a receiver, a parameter and a local variable with a written type, and their tests are selected with the call path. The same call in another package of the same folder (`foo_test`), a call through an interface, a function value, a dot import, a promoted method or a shadowed name, a call into another module and a call outside every function declaration (in a `var` initializer or a function literal in one) resolve to nothing and are listed as unresolved. A Go call is never resolved to a symbol of another language | Test |
+
+> **CR note (PLAT-2550, 2026-12-24):** Unavailable ids were matched exactly, so a link to
+> a criterion of an unread page was reported as an id that no specification has. AC-8 now
+> states how such a criterion is reported.
 
 > **CR note (PLAT-2981, 2026-12-24):** A test of the Unity fixture extension was
 > never selected, because the C grammar does not follow `TEST(group, name)` and
