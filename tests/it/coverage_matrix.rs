@@ -3294,11 +3294,6 @@ fn criteria_fr(id: &str, heading: &str, rows: usize) -> String {
     )
 }
 
-fn strict(report: &CoverageReport) -> bool {
-    quire_rs::evidence::strict_decision(report, &[], quire_rs::evidence::WaiverPolicy::Reject)
-        .is_ok()
-}
-
 #[trace("FR-050-AC-87", "FR-051-AC-27")]
 // An ignored test and a test compiled out by `cfg(any())` back nothing, so the
 // strict verdict fails; the same criteria with a test that runs pass it.
@@ -3326,7 +3321,7 @@ fn a_test_that_cannot_run_backs_no_criterion() {
     }
     assert_eq!((report.totals.backed, report.totals.total), (0, 2));
     assert_eq!(report.unbacked_rows.len(), 2, "{:?}", report.unbacked_rows);
-    assert!(!strict(&report));
+    assert!(!strict(&report, REJECT).is_ok());
 
     write(
         &root,
@@ -3339,7 +3334,11 @@ fn a_test_that_cannot_run_backs_no_criterion() {
         criterion_status(&report, "FR-001-AC-1"),
         CoverageMatrixStatus::Tagged
     );
-    assert!(strict(&report), "{:?}", report.unbacked_rows);
+    assert!(
+        strict(&report, REJECT).is_ok(),
+        "{:?}",
+        report.unbacked_rows
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -3431,7 +3430,7 @@ fn a_requirement_whose_criteria_were_not_read_fails_strict() {
         .map(|unread| (unread.path.as_str(), unread.reason.as_str()))
         .collect();
     assert_eq!(unread, [("spec/FR-002.md", "criteria-not-read")]);
-    assert!(!strict(&report));
+    assert!(!strict(&report, REJECT).is_ok());
     assert!(report.require_all_read().is_err());
 
     write(
@@ -3450,7 +3449,11 @@ fn a_requirement_whose_criteria_were_not_read_fails_strict() {
         "{:?}",
         report.unread_documents
     );
-    assert!(strict(&report), "{:?}", report.unbacked_rows);
+    assert!(
+        strict(&report, REJECT).is_ok(),
+        "{:?}",
+        report.unbacked_rows
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
