@@ -416,7 +416,7 @@ impl StatedId {
 }
 
 /// The id at the start of `text`, after any punctuation such as a backtick.
-fn leading_id(text: &str) -> Option<StatedId> {
+pub(crate) fn leading_id(text: &str) -> Option<StatedId> {
     let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
     let end = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))

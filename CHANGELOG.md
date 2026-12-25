@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A criterion of an unread requirement (PLAT-2550)
+
+- `impact` reports a link to a criterion, such as `FR-902-AC-1`, as `unavailable_specification` when the id of its requirement is in `unavailable_spec_ids` and not in `available_spec_ids`. It was `unresolved_id` (FR-099-AC-8).
+
 ### Large source files (PLAT-2763)
 
 - Extracting one file and binding its tags takes time in proportion to the size of the file. It grew with the square of the number of declarations in Rust, Python, TypeScript, JavaScript, C, C++ and shell files (FR-051-AC-112). `cargo bench --bench symbols` gives the times.
