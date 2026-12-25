@@ -323,7 +323,7 @@ impl<'a> Walk<'a> {
         if skips {
             Run::Never
         } else {
-            conditional_run(text)
+            conditional_run(node, self.source)
         }
     }
 
@@ -558,10 +558,14 @@ fn decorators_of(decorated: Node) -> Vec<Node> {
 
 /// What a conditional mark says: `skipif`/`skipIf`/`skipUnless` gate the test,
 /// or never let it run when the written condition is a literal that says so;
-/// `xfail(run=False)` never runs it. A plain `xfail` runs.
+/// `xfail(run=False)` as [`xfail_run`] reads it. A plain `xfail` runs.
+/// `mark` is a `decorator` node or a `pytestmark` entry.
 #[implements("FR-051-AC-27")]
-fn conditional_run(mark: &str) -> Run {
-    let (head, arguments) = mark.split_once('(').unwrap_or((mark, ""));
+fn conditional_run(mark: Node, source: &str) -> Run {
+    let Ok(text) = mark.utf8_text(source.as_bytes()) else {
+        return Run::Always;
+    };
+    let (head, arguments) = text.split_once('(').unwrap_or((text, ""));
     let name = head.trim().rsplit('.').next().unwrap_or_default();
     let first = arguments
         .split([',', ')'])
@@ -571,13 +575,51 @@ fn conditional_run(mark: &str) -> Run {
     let skips_when = match name {
         "skipif" | "skipIf" => true,
         "skipUnless" => false,
-        "xfail" if arguments.replace(' ', "").contains("run=False") => return Run::Never,
+        "xfail" => return xfail_run(mark, source),
         _ => return Run::Always,
     };
     match first {
         "True" | "False" if (first == "True") == skips_when => Run::Never,
         "True" | "False" => Run::Always,
         _ => Run::Gated,
+    }
+}
+
+/// An `xfail` mark stops its test only with `run=False`, and then only when its
+/// condition (the first positional argument, or `condition=`) holds: never run
+/// with none or a literal `True`, run with a literal `False`, gated otherwise.
+#[implements("FR-051-AC-27")]
+fn xfail_run(mark: Node, source: &str) -> Run {
+    let call = match mark.kind() {
+        "decorator" => mark.named_child(0),
+        _ => Some(mark),
+    };
+    let Some(arguments) = call.and_then(|call| call.child_by_field_name("arguments")) else {
+        return Run::Always;
+    };
+    let text = |node: Node| node.utf8_text(source.as_bytes()).ok();
+    let mut condition = None;
+    let mut run_false = false;
+    let mut cursor = arguments.walk();
+    for argument in arguments.named_children(&mut cursor) {
+        match argument.kind() {
+            "comment" => {}
+            "keyword_argument" => {
+                let value = argument.child_by_field_name("value").and_then(text);
+                match argument.child_by_field_name("name").and_then(text) {
+                    Some("condition") => condition = value,
+                    Some("run") => run_false = value == Some("False"),
+                    _ => {}
+                }
+            }
+            _ => condition = condition.or_else(|| text(argument)),
+        }
+    }
+    match condition {
+        _ if !run_false => Run::Always,
+        None | Some("True") => Run::Never,
+        Some("False") => Run::Always,
+        Some(_) => Run::Gated,
     }
 }
 
@@ -613,12 +655,15 @@ fn pytestmark_run(statement: Node, source: &str) -> Run {
     };
     marks
         .into_iter()
-        .filter_map(|mark| mark.utf8_text(source.as_bytes()).ok())
         .map(|mark| {
-            if mark.split('(').next().unwrap_or(mark).trim() == "pytest.mark.skip" {
+            let head = mark
+                .utf8_text(source.as_bytes())
+                .ok()
+                .and_then(|text| text.split('(').next());
+            if head.map(str::trim) == Some("pytest.mark.skip") {
                 Run::Never
             } else {
-                conditional_run(mark)
+                conditional_run(mark, source)
             }
         })
         .max()

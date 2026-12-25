@@ -343,6 +343,34 @@ fn python_skip_forms_are_ignored_or_gated() {
             ("test_xfail", false, false),
         ],
     );
+    let xfail = "import pytest\n\n\
+        @pytest.mark.xfail(run=False, reason='a, b')\ndef test_bare():\n    pass\n\n\
+        @pytest.mark.xfail(True, run=False)\ndef test_true():\n    pass\n\n\
+        @pytest.mark.xfail(condition=True, run=False)\ndef test_keyword_true():\n    pass\n\n\
+        @pytest.mark.xfail(False, run=False)\ndef test_false():\n    pass\n\n\
+        @pytest.mark.xfail(run=False, condition=False)\ndef test_keyword_false():\n    pass\n\n\
+        @pytest.mark.xfail(sys.platform == 'win32', run=False)\ndef test_cond():\n    pass\n\n\
+        @pytest.mark.xfail(run=False, condition=sys.maxsize > 1)\ndef test_keyword_cond():\n    pass\n\n\
+        @pytest.mark.xfail(sys.platform == 'win32')\ndef test_runs():\n    pass\n";
+    expect(
+        run_states("test_c.py", SourceLanguage::Python, xfail),
+        &[
+            ("test_bare", true, false),
+            ("test_true", true, false),
+            ("test_keyword_true", true, false),
+            ("test_false", false, false),
+            ("test_keyword_false", false, false),
+            ("test_cond", false, true),
+            ("test_keyword_cond", false, true),
+            ("test_runs", false, false),
+        ],
+    );
+    let module = "import pytest\npytestmark = pytest.mark.xfail(sys.flag, run=False)\n\
+                  def test_module():\n    pass\n";
+    expect(
+        run_states("test_d.py", SourceLanguage::Python, module),
+        &[("test_module", false, true)],
+    );
     let listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.skip]\n\
                   def test_listed():\n    pass\n";
     expect(

@@ -88,8 +88,8 @@ mod markdown_validation;
 ))]
 mod marker_syntax;
 mod module_files;
-mod mutation_target;
 #[cfg(unix)]
+mod mutation_target;
 mod never_run;
 mod no_hidden_recompile;
 mod obligation_criticality;
