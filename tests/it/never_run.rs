@@ -298,7 +298,7 @@ fn typescript_skip_forms_are_ignored_or_gated() {
                   it.skipIf(ci)('skip-if', () => {});\ndescribe.runIf(ci)('s', () => { it('run-if', () => {}); });\n\
                   it('plain', () => {});\n";
     expect(
-        run_states("a.test.ts", SourceLanguage::TypeScript, source),
+        run_states("a.test.ts", SourceLanguage::Typescript, source),
         &[
             ("todo", true, false),
             ("fixme", true, false),
