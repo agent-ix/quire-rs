@@ -346,10 +346,17 @@ fn is_number(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-/// The kinds of artifact id that a corpus uses, or `None` when nothing says
-/// which: no module declares one and no document was loaded. An id of another
-/// kind (`ISO-9001`, `RFC-2119`) in a file without frontmatter is only a name.
-struct IdKinds<'a>(Option<BTreeSet<&'a str>>);
+/// The kinds of id under which a standard is named.
+const STANDARD_KINDS: [&str; 5] = ["IEC", "IEEE", "ISO", "ISO-IEC", "RFC"];
+
+/// The kinds of artifact id that a corpus uses, from its modules and its loaded
+/// documents. Where it uses some, an id of another kind (`ISO-9001`,
+/// `RFC-2119`) in a file without frontmatter is only a name.
+struct IdKinds<'a> {
+    used: BTreeSet<&'a str>,
+    /// A document was loaded.
+    loaded: bool,
+}
 
 impl<'a> IdKinds<'a> {
     fn of(view: &'a Spec, registry: Option<&'a Registry>) -> Self {
@@ -363,18 +370,23 @@ impl<'a> IdKinds<'a> {
             loaded = true;
             kinds.extend(id_kind(&document.id));
         }
-        Self((loaded || !kinds.is_empty()).then_some(kinds))
+        Self {
+            used: kinds,
+            loaded,
+        }
     }
 
     fn has(&self, id: &str) -> bool {
         let Some(kind) = id_kind(id) else {
             return false;
         };
-        match &self.0 {
-            Some(kinds) => kinds.contains(kind),
-            // `FR-2` and `StR-2` read as ids, `Step-2` as words.
-            None => kind.ends_with(|c: char| c.is_ascii_uppercase()),
+        if !self.used.is_empty() {
+            return self.used.contains(kind);
         }
+        // `FR-2` and `StR-2` read as ids, `Step-2` as words. With nothing
+        // loaded even a standard's name counts: the corpus is not empty.
+        kind.ends_with(|c: char| c.is_ascii_uppercase())
+            && !(self.loaded && STANDARD_KINDS.contains(&kind))
     }
 }
 
@@ -622,11 +634,27 @@ mod tests {
         for pattern in ["", "FR", "-{next}", "{id}-{next}", "{next:03d}"] {
             assert_eq!(pattern_kind(pattern), None, "{pattern}");
         }
-        // The corpus uses no kind at all: the shape decides.
-        let any = IdKinds(None);
-        assert!(any.has("StR-2"));
-        assert!(!any.has("Step-2"));
-        assert!(!any.has("FR"));
+        // The corpus uses no kind at all: the shape decides, and once a
+        // document was loaded the name of a standard is left out.
+        for loaded in [false, true] {
+            let any = IdKinds {
+                used: Default::default(),
+                loaded,
+            };
+            assert!(any.has("StR-2"));
+            assert!(any.has("SENSOR-1"));
+            assert!(!any.has("Step-2"));
+            assert!(!any.has("FR"));
+            for standard in [
+                "IEC-62443",
+                "IEEE-754",
+                "ISO-9001",
+                "ISO-IEC-27001",
+                "RFC-2119",
+            ] {
+                assert_eq!(any.has(standard), !loaded, "{standard}");
+            }
+        }
     }
 
     #[trace("FR-024-AC-13")]

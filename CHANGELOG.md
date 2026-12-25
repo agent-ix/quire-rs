@@ -11,7 +11,7 @@ bumps; once 1.0 ships, semver is strict.
 
 - A TypeScript `trace` marker with a template literal, alone or in a list, or with a dotted name in a list, binds its ids.
 - `validate_bundle` warns `unknown-type` for a document whose `type` differs from an archetype's name only in letter case. A run that fails on warnings can newly fail.
-- Where documents are loaded, none has a numbered id and no `id_pattern` names a kind, a file without frontmatter such as `ISO-9001.md` is no longer unread.
+- Where documents are loaded, none has a numbered id and no `id_pattern` names a kind, a file without frontmatter such as `ISO-9001.md` (kind `IEC`, `IEEE`, `ISO`, `ISO-IEC` or `RFC`) is no longer unread; one that states another id, such as `FR-002` or `SENSOR-1`, still is.
 
 ### Unread inputs and trace markers: review findings (PLAT-2550, PLAT-2556)
 
