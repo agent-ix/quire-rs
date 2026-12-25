@@ -257,15 +257,15 @@ fn a_declared_field_is_not_held_to_the_edge_target_vocabulary() {
     let registry = Registry::load_module(module.path()).expect("module");
     let [a, _] = roots();
     let findings = |frontmatter: &str| {
-        let spec = Spec::from_members(vec![member(
+        let corpus = Spec::from_members(vec![member(
             "acme/a",
             vec![
                 doc(&a, "NFR-001", "type: NFR\n", ""),
                 doc(&a, "SOUP-001", &format!("{SOUP}{frontmatter}"), ""),
             ],
         )])
-        .expect("corpus")
-        .with_reference_fields(&registry);
+        .expect("corpus");
+        let spec = corpus.with_reference_fields(&registry);
         assert_eq!(spec.edges().len(), 1, "{frontmatter}");
         let root = a.join("spec");
         format!(
