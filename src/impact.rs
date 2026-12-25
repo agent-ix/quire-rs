@@ -2929,6 +2929,18 @@ mod tests {
             kind("FR-902-AC-9", &["FR-902"], &["FR-902"]).as_deref(),
             Some("unresolved_id")
         );
+        // A page that could not be read is named by its file name.
+        for link in ["FR-902", "FR-902-AC-1"] {
+            assert_eq!(
+                kind(link, &[], &["FR-902-some-title"]).as_deref(),
+                Some("unavailable_specification"),
+                "{link}"
+            );
+        }
+        assert_eq!(
+            kind("FR-902-AC-9", &["FR-902"], &["FR-902-some-title"]).as_deref(),
+            Some("unresolved_id")
+        );
         // Another requirement, and the same number in another repository, stay unresolved.
         for link in ["FR-9020-AC-1", "FSpec-FR-902-AC-1"] {
             assert_eq!(

@@ -16,6 +16,7 @@ use super::layout::Layout;
 use super::suites::{is_base_class, tests_of_hook, tests_of_suite, Nesting, TestKey};
 use super::tree::{FileParts, Tree};
 use super::{ImpactFinding, LineRange, RevisionSide};
+use crate::corpus::unread::leading_id;
 use crate::symbols::trace::{
     first_attached_line, is_file_symbol, mask_source_string_contents, normalized_trace_id,
     trace_id_segments, IdKinds, ImplementsRelation, Mention, MentionBucket,
@@ -37,9 +38,19 @@ impl SpecIds {
                 .map(|id| normalized_trace_id(id))
                 .collect::<BTreeSet<_>>()
         };
+        let available_ids = normalized(available);
+        let mut unavailable_ids = normalized(unavailable);
+        // An unread page can be named by its file name: `FR-902-some-title`.
+        unavailable_ids.extend(
+            unavailable
+                .iter()
+                .filter_map(|entry| leading_id(entry))
+                .map(|id| normalized_trace_id(&id.artifact))
+                .filter(|id| !available_ids.contains(id)),
+        );
         Self {
-            available: normalized(available),
-            unavailable: normalized(unavailable),
+            available: available_ids,
+            unavailable: unavailable_ids,
             kinds: IdKinds::from_minted(available.union(unavailable)),
         }
     }
