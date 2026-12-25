@@ -347,14 +347,6 @@ fn cpp_source_nested_deeper_than_the_stack_is_read() {
                 "> ",
                 "(); };\nint after() { return 1; }\n",
             ),
-            form(
-                "deep.cpp",
-                "",
-                "A<",
-                "int",
-                ">",
-                " x;\nint after() { return 1; }\n",
-            ),
         ]);
     });
 }
@@ -1615,4 +1607,21 @@ fn a_recursive_schema_over_a_deep_document_is_validated() {
             assert!(reason.contains("nests deeper than 160 levels"), "{reason}");
         },
     );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-75")]
+#[test]
+fn cpp_templates_in_a_variable_type_are_read_to_the_stated_depth() {
+    let deep = form(
+        "deep.cpp",
+        "",
+        "A<",
+        "int",
+        ">",
+        " x;\nint after() { return 1; }\n",
+    );
+    let extraction = extract_with([(deep.file, deep.text(1_000))]);
+    assert_eq!(errors(&extraction, deep.file), [""; 0]);
+    assert_eq!(names(&extraction, deep.file), ["after"]);
 }
