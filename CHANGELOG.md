@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Record sections that nothing reads
+
+- `validate_bundle` warns `sections:unread-section` for a `##` section that holds a table with rows, or one inline-code value, when no record key, locator, mapping or traceability declaration of the document's type names it (FR-104). It applies to types of a module that names `record-sections`. A run that fails on warnings can newly fail; `--severity sections:unread-section=off` turns the check off.
+
 ### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
 
 - A path query is `partial` with `partial_source` for a document file that is empty or holds only white space, and for a file of prose without frontmatter in a record folder (FR-103-AC-13). It was `complete`.

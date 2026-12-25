@@ -79,6 +79,8 @@ pub mod pack {
     pub const EDGES: &str = "edges";
     /// Declared traceability references — FR-049.
     pub const TRACE: &str = "trace";
+    /// Record sections that nothing reads — FR-104.
+    pub const SECTIONS: &str = "sections";
 }
 
 /// One bundle-level finding.
@@ -739,6 +741,9 @@ fn validate_view_findings(
         criteria.evaluation_date,
         &mut report,
     );
+
+    // FR-104: a section that holds data no declaration reads.
+    crate::corpus::unread_sections::validate_unread_sections(spec, registry, &mut report);
 
     check_index_completeness(spec, posture, severity, document_root, &mut report);
 

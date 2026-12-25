@@ -730,6 +730,13 @@ pub(crate) struct SemanticValidationContext {
     required: crate::semantic::RequiredSections,
 }
 
+impl SemanticValidationContext {
+    /// The context itself, for a check that reads what the type declares.
+    pub(crate) fn context(&self) -> &crate::semantic::SemanticContext {
+        &self.context
+    }
+}
+
 /// Build each registry-backed semantic extraction context once, after the
 /// immutable registry has been assembled. The contexts used by ordinary
 /// document validation have no bundle-specific inputs and are shared safely
