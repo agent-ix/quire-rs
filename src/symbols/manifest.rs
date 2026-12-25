@@ -30,7 +30,7 @@ pub(super) fn gated_roots(relative: &str, manifest: &Path) -> Vec<String> {
             let needs = target
                 .get("required-features")
                 .and_then(toml::Value::as_array);
-            if needs.map_or(true, Vec::is_empty) {
+            if needs.is_none_or(Vec::is_empty) {
                 continue;
             }
             let text = |key: &str| target.get(key).and_then(toml::Value::as_str);

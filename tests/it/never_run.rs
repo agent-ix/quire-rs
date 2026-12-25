@@ -242,17 +242,66 @@ fn unread_criteria_are_named_and_refused() {
     }
     let good = format!("## Acceptance Criteria\n\n{TABLE}");
     let dropped = TABLE.replace("AC-1", "AC-2");
-    for (name, heading) in [
-        ("second", "Acceptance Criterias"),
-        ("optional", "Constraint"),
-    ] {
-        let body = format!("{good}\n## {heading}\n\n{dropped}");
-        let report = report(name, &body, &[]);
-        assert_eq!(report.unread_documents.len(), 1, "{name}");
-        assert!(report.require_all_read().is_err(), "{name}");
-    }
+    let second = report(
+        "second",
+        &format!("{good}\n## Acceptance Criterias\n\n{dropped}"),
+        &[],
+    );
+    assert_eq!(second.unread_documents.len(), 1);
+    assert!(second.require_all_read().is_err());
     let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
     assert!(control.unread_documents.is_empty());
+}
+
+const OPTIONAL_SECTION_MODULE: &str = r"name: optional-constraints
+version: 0.1.0
+artifact_types:
+- name: FR
+  grammar_ref: iso-spec-core
+traceability:
+  trace_targets:
+  - name: acceptance-criterion
+    archetype: FR
+    section: Acceptance Criteria
+    id_column: ID
+  - name: constraint
+    archetype: FR
+    section: Constraints
+    id_column: ID
+    required: false
+  obligations:
+  - name: acceptance-criterion
+    target: acceptance-criterion
+    statement_column: Criteria
+    method_column: Verification
+  - name: constraint
+    target: constraint
+    statement_column: Criteria
+    method_column: Verification
+";
+
+#[trace("FR-050-AC-88")]
+#[test]
+fn a_misspelled_optional_section_is_named_and_an_absent_one_is_not() {
+    let root = tmpdir("optional");
+    write(&root.join("module/manifest.yaml"), OPTIONAL_SECTION_MODULE);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    let good = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let unread = |body: &str| {
+        write(&scope.join("FR-001.md"), body);
+        let graph = trace::bind(
+            &extract_tree(&root.join("module")),
+            registry.traceability().expect("model"),
+        );
+        compute(&Spec::from_path(&scope), &registry, &graph, &scope)
+            .expect("compute")
+            .unread_documents
+            .len()
+    };
+    assert_eq!(unread(&good), 0, "an absent optional section");
+    let dropped = TABLE.replace("AC-1", "CON-1");
+    assert_eq!(unread(&format!("{good}\n## Constraint\n\n{dropped}")), 1);
 }
 
 fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {
@@ -424,16 +473,18 @@ fn a_literal_condition_decides_a_typescript_skip() {
     );
 }
 
-#[cfg(feature = "c-symbols")]
+#[cfg(feature = "cpp-symbols")]
 #[trace("FR-051-AC-115", "FR-051-AC-70")]
 #[test]
 fn a_c_conditional_gates_and_if_0_never_runs() {
-    let source = "#ifndef A_H\n#define A_H\nvoid guarded(void) {}\n#ifdef FEATURE\n\
-                  void gated(void) {}\n#endif\n#if 0\nvoid off(void) {}\n#endif\n#endif\n";
-    expect(
-        run_states("a.c", SourceLanguage::C, source),
-        &[("guarded", false, false), ("gated", false, true)],
+    let source = "#ifndef A_H\n#define A_H\nTEST(S, guarded) {}\n#ifdef FEATURE\n\
+                  TEST(S, gated) {}\n#endif\n#if 0\nTEST(S, off) {}\n#endif\n#endif\n";
+    let states = run_states("a.cpp", SourceLanguage::Cpp, source);
+    assert!(
+        states.iter().all(|(name, ..)| !name.ends_with("off")),
+        "{states:?}"
     );
+    expect(states, &[("guarded", false, false), ("gated", false, true)]);
 }
 
 #[trace("FR-051-AC-115")]
