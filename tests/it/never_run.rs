@@ -69,7 +69,7 @@ fn test_fn(name: &str, attributes: &str) -> String {
 fn a_test_that_never_runs_backs_nothing() {
     let cases: &[(&str, String)] = &[
         ("ignore", test_fn("t", "#[ignore]\n")),
-        ("ignore-blank", test_fn("t", "#[ignore]\n\n")),
+        ("ignore-blank", format!("#[ignore]\n\n{}", test_fn("t", ""))),
         ("cfg-any", test_fn("t", "#[cfg(any())]\n")),
         ("cfg-nested", test_fn("t", "#[cfg(all(unix, any()))]\n")),
         ("cfg-not-test", test_fn("t", "#[cfg(not(test))]\n")),
