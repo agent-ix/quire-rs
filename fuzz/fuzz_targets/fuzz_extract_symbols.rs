@@ -134,11 +134,8 @@ fn model() -> &'static TraceabilityModel {
         ] {
             // The first byte is the selector, not source.
             let extraction = extract_file(path, language, &seed[1..]);
-            let ids: Vec<String> = bind(&extraction, &model)
-                .backed_trace_ids()
-                .into_iter()
-                .collect();
-            if ids != ["FR-001-AC-1"] {
+            let graph = bind(&extraction, &model);
+            if !graph.backed_trace_ids().into_iter().eq(["FR-001-AC-1"]) {
                 unbound.push(path);
             }
         }
