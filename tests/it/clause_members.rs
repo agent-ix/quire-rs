@@ -342,10 +342,11 @@ fn a_file_that_cannot_be_read_whole_is_refused() {
         body[at] = 0xff;
         refused(name, body, &[]);
     }
-    // A second document, and a byte order mark that JSON does not take.
+    // A second document, and a byte order mark, which neither reader takes.
     let second = raw_yaml("", "---\nheading: Publisher wording\n");
     refused("set.yaml", &second, &[]);
     refused("set.json", format!("\u{feff}{}", raw_json("", "")), &[]);
+    refused("set.yaml", format!("\u{feff}{}", raw_yaml("", "")), &[]);
 }
 
 #[test]
@@ -403,7 +404,6 @@ fn an_undeclared_number_of_any_size_is_refused() {
 #[trace("FR-073-AC-17")]
 fn a_valid_set_with_yaml_framing_or_aliases_loads() {
     for body in [
-        format!("\u{feff}{}", raw_yaml("", "")),
         format!("---\n{}...\n", raw_yaml("", "")),
         raw_yaml(
             "    subjects: &who [x]\n    obligatedActors: *who\n",
