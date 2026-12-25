@@ -577,7 +577,7 @@ impl Registry {
         &self.inner.edge_types
     }
 
-    /// Merged evidence-kind registry (FR-105), first-wins across modules.
+    /// Merged evidence-kind registry (FR-106), first-wins across modules.
     pub fn evidence_kinds(
         &self,
     ) -> &std::collections::BTreeMap<String, crate::evidence_kinds::EvidenceKindDef> {

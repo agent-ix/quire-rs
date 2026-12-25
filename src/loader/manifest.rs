@@ -421,7 +421,7 @@ pub struct Manifest {
     /// drives their advice exactly as this ecosystem's drives ours.
     #[serde(default)]
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
-    /// Mergeable evidence-kind registry (FR-105): kind → {description, facts}.
+    /// Mergeable evidence-kind registry (FR-106): kind → {description, facts}.
     /// Merged across modules first-wins. A type says with `provides` which
     /// kinds its records are, and a clause asks for a kind with `needs`.
     #[serde(default)]
@@ -649,7 +649,7 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
             ));
         }
     }
-    // FR-105-AC-1: a kind that cannot say what it shows is no kind.
+    // FR-106-AC-1: a kind that cannot say what it shows is no kind.
     for (kind, def) in &manifest.evidence_kinds {
         if let Some(part) = def.empty_part() {
             return Err(format!("evidence_kinds entry '{kind}' has {part}"));

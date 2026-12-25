@@ -110,7 +110,7 @@ pub use contract::{
 pub use extract::dsl::{ExtractionDsl, IterateKind, IterateOver, YieldPattern};
 pub use extract::locator::{Locator, LocatorAssert, LocatorKind, LocatorPrimitive};
 pub use extract::{extract, ExtractionResult};
-// Evidence kinds: what a clause asks for and what a record shows (FR-105).
+// Evidence kinds: what a clause asks for and what a record shows (FR-106).
 pub use evidence_kinds::{shown_facts, EvidenceKindDef, FactPlace, Provides};
 pub use finding::{FindingGuidance, FindingNextMove};
 // Canonical Filament core-data extraction (FR-045 / FR-046).

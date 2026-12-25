@@ -91,7 +91,7 @@ pub struct LoadedModule {
     pub property_idioms: BTreeMap<String, crate::vocab::PropertyIdiomDef>,
     /// Verification-method catalog contributed by this module (FR-054).
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
-    /// Evidence kinds (FR-105).
+    /// Evidence kinds (FR-106).
     pub evidence_kinds: BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     /// Ambiguity lexicon contributed by this module (FR-056).
     pub ambiguity_terms: BTreeMap<String, crate::vocab::AmbiguityTermDef>,
@@ -1712,7 +1712,7 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         }
     }
 
-    // ── FR-105: every kind and fact that a type provides or a clause needs is
+    // ── FR-106: every kind and fact that a type provides or a clause needs is
     // declared in evidence_kinds. Advisory like FR-040-AC-3, so that a pack or
     // a module still loads without the module that owns the kinds. ──
     let (evidence_kinds, mut kind_dups) = merge_vocab(&outcome.modules, |m| &m.evidence_kinds);
@@ -2216,7 +2216,7 @@ pub fn flatten_into_registry_strict(outcome: LoadOutcome) -> Result<RegistryShap
                     name: edge_type.clone(),
                 });
             }
-            // FR-105-AC-5: and the evidence vocabulary the same way.
+            // FR-106-AC-5: and the evidence vocabulary the same way.
             Diagnostic::DuplicateEvidenceKind { name, .. } => {
                 return Err(QuireError::EdgeVocabularyViolation {
                     kind: "DuplicateEvidenceKind".to_string(),
@@ -2291,7 +2291,7 @@ pub struct RegistryShape {
     /// Layered over the engine's built-in idioms.
     pub property_idioms: BTreeMap<String, crate::vocab::PropertyIdiomDef>,
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
-    /// Evidence kinds (FR-105).
+    /// Evidence kinds (FR-106).
     pub evidence_kinds: BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     pub ambiguity_terms: BTreeMap<String, crate::vocab::AmbiguityTermDef>,
     pub plain_language_profiles: BTreeMap<String, crate::plain_language::PlainLanguageProfile>,

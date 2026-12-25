@@ -1,4 +1,4 @@
-//! FR-105: evidence kinds, the facts a type provides and the facts a clause
+//! FR-106: evidence kinds, the facts a type provides and the facts a clause
 //! needs.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,7 +99,7 @@ fn shown(registry: &Registry, record: &str) -> Vec<String> {
     shown["completed-training"].iter().cloned().collect()
 }
 
-#[trace("FR-105-AC-1", "FR-105-AC-3")]
+#[trace("FR-106-AC-1", "FR-106-AC-3")]
 #[test]
 fn a_kind_of_one_module_is_provided_by_a_type_of_another() {
     let registry = registry(&[("a-kinds", KINDS), ("b-training", TRAINING)]);
@@ -134,7 +134,7 @@ fn a_kind_of_one_module_is_provided_by_a_type_of_another() {
     );
 }
 
-#[trace("FR-105-AC-1")]
+#[trace("FR-106-AC-1")]
 #[test]
 fn a_kind_that_says_nothing_fails_the_manifest() {
     for (body, part) in [
@@ -155,7 +155,7 @@ fn a_kind_that_says_nothing_fails_the_manifest() {
     }
 }
 
-#[trace("FR-105-AC-2")]
+#[trace("FR-106-AC-2")]
 #[test]
 fn the_first_of_two_different_kinds_wins_and_is_reported() {
     let other = KINDS.replace("Who was trained.", "Somebody.");
@@ -173,7 +173,7 @@ fn the_first_of_two_different_kinds_wins_and_is_reported() {
     )));
 }
 
-#[trace("FR-105-AC-4")]
+#[trace("FR-106-AC-4")]
 #[test]
 fn a_fact_without_a_place_in_the_type_refuses_the_type() {
     for (from, to, names) in [
@@ -194,7 +194,7 @@ fn a_fact_without_a_place_in_the_type_refuses_the_type() {
     }
 }
 
-#[trace("FR-105-AC-5")]
+#[trace("FR-106-AC-5")]
 #[test]
 fn a_kind_or_a_fact_that_nothing_declares_is_reported_and_refused_by_a_strict_load() {
     let tmp = TempDir::new().unwrap();
@@ -234,7 +234,7 @@ fn a_kind_or_a_fact_that_nothing_declares_is_reported_and_refused_by_a_strict_lo
     assert!(Registry::load_strict(&[tmp.path()]).is_err());
 }
 
-#[trace("FR-105-AC-6", "FR-105-AC-7", "FR-105-AC-8")]
+#[trace("FR-106-AC-6", "FR-106-AC-7", "FR-106-AC-8")]
 #[test]
 fn a_record_shows_the_facts_that_it_fills() {
     let registry = registry(&[("a", KINDS), ("b", TRAINING)]);
@@ -278,7 +278,7 @@ fn a_record_shows_the_facts_that_it_fills() {
     }
 }
 
-#[trace("FR-105-AC-6")]
+#[trace("FR-106-AC-6")]
 #[test]
 fn a_type_that_provides_nothing_shows_nothing() {
     let body = TRAINING.replace("provides:", "defaults:");
@@ -288,7 +288,7 @@ fn a_type_that_provides_nothing_shows_nothing() {
     assert!(shown_facts(archetype, &record).is_empty());
 }
 
-#[trace("FR-105-AC-9")]
+#[trace("FR-106-AC-9")]
 #[test]
 fn needs_round_trip_and_an_absent_member_stays_absent() {
     let with: ClauseSet = serde_json::from_str(&clause_set(NEEDS)).unwrap();
@@ -326,7 +326,7 @@ fn needs_round_trip_and_an_absent_member_stays_absent() {
     assert!(!schema.is_valid(&value));
 }
 
-#[trace("FR-105-AC-10")]
+#[trace("FR-106-AC-10")]
 #[test]
 fn needs_that_no_record_can_meet_are_refused() {
     let names = BTreeSet::from([

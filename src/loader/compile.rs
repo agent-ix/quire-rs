@@ -47,7 +47,7 @@ pub struct ArchetypeCarryOver {
     /// (FR-040).
     pub roles: Vec<String>,
     /// `provides` — the evidence kinds the records of this type are, and
-    /// where a record holds each fact (FR-105). Read when the type compiles,
+    /// where a record holds each fact (FR-106). Read when the type compiles,
     /// because each place is checked against the rest of the type.
     pub provides: crate::evidence_kinds::Provides,
     /// `has_plugin` — whether a host-side plugin augments this archetype.
@@ -575,7 +575,7 @@ impl CompiledArchetype {
     }
 
     /// The evidence kinds the records of this type are, with the place of each
-    /// fact, possibly empty (FR-105).
+    /// fact, possibly empty (FR-106).
     pub fn provides(&self) -> &crate::evidence_kinds::Provides {
         &self.carry_over.provides
     }

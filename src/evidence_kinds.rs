@@ -1,4 +1,4 @@
-//! Evidence kinds and the facts a record shows (FR-105).
+//! Evidence kinds and the facts a record shows (FR-106).
 //!
 //! A clause can ask for a **kind** of evidence instead of naming record types.
 //! Three declarations take part, and each has its own owner:
@@ -104,7 +104,7 @@ impl std::fmt::Display for EvidenceUser {
 ///
 /// # Errors
 /// What is wrong, naming the kind and the fact.
-#[implements("FR-105-AC-3", "FR-105-AC-4")]
+#[implements("FR-106-AC-3", "FR-106-AC-4")]
 pub(crate) fn read_provides(
     value: &Value,
     dsl: Option<&ExtractionDsl>,
@@ -177,7 +177,7 @@ fn check_place(
 /// Every use of an evidence kind, or of a fact of one, that `kinds` does not
 /// declare: in the `provides` of `types`, then in the `needs` of `sets`, each
 /// with the name of its module.
-#[implements("FR-105-AC-5")]
+#[implements("FR-106-AC-5")]
 pub(crate) fn unknown_evidence<'a>(
     kinds: &BTreeMap<String, EvidenceKindDef>,
     types: impl Iterator<Item = &'a CompiledArchetype>,
@@ -231,7 +231,7 @@ pub(crate) fn unknown_evidence<'a>(
 /// This says that the record holds a value where the type keeps the fact. It
 /// does not say that the record is valid ([`crate::validate_document`]) or that
 /// the value is adequate.
-#[implements("FR-105-AC-6", "FR-105-AC-7", "FR-105-AC-8")]
+#[implements("FR-106-AC-6", "FR-106-AC-7", "FR-106-AC-8")]
 pub fn shown_facts(
     archetype: &CompiledArchetype,
     doc: &QuireDocument,
@@ -332,7 +332,7 @@ mod tests {
 
     use super::*;
 
-    #[ix_trace_rs::trace("FR-105-AC-7")]
+    #[ix_trace_rs::trace("FR-106-AC-7")]
     #[test]
     fn a_blank_value_or_an_unfilled_marker_holds_nothing() {
         for blank in [
@@ -358,7 +358,7 @@ mod tests {
         }
     }
 
-    #[ix_trace_rs::trace("FR-105-AC-3")]
+    #[ix_trace_rs::trace("FR-106-AC-3")]
     #[test]
     fn a_place_is_a_field_a_field_with_values_or_a_link() {
         let field = |name: &str, is: &[&str]| FactPlace::Field {

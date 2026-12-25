@@ -141,7 +141,7 @@ pub enum Diagnostic {
         modules: Vec<String>,
     },
     /// An `evidence_kinds` name is declared with differing bodies by more than
-    /// one module (FR-105-AC-2). First-wins; non-fatal, mirrors
+    /// one module (FR-106-AC-2). First-wins; non-fatal, mirrors
     /// `DuplicateRole`. `load_strict` escalates.
     DuplicateEvidenceKind {
         name: String,
@@ -172,7 +172,7 @@ pub enum Diagnostic {
         role: String,
     },
     /// A type's `provides` or a clause's `needs` names an evidence kind, or a
-    /// fact of one, that no loaded module declares (FR-105-AC-5). Advisory.
+    /// fact of one, that no loaded module declares (FR-106-AC-5). Advisory.
     /// `load_strict` escalates, except for a clause whose kind nobody declares:
     /// a clause pack also loads without the module that owns the kinds.
     UnknownEvidence {

@@ -1,5 +1,5 @@
 ---
-id: FR-105
+id: FR-106
 title: "Evidence kinds: what a clause needs and where a record shows it"
 type: FR
 relationships:
@@ -13,7 +13,7 @@ relationships:
     type: "traces_to"
 ---
 
-# FR-105: Evidence kinds: what a clause needs and where a record shows it
+# FR-106: Evidence kinds: what a clause needs and where a record shows it
 
 ## Description
 
@@ -75,16 +75,16 @@ without the module that owns the kinds. No record can count for such a kind.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-105-AC-1 | `evidence_kinds` entries of all loaded modules are readable from the `Registry` with their facts. An entry with an empty description, no fact, a fact without a description or an unknown key fails its manifest, and the error names the part. | Test |
-| FR-105-AC-2 | Of two entries with one name and different bodies the first is kept and a non-fatal `DuplicateEvidenceKind` names both modules; equal entries give no diagnostic. Strict loading refuses on the diagnostic. | Test |
-| FR-105-AC-3 | A place in `provides` is a field name, a mapping with exactly `field` and a non-empty `is`, or a mapping with exactly `link`. The type exposes its kinds, facts and places; any other form refuses the type with a load failure that names the kind and the fact. | Test |
-| FR-105-AC-4 | A place that names no key of the type's `match`, or no verb of its `allowed_links`, refuses the type with a load failure that names the kind, the fact and the place. | Test |
-| FR-105-AC-5 | A type or a clause that names an undeclared kind, or a fact that its kind does not have, gives one `UnknownEvidence` diagnostic with the module and the type or the clause. Strict loading refuses on it, except on a clause whose kind no module declares. | Test |
-| FR-105-AC-6 | `shown_facts` gives, for each kind that the type provides, the facts whose place the record fills, and nothing for a type without `provides`. | Test |
-| FR-105-AC-7 | A blank value, an empty pair of backticks, an unfilled `{{ … }}` marker, an empty list and a row without a target fill no place. | Test |
-| FR-105-AC-8 | A place with `is` is filled only by one of its values, read without surrounding backticks. A link counts from the frontmatter `relationships` and from the `## Relationships` table, by its verb only. | Test |
-| FR-105-AC-9 | `needs` is unchanged by load and serialization, an absent member stays absent, and a diff that changes it reports the clause and conforms to `clause-diff-v1`. | Test |
-| FR-105-AC-10 | `ClauseSet::validate` refuses `needs` that name an output the clause does not expect, no kind, no fact, a repeated fact, or a blank or padded name, and the error names the clause. | Test |
+| FR-106-AC-1 | `evidence_kinds` entries of all loaded modules are readable from the `Registry` with their facts. An entry with an empty description, no fact, a fact without a description or an unknown key fails its manifest, and the error names the part. | Test |
+| FR-106-AC-2 | Of two entries with one name and different bodies the first is kept and a non-fatal `DuplicateEvidenceKind` names both modules; equal entries give no diagnostic. Strict loading refuses on the diagnostic. | Test |
+| FR-106-AC-3 | A place in `provides` is a field name, a mapping with exactly `field` and a non-empty `is`, or a mapping with exactly `link`. The type exposes its kinds, facts and places; any other form refuses the type with a load failure that names the kind and the fact. | Test |
+| FR-106-AC-4 | A place that names no key of the type's `match`, or no verb of its `allowed_links`, refuses the type with a load failure that names the kind, the fact and the place. | Test |
+| FR-106-AC-5 | A type or a clause that names an undeclared kind, or a fact that its kind does not have, gives one `UnknownEvidence` diagnostic with the module and the type or the clause. Strict loading refuses on it, except on a clause whose kind no module declares. | Test |
+| FR-106-AC-6 | `shown_facts` gives, for each kind that the type provides, the facts whose place the record fills, and nothing for a type without `provides`. | Test |
+| FR-106-AC-7 | A blank value, an empty pair of backticks, an unfilled `{{ … }}` marker, an empty list and a row without a target fill no place. | Test |
+| FR-106-AC-8 | A place with `is` is filled only by one of its values, read without surrounding backticks. A link counts from the frontmatter `relationships` and from the `## Relationships` table, by its verb only. | Test |
+| FR-106-AC-9 | `needs` is unchanged by load and serialization, an absent member stays absent, and a diff that changes it reports the clause and conforms to `clause-diff-v1`. | Test |
+| FR-106-AC-10 | `ClauseSet::validate` refuses `needs` that name an output the clause does not expect, no kind, no fact, a repeated fact, or a blank or padded name, and the error names the clause. | Test |
 
 ## Dependencies
 

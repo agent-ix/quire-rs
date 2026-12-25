@@ -139,7 +139,7 @@ pub struct Clause {
     #[serde(default)]
     pub expected_outputs: Vec<String>,
     /// What a record has to show to count for an expected output, by the name
-    /// of the output (FR-105). It adds to the `producers` of the output.
+    /// of the output (FR-106). It adds to the `producers` of the output.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub needs: BTreeMap<String, EvidenceNeeds>,
     /// Why nobody may exclude this clause. Absent means it may be excluded.
@@ -423,7 +423,7 @@ fn validate_producers(name: &str, producers: &[String]) -> Result<(), ClauseSetE
 /// Refuse `needs` that no record could be checked against. A kind without a
 /// fact is refused too: the kind alone is only a claim about a type. Whether
 /// the kinds and facts are declared is for the registry, which has them.
-#[implements("FR-105-AC-9", "FR-105-AC-10")]
+#[implements("FR-106-AC-9", "FR-106-AC-10")]
 fn validate_needs(clause: &Clause) -> Result<(), ClauseSetError> {
     let invalid =
         |what: String| ClauseSetError::Invalid(format!("clause {:?} needs {what}", clause.id));
