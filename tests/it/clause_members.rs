@@ -285,7 +285,7 @@ fn a_key_given_twice_is_refused_in_json_and_yaml() {
         refused("set.json", &body, &[key, "clause \"C-1\""]);
     }
     let labels = ",\"labels\":{\"C-1\":\"a\",\"C-1\":\"b\"}";
-    refused("set.json", &json("", labels), &["labels.C-1"]);
+    refused("set.json", json("", labels), &["labels.C-1"]);
     let labels = yaml("labels:\n  C-1: a\n  C-1: b\n");
     refused("set.yaml", &labels, &["labels.C-1"]);
 }
