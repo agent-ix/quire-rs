@@ -163,7 +163,15 @@ loss of coverage takes precedence over a claim of completeness. A file or
 directory that the load of a member could not read
 ([FR-024](./FR-024-parallel-repo-walk.md), AC-13 to AC-15) is such a loss, and
 so is a loaded document with a relationship that gives no occurrence because its
-entry, its row or the document's own id cannot be read. Each
+entry, its row or the document's own id cannot be read. A record that lost
+its whole content or its frontmatter block is such a loss too, although it states
+no id: a document file that is empty or holds only white space, and a file
+without a frontmatter block that stands in a record folder. A record folder is
+the directory `spec` of the member, everything below it included, and every
+directory that holds a loaded document whose `object` or `type` names a loaded
+archetype, with the directories below it; the member root counts only for the
+files that stand in it. A file named `README.md` that has text is not a record.
+Prose elsewhere stays outside the corpus. Each
 emits one `partial_source` with the path in `reference`, in place of the one
 without a `reference`. The path of an unread input is relative to the member's
 repository root, the nearest directory at or above the walk root (at or above
@@ -506,6 +514,7 @@ constructs the normalized engine inputs and comparisons as follows.
 | FR-103-AC-8 | The machine-readable [conformance vectors](../assets/path-query-v1-vectors.json) can be consumed as test data without any domain-specific behavior in the traversal engine. | Test |
 | FR-103-AC-9 | A loaded corpus with a located relationship row and YAML relationship of the same verb and target yields two witnesses with their full original byte spans. A malformed row and a dangling cross-repository row survive loading as nontraversable occurrences. Module-mapped metadata supplies filtering, validity and verification without reparsing. | Test |
 | FR-103-AC-12 | (PLAT-2901) A member with a document that repeats a frontmatter key is `partial`. | Test |
+| FR-103-AC-13 | A member with a document file that is empty or holds only white space, wherever it stands, or with a file of prose without a frontmatter block in a record folder, gives a `partial` report with one `partial_source` gap that names it, also when nothing else of the member was loaded. A `README.md` with text, prose outside every record folder, and a file that the model's `exclude` matches give none. | Test |
 | FR-103-AC-10 | An integer outside the signed 64-bit range, an unknown required evidence kind, or a malformed binding returns `invalid_request` with the exact offending JSON Pointer. | Test |
 | FR-103-AC-11 | A member with an unclosed frontmatter block, with a file that has no block and states an id, with a document that the caller reported as not read, with a linked document or directory, with a document of an unknown type (FR-024-AC-15), or with a `relationships` entry that cannot be read gives a `partial` report with one `partial_source` gap per path, also when the request and the snapshot claim complete coverage. The same member with every document read gives none, and so does one walked below its repository root whose only unread file the model's `exclude` matches. | Test |
 
