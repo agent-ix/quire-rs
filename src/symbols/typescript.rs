@@ -2405,8 +2405,7 @@ mod tests {
                 .iter()
                 .find(|s| s.qualified_name == name)
                 .unwrap_or_else(|| panic!("no symbol {name}"))
-                .run
-                == Run::Never
+                .ignored
         };
         assert!(ignored("t"), "it.skip mints ignored");
         assert!(ignored("s"), "describe.skip mints ignored");

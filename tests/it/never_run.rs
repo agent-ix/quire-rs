@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
-use quire_rs::symbols::{extract_file, extract_tree, trace, SourceLanguage};
+use quire_rs::symbols::{extract_file, extract_tree, trace};
+use quire_rs::traceability::SourceLanguage;
 use quire_rs::{Registry, Spec};
 
 const HEADER: &str = "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n";
