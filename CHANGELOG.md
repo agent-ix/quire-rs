@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Odd input: repeated names and comment openers (PLAT-2708)
+
+- `update_section` and `update_block` return `QuireError::AmbiguousTarget` (Python `QuireValidationError`) and write nothing when more than one section answers to the name; they wrote to the first.
+- Coverage reports `repeated-row-id` for an id that one trace target mints on two lines of one document, and `strict_decision` fails it with `repeated-row-ids` (`StrictCause::RepeatedRowIds`). A strict run that passed can newly fail.
+- A `<!--` in an inline code span, or one after other text that nothing closes, is text: it hides no heading, stray row or prose.
+
 ### Declared reference fields (PLAT-2916)
 
 - A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.

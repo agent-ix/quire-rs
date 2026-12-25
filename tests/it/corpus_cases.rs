@@ -1887,8 +1887,12 @@ fn tc1026_the_declared_vocabulary_matches_the_engine() {
     // NFR-140 (QSL-2517): registered by this engine ahead of the pinned corpus.
     const QUALIFIED_TRACE_REASONS: [&str; 1] = ["unresolved-qualified-trace-id"];
     // Registered by this engine ahead of the pinned corpus; covered by
-    // `section_tables` and `repeated_keys`.
-    const LEFT_OUT_REASONS: [&str; 2] = ["id-outside-id-column", "repeated-frontmatter-key"];
+    // `section_tables`, `repeated_keys` and `stress_coverage`.
+    const LEFT_OUT_REASONS: [&str; 3] = [
+        "id-outside-id-column",
+        "repeated-frontmatter-key",
+        "repeated-row-id",
+    ];
     // Registered by this engine ahead of the pinned corpus; covered by `go_marks`.
     const GO_MARKER_REASONS: [&str; 1] = ["marker-id-not-literal"];
     // SWM-247/248: these reasons require module-declared RoleSpec rows and are

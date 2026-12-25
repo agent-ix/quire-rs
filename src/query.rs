@@ -9,7 +9,7 @@
 //! All functions are pure and re-entrant. Regexes are compiled once
 //! per call site via [`std::sync::OnceLock`].
 
-use crate::parser::walk::find_comment_open;
+use crate::parser::walk::comment_opener;
 use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
@@ -428,7 +428,9 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
     };
     let mut out = Vec::new();
     let mut in_comment = false;
-    for (index, line) in section.content.split('\n').enumerate() {
+    let lines: Vec<&str> = section.content.split('\n').collect();
+    let last_close = lines.iter().rposition(|line| line.contains("-->"));
+    for (index, line) in lines.into_iter().enumerate() {
         if fenced[index] || in_table(index) {
             continue;
         }
@@ -437,13 +439,14 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
             && line.contains('|')
             && !line.starts_with("    ")
             && !line.starts_with('\t');
-        let mut rest = line;
+        let closed_later = last_close.is_some_and(|close| close > index);
+        let mut from = 0;
         while let Some(at) = if in_comment {
-            rest.find("-->")
+            line[from..].find("-->").map(|at| from + at)
         } else {
-            find_comment_open(rest)
+            comment_opener(line, from, closed_later)
         } {
-            rest = &rest[at + if in_comment { 3 } else { 4 }..];
+            from = at + if in_comment { 3 } else { 4 };
             in_comment = !in_comment;
         }
         if is_row {

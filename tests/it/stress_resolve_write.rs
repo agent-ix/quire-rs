@@ -106,7 +106,7 @@ fn a_real_comment_still_hides_its_headings() {
     assert_eq!(headings("## A\n<!--\n## Hidden\n"), ["A"]);
 }
 
-#[trace("FR-022-AC-9", "FR-022-AC-5")]
+#[trace("FR-022-AC-9")]
 #[test]
 fn a_name_two_sections_answer_to_is_not_written() {
     let text = "## Notes {#blk-n}\nfirst\n## Other\n### notes\nsecond\n## Tail {#blk-n}\nt\n";
@@ -127,9 +127,11 @@ fn a_name_two_sections_answer_to_is_not_written() {
 #[trace("FR-007-AC-10")]
 #[test]
 fn a_quoted_comment_opener_hides_no_prose() {
-    let blocks = reader_blocks("write `<!--` to open\n\nLater words.\n");
-    assert!(
-        blocks.iter().any(|b| b.text.contains("Later words")),
-        "{blocks:?}"
-    );
+    for first in ["write `<!--` to open", "the marker <!-- is never closed"] {
+        let blocks = reader_blocks(&format!("{first}\n\nLater words.\n"));
+        assert!(
+            blocks.iter().any(|b| b.text.contains("Later words")),
+            "{first}: {blocks:?}"
+        );
+    }
 }

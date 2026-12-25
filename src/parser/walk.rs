@@ -67,24 +67,35 @@ pub fn walk_headings(lines: &[&str]) -> Vec<Heading> {
 }
 
 /// Whether `line` opens an HTML comment that stays open past the line's end.
-/// One that starts the line always does. One after other text is literal text
-/// unless a later line closes it.
-#[implements("FR-007-AC-10")]
 fn opens_comment(line: &str, closed_later: bool) -> bool {
     let mut at = 0;
-    while let Some(found) = find_comment_open(&line[at..]) {
-        let open = at + found;
+    while let Some(open) = comment_opener(line, at, closed_later) {
         match line[open + 4..].find("-->") {
             Some(close) => at = open + 4 + close + 3,
-            None => return line[..open].trim().is_empty() || closed_later,
+            None => return true,
         }
     }
     false
 }
 
+/// The offset in `line`, at or after `from`, of the next `<!--` that opens a
+/// comment. One that starts the line or is closed on it always does. One after
+/// other text is literal text unless a later line closes it.
+#[implements("FR-007-AC-10")]
+pub(crate) fn comment_opener(line: &str, from: usize, closed_later: bool) -> Option<usize> {
+    let mut at = from;
+    loop {
+        let open = at + find_comment_open(&line[at..])?;
+        if closed_later || line[..open].trim().is_empty() || line[open + 4..].contains("-->") {
+            return Some(open);
+        }
+        at = open + 4;
+    }
+}
+
 /// The first `<!--` in `text` that is not inside an inline code span.
 #[implements("FR-007-AC-10")]
-pub(crate) fn find_comment_open(text: &str) -> Option<usize> {
+fn find_comment_open(text: &str) -> Option<usize> {
     let mut at = 0;
     loop {
         let rest = &text[at..];
