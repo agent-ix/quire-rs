@@ -25,7 +25,7 @@ cannot say that a measured 300 minutes is above the 240 minutes a linked record 
 validity ends later than a test's end plus the interval between tests. A record can then state that it
 passed while it missed its limit.
 
-quire-rs SHALL let a module declare **field limits**: a field of a record that must not exceed a limit
+quire-rs SHALL let a module declare **field limits**: a field of a record held at or below a limit
 stated on the same record or on a record it links to. The engine holds no archetype, field, verb or
 value; the module declares each. A limit reports and never writes.
 

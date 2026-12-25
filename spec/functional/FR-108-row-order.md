@@ -24,7 +24,7 @@ A record can list other records in the order they are to be handled, in a table 
 records themselves state what each depends on. Nothing compares the two, so a plan can handle a record
 before one it depends on.
 
-quire-rs SHALL let a module declare a **row order**: a table whose order must place each listed record
+quire-rs SHALL let a module declare a **row order**: a table whose order places each listed record
 after every record it links to. The engine holds no archetype, section, column or verb; the module
 declares each.
 

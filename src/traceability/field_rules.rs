@@ -175,11 +175,16 @@ pub struct VocabularyRule {
     pub check: String,
 }
 
-fn deserialize_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+pub(super) fn deserialize_names<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<String>, D::Error> {
     super::deserialize_scalar_or_sequence(d, "an archetype name, or a sequence of them")
 }
 
-fn serialize_names<S: serde::Serializer>(names: &[String], s: S) -> Result<S::Ok, S::Error> {
+pub(super) fn serialize_names<S: serde::Serializer>(
+    names: &[String],
+    s: S,
+) -> Result<S::Ok, S::Error> {
     s.collect_seq(names)
 }
 
@@ -339,7 +344,12 @@ fn is_carried_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-fn check_names(section: &str, entry: &str, key: &str, names: &[String]) -> Result<(), String> {
+pub(super) fn check_names(
+    section: &str,
+    entry: &str,
+    key: &str,
+    names: &[String],
+) -> Result<(), String> {
     if names.is_empty() {
         return Err(format!(
             "traceability: {section} entry '{entry}' has an empty `{key}`"
@@ -350,7 +360,7 @@ fn check_names(section: &str, entry: &str, key: &str, names: &[String]) -> Resul
         .try_for_each(|name| check_field(section, entry, key, name))
 }
 
-fn check_token(section: &str, entry: &str, check: &str) -> Result<(), String> {
+pub(super) fn check_token(section: &str, entry: &str, check: &str) -> Result<(), String> {
     check_field(section, entry, "check", check)?;
     if !crate::grammar::is_severity_key(&crate::grammar::severity_key("trace", check)) {
         return Err(format!(
@@ -361,7 +371,7 @@ fn check_token(section: &str, entry: &str, check: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_entry_name(section: &str, name: &str) -> Result<(), String> {
+pub(super) fn check_entry_name(section: &str, name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err(format!("traceability: {section} entry has an empty name"));
     }

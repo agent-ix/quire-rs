@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Field limits and row order (PLAT-3233)
+
+- A module can declare `traceability.field_limits`: an amount or a time a record states is held at or below a limit on the same record or on one it links to, for example a measured time against a target, or an end date against a start plus an interval (FR-107). A value that is missing or unreadable, and a link that reaches nothing, is a finding.
+- A module can declare `traceability.row_order`: the order a table states is held to the links between the records it lists; an omitted, repeated, unknown or cyclic record is a finding (FR-108).
+- `TraceabilityModel` has the new fields `field_limits` and `row_order`, and `DeclarationKind` the new variants `FieldLimit` and `RowOrder`. A struct literal or an exhaustive match must add them.
+
 ### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
 
 - A path query is `partial` with `partial_source` for a document file that is empty or holds only white space, and for a file of prose without frontmatter in a record folder (FR-103-AC-13). It was `complete`.

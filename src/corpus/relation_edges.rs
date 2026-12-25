@@ -375,6 +375,10 @@ pub(crate) struct RelationContext {
     pub(crate) flow_edges: super::flow_rules::FlowEdges,
     /// The hops of each `field_consistency` entry (FR-091), by entry name.
     hops: BTreeMap<String, FieldHops>,
+    /// The `link` of each `field_limits` entry that has one (FR-107).
+    limit_links: BTreeMap<String, RelationEdges>,
+    /// The `after` link of each `row_order` entry (FR-108).
+    order_links: BTreeMap<String, RelationEdges>,
     /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
@@ -424,11 +428,27 @@ impl RelationContext {
                     .collect()
             })
             .unwrap_or_default();
+        let linked = |edges: &[String]| RelationEdges::over_verbs(spec, registry, &criteria, edges);
+        let (limit_links, order_links) = registry
+            .traceability()
+            .map(|model| {
+                let limits = model.field_limits.iter().filter_map(|rule| {
+                    Some((rule.name.clone(), linked(&rule.link.as_ref()?.edges)))
+                });
+                let orders = model
+                    .row_order
+                    .iter()
+                    .map(|rule| (rule.name.clone(), linked(&rule.after.edges)));
+                (limits.collect(), orders.collect())
+            })
+            .unwrap_or_default();
         Self {
             criteria,
             edges,
             flow_edges: super::flow_rules::FlowEdges::build(spec, registry),
             hops,
+            limit_links,
+            order_links,
             evaluation_date: registry.evaluation_date(),
         }
     }
@@ -436,6 +456,16 @@ impl RelationContext {
     /// The hops of the `field_consistency` entry `name`.
     pub(crate) fn hops_for(&self, name: &str) -> Option<&FieldHops> {
         self.hops.get(name)
+    }
+
+    /// The edges of the `link` of the `field_limits` entry `name`.
+    pub(crate) fn limit_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.limit_links.get(name)
+    }
+
+    /// The edges of the `after` link of the `row_order` entry `name`.
+    pub(crate) fn order_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.order_links.get(name)
     }
 
     /// Whether every spelling of the dangling `edge` reads as an edge to a
