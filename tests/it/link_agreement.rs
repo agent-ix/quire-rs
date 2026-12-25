@@ -222,7 +222,7 @@ fn a_malformed_entry_drops_only_itself() {
         REACHES.replace("to: [allowance]", "to: []"),
         REACHES.replacen("outgoing", "sideways", 1),
         REACHES.replace(subject, ""),
-        REACHES.replace("reaches:", "reach:"),
+        format!("{REACHES}{REACHES}"),
         REACHES.replace(
             "[allowance_for], direction: outgoing, to: [device]",
             "[allowance_for], direction: outgoing, to: [trial]",
@@ -237,11 +237,12 @@ fn a_malformed_entry_drops_only_itself() {
     let good = REACHES.replace("same-device", "kept");
     for entry in bad {
         let (_m, registry) = load(&format!("{good}{entry}"));
-        assert_eq!(
-            registry.failures().len(),
-            1,
-            "{entry}: {:?}",
-            registry.failures()
+        assert_eq!(registry.failures().len(), 1, "{entry}");
+        let (kind, item, _) = crate::declaration_drop::sole_drop(&registry);
+        assert_eq!(kind, "link_agreement", "{entry}");
+        assert!(
+            ["same-device", "covers-device"].contains(&item.as_str()) || entry.contains("' '"),
+            "{item}: {entry}"
         );
         let kept = &registry.traceability().expect("model").link_agreement;
         assert_eq!(kept.len(), 1, "{entry}");
