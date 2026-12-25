@@ -1466,7 +1466,16 @@ impl SectionScan<'_> {
         let first = section.start_line + 1;
         let fenced = crate::query::fenced_lines(&section.content);
         let mut commented = false;
-        for (index, line) in section.content.split('\n').enumerate() {
+        let lines: Vec<&str> = section.content.split('\n').collect();
+        // A row with a `---` rule under it parses as the header of an empty
+        // table; it is a row nobody reads all the same.
+        let ruled = |table: &LocatedTable| {
+            table.row_lines.is_empty()
+                && lines
+                    .get(table.header_line + 1 - first)
+                    .is_some_and(|separator| !separator.contains('|'))
+        };
+        for (index, line) in lines.iter().enumerate() {
             let body = first + index;
             let text = line.trim();
             let in_comment = commented || text.starts_with("<!--");
@@ -1475,7 +1484,10 @@ impl SectionScan<'_> {
                 continue;
             }
             let cells = crate::query::split_row_unescaped(text);
-            let above = found.iter().rev().find(|table| table.header_line <= body);
+            let above = found
+                .iter()
+                .rev()
+                .find(|table| table.header_line <= body && !ruled(table));
             let columns = above
                 .map(|table| self.columns(table))
                 .or_else(|| self.columns_before(ordinal));

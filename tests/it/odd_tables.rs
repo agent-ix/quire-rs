@@ -138,6 +138,11 @@ fn a_row_outside_its_table_is_reported() {
             has(&lists(&table), "in no table");
         }
     }
+    // A rule under a cut-off row does not make it a header.
+    has(
+        &order(&sequence("| 2 | A |\n\n| 1 | B |\n---\n")),
+        "in no table",
+    );
     // A table without its separator line, and a cell too many.
     let headless = sequence("| 1 | B |\n") + "\n| Order | Part |\n| 2 | A |\n";
     has(&order(&headless), "in no table");
