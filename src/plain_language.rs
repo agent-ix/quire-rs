@@ -621,7 +621,7 @@ fn strip_html_comments(line: &str, in_comment: &mut bool) -> String {
             *in_comment = false;
             continue;
         }
-        let Some(start) = rest.find("<!--") else {
+        let Some(start) = crate::parser::walk::find_comment_open(rest) else {
             out.push_str(rest);
             return out;
         };

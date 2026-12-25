@@ -1,6 +1,7 @@
 //! FR-026-AC-15..16 — a frontmatter field a module declares as a reference
 //! field reads as the same targets written as `ix://` body links.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
@@ -214,4 +215,66 @@ fn a_field_no_module_declares_gives_no_edge() {
     let registry = registry();
     assert!(spec.with_reference_fields(&registry).edges().is_empty());
     assert_eq!(observed(&spec), observed(&corpus("", "")));
+}
+
+#[trace("FR-026-AC-15")]
+#[test]
+fn either_of_type_and_object_declares_the_field() {
+    let registry = registry();
+    let [a, _] = roots();
+    for names in [
+        "type: soup_record\n",
+        "type: FR\nobject: soup_record\n",
+        "type: soup_record\nobject: FR\n",
+    ] {
+        let spec = Spec::from_members(vec![member(
+            "acme/a",
+            vec![
+                doc(&a, "FR-001", "type: FR\n", ""),
+                doc(&a, "SOUP-001", &format!("{names}serves: FR-001\n"), ""),
+            ],
+        )])
+        .expect("corpus");
+        let resolved = spec.with_reference_fields(&registry);
+        assert_eq!(resolved.edges().len(), 1, "{names}");
+    }
+}
+
+#[trace("FR-026-AC-15")]
+#[test]
+fn a_declared_field_is_not_held_to_the_edge_target_vocabulary() {
+    let manifest = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/traceability/declared-reference-fields/manifest.yaml"),
+    )
+    .expect("fixture manifest")
+    .replace(
+        "- name: soup_record\n",
+        "- name: soup_record\n  allowed_links:\n    references: [FR]\n",
+    );
+    let module = tempfile::tempdir().expect("tempdir");
+    fs::write(module.path().join("manifest.yaml"), manifest).expect("write");
+    let registry = Registry::load_module(module.path()).expect("module");
+    let [a, _] = roots();
+    let findings = |frontmatter: &str| {
+        let spec = Spec::from_members(vec![member(
+            "acme/a",
+            vec![
+                doc(&a, "NFR-001", "type: NFR\n", ""),
+                doc(&a, "SOUP-001", &format!("{SOUP}{frontmatter}"), ""),
+            ],
+        )])
+        .expect("corpus")
+        .with_reference_fields(&registry);
+        assert_eq!(spec.edges().len(), 1, "{frontmatter}");
+        let root = a.join("spec");
+        format!(
+            "{:?}",
+            validate_bundle(&spec, &registry, BundlePosture::Okf, &root, &a)
+        )
+    };
+    let authored = findings("relationships:\n  - target: NFR-001\n    type: references\n");
+    assert!(authored.contains("type 'NFR'"), "{authored}");
+    let declared = findings("serves: NFR-001\n");
+    assert!(!declared.contains("type 'NFR'"), "{declared}");
 }
