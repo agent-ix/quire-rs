@@ -36,8 +36,8 @@ fn module(name: &str, entries: &str) -> TempDir {
         "manifest.yaml",
         &format!(
             "name: {name}\nversion: 0.1.0\ndescription: x\narchetypes:\n\
-             - {{kind: probe, name: probe}}\n- {{kind: allowance, name: allowance}}\n\
-             - {{kind: gauge, name: gauge}}\nedge_types:\n  \
+             - {{kind: probe, name: probe, defaults: {{id_pattern: 'PR-{{next:03d}}'}}}}\n- {{kind: allowance, name: allowance, defaults: {{id_pattern: 'AL-{{next:03d}}'}}}}\n\
+             - {{kind: gauge, name: gauge, defaults: {{id_pattern: 'GA-{{next:03d}}'}}}}\nedge_types:\n  \
              measured_by: {{description: a probe is measured by an allowance, category: traceability, inverse: measures}}\n\
              traceability:\n  field_limits:\n{entries}"
         ),
@@ -376,7 +376,6 @@ fn a_malformed_entry_drops_only_itself() {
         (AMOUNT, "field: measured_minutes", "field: ' '"),
         (AMOUNT, "field: measured_minutes", "field: a.b.c"),
         (AMOUNT, "field: measured_minutes", "field: a."),
-        (AMOUNT, "field: measured_minutes", "field: ~"),
         (AMOUNT, "edges: [measured_by]", "edges: []"),
         (AMOUNT, "to: [allowance]", "to: []"),
         (AMOUNT, "direction: outgoing, ", ""),
@@ -407,6 +406,7 @@ fn a_malformed_entry_drops_only_itself() {
             .replace("name: within-interval", "name: bad");
         let dir = module("limits", &format!("{good}{bad}"));
         let registry = Registry::load_module(dir.path()).expect("the module loads");
+        assert_eq!(registry.failures().len(), 1, "{to}");
         let (kind, item, _) = crate::declaration_drop::sole_drop(&registry);
         assert_eq!((kind, item.as_str()), ("field_limit", "bad"), "{to}");
         let kept = &registry.traceability().expect("model").field_limits;

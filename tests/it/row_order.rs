@@ -23,8 +23,8 @@ fn module(entries: &str) -> (TempDir, Registry) {
         "manifest.yaml",
         &format!(
             "name: order\nversion: 0.1.0\ndescription: x\narchetypes:\n\
-             - {{kind: plan, name: plan}}\n- {{kind: part, name: part}}\n\
-             - {{kind: gauge, name: gauge}}\nedge_types:\n  \
+             - {{kind: plan, name: plan, defaults: {{id_pattern: 'PL-{{next:03d}}'}}}}\n- {{kind: part, name: part, defaults: {{id_pattern: 'PA-{{next:03d}}'}}}}\n\
+             - {{kind: gauge, name: gauge, defaults: {{id_pattern: 'GA-{{next:03d}}'}}}}\nedge_types:\n  \
              needs: {{description: a part needs a part, category: traceability, inverse: needed_by}}\n\
              traceability:\n  row_order:\n{entries}"
         ),
@@ -261,6 +261,7 @@ fn a_malformed_entry_drops_only_itself() {
             .replacen(from, to, 1)
             .replace("name: sequence", "name: bad");
         let (_m, registry) = module(&format!("{good}{bad}"));
+        assert_eq!(registry.failures().len(), 1, "{to}");
         let (kind, item, _) = crate::declaration_drop::sole_drop(&registry);
         assert_eq!((kind, item.as_str()), ("row_order", "bad"), "{to}");
         assert_eq!(registry.traceability().expect("model").row_order.len(), 1);
