@@ -439,6 +439,37 @@ fn python_keyword_conditions_and_class_marks_are_read() {
         run_states("test_m.py", SourceLanguage::Python, module),
         &[("test_module_never", true, false)],
     );
+    let aliased = "import pytest\nimport unittest\nfrom pytest import mark\n\n\
+        skipif = pytest.mark.skipif(sys.flag, reason='x')\n\
+        skipIf = unittest.skipIf(sys.flag, 'x')\n\
+        xfail = pytest.mark.xfail(sys.flag)\n\n\
+        @skipif\ndef test_alias_bare():\n    pass\n\n\
+        @skipif(reason='y')\ndef test_alias_reason():\n    pass\n\n\
+        @skipif(True)\ndef test_alias_true():\n    pass\n\n\
+        @skipif(condition=True)\ndef test_alias_kw_true():\n    pass\n\n\
+        @skipIf\ndef test_alias_camel():\n    pass\n\n\
+        @xfail(run=False)\ndef test_alias_xfail():\n    pass\n\n\
+        @pytest.mark.skipif\ndef test_written_bare():\n    pass\n\n\
+        @mark.skipif(reason='x')\ndef test_imported_mark():\n    pass\n";
+    expect(
+        run_states("test_n.py", SourceLanguage::Python, aliased),
+        &[
+            ("test_alias_bare", false, true),
+            ("test_alias_reason", false, true),
+            ("test_alias_true", true, false),
+            ("test_alias_kw_true", true, false),
+            ("test_alias_camel", false, true),
+            ("test_alias_xfail", false, true),
+            ("test_written_bare", true, false),
+            ("test_imported_mark", true, false),
+        ],
+    );
+    let aliased_module = "import pytest\nskipif = pytest.mark.skipif(sys.flag, reason='x')\n\
+                          pytestmark = skipif\ndef test_alias_module():\n    pass\n";
+    expect(
+        run_states("test_o.py", SourceLanguage::Python, aliased_module),
+        &[("test_alias_module", false, true)],
+    );
 }
 
 #[cfg(feature = "typescript-symbols")]

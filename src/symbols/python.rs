@@ -555,24 +555,31 @@ fn decorators_of(decorated: Node) -> Vec<Node> {
 
 /// What a conditional mark says: `skipif`/`skipIf`/`skipUnless` gate the test,
 /// or never let it run when the condition is a literal that says so or a
-/// `skipif` has none; `xfail(run=False)` as [`xfail_run`] reads it. A plain
-/// `xfail` runs. `mark` is a `decorator` node or a `pytestmark` entry.
+/// written-out `mark.skipif` has none; `xfail(run=False)` as [`xfail_run`] reads
+/// it. A plain `xfail` runs. `mark` is a `decorator` node or a `pytestmark`
+/// entry.
 #[implements("FR-051-AC-27")]
 fn conditional_run(mark: Node, source: &str) -> Run {
     let Ok(text) = mark.utf8_text(source.as_bytes()) else {
         return Run::Always;
     };
     let head = text.split('(').next().unwrap_or(text);
+    let head = head.trim().trim_start_matches('@').trim();
     let name = head.rsplit('.').next().unwrap_or_default();
-    let skips_when = match name.trim_start_matches('@').trim() {
+    // Only pytest's own mark, written out, shows that no condition was given:
+    // any other name may be bound to a mark that already carries one.
+    let written_out = head
+        .strip_suffix(name)
+        .is_some_and(|path| path == "mark." || path.ends_with(".mark."));
+    let skips_when = match name {
         "skipif" | "skipIf" => true,
         "skipUnless" => false,
-        "xfail" => return xfail_run(mark, source),
+        "xfail" => return xfail_run(mark, source, written_out),
         _ => return Run::Always,
     };
     match MarkArguments::of(mark, source).condition {
         // pytest skips unconditionally when a `skipif` states no condition.
-        None if skips_when => Run::Never,
+        None if skips_when && written_out => Run::Never,
         Some(value @ ("True" | "False")) if (value == "True") == skips_when => Run::Never,
         Some("True" | "False") => Run::Always,
         _ => Run::Gated,
@@ -621,14 +628,15 @@ impl<'a> MarkArguments<'a> {
 }
 
 /// An `xfail` mark stops its test only with `run=False`, and then only when its
-/// condition holds: never run with none or a literal `True`, run with a literal
-/// `False`, gated otherwise.
+/// condition holds: never run with a literal `True` or a written-out mark that
+/// has none, run with a literal `False`, gated otherwise.
 #[implements("FR-051-AC-27")]
-fn xfail_run(mark: Node, source: &str) -> Run {
+fn xfail_run(mark: Node, source: &str, written_out: bool) -> Run {
     let arguments = MarkArguments::of(mark, source);
     match arguments.condition {
         _ if !arguments.run_false => Run::Always,
-        None | Some("True") => Run::Never,
+        None if written_out => Run::Never,
+        Some("True") => Run::Never,
         Some("False") => Run::Always,
         Some(_) => Run::Gated,
     }
