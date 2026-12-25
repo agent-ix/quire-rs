@@ -566,7 +566,8 @@ fn conditional_run(mark: Node, source: &str) -> Run {
         return Run::Always;
     };
     let (head, arguments) = text.split_once('(').unwrap_or((text, ""));
-    let name = head.trim().rsplit('.').next().unwrap_or_default();
+    let head = head.trim_start_matches('@').trim();
+    let name = head.rsplit('.').next().unwrap_or_default();
     let first = arguments
         .split([',', ')'])
         .next()

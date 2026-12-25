@@ -371,6 +371,12 @@ fn python_skip_forms_are_ignored_or_gated() {
         run_states("test_d.py", SourceLanguage::Python, module),
         &[("test_module", false, true)],
     );
+    let undotted = "from unittest import skipIf\n\n\
+        @skipIf(True, 'r')\ndef test_undotted():\n    pass\n";
+    expect(
+        run_states("test_e.py", SourceLanguage::Python, undotted),
+        &[("test_undotted", true, false)],
+    );
     let listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.skip]\n\
                   def test_listed():\n    pass\n";
     expect(
