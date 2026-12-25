@@ -13,6 +13,7 @@ use crate::corpus::relation_edges::RelationEdges;
 use crate::corpus::resolve::{is_single_reference, normalize_lexical};
 use crate::corpus::spec::artifact_key;
 use crate::corpus::walk::LoadedDocument;
+use crate::parser::outside_rows::OUTSIDE_TABLE;
 use crate::traceability::RowOrder;
 
 /// One record a table lists.
@@ -71,7 +72,7 @@ pub(super) fn unread_message(unread: &UnreadRow) -> String {
     if unread.overfull {
         format!("has a row with more cells than its header, which are not read: '{text}'")
     } else {
-        format!("has a line that looks like a table row but is in no table, so it is not read: '{text}'")
+        format!("has a line {OUTSIDE_TABLE}: '{text}'")
     }
 }
 

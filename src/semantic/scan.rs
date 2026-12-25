@@ -4,6 +4,8 @@
 //! of three or more backticks or tildes at the start of the line opens a
 //! block; a run of the same character at least as long closes it.
 
+use crate::parser::outside_rows::{rows_outside_tables, TableLines};
+
 /// One fenced block inside a line range, with 1-based document lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fence {
@@ -319,6 +321,33 @@ pub fn blocks_in(lines: &[&str], from: usize, to: usize) -> Vec<Block> {
         i += 1;
     }
     out
+}
+
+/// The lines of `[from, to)` that are a row outside every table of `blocks`
+/// (FR-010), which [`blocks_in`] read from the same lines.
+pub(crate) fn rows_outside(lines: &[&str], from: usize, to: usize, blocks: &[Block]) -> Vec<usize> {
+    let part = &lines[(from - 1).min(lines.len())..(to - 1).min(lines.len())];
+    let mut fences = Vec::new();
+    let mut tables = Vec::new();
+    for block in blocks {
+        match block {
+            // The header, the separator and the rows are consecutive lines.
+            Block::Table(table) => tables.push(TableLines {
+                header: table.line - from,
+                end: table.line - from + 2 + table.rows.len(),
+                columns: table.headers.len(),
+            }),
+            Block::Fence(fence) => {
+                fences.push(fence.open_line..=fence.close_line.unwrap_or(usize::MAX));
+            }
+            Block::List { .. } => {}
+        }
+    }
+    rows_outside_tables(part, &tables, None)
+        .into_iter()
+        .map(|index| from + index)
+        .filter(|line| !fences.iter().any(|fence| fence.contains(line)))
+        .collect()
 }
 
 /// Line numbers in `[from, to)` that are not inside a fenced block (the

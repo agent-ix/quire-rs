@@ -13,14 +13,15 @@ use super::context::SemanticContext;
 use super::contract::SemanticSeverity;
 use super::decl::{is_identifier, FieldDecl, TypeRef};
 use super::model::{
-    line_span, not_extractable, text_span, ModelFeature, OperationFrameDecl, Section,
+    line_span, not_extractable, row_outside_table, text_span, ModelFeature, OperationFrameDecl,
+    Section,
 };
 use super::properties::{
     is_param_header, map_multiplicity, map_row, map_type, table_rows, RowInput,
 };
 use super::resolver::compile_module_schema;
 use super::scan::{
-    blocks_in, comma_list, level2_sections, lines, lines_outside_fences, Block, Fence,
+    blocks_in, comma_list, level2_sections, lines, lines_outside_fences, rows_outside, Block, Fence,
 };
 use super::{KindAvailability, SemanticDiagnostic};
 
@@ -577,7 +578,7 @@ pub(crate) fn declared_operation_names(raw: &str) -> Vec<String> {
 }
 
 /// FR-071 Operations. `clauses` are the artifact's extracted invariants.
-#[implements("FR-071-AC-15", "FR-071-AC-16")]
+#[implements("FR-071-AC-15", "FR-071-AC-16", "FR-071-AC-17")]
 pub fn extract_operations(
     raw: &str,
     ctx: &SemanticContext,
@@ -647,7 +648,20 @@ pub fn extract_operations(
         let mut param_loci: Vec<SourceLocus> = Vec::new();
         let mut returns_locus = None;
         let mut tables = 0;
-        for block in blocks_in(&lines, heading.heading_line + 1, heading.end) {
+        let blocks = blocks_in(&lines, heading.heading_line + 1, heading.end);
+        diagnostics.extend(
+            rows_outside(&lines, heading.heading_line + 1, heading.end, &blocks)
+                .into_iter()
+                // An operation line is read below, whatever text it holds.
+                .filter(|line| {
+                    let text = lines[line - 1].trim();
+                    !OP_LINES.iter().any(|(key, _, _)| text.starts_with(key))
+                })
+                .map(|line| {
+                    row_outside_table(ctx, &lines, Section::Operation(&name), "operations", line)
+                }),
+        );
+        for block in blocks {
             if let Block::Table(table) = block {
                 tables += 1;
                 if tables > 1 {

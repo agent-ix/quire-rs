@@ -19,11 +19,14 @@ use super::clauses::{declared_operation_names, SourceLocus};
 use super::context::SemanticContext;
 use super::contract::SemanticSeverity;
 use super::embedded::{semantic_core_bundle, SEMANTIC_CORE_BASE};
-use super::model::{entry_errors, line_span, MemberDecl, ModelDeclarations, ModelFeature};
+use super::model::{
+    entry_errors, line_span, row_outside_table, MemberDecl, ModelDeclarations, ModelFeature,
+    Section,
+};
 use super::properties::{map_multiplicity, map_type, strip_ticks, RowInput};
 use super::relations::bundle_package;
 use super::relations::{RelationDecl, RelationSource, RelationVocabulary};
-use super::scan::{blocks_in, level2_headings, lines, Block, Fence, Table};
+use super::scan::{blocks_in, level2_headings, lines, rows_outside, Block, Fence, Table};
 use super::target::{
     is_id_segment, resolve_reference, resolve_target, Admission, Declarations, OwnArtifact,
     OwnDeclaration, ReferenceRefusal, Target,
@@ -793,6 +796,10 @@ impl Reader<'_> {
     }
 
     fn no_block(&self, sec: Sec<'_>, keys: &[&str], mut state: State) -> Read {
+        // Rows outside every table are reported already; the section is not empty.
+        if !state.diagnostics.is_empty() {
+            return self.read(sec, keys, state, vec![None; keys.len()]);
+        }
         state.diagnostics.push(Self::severity(
             self.finding(
                 "semantic.record-key-no-block",
@@ -824,6 +831,25 @@ impl Reader<'_> {
         ));
     }
 
+    /// Report the rows of `sec` that no table of `blocks` holds.
+    #[implements("FR-081-AC-26")]
+    fn refuse_outside_rows(&self, sec: Sec<'_>, name: &str, blocks: &[Block], state: &mut State) {
+        for line in rows_outside(self.lines, sec.heading + 1, sec.end, blocks) {
+            // A list is read or refused as a block of its own.
+            let text = self.lines[line - 1];
+            if text.starts_with("- ") || text.starts_with("* ") {
+                continue;
+            }
+            state.diagnostics.push(row_outside_table(
+                self.ctx,
+                self.lines,
+                Section::Heading(sec.text),
+                name,
+                line,
+            ));
+        }
+    }
+
     #[implements("FR-081-AC-22")]
     fn read_key(&self, property: &RecordProperty, sec: Sec<'_>) -> Read {
         let name = property.name.as_str();
@@ -843,6 +869,9 @@ impl Reader<'_> {
             Block::Fence(fence) => fence.open_line,
             Block::List { line } => *line,
         };
+        if !matches!(property.node, Node::Scalar(_) | Node::Unreadable) {
+            self.refuse_outside_rows(sec, name, &blocks, &mut state);
+        }
         match &property.node {
             Node::Scalar(scalar) => {
                 for block in &blocks {
