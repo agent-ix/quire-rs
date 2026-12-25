@@ -45,7 +45,8 @@ fn form(
         name: format!("{}-form", language.as_str()),
         language,
         pattern: pattern.to_string(),
-        template: None,
+        template: (syntax == Some(TraceMarkerSyntax::GoCall))
+            .then(|| "trace(t, {ids})".to_string()),
         entry_paths: (language == SourceLanguage::Shell)
             .then(|| vec!["scripts/audits/**/*.sh".to_string()]),
     }
