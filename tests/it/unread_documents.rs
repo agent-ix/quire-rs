@@ -978,7 +978,11 @@ fn a_closed_directory_with_tracked_documents_is_named_once() {
         chmod(&closed, 0o755);
         for (report, entries) in named {
             let case = format!("{report}, ignored: {ignored}");
-            assert_eq!(entries.as_array().map(Vec::len), Some(1), "{case}");
+            assert_eq!(
+                entries.as_array().map(Vec::len),
+                Some(1),
+                "{case}: {entries}"
+            );
             assert_eq!(entries[0]["path"], "spec/build", "{case}");
             assert_eq!(entries[0]["reason"], "unreadable-directory", "{case}");
         }
@@ -1019,7 +1023,11 @@ fn a_document_that_a_sparse_checkout_leaves_out_is_named() {
         };
         for (report, entries) in unread(root) {
             let case = format!("{report}, {form}");
-            assert_eq!(entries.as_array().map(Vec::len), Some(1), "{case}");
+            assert_eq!(
+                entries.as_array().map(Vec::len),
+                Some(1),
+                "{case}: {entries}"
+            );
             assert_eq!(entries[0]["path"], named.0, "{case}");
             assert_eq!(entries[0]["reason"], named.1, "{case}");
         }

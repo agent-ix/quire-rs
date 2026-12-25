@@ -473,13 +473,15 @@ fn a_literal_condition_decides_a_typescript_skip() {
     );
 }
 
-#[cfg(feature = "cpp-symbols")]
+#[cfg(feature = "c-symbols")]
 #[trace("FR-051-AC-115", "FR-051-AC-70")]
 #[test]
 fn a_c_conditional_gates_and_if_0_never_runs() {
-    let source = "#include <gtest/gtest.h>\n#ifndef A_H\n#define A_H\nTEST(S, guarded) {}\n#ifdef FEATURE\n\
-                  TEST(S, gated) {}\n#endif\n#if 0\nTEST(S, off) {}\n#endif\n#endif\n";
-    let states = run_states("a.cpp", SourceLanguage::Cpp, source);
+    let source = "#include \"unity.h\"\n#ifndef A_H\n#define A_H\nvoid guarded(void) {}\n\
+                  #ifdef FEATURE\nvoid gated(void) {}\n#endif\n#if 0\nvoid off(void) {}\n\
+                  #endif\n#endif\nint main(void) { UNITY_BEGIN(); RUN_TEST(guarded); \
+                  RUN_TEST(gated); return UNITY_END(); }\n";
+    let states = run_states("a.c", SourceLanguage::C, source);
     assert!(
         states.iter().all(|(name, ..)| !name.ends_with("off")),
         "{states:?}"
