@@ -328,9 +328,10 @@ fn validate_step_require(
     Ok(())
 }
 
-/// The first `none_of` value of `test` outside the enum its field declares on
-/// `kinds`; `None` when every value is admitted or no kind declares an enum.
-/// The error is an unresolved schema reference.
+/// The first `none_of` value of `test` outside the enums its field declares on
+/// `kinds`; `None` when every value is admitted, no kind declares an enum, or a
+/// kind declares the field without one (free text). A kind that does not declare
+/// the field is ignored. The error is an unresolved schema reference.
 fn value_outside_enum<'t, 'k>(
     test: &'t EndpointTest,
     kinds: impl IntoIterator<Item = &'k str>,
@@ -340,18 +341,27 @@ fn value_outside_enum<'t, 'k>(
         return Ok(None);
     };
     let mut admitted: Vec<String> = Vec::new();
+    let mut free_text = false;
     for archetype in kinds.into_iter().filter_map(|kind| archetypes.get(kind)) {
-        admitted.extend(
-            flow_schema_enum(archetype, test.field())?
-                .into_iter()
-                .flatten()
-                .map(|value| fold_selector_value(&value)),
-        );
+        match flow_schema_enum(archetype, test.field())? {
+            Some(values) => {
+                admitted.extend(values.iter().map(|value| fold_selector_value(value)));
+            }
+            None => {
+                free_text |= archetype
+                    .frontmatter_schema
+                    .as_deref()
+                    .is_some_and(|schema| schema_declares(schema, test.field()));
+            }
+        }
+    }
+    if free_text || admitted.is_empty() {
+        return Ok(None);
     }
     Ok(values
         .iter()
         .map(String::as_str)
-        .find(|value| !admitted.is_empty() && !admitted.contains(&fold_selector_value(value))))
+        .find(|value| !admitted.contains(&fold_selector_value(value))))
 }
 
 /// Why `relation` is refused for a `to_require` value outside its field's enum

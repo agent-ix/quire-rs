@@ -478,6 +478,43 @@ fn tc_a_malformed_endpoint_test_drops_only_its_declaration() {
     cleanup(&[&root, &dir]);
 }
 
+/// A status enum without `rejected`, for an archetype that is not a control.
+const RISK_ENUM: &str = r#"{"type":"object","properties":{"status":{"enum":["open","closed"]}}}"#;
+
+#[trace("FR-105-AC-8")]
+#[test]
+fn tc_free_text_on_a_counterpart_leaves_a_none_of_value_unchecked() {
+    let root = tmpdir("free_text");
+    record(&root, "R-1", "Risk");
+    ctl(&root, "C-1", "status: rejected\n", "R-1");
+    let dir = module("free-text", TO_REQUIRE, "", CTL_SCHEMA);
+    write(&dir, "schemas/Risk.schema.json", RISK_ENUM);
+
+    assert!(dropped(&dir, &root).is_empty());
+    let (ids, _) = untreated(&root, &registry_on(&dir, "2026-12-24"));
+    assert_eq!(ids, ["R-1"]);
+    cleanup(&[&root, &dir]);
+}
+
+#[trace("FR-105-AC-8")]
+#[test]
+fn tc_an_archetype_without_the_field_does_not_admit_a_none_of_typo() {
+    let root = tmpdir("all_enum");
+    record(&root, "R-1", "Risk");
+    let typo = "    to_require:\n    - {field: status, none_of: [rejectd]}\n";
+    let ctl_enum = r#"{"type":"object","properties":{"status":{"enum":["approved","rejected"]}}}"#;
+    let dir = module("all-enum", typo, "", ctl_enum);
+    write(&dir, "schemas/Risk.schema.json", RISK_ENUM);
+
+    let texts = dropped(&dir, &root);
+    assert_eq!(texts.len(), 1, "{texts:?}");
+    assert!(
+        texts[0].contains("`to_require` value 'rejectd'"),
+        "{texts:?}"
+    );
+    cleanup(&[&root, &dir]);
+}
+
 #[trace("FR-084-AC-32", "FR-105-AC-10")]
 #[test]
 fn tc_to_rejected_orders_both_causes_together_by_id() {

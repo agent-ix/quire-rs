@@ -136,7 +136,9 @@ A flow step `require` field that no archetype in the step's `to` declares in its
 drops the rule, and so does a `none_of` value outside that field's `enum`, the lookup of FR-096. A
 `to_require` `none_of` value outside the field's `enum` on the `to` archetypes (every loaded archetype
 when `to: []`) drops the relation by the same lookup; a field no such archetype gives an `enum` leaves
-its values unchecked. A
+its values unchecked. A field that any such archetype declares without an `enum` is free text and
+its values are unchecked too, for `require` and `to_require` alike; an archetype that does not
+declare the field does not count. A
 `to_require` field that is neither a frontmatter property of an accepted `to` archetype (of any loaded
 archetype when `to: []`) nor carried by any document of those kinds reports under
 `trace:undeclared-relation-vocabulary`, as a dead `where` field does (FR-058-AC-22).
