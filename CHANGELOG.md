@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A member's semantic bundle index (PLAT-3052)
+
+- `Spec::member_semantic_index(member, registry)` returns the `BundleIndex` corpus validation checks that member against.
+
 ### AP-201 follow-up review findings (PLAT-2550)
 
 - A TypeScript `trace` marker with a template literal, alone or in a list, or with a dotted name in a list, binds its ids.

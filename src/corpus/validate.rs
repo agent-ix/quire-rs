@@ -501,6 +501,22 @@ fn address_local_id(id: &str) -> Option<&str> {
     )
 }
 
+impl Spec {
+    /// The semantic bundle index corpus validation checks member `member`
+    /// against: the member's identity and own artifacts, plus every other
+    /// member's identity and artifact inventory (FR-085). `None` when
+    /// `member` is past the last member.
+    #[implements("FR-085-AC-29")]
+    pub fn member_semantic_index(
+        &self,
+        member: usize,
+        registry: &Registry,
+    ) -> Option<crate::semantic::BundleIndex> {
+        (member < self.member_count())
+            .then(|| semantic_index_of(&self.member_view(member), registry))
+    }
+}
+
 /// The semantic bundle index of one view (FR-070 Inputs): the view's own
 /// artifacts, plus every other member's identity and artifact inventory so a
 /// typed `ix://` reference into a sibling member resolves (FR-085). The one
@@ -508,7 +524,7 @@ fn address_local_id(id: &str) -> Option<&str> {
 /// relationship rows the acyclic check walks (FR-058).
 pub(crate) fn semantic_index_of(spec: &Spec, registry: &Registry) -> crate::semantic::BundleIndex {
     let mut index = crate::semantic::BundleIndex::from_documents(
-        spec.bundle_package().unwrap_or_default(),
+        spec.view_identity().unwrap_or_default(),
         spec.documents()
             .iter()
             .filter_map(|doc| Some((doc.frontmatter()?, doc.raw()))),
