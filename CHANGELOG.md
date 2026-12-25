@@ -12,8 +12,14 @@ bumps; once 1.0 ships, semver is strict.
 - A module can declare `traceability.field_limits`: an amount or a time a record states is held at or below a limit on the same record or on one it links to, for example a measured time against a target, or an end date against a start plus an interval (FR-107). A value that is missing or unreadable, and a link that reaches nothing, is a finding.
 - A module can declare `traceability.row_order`: the order a table states is held to the links between the records it lists; an omitted, repeated, unknown or cyclic record is a finding (FR-108).
 - A module can declare `traceability.link_agreement`: the records a record links to must concern the same subject it does, through their own links or as rows of a table (FR-109). A missing, ambiguous or dangling link is a finding.
-- **Changed:** every declaration that names verbs reads `## Relationships` rows as edges, as `acyclic_edges` already did (FR-058-AC-54, AC-55). A `required_relations` entry is satisfied by a row, so a document whose link is a row is no longer reported; a row to an archetype outside `to` is reported as `target-kind-mismatch`. The relation report and the assurance availability read the same edges, and the availability now also reads inverse-authored edges.
+- **Changed:** every declaration that names verbs reads `## Relationships` rows as edges (FR-058-AC-54, AC-55). `acyclic_edges` already read them, and now also follows rows whose target kind validation refuses. A `required_relations` entry is satisfied by a row, so a document whose link is a row is no longer reported; a row to an archetype outside `to` is reported as `target-kind-mismatch`. The relation report and the assurance availability read the same edges, and the availability now also reads inverse-authored edges.
 - `TraceabilityModel` has the new fields `field_limits`, `row_order` and `link_agreement`, and `DeclarationKind` the new variants `FieldLimit`, `RowOrder` and `LinkAgreement`. A struct literal or an exhaustive match must add them.
+
+### Evidence kinds
+
+- A clause can ask for a kind of evidence and the facts it has to show, with `needs`, instead of naming record types. A manifest declares kinds under `evidence_kinds`, and a type says with `provides` where its records hold each fact (FR-106).
+- `shown_facts(archetype, document)` gives the facts that one record shows. `Registry::evidence_kinds()` and `CompiledArchetype::provides()` give the declarations.
+- An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides`. It ignores `needs` too, unless it checks clause-set members (PLAT-2959), and then it refuses the clause set. So upgrade the engine before the modules that use them.
 
 ### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
 

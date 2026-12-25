@@ -53,6 +53,7 @@ fn full() -> Value {
                 {"op": "any", "terms": [{"op": "at_least", "dimension": "impact", "value": "low"}]}
             ]},
             "expectedOutputs": ["record"],
+            "needs": {"record": {"synthetic-kind": ["fact"]}},
             "notExcludable": "n",
             "reportingObligations": [{
                 "regime": "r", "stage": "s",

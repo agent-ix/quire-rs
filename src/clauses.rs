@@ -140,6 +140,10 @@ pub struct Clause {
     pub applicability: Option<ApplicabilityExpr>,
     #[serde(default)]
     pub expected_outputs: Vec<String>,
+    /// What a record has to show to count for an expected output, by the name
+    /// of the output (FR-106). It adds to the `producers` of the output.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub needs: BTreeMap<String, EvidenceNeeds>,
     /// Why nobody may exclude this clause. Absent means it may be excluded.
     /// Quire carries the text; a discharge consumer applies it.
     // A present member is always `Some`, so a null or empty value reaches
@@ -151,6 +155,10 @@ pub struct Clause {
     )]
     pub not_excludable: Option<String>,
 }
+
+/// Evidence kind → the facts a record of that kind has to show. A record of
+/// any one of the kinds is enough.
+pub type EvidenceNeeds = BTreeMap<String, Vec<String>>;
 
 fn present_reason<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer).map(|reason| Some(reason.unwrap_or_default()))
@@ -325,6 +333,7 @@ impl ClauseSet {
                     )));
                 }
             }
+            validate_needs(clause)?;
             if clause
                 .not_excludable
                 .as_deref()
@@ -408,6 +417,44 @@ fn validate_producers(name: &str, producers: &[String]) -> Result<(), ClauseSetE
         }
         if !seen.insert(kind.as_str()) {
             return Err(invalid(&format!("lists kind {kind:?} more than once")));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse `needs` that no record could be checked against. A kind without a
+/// fact is refused too: the kind alone is only a claim about a type. Whether
+/// the kinds and facts are declared is for the registry, which has them.
+#[implements("FR-106-AC-9", "FR-106-AC-10")]
+fn validate_needs(clause: &Clause) -> Result<(), ClauseSetError> {
+    let invalid =
+        |what: String| ClauseSetError::Invalid(format!("clause {:?} needs {what}", clause.id));
+    for (output, kinds) in &clause.needs {
+        if !clause.expected_outputs.contains(output) {
+            return Err(invalid(format!(
+                "names {output:?}, which is not one of its expected outputs"
+            )));
+        }
+        if kinds.is_empty() {
+            return Err(invalid(format!("names no evidence kind for {output:?}")));
+        }
+        for (kind, facts) in kinds {
+            if kind.is_empty() || kind.trim() != kind {
+                return Err(invalid(format!(
+                    "has the kind {kind:?} for {output:?}: a kind is a name without spaces around it"
+                )));
+            }
+            let unique: BTreeSet<&str> = facts.iter().map(String::as_str).collect();
+            if facts.is_empty()
+                || unique.len() != facts.len()
+                || facts
+                    .iter()
+                    .any(|fact| fact.is_empty() || fact.trim() != fact)
+            {
+                return Err(invalid(format!(
+                    "must name the facts of {kind:?} for {output:?}, each once"
+                )));
+            }
         }
     }
     Ok(())
@@ -948,6 +995,7 @@ mod tests {
                     value: "medium".into(),
                 }),
                 expected_outputs: vec!["test-result".into()],
+                needs: BTreeMap::new(),
                 not_excludable: None,
             }],
             crosswalks: Vec::new(),
@@ -1228,6 +1276,7 @@ mod tests {
             styles: BTreeMap::new(),
             applicability: None,
             expected_outputs: Vec::new(),
+            needs: BTreeMap::new(),
             not_excludable: None,
         });
         let diff = diff_clause_sets(&before, &after).unwrap();

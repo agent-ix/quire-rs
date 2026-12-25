@@ -140,6 +140,13 @@ pub enum Diagnostic {
         name: String,
         modules: Vec<String>,
     },
+    /// An `evidence_kinds` name is declared with differing bodies by more than
+    /// one module (FR-106-AC-2). First-wins; non-fatal, mirrors
+    /// `DuplicateRole`. `load_strict` escalates.
+    DuplicateEvidenceKind {
+        name: String,
+        modules: Vec<String>,
+    },
     /// Two distinct forward `edge_types` verbs declare the **same**
     /// `inverse:` label (FR-041-AC-3). First-wins (the lexicographically
     /// first forward verb owns the label); advisory, mirrors
@@ -163,6 +170,17 @@ pub enum Diagnostic {
         module: String,
         archetype: String,
         role: String,
+    },
+    /// A type's `provides` or a clause's `needs` names an evidence kind, or a
+    /// fact of one, that no loaded module declares (FR-106-AC-5). Advisory.
+    /// `load_strict` escalates, except for a clause whose kind nobody declares:
+    /// a clause pack also loads without the module that owns the kinds.
+    UnknownEvidence {
+        module: String,
+        used_by: Box<crate::evidence_kinds::EvidenceUser>,
+        kind: String,
+        /// The fact, when the kind is declared and the fact is not.
+        fact: Option<String>,
     },
     /// A markdown file under the document root carries no usable
     /// frontmatter block, so it is not a document and contributes nothing
@@ -350,6 +368,29 @@ impl std::fmt::Display for Diagnostic {
                 "DuplicateVerificationMethod: '{}' contributed by modules {:?}; first-wins",
                 name, modules
             ),
+            Self::DuplicateEvidenceKind { name, modules } => write!(
+                f,
+                "DuplicateEvidenceKind: '{}' contributed by modules {:?}; first-wins",
+                name, modules
+            ),
+            Self::UnknownEvidence {
+                module,
+                used_by,
+                kind,
+                fact,
+            } => {
+                write!(f, "UnknownEvidence: module '{module}' {used_by} names ")?;
+                match fact {
+                    Some(fact) => write!(
+                        f,
+                        "the fact '{fact}', which the evidence kind '{kind}' does not have"
+                    ),
+                    None => write!(
+                        f,
+                        "the evidence kind '{kind}', which is not in any evidence_kinds registry"
+                    ),
+                }
+            }
             Self::DuplicateInverseEdge { name, forwards } => write!(
                 f,
                 "DuplicateInverseEdge: inverse label '{}' declared by verbs {:?}; first-wins",
@@ -543,6 +584,23 @@ impl Diagnostic {
                 "kind": "DuplicateVerificationMethod",
                 "name": name,
                 "modules": modules,
+            }),
+            Self::DuplicateEvidenceKind { name, modules } => json!({
+                "kind": "DuplicateEvidenceKind",
+                "name": name,
+                "modules": modules,
+            }),
+            Self::UnknownEvidence {
+                module,
+                used_by,
+                kind,
+                fact,
+            } => json!({
+                "kind": "UnknownEvidence",
+                "module": module,
+                "used_by": used_by.to_string(),
+                "evidence_kind": kind,
+                "fact": fact,
             }),
             Self::DuplicateInverseEdge { name, forwards } => json!({
                 "kind": "DuplicateInverseEdge",
