@@ -639,7 +639,13 @@ fn tc886_findings_carry_severity_and_a_wellformed_key() {
     }
 
     // AC-9: every pack finding is registrable, and its pack is a declared one.
-    let known = [pack::BUNDLE, pack::REFS, pack::EDGES, pack::TRACE];
+    let known = [
+        pack::BUNDLE,
+        pack::REFS,
+        pack::EDGES,
+        pack::TRACE,
+        pack::SECTIONS,
+    ];
     let mut packed = 0usize;
     for f in all(&report) {
         let Some(p) = f.pack else { continue };

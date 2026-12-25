@@ -366,6 +366,18 @@ fn fenced_lines(content: &str) -> Vec<bool> {
         .collect()
 }
 
+/// Whether `content` has a table with a row, outside a fenced code block.
+pub(crate) fn has_table_rows(content: &str) -> bool {
+    let found = located_tables(content);
+    if found.is_empty() {
+        return false;
+    }
+    let fenced = fenced_lines(content);
+    found
+        .iter()
+        .any(|table| !table.row_lines.is_empty() && !fenced[table.header_line])
+}
+
 /// The tables in the section's own text, without those in a fenced code block,
 /// with body lines.
 pub(crate) fn tables_of(section: &QuireSection) -> Vec<LocatedTable> {

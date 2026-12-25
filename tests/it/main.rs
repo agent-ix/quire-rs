@@ -148,6 +148,7 @@ mod trace_target_sources;
 mod traceability_assertions;
 #[cfg(all(unix, feature = "rust-symbols"))]
 mod unread_documents;
+mod unread_sections;
 mod verification_catalog;
 mod vocabulary_coverage;
 mod vocabulary_refs;

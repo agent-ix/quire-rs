@@ -447,6 +447,34 @@ pub fn record_key_owners(ctx: &SemanticContext) -> Vec<(String, Option<KeyOwner>
         .collect()
 }
 
+impl SemanticContext {
+    /// Whether [`extract_record`] reads the type's sections: its module names
+    /// the token and the type has a record schema.
+    pub(crate) fn reads_record_sections(&self) -> bool {
+        self.record_schema.is_some()
+            && self
+                .module
+                .mappings
+                .iter()
+                .any(|mapping| mapping == RECORD_SECTIONS_TOKEN)
+    }
+
+    /// Whether `heading` names a key of the record schema, whoever owns the
+    /// key, or the layout fence of the architecture module.
+    pub(crate) fn names_record_section(&self, heading: &str) -> bool {
+        let norm = normalize(heading);
+        self.record_schema.as_ref().is_some_and(|schema| {
+            schema
+                .properties
+                .iter()
+                .any(|property| normalize(&property.name) == norm)
+                || (norm == "layout"
+                    && self.module.package == ARCHITECTURE_PACKAGE
+                    && FENCE_KEYS.iter().any(|key| schema.has(key)))
+        })
+    }
+}
+
 /// `record-sections` lowercases and drops spaces, hyphens and underscores.
 fn normalize(text: &str) -> String {
     text.chars()

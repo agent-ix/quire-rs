@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Record sections that nothing reads
+
+- `validate_bundle` warns `sections:unread-section` for a `##` section that holds a table with rows, or one inline-code value, when no record key, locator, mapping or traceability declaration of the document's type names it (FR-104). It applies to types of a module that names `record-sections`. A run that fails on warnings can newly fail; `--severity sections:unread-section=off` turns the check off.
+
 ### A criterion of an unread requirement (PLAT-2550)
 
 - `impact` reports a link to a criterion, such as `FR-902-AC-1`, as `unavailable_specification` when the id of its requirement is in `unavailable_spec_ids` and not in `available_spec_ids`. It was `unresolved_id` (FR-099-AC-8).

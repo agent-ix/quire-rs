@@ -32,6 +32,7 @@ mod table_assertions;
 pub mod trace_refs;
 pub mod unlinked;
 pub mod unread;
+mod unread_sections;
 pub mod validate;
 pub mod vocabulary_coverage;
 pub mod walk;

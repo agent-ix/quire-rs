@@ -48,6 +48,7 @@ either: the CLI already merges its entries over the module map and installs the 
 | `refs` | `dangling-reference` | FR-026 |
 | `edges` | `disallowed-edge-target` | FR-040 |
 | `trace` | `dangling-trace-reference`, `reference-kind-mismatch`, `kind-column-matches-nothing`, `archetype-matches-nothing`, `id-outside-id-column` | FR-049 |
+| `sections` | `unread-section` | FR-104 |
 
 The **`reason` token is unchanged** by this FR. It is the machine surface consumers already read
 (`quire validate` prints `… [dangling-reference]`); the pack is a prefix applied when forming the
@@ -73,6 +74,7 @@ declared tier **is its current behaviour**:
 | `trace:archetype-matches-nothing` | warning in both postures (CR-054) |
 | `trace:kind-column-matches-nothing` | warning in both postures (FR-049-AC-18) |
 | `trace:id-outside-id-column` | warning in both postures (FR-049-AC-34) |
+| `sections:unread-section` | warning in both postures (FR-104-AC-5) |
 
 A corpus check introduced **after** this FR SHALL declare `warning`, which restores FR-048-AC-4's
 rule for everything new, with one exception this FR names: `trace:reference-kind-mismatch`, a kind-narrowed form of `dangling-trace-reference` that shares its posture routing.
