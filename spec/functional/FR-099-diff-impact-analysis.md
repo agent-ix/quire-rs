@@ -248,6 +248,9 @@ engine.
   reported as one whose specification is unavailable when the id of its requirement is
   unavailable and not available: the unread page can state the criterion. When the
   requirement id is available, the page was read and the id fails to resolve.
+- An unavailable entry that begins with an artifact id, as the file name of an unread
+  page does (`FR-902-some-title`), SHALL also count as that artifact id being
+  unavailable, unless the id is available.
 - Each such finding SHALL name the qualified name of the changed symbol it
   belongs to and the revision side (base or head) of that symbol.
 - The engine SHALL report a path-qualified or otherwise non-binding Rust
