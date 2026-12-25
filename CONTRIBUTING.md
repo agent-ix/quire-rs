@@ -13,8 +13,8 @@ future contributions across the org.
 
 ## Releasing
 
-No workflow starts on a pull request or a merge. The person who cuts a release
-runs these on the local host before tagging:
+No test or check workflow starts on a pull request or a merge. The person who
+cuts a release runs these on the local host before tagging:
 
 - `make ci`: the gates.
 - `make cargo-audit`: RustSec advisories.

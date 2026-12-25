@@ -136,5 +136,5 @@ compatibility change in its owning repository.
 - **Upstream:** [FR-050](./FR-050-declarative-coverage-computation.md) supplies
   coverage facts; [FR-063](./FR-063-metric-provenance-envelope.md) supplies the
   premise and provenance envelope.
-- **Downstream:** `scripts/gap_census.py`, the scheduled/manual census workflow,
+- **Downstream:** `scripts/gap_census.py`, the manually dispatched census workflow,
   and `agent-ix/quire-rs#277` implement this requirement.

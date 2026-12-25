@@ -18,7 +18,7 @@ FUZZ_LIMITS := -timeout=5 -malloc_limit_mb=100
 help:
 	@echo "Available targets:"
 	@echo "  make fmt              - Format with rustfmt"
-	@echo "  make fmt-check        - Verify formatting (CI gate)"
+	@echo "  make fmt-check        - Verify formatting (part of make ci)"
 	@echo "  make evidence         - Run SUITE-001 at a release tag and package Quoin evidence"
 	@echo "  make lint             - Clippy with -D warnings"
 	@echo "  make test             - cargo test, then the binding suite (pytest)"
@@ -39,7 +39,7 @@ help:
 	@echo "  make fuzz             - 60s smoke run of each cargo-fuzz target"
 	@echo "  make kani             - Bounded proofs of small position and decision logic"
 	@echo "  make audit-static     - Run all scripts/audits/*.sh (globbed, #353)"
-	@echo "  make hardening        - Full pre-tag set: audit-static + cargo-audit + mutants + fuzz + loom"
+	@echo "  make hardening        - On demand: audit-static + cargo-audit + mutants + fuzz + loom + sanitize"
 
 # =============================================================================
 # Format / Lint / Test

@@ -57,4 +57,5 @@ Downstream consumers (Filament editor, CLI tools, future LLM adapters) need stab
 ## Verification
 
 - `make semver-check` runs `cargo-semver-checks` against the last release tag. The person who cuts a release runs it before tagging; no gate, schedule or workflow starts it.
+- The enum rule is not met. `tests/nfr_api_stability.rs` run by `make test` checks two things: the enums it names keep `#[non_exhaustive]`, and no enum re-exported by name from `src/lib.rs` lacks it beyond the 18 it lists as unmarked. It does not read enums reached only through a public module, such as `SourceLanguage`. Its test that every re-exported enum is marked is `#[ignore]`d.
 - `CHANGELOG.md` reviewed at release time.

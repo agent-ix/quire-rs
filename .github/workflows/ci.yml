@@ -164,7 +164,7 @@ jobs:
   audit:
     name: Cargo Audit (RUSTSEC)
     runs-on: ubuntu-24.04
-    # Run on PR, push to main, and the daily 06:00 UTC schedule.
+    # Manual dispatch only (see `on:`): no pull request, push or schedule starts it.
     if: >-
       github.event_name == 'pull_request' ||
       github.event_name == 'push' ||
@@ -195,7 +195,7 @@ jobs:
   mutants:
     name: Mutation Testing
     runs-on: ubuntu-24.04
-    # Weekly Mon 07:00 UTC + workflow_dispatch.
+    # Manual dispatch only (see `on:`): no schedule starts it.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' && github.event.schedule == '0 7 * * 1')
@@ -300,8 +300,8 @@ jobs:
         run: >-
           cargo bench --locked --bench parse --bench load --bench load_repo --
           ${{ inputs.seed_baseline && '--save-baseline' || '--baseline' }} main
-      # The canonical perf gate is the Apple Silicon baseline (10% band,
-      # enforced locally / on the canonical runner). The shared Ubuntu CI
+      # The canonical perf gate is the Apple Silicon baseline (10% band),
+      # which a person runs with `make perf-check`. The shared Ubuntu CI
       # runner is noisy for sub-microsecond benches, so it uses the +50%
       # allowance the NFR cross-runner policy already grants the Ubuntu
       # lane (see NFR-002 "Cross-runner policy"). Catches gross

@@ -12,7 +12,7 @@ relationships:
 ---
 
 > **CR note (2026-12-24, PLAT-2598):** the renderer was removed on 2026-06-04.
-> No parity test exists and no workflow starts on a pull request, so the criteria
+> No parity test exists and no test or check workflow starts on a pull request, so the criteria
 > below are retired. The text is kept as history.
 
 ## Stakeholder Need

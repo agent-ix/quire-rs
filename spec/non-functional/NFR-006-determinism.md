@@ -60,4 +60,4 @@ The parity suite ([FR-012](../functional/FR-012-archetype-parity-suite.md)) comp
 ## Verification
 
 - Proptest suite in `tests/it/determinism.rs`.
-- `make test` runs the suite; no workflow starts on a pull request.
+- `make test` runs the suite; no test or check workflow starts on a pull request.
