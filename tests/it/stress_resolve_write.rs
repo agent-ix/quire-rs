@@ -134,4 +134,9 @@ fn a_quoted_comment_opener_hides_no_prose() {
             "{first}: {blocks:?}"
         );
     }
+    let closed = reader_blocks("the marker <!--\n\nLater words.\n-->\n");
+    assert!(
+        !closed.iter().any(|b| b.text.contains("Later words")),
+        "{closed:?}"
+    );
 }

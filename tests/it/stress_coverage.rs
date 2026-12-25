@@ -20,16 +20,30 @@ fn fr(id: &str, rows: &[&str]) -> String {
 }
 
 fn report(documents: &[(&str, String)], source: &str) -> CoverageReport {
+    report_with(&[("acceptance-criterion", CRITERIA)], documents, source)
+}
+
+const CRITERIA: &str = "Acceptance Criteria";
+
+/// [`report`] with one trace target for each `(name, section)`.
+fn report_with(
+    targets: &[(&str, &str)],
+    documents: &[(&str, String)],
+    source: &str,
+) -> CoverageReport {
+    let targets: Vec<_> = targets
+        .iter()
+        .map(|(name, section)| {
+            json!({ "name": name, "archetype": "FR", "section": section, "id_column": "ID" })
+        })
+        .collect();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     let manifest = json!({
         "name": "stress-coverage", "version": "0.1.0",
         "artifact_types": [{ "name": "FR" }],
         "traceability": {
-            "trace_targets": [{
-                "name": "acceptance-criterion", "archetype": "FR",
-                "section": "Acceptance Criteria", "id_column": "ID",
-            }],
+            "trace_targets": targets,
             "trace_tags": { "markers": [{
                 "name": "rust", "language": "rust",
                 "pattern": r"#\[trace\(([^)]*)\)\]", "template": "MARK({ids})",
@@ -101,9 +115,9 @@ fn refused_for_repeats(report: &CoverageReport) -> bool {
 #[trace("FR-050-AC-87", "FR-050-AC-84")]
 #[test]
 fn a_repeated_row_is_counted_reported_and_fails_strict() {
-    let row = fr("FR-001", &["FR-001-AC-1", "FR-001-AC-1"]);
+    let row = fr("FR-001", &["FR-001-AC-1"; 3]);
     let report = report(&[("FR-001.md", row)], &marked("FR-001-AC-1", "t"));
-    assert_eq!(counts(&report), (2, 2), "{:?}", report.groups);
+    assert_eq!(counts(&report), (3, 3), "{:?}", report.groups);
     assert_eq!(repeated_ids(&report), [("FR-001-AC-1", 11)]);
     assert!(refused_for_repeats(&report));
 }
@@ -119,6 +133,21 @@ fn one_id_in_two_documents_is_no_repeat() {
     assert_eq!(counts(&report), (2, 2), "{:?}", report.groups);
     assert!(repeated_ids(&report).is_empty());
     assert!(strict_decision(&report, &[], WaiverPolicy::Reject).is_ok());
+}
+
+#[trace("FR-050-AC-87")]
+#[test]
+fn one_id_minted_by_two_targets_is_no_repeat() {
+    let text = fr("FR-001", &["FR-001-AC-1"])
+        + "\n## Other Criteria\n\n| ID | Criteria |\n|----|----------|\n| FR-001-AC-1 | x |\n";
+    let targets = [("first", CRITERIA), ("second", "Other Criteria")];
+    let report = report_with(
+        &targets,
+        &[("FR-001.md", text)],
+        &marked("FR-001-AC-1", "t"),
+    );
+    assert_eq!(minted(&report).len(), 2, "{report:?}");
+    assert!(repeated_ids(&report).is_empty());
 }
 
 #[trace("FR-050-AC-6")]
@@ -177,4 +206,7 @@ fn a_quoted_comment_opener_hides_no_stray_row() {
     assert!(found("a note") > 0);
     assert_eq!(found("write `<!--` to open"), found("a note"));
     assert_eq!(found("the marker <!-- is never closed"), found("a note"));
+    // The same words hide the row when a later line closes the comment.
+    let closed = fr("FR-001", &["FR-001-AC-1"]) + "\nthe marker <!--\n\n| FR-001-AC-2 | x |\n-->\n";
+    assert!(report(&[("FR-001.md", closed)], "").diagnostics.is_empty());
 }
