@@ -357,3 +357,40 @@ fn a_csharp_conditional_skip_gates() {
         &[("Gated", false, true)],
     );
 }
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-114")]
+#[test]
+fn an_empty_googletest_prefix_leaves_its_file_readable() {
+    let body = "#include <gtest/gtest.h>\n\
+                class Suite : public testing::TestWithParam<int> {};\n\
+                // Trace: FR-001-AC-1\n\
+                TEST_P(Suite, Works) { EXPECT_TRUE(true); }\n";
+    for instantiation in [
+        "INSTANTIATE_TEST_SUITE_P(, Suite, testing::Values(1));\n",
+        "INSTANTIATE_TEST_SUITE_P( /* none */ ,\n    Suite, testing::Values(1, 2));\n",
+        "INSTANTIATE_TEST_CASE_P(, Suite, testing::Values(1));\n",
+    ] {
+        let source = format!("{body}{instantiation}");
+        let extraction = extract_file("a_test.cpp", SourceLanguage::Cpp, &source);
+        assert!(extraction.diagnostics.is_empty(), "{instantiation}");
+        assert!(
+            extraction
+                .symbols
+                .iter()
+                .any(|symbol| symbol.kind.as_str() == "test_function"),
+            "{instantiation}"
+        );
+    }
+    for broken in [
+        "INSTANTIATE_TEST_SUITE_P(, Suite, testing::Values(1);\n}}}\n",
+        "other(, x);\n",
+    ] {
+        let source = format!("{body}{broken}");
+        let extraction = extract_file("a_test.cpp", SourceLanguage::Cpp, &source);
+        assert!(
+            extraction.diagnostics.iter().any(|d| d.unread.is_some()),
+            "{broken}"
+        );
+    }
+}

@@ -147,10 +147,31 @@ fn blank(source: &str, ranges: &[Range<usize>]) -> Option<String> {
     String::from_utf8(text).ok()
 }
 
+/// `source` with the comma after an empty instantiation prefix blanked:
+/// `INSTANTIATE_TEST_SUITE_P(, Suite, ...)` is valid GoogleTest that the
+/// grammar cannot read. Offsets and lines stay.
+#[implements("FR-051-AC-114")]
+fn blank_empty_prefixes(source: &str) -> Option<String> {
+    const INSTANTIATIONS: [&str; 4] = [
+        "INSTANTIATE_TEST_SUITE_P",
+        "INSTANTIATE_TEST_CASE_P",
+        "INSTANTIATE_TYPED_TEST_SUITE_P",
+        "INSTANTIATE_TYPED_TEST_CASE_P",
+    ];
+    let commas: Vec<Range<usize>> = macro_names::tokens(source)
+        .windows(3)
+        .filter(|w| INSTANTIATIONS.contains(&w[0].text) && w[1].text == "(" && w[2].text == ",")
+        .map(|w| w[2].start..w[2].end())
+        .collect();
+    (!commas.is_empty()).then(|| blank(source, &commas))?
+}
+
 /// Read `text`, which is `source` or a copy with some bytes replaced by spaces.
 #[implements("FR-051-AC-93")]
 fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
+    let prefixed = blank_empty_prefixes(text);
+    let text = prefixed.as_deref().unwrap_or(text);
     let marks = macro_marks::find(text);
     let text = &*marks.blank(text);
     let (text, fixtures) = match family {
