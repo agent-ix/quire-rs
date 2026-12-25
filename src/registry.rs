@@ -73,6 +73,7 @@ struct Inner {
     property_idioms_matcher: crate::grammar::property::PropertyIdioms,
     /// Merged verification-method catalog (FR-054).
     verification_catalog: std::collections::BTreeMap<String, crate::vocab::VerificationMethodDef>,
+    evidence_kinds: std::collections::BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     /// Sorted catalog keys — the `verification_method` vocabulary, derived from
     /// the catalog at construction rather than authored a second time (CON-4).
     verification_methods: Vec<String>,
@@ -302,6 +303,7 @@ impl Registry {
             vacuous_predicates,
             property_idioms,
             verification_catalog,
+            evidence_kinds,
             ambiguity_terms,
             plain_language_profiles,
             traceability,
@@ -387,6 +389,7 @@ impl Registry {
                 property_idioms,
                 property_idioms_matcher,
                 verification_catalog,
+                evidence_kinds,
                 verification_methods,
                 verification_classes,
                 ambiguity_terms,
@@ -572,6 +575,13 @@ impl Registry {
     /// Merged edge-type registry (FR-040), first-wins across modules.
     pub fn edge_types(&self) -> &std::collections::BTreeMap<String, crate::vocab::EdgeTypeDef> {
         &self.inner.edge_types
+    }
+
+    /// Merged evidence-kind registry (FR-105), first-wins across modules.
+    pub fn evidence_kinds(
+        &self,
+    ) -> &std::collections::BTreeMap<String, crate::evidence_kinds::EvidenceKindDef> {
+        &self.inner.evidence_kinds
     }
 
     /// Merged role registry (FR-040), first-wins across modules.

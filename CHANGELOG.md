@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Evidence kinds
+
+- A clause can ask for a kind of evidence and the facts it has to show, with `needs`, instead of naming record types. A manifest declares kinds under `evidence_kinds`, and a type says with `provides` where its records hold each fact (FR-105).
+- `shown_facts(archetype, document)` gives the facts that one record shows. `Registry::evidence_kinds()` and `CompiledArchetype::provides()` give the declarations.
+- An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides` and `needs`, so upgrade the engine before the module that declares the kinds.
+
 ### Declared reference fields (PLAT-2916)
 
 - A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.

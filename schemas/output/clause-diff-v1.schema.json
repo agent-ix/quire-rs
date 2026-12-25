@@ -159,6 +159,20 @@
           ]
         },
         "notExcludable": { "type": "string", "minLength": 1 },
+        "needs": {
+          "description": "Expected output name to evidence kind to the facts a record of that kind has to show (FR-105).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
         "expectedOutputs": {
           "type": "array",
           "items": { "type": "string" },

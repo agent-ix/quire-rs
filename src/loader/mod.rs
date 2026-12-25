@@ -36,6 +36,7 @@ pub(crate) static HOME_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 
 use crate::diagnostic::Diagnostic;
 use crate::error::{ArchetypeLoadFailure, QuireError};
+use crate::evidence_kinds::EvidenceUser;
 use crate::loader::compile::{
     compile_schema, compile_schema_recording, failure, parse_schema, CompiledArchetype, FileRefs,
     RetrievedDocuments,
@@ -90,6 +91,8 @@ pub struct LoadedModule {
     pub property_idioms: BTreeMap<String, crate::vocab::PropertyIdiomDef>,
     /// Verification-method catalog contributed by this module (FR-054).
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
+    /// Evidence kinds (FR-105).
+    pub evidence_kinds: BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     /// Ambiguity lexicon contributed by this module (FR-056).
     pub ambiguity_terms: BTreeMap<String, crate::vocab::AmbiguityTermDef>,
     /// Named advisory language profiles contributed by this module (FR-074).
@@ -526,6 +529,7 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
                     vacuous_predicates: manifest.vacuous_predicates.clone(),
                     property_idioms: manifest.property_idioms.clone(),
                     verification_catalog: manifest.verification_catalog.clone(),
+                    evidence_kinds: manifest.evidence_kinds.clone(),
                     ambiguity_terms: manifest.ambiguity_terms.clone(),
                     traceability: manifest.traceability.clone(),
                     origins,
@@ -730,6 +734,7 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
         vacuous_predicates: manifest.vacuous_predicates.clone(),
         property_idioms: manifest.property_idioms.clone(),
         verification_catalog: manifest.verification_catalog.clone(),
+        evidence_kinds: manifest.evidence_kinds.clone(),
         ambiguity_terms: manifest.ambiguity_terms.clone(),
         plain_language_profiles: manifest.plain_language_profiles.clone(),
         traceability: manifest.traceability.clone(),
@@ -952,6 +957,7 @@ fn load_one_module(
                     vacuous_predicates: manifest.vacuous_predicates.clone(),
                     property_idioms: manifest.property_idioms.clone(),
                     verification_catalog: manifest.verification_catalog.clone(),
+                    evidence_kinds: manifest.evidence_kinds.clone(),
                     ambiguity_terms: manifest.ambiguity_terms.clone(),
                     traceability: manifest.traceability.clone(),
                     origins,
@@ -1024,6 +1030,7 @@ fn load_one_module(
             vacuous_predicates: manifest.vacuous_predicates.clone(),
             property_idioms: manifest.property_idioms.clone(),
             verification_catalog: manifest.verification_catalog.clone(),
+            evidence_kinds: manifest.evidence_kinds.clone(),
             ambiguity_terms: manifest.ambiguity_terms.clone(),
             plain_language_profiles: manifest.plain_language_profiles.clone(),
             traceability: manifest.traceability.clone(),
@@ -1420,6 +1427,13 @@ fn finish_compiled(
     });
     let mut carry_over = a.carry_over();
     carry_over.core_record = manifest.core_record;
+    if let Some(provides) = a.extras.get("provides") {
+        carry_over.provides = crate::evidence_kinds::read_provides(
+            provides,
+            a.body_extraction.as_ref(),
+            &carry_over.allowed_links,
+        )?;
+    }
     Ok(CompiledArchetype {
         name: a.name.clone(),
         module: module.to_string(),
@@ -1698,8 +1712,30 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         }
     }
 
+    // ── FR-105: every kind and fact that a type provides or a clause needs is
+    // declared in evidence_kinds. Advisory like FR-040-AC-3, so that a pack or
+    // a module still loads without the module that owns the kinds. ──
+    let (evidence_kinds, mut kind_dups) = merge_vocab(&outcome.modules, |m| &m.evidence_kinds);
+    for (name, modules) in kind_dups.drain(..) {
+        outcome
+            .diagnostics
+            .push(Diagnostic::DuplicateEvidenceKind { name, modules });
+    }
+    let sets = clause_sets.iter().map(|(key, set)| {
+        let module = clause_set_origins.get(key).map_or("", String::as_str);
+        (module, set.as_ref())
+    });
+    outcome
+        .diagnostics
+        .extend(crate::evidence_kinds::unknown_evidence(
+            &evidence_kinds,
+            active_archetypes.values().map(Arc::as_ref),
+            sets,
+        ));
+
     RegistryShape {
         archetypes: active_archetypes,
+        evidence_kinds,
         by_module_and_name,
         clause_sets,
         module_paths,
@@ -2180,6 +2216,28 @@ pub fn flatten_into_registry_strict(outcome: LoadOutcome) -> Result<RegistryShap
                     name: edge_type.clone(),
                 });
             }
+            // FR-105-AC-5: and the evidence vocabulary the same way.
+            Diagnostic::DuplicateEvidenceKind { name, .. } => {
+                return Err(QuireError::EdgeVocabularyViolation {
+                    kind: "DuplicateEvidenceKind".to_string(),
+                    name: name.clone(),
+                });
+            }
+            // A pack that needs a kind also loads without the module that owns
+            // the kinds, so only its own mistakes about a declared kind count.
+            Diagnostic::UnknownEvidence {
+                used_by,
+                fact: None,
+                ..
+            } if matches!(**used_by, EvidenceUser::Clause { .. }) => {}
+            Diagnostic::UnknownEvidence { kind, fact, .. } => {
+                return Err(QuireError::EdgeVocabularyViolation {
+                    kind: "UnknownEvidence".to_string(),
+                    name: fact
+                        .as_ref()
+                        .map_or_else(|| kind.clone(), |fact| format!("{kind}.{fact}")),
+                });
+            }
             Diagnostic::UnknownRole { role, .. } => {
                 return Err(QuireError::EdgeVocabularyViolation {
                     kind: "UnknownRole".to_string(),
@@ -2233,6 +2291,8 @@ pub struct RegistryShape {
     /// Layered over the engine's built-in idioms.
     pub property_idioms: BTreeMap<String, crate::vocab::PropertyIdiomDef>,
     pub verification_catalog: BTreeMap<String, crate::vocab::VerificationMethodDef>,
+    /// Evidence kinds (FR-105).
+    pub evidence_kinds: BTreeMap<String, crate::evidence_kinds::EvidenceKindDef>,
     pub ambiguity_terms: BTreeMap<String, crate::vocab::AmbiguityTermDef>,
     pub plain_language_profiles: BTreeMap<String, crate::plain_language::PlainLanguageProfile>,
     /// Merged traceability model, first-wins across modules (FR-050).
