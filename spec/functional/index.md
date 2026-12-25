@@ -102,3 +102,4 @@ description: "Index of artifacts in this directory."
 * [FR-105: Linked-record conditions: per-endpoint tests and validity on an evaluation date](./FR-105-linked-record-conditions.md)
 * [FR-107: Field limits: a stated amount or time held to a limit on the same or a linked record](./FR-107-field-limits.md)
 * [FR-108: Row order: a table's stated order held to the links between the records it lists](./FR-108-row-order.md)
+* [FR-109: Link agreement: the records a record links to concern the same record it does](./FR-109-link-agreement.md)
