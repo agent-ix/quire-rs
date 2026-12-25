@@ -194,6 +194,10 @@ fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
             "cfg-attr-never",
             test_fn("t", "#[cfg_attr(any(), ignore)]\n"),
         ),
+        (
+            "cfg-attr-unknown-without-ignore",
+            test_fn("t", "#[cfg_attr(feature = \"x\", allow(dead_code))]\n"),
+        ),
     ] {
         let report = criteria(&[("lib.rs", &source)], name);
         assert_eq!(status(&report), CoverageMatrixStatus::Tagged, "{name}");
@@ -249,6 +253,13 @@ fn unread_criteria_are_named_and_refused() {
     );
     assert_eq!(second.unread_documents.len(), 1);
     assert!(second.require_all_read().is_err());
+    let header_only = TABLE.replace("| FR-001-AC-1 | The system shall do it. | Test |\n", "");
+    let no_rows = report(
+        "no-rows",
+        &format!("{good}\n## Acceptance Criterias\n\n{header_only}"),
+        &[],
+    );
+    assert!(no_rows.unread_documents.is_empty());
     let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
     assert!(control.unread_documents.is_empty());
 }

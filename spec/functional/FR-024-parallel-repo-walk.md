@@ -64,7 +64,7 @@ coverage run), a `reason` and a `message`:
 | `malformed-frontmatter` | A file whose frontmatter block is malformed as defined above |
 | `no-frontmatter` | A file without a block that states an artifact id which no document of the corpus has |
 | `unknown-type` | A loaded document that no declaration can select, because its `type` is not the exact name of a loaded archetype although the document belongs to one |
-| `criteria-not-read` | A loaded requirement document whose acceptance criteria were not read, because the declared section, table or id column is missing or a criteria heading is misspelled ([FR-050](./FR-050-declarative-coverage-computation.md)-AC-89, PLAT-3274) |
+| `criteria-not-read` | A loaded requirement document whose acceptance criteria were not read, in the cases [FR-050](./FR-050-declarative-coverage-computation.md)-AC-89 states (PLAT-3274) |
 
 - The walk follows no symbolic link and reads nothing outside the document
   root. A link under a document name, or to a directory, SHALL be an unread
