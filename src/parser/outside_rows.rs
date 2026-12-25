@@ -11,7 +11,8 @@ use super::walk::{
     backtick_run, closing_run, comment_opener, list_marker, parse_heading, starts_other_block,
     FenceTracker, LineKind,
 };
-use crate::query::{is_separator_row, split_row_unescaped};
+use crate::corpus::declared_tables::undecorated;
+use crate::query::{is_separator_row, normalize_name, split_row_unescaped};
 
 /// What a finding says of such a line, after "a line".
 pub(crate) const OUTSIDE_TABLE: &str =
@@ -206,19 +207,30 @@ fn open_code_span(text: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// Hide each whole table in a block quote whose header is not that of a table
-/// of the section: it is quoted material, not rows of the section.
+/// The columns a header names, as the readers match them: in any order, and
+/// without case, spaces, hyphens, underscores, emphasis, code and link marks.
+fn column_names<'a>(header: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    let mut names: Vec<String> = header
+        .into_iter()
+        .map(|cell| normalize_name(undecorated(cell)).replace(['*', '`'], ""))
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Hide each whole table in a block quote whose columns are not those of a
+/// table of the section: it is quoted material, not rows of the section.
 fn hide_quoted_tables(
     lines: &[&str],
     tables: &[TableLines],
     above: Option<&[String]>,
     shown: &mut [Option<Cow<'_, str>>],
 ) {
-    let cells = |text: &str| split_row_unescaped(&text.replace(['*', '`'], ""));
+    let columns = |text: &str| column_names(&split_row_unescaped(text));
     let headers: Vec<Vec<String>> = tables
         .iter()
-        .filter_map(|table| lines.get(table.header).map(|line| cells(line)))
-        .chain(above.map(|header| header.iter().flat_map(|cell| cells(cell)).collect()))
+        .filter_map(|table| lines.get(table.header).map(|line| columns(line)))
+        .chain(above.map(column_names))
         .collect();
     if headers.is_empty() {
         return;
@@ -234,7 +246,7 @@ fn hide_quoted_tables(
             && shown[index + 1]
                 .as_deref()
                 .is_some_and(|text| is_separator_row(text.trim()));
-        let header = shown[index].as_deref().map(cells).unwrap_or_default();
+        let header = shown[index].as_deref().map(columns).unwrap_or_default();
         if !whole || headers.contains(&header) {
             index += 1;
             continue;
@@ -353,13 +365,26 @@ mod tests {
         ] {
             assert_eq!(outside(after), [row], "{after}");
         }
-        let quoted = "\n> | Step | Task | **Result** |\n> |---|---|---|\n> | s2 | b | failed |";
-        assert_eq!(outside(quoted).len(), 2, "{:?}", outside(quoted));
+        for header in [
+            "| Step | Task | Result |",
+            "| step | task | result |",
+            "| Step | Task | **Result** |",
+            "| _Step_ | _Task_ | _Result_ |",
+            "| `Step` | [Task](#t) | **[Re-sult][r]** |",
+            "| Result | Step | Task |",
+            "step | task | result",
+        ] {
+            let quoted = format!("\n> {header}\n> |---|---|---|\n> | s2 | b | failed |");
+            let rows = [format!("> {header}"), "> | s2 | b | failed |".to_string()];
+            assert_eq!(outside(&quoted), rows, "{header}");
+        }
         let lost = "s1 | passed\n---|---\n";
         let lines: Vec<&str> = lost.split('\n').collect();
         assert_eq!(rows_outside_tables(&lines, &[], None), [0]);
         let header = ["A", "B"].map(str::to_string);
         assert_eq!(rows_outside_tables(&["a | b"], &[], Some(&header)), [0]);
+        let same = ["> | _a_ | b |", "> |---|---|", "> | c | d |"];
+        assert_eq!(rows_outside_tables(&same, &[], Some(&header)), [0, 2]);
         let quoted = ["> | C | D |", "> |---|---|", "> | c | d |"];
         assert!(rows_outside_tables(&quoted, &[], Some(&header)).is_empty());
         assert_eq!(rows_outside_tables(&quoted, &[], None), [0, 2]);

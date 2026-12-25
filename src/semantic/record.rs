@@ -32,6 +32,7 @@ use super::target::{
     OwnDeclaration, ReferenceRefusal, Target,
 };
 use super::{AvailabilityState, KindAvailability, ResolvedReference, SemanticDiagnostic};
+use crate::query::normalize_name as normalize;
 
 /// The `semantic.mappings` token that declares record-sections extraction.
 pub const RECORD_SECTIONS_TOKEN: &str = "record-sections";
@@ -447,14 +448,6 @@ pub fn record_key_owners(ctx: &SemanticContext) -> Vec<(String, Option<KeyOwner>
                 .iter()
                 .map(|p| (p.name.clone(), schema.owner(ctx, p)))
         })
-        .collect()
-}
-
-/// `record-sections` lowercases and drops spaces, hyphens and underscores.
-fn normalize(text: &str) -> String {
-    text.chars()
-        .filter(|c| !matches!(c, ' ' | '-' | '_'))
-        .flat_map(char::to_lowercase)
         .collect()
 }
 

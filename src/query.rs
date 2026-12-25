@@ -170,6 +170,15 @@ pub(crate) fn normalize_heading(heading: &str) -> String {
     stripped.trim().to_string()
 }
 
+/// A column or property name as `record-sections` matches it: lower case, and
+/// without spaces, hyphens and underscores.
+pub(crate) fn normalize_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 /// Case-insensitive match (with section-number prefix normalization).
 /// TS `query.ts:matchesHeading` parity — note the FR-010 doc text says
 /// "case-sensitive" but FR-010-AC-2 mandates TS parity; we follow TS.

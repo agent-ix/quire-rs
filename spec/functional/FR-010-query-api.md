@@ -108,7 +108,9 @@ Line endings, LF or CRLF, make no difference. These lines are none:
 - a heading, a separator line and a line of blank cells;
 - an item of a bullet list whose text does not begin with a pipe;
 - a line of a whole table in a block quote, one with its separator line, when the
-  section has tables and none with that header: it is quoted material.
+  section has tables and none with those columns: it is quoted material. Columns are
+  compared as the readers match them, in any order and without case, spaces, hyphens,
+  underscores and the marks of emphasis, code and links.
 
 A pipe in a code span or behind a backslash is text, so a sentence that names a
 choice such as `` `a | b` `` is no row, also when the code span runs over several
@@ -131,7 +133,7 @@ inside such a longer span that does not end with a pipe too.
 | FR-010-AC-10 | (CR-008) `line` of a block in a document with CRLF line endings, and in one with a leading byte-order mark, equals the 1-based position of its opening fence line in the file text, with and without frontmatter. | Test |
 | FR-010-AC-11 | (CR-008) A fence left open inside a list item ends the block at the first non-blank line indented less than the item's content column (the block keeps the lines before it, and `section` follows later headings); a lazy continuation line keeps the item open. | Test |
 | FR-010-AC-12 | (PLAT-2873) The tables of a section are those of every section with the heading, in document order: a second table after a sentence, a table under a deeper heading and a table of a second section with the same heading are given with the line of each row. A table in a fenced code block, and one under the next heading of the same level, are not. | Test |
-| FR-010-AC-13 | (PLAT-3233) A row is outside every table after a blank line, a line of text, a comment line or a subheading, without a leading pipe, in a block quote, and in a table without its separator line; each is given with its line, for LF and CRLF alike. A pipe in a fenced code block (also in a list item or block quote), an HTML comment, a code span, an escaped pipe, a heading, a quoted whole table with another header and a sentence with another number of cells than the table yield none. | Test |
+| FR-010-AC-13 | (PLAT-3233) A row is outside every table after a blank line, a line of text, a comment line or a subheading, without a leading pipe, in a block quote, in a quoted whole table whose header has the table's columns in another letter case, order or marking, and in a table without its separator line; each is given with its line, for LF and CRLF alike. A pipe in a fenced code block (also in a list item or block quote), an HTML comment, a code span, an escaped pipe, a heading, a quoted whole table with other columns and a sentence with another number of cells than the table yield none. | Test |
 
 ## Dependencies
 

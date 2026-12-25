@@ -79,6 +79,18 @@ fn codes(out: &Value) -> Vec<&str> {
     found.map(|d| d["code"].as_str().unwrap()).collect()
 }
 
+/// Headers that name the columns of [`STEPS`].
+const SAME_HEADERS: [&str; 3] = [
+    "| Step | Task | Result |",
+    "| step | task | result |",
+    "| _Step_ | _Task_ | _Result_ |",
+];
+
+/// A whole table in a block quote, with a failed step.
+fn quoted(header: &str) -> String {
+    format!("> {header}\n> |---|---|---|\n> {FAILED}\n")
+}
+
 const STEPS: &str = "## Steps\n\n| Step | Task | Result |\n|---|---|---|\n| s1 | copy | passed |\n";
 const FAILED: &str = "| s2 | restore | failed |";
 
@@ -100,6 +112,19 @@ fn a_record_row_outside_its_table_refuses_the_key() {
         );
         assert!(out["record"].get("steps").is_none(), "{out}");
     }
+
+    for header in SAME_HEADERS {
+        let body = format!("{STEPS}\n{}", quoted(header));
+        let out = extraction(&body, &no_locators());
+        let rows = [format!("> {header}"), format!("> {FAILED}")];
+        let rows = rows.map(|row| outside("steps", &row));
+        assert_eq!(errors(&body, &out), rows, "{header}");
+    }
+    let other = format!("{STEPS}\n{}", quoted("| Kind | Before | After |"));
+    assert_eq!(
+        codes(&extraction(&other, &no_locators())),
+        Vec::<&str>::new()
+    );
 
     let lost = "## Steps\n\n| Step | Result |\n| s1 | passed |\n";
     let out = extraction(lost, &no_locators());
@@ -337,6 +362,18 @@ fn a_row_outside_the_table_of_a_locator_is_an_error_once() {
             assert!(message.contains("looks like a table row"), "{message}");
             assert!(message.contains("s2"), "{message}");
         }
+        for header in [
+            "| Step | Result |",
+            "| step | result |",
+            "| _Step_ | _Result_ |",
+        ] {
+            let table = format!("> {header}\n> |---|---|\n> | s2 | failed |\n");
+            let result = check(&text(&format!("{names}\n{steps}\n{table}")));
+            let found = found(&result);
+            assert_eq!(found.len(), 2, "{kind}: {header}: {found:?}");
+            assert!(found[0].1.contains(header), "{found:?}");
+            assert!(found[1].1.contains("s2"), "{found:?}");
+        }
     }
 }
 
@@ -348,6 +385,16 @@ fn a_row_outside_an_iterated_table_is_an_error() {
     let result = validate_document(registry.archetype("Plan").unwrap(), &text);
     assert_eq!(found(&result).len(), 1, "{:?}", result.errors);
     assert!(found(&result)[0].1.contains(FAILED));
+
+    for header in SAME_HEADERS {
+        let text = format!(
+            "---\nid: D-1\ntitle: t\ntype: Plan\n---\n\n{STEPS}\n{}",
+            quoted(header)
+        );
+        let result = validate_document(registry.archetype("Plan").unwrap(), &text);
+        assert_eq!(found(&result).len(), 2, "{header}: {:?}", result.errors);
+        assert!(found(&result)[1].1.contains(FAILED), "{header}");
+    }
 }
 
 #[trace("FR-032-AC-16", "FR-081-AC-26")]

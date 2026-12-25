@@ -195,6 +195,30 @@ fn a_row_the_check_cannot_use_is_reported() {
     );
 }
 
+#[trace("FR-010-AC-13")]
+#[test]
+fn a_quoted_table_with_the_same_columns_is_reported() {
+    let docs = || vec![part("A", &[]), part("B", &[])];
+    let listed = table(&[("1", "A"), ("2", "B")]);
+    assert_eq!(run(&listed, docs()), Vec::<String>::new());
+    for header in [
+        "| Order | Part |",
+        "| order | part |",
+        "| _Order_ | _Part_ |",
+    ] {
+        let found = run(
+            &format!("{listed}\n> {header}\n> |---|---|\n> | 3 | B |\n"),
+            docs(),
+        );
+        for line in [header, "| 3 | B |"] {
+            let line = format!("so it is not read: '> {line}'");
+            assert!(found.iter().any(|m| m.contains(&line)), "{line}: {found:?}");
+        }
+    }
+    let other = format!("{listed}\n> | Kind | Count |\n> |---|---|\n> | all | 3 |\n");
+    assert_eq!(run(&other, docs()), Vec::<String>::new());
+}
+
 #[trace("FR-108-AC-6")]
 #[test]
 fn an_item_is_read_in_each_written_form() {
