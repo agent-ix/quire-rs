@@ -44,6 +44,9 @@ pub enum UnreadReason {
     /// The document's `type` is not the name of a loaded archetype, so no
     /// declaration of a module selects the document.
     UnknownType,
+    /// The document was read and its acceptance criteria were not: the
+    /// declared section, table or id column is missing.
+    CriteriaNotRead,
 }
 
 impl UnreadReason {
@@ -57,6 +60,7 @@ impl UnreadReason {
             Self::MalformedFrontmatter => "malformed-frontmatter",
             Self::NoFrontmatter => "no-frontmatter",
             Self::UnknownType => "unknown-type",
+            Self::CriteriaNotRead => "criteria-not-read",
         }
     }
 }
@@ -218,18 +222,7 @@ pub(crate) fn unread_in(
     root: &Path,
     prefix: &Path,
 ) -> Vec<UnreadInput> {
-    let written = |path: &Path| {
-        let path = match path.strip_prefix(root) {
-            Ok(rest) => prefix.join(rest),
-            Err(_) => path.to_path_buf(),
-        };
-        // Joining the parts of an absolute path would double its first `/`.
-        if path.is_absolute() {
-            path.to_string_lossy().into_owned()
-        } else {
-            relative_path(Path::new(""), &path)
-        }
-    };
+    let written = |path: &Path| written_from(path, root, prefix);
     let mut unread = unread_inputs(view, registry, &written);
     if let Some(registry) = registry {
         unread.extend(unknown_types(view, registry, &written));
@@ -240,6 +233,100 @@ pub(crate) fn unread_in(
     }
     unread.sort();
     unread
+}
+
+fn written_from(path: &Path, root: &Path, prefix: &Path) -> String {
+    let path = match path.strip_prefix(root) {
+        Ok(rest) => prefix.join(rest),
+        Err(_) => path.to_path_buf(),
+    };
+    // Joining the parts of an absolute path would double its first `/`.
+    if path.is_absolute() {
+        path.to_string_lossy().into_owned()
+    } else {
+        relative_path(Path::new(""), &path)
+    }
+}
+
+/// The files of one member that lost a record and state no id: each one that
+/// is blank, and each one of prose in a record folder. Paths are written as by
+/// [`unread_in`].
+///
+/// `walked` is the walk root, `None` where no walked document says where it
+/// is. Record folders are decided on the path below it.
+#[implements("FR-103-AC-13")]
+pub(crate) fn lost_records(
+    view: &Spec,
+    registry: &Registry,
+    root: &Path,
+    prefix: &Path,
+    walked: Option<&Path>,
+) -> Vec<String> {
+    let in_spec = walked.is_some_and(is_named_spec);
+    // With nothing loaded and no walk root, any `spec` directory may be the member's.
+    let any_spec = walked.is_none() && view.documents().is_empty();
+    let below = |path: &Path| {
+        let below = path.strip_prefix(walked.unwrap_or(root)).unwrap_or(path);
+        relative_path(Path::new(""), below)
+    };
+    let folders: BTreeSet<String> = view
+        .documents()
+        .iter()
+        .filter(|document| {
+            document
+                .frontmatter()
+                .and_then(|fields| fields.get("object").or_else(|| fields.get("type")))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|kind| registry.archetype(kind).is_some())
+        })
+        .map(|document| {
+            let path = relative_path(Path::new(""), document.provenance_path());
+            folder_of(&path).to_string()
+        })
+        .collect();
+    let exclude = registry
+        .traceability()
+        .map(|model| ExcludeSet::compile_validated(&model.exclude));
+    view.load_diagnostics()
+        .iter()
+        .filter_map(|diagnostic| match diagnostic {
+            Diagnostic::DocumentWithoutFrontmatter { path, blank, .. } => {
+                let below = below(path);
+                let path = written_from(path, root, prefix);
+                let spec = in_spec
+                    || path.starts_with("spec/")
+                    || (any_spec && folder_of(&path).split('/').any(|name| name == "spec"));
+                (*blank || is_lost_prose(&below, spec, &folders)).then_some(path)
+            }
+            _ => None,
+        })
+        .filter(|path| !exclude.as_ref().is_some_and(|globs| globs.matches(path)))
+        .collect()
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// Is the walk root `walked` a directory called `spec`, as given or as resolved?
+fn is_named_spec(walked: &Path) -> bool {
+    let named = |path: &Path| path.file_name().is_some_and(|name| name == "spec");
+    named(walked) || walked.canonicalize().is_ok_and(|resolved| named(&resolved))
+}
+
+/// Is the file of prose at `path`, written from the walk root, in a record
+/// folder, and not a `README.md`? `in_spec` says that it is in the member's
+/// `spec`. The member root, the folder `""`, counts only for the files in it.
+fn is_lost_prose(path: &str, in_spec: bool, folders: &BTreeSet<String>) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let folder = folder_of(path);
+    !name.eq_ignore_ascii_case("README.md")
+        && (in_spec
+            || path.starts_with("spec/")
+            || folders.contains(folder)
+            || std::iter::successors(Some(folder), |below| Some(folder_of(below)))
+                .take_while(|above| !above.is_empty())
+                .any(|above| folders.contains(above)))
 }
 
 /// Do the globs take an entry that the walk did not read from the corpus? A

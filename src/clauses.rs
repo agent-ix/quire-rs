@@ -15,6 +15,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
 
+mod members;
+
 const SCHEMA_VERSION: &str = "clause-set-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -612,22 +614,16 @@ pub(crate) fn load_clause_set(root: &Path, relative: &str) -> Result<ClauseSet, 
     })?;
     let extension = file.resolved.extension().and_then(|value| value.to_str());
     let bytes = file.bytes;
-    let set: ClauseSet = if extension == Some("json") {
-        serde_json::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
-            path: path.display().to_string(),
-            reason: error.to_string(),
-        })?
+    let is_json = extension == Some("json");
+    let refused = |reason: String| ClauseSetError::Read {
+        path: path.display().to_string(),
+        reason,
+    };
+    members::check(&bytes, is_json).map_err(refused)?;
+    let set: ClauseSet = if is_json {
+        serde_json::from_slice(&bytes).map_err(|error| refused(error.to_string()))?
     } else {
-        crate::parser::repeated_keys::refuse_repeated_keys(&bytes, 1).map_err(|reason| {
-            ClauseSetError::Read {
-                path: path.display().to_string(),
-                reason,
-            }
-        })?;
-        serde_yaml::from_slice(&bytes).map_err(|error| ClauseSetError::Read {
-            path: path.display().to_string(),
-            reason: error.to_string(),
-        })?
+        serde_yaml::from_slice(&bytes).map_err(|error| refused(error.to_string()))?
     };
     set.validate()?;
     Ok(set)

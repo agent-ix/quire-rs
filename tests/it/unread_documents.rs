@@ -12,8 +12,9 @@ use std::process::Command;
 
 use ix_trace_rs::trace;
 use quire_rs::corpus::glossary::glossary_terms_from_path_with_diagnostics;
+use quire_rs::corpus::walk::load_repo;
 use quire_rs::corpus::{
-    design_matrix, relation_report, validate_bundle_at, DesignMatrix, RelationReport,
+    design_matrix, relation_report, validate_bundle_at, CorpusMember, DesignMatrix, RelationReport,
     RelationReportMember, Spec,
 };
 use quire_rs::coverage::{compute, CoverageReport};
@@ -1234,4 +1235,41 @@ fn validate_names_a_type_that_differs_only_in_letter_case() {
         assert_eq!(named(&cased), 1, "{posture:?}");
         assert_eq!(named(&exact), 0, "{posture:?}");
     }
+}
+
+/// A spec root that is not there, or is a file, was not read: no report over
+/// it is complete.
+#[trace("FR-024-AC-7")]
+#[test]
+fn a_document_root_that_is_no_directory_is_unread() {
+    let dir = TempDir::new().expect("tempdir");
+    write(dir.path(), "plain", "text");
+    for root in ["missing", "plain"] {
+        let unread = Spec::from_path(&dir.path().join(root)).unread_documents(None, &[dir.path()]);
+        let named: Vec<_> = unread
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.reason.as_str()))
+            .collect();
+        assert_eq!(named, [(root, "unreadable-directory")]);
+    }
+}
+
+/// An unread document of a later member of a corpus is named with its member.
+#[trace("FR-024-AC-13")]
+#[test]
+fn an_unread_document_of_the_second_member_is_named() {
+    let first = repository(|_| {});
+    let second = repository(|root| write(root, "spec/RULE-002.md", [0xe9_u8]));
+    let member = |dir: &TempDir, identity: &str| CorpusMember {
+        identity: Some(identity.to_string()),
+        load: load_repo(&dir.path().join("spec")),
+    };
+    let spec =
+        Spec::from_members(vec![member(&first, "o/a"), member(&second, "o/b")]).expect("corpus");
+    let unread = spec.unread_documents(None, &[first.path(), second.path()]);
+    let named: Vec<_> = unread
+        .iter()
+        .map(|entry| (entry.repo.as_deref(), entry.path.as_str()))
+        .collect();
+    assert_eq!(named, [(Some("o/b"), "spec/RULE-002.md")]);
 }

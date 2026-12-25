@@ -14,9 +14,10 @@ use super::wire::{
 };
 use crate::corpus::declared_tables::relative_path;
 use crate::corpus::resolve::extract_target_id;
-use crate::corpus::unread::{unread_in, unread_input};
+use crate::corpus::unread::{lost_records, unread_in, unread_input};
 use crate::corpus::walk::LoadedDocument;
 use crate::corpus::Spec;
+use crate::diagnostic::Diagnostic;
 use crate::registry::Registry;
 use crate::semantic::relations::{extract_path_rows, located_relationships, RowDisposition};
 
@@ -149,9 +150,12 @@ impl<'a> OccurrenceLoader<'a> {
                 let root = view
                     .load_diagnostics()
                     .iter()
-                    .find_map(unread_input)
-                    .filter(|entry| entry.path.is_absolute())
-                    .and_then(|entry| repository_root(entry.path.parent()?));
+                    .find_map(|diagnostic| match diagnostic {
+                        Diagnostic::DocumentWithoutFrontmatter { path, .. } => Some(path.as_path()),
+                        other => unread_input(other).map(|entry| entry.path),
+                    })
+                    .filter(|path| path.is_absolute())
+                    .and_then(|path| repository_root(path.parent()?));
                 (root.unwrap_or(Path::new("")), PathBuf::new())
             }
         };
@@ -159,6 +163,7 @@ impl<'a> OccurrenceLoader<'a> {
             .into_iter()
             .map(|unread| unread.path)
             .collect();
+        unread.extend(lost_records(&view, self.registry, root, &prefix, walked));
         let written = |path: &str| relative_path(Path::new(""), &prefix.join(path));
         let mut contexts = BTreeMap::new();
         let bundle = (!self.rows.is_empty())

@@ -19,7 +19,7 @@
 
 use crate::ast::{QuireDocument, QuireSection};
 use crate::error::QuireError;
-use crate::query::section as q_section;
+use crate::query::{matches_heading, section as q_section, sections as q_sections};
 use ix_trace_rs::implements;
 
 /// Replace the content of the section whose heading matches
@@ -29,6 +29,7 @@ use ix_trace_rs::implements;
 ///
 /// Errors:
 /// - `MissingField` when no section matches.
+/// - `AmbiguousTarget` when more than one does.
 pub fn update_section(
     doc: &QuireDocument,
     heading: &str,
@@ -38,6 +39,7 @@ pub fn update_section(
         key: heading.to_string(),
         locator: format!("section({heading})"),
     })?;
+    only_one(doc, heading, |s| matches_heading(s, heading))?;
     splice_section_content(doc, target, new_content)
 }
 
@@ -49,6 +51,7 @@ pub fn update_section(
 ///
 /// Errors:
 /// - `MissingField` when no block carries the given id.
+/// - `AmbiguousTarget` when more than one does.
 pub fn update_block(
     doc: &QuireDocument,
     block_id: &str,
@@ -59,7 +62,29 @@ pub fn update_block(
             key: block_id.to_string(),
             locator: format!("block({block_id})"),
         })?;
+    only_one(doc, block_id, |s| s.block_id.as_deref() == Some(block_id))?;
     splice_block(doc, target, new_bytes)
+}
+
+/// Refuse a name that more than one section answers to: writing to the first
+/// of them would change a section the caller may not have meant.
+#[implements("FR-022-AC-9")]
+fn only_one(
+    doc: &QuireDocument,
+    key: &str,
+    answers: impl Fn(&QuireSection) -> bool,
+) -> Result<(), QuireError> {
+    let count = q_sections(doc, None)
+        .into_iter()
+        .filter(|section| answers(section))
+        .count();
+    if count > 1 {
+        return Err(QuireError::AmbiguousTarget {
+            key: key.to_string(),
+            count,
+        });
+    }
+    Ok(())
 }
 
 /// Recursive find by stable block ID. Returns the first section
@@ -294,6 +319,19 @@ mod tests {
         let doc = parse_document(md);
         let err = update_block(&doc, "nope", "## A {#blk-x}\nbody\n").expect_err("missing");
         assert!(matches!(err, QuireError::MissingField { .. }));
+    }
+
+    #[trace("FR-022-AC-2")]
+    // the heading after the block stays a heading.
+    #[test]
+    fn update_block_without_a_final_newline_keeps_the_next_heading() {
+        let md = "## Behavior {#blk-a}\nold\n## Acceptance {#blk-b}\n- AC-1\n";
+        let doc = parse_document(md);
+        let out = update_block(&doc, "blk-a", "## Behavior {#blk-a}\nnew").expect("ok");
+        assert_eq!(
+            out,
+            "## Behavior {#blk-a}\nnew\n## Acceptance {#blk-b}\n- AC-1\n"
+        );
     }
 
     // Stable round-trip property: update_block followed by

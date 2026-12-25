@@ -18,7 +18,7 @@ FUZZ_LIMITS := -timeout=5 -malloc_limit_mb=100
 help:
 	@echo "Available targets:"
 	@echo "  make fmt              - Format with rustfmt"
-	@echo "  make fmt-check        - Verify formatting (CI gate)"
+	@echo "  make fmt-check        - Verify formatting (part of make ci)"
 	@echo "  make evidence         - Run SUITE-001 at a release tag and package Quoin evidence"
 	@echo "  make lint             - Clippy with -D warnings"
 	@echo "  make test             - cargo test, then the binding suite (pytest)"
@@ -29,16 +29,17 @@ help:
 	@echo "  make deny             - cargo deny license and all-feature dependency bans"
 	@echo "  make audit-property   - Enforce FR-052-CON-1: no GrammarFinding in the property classifier"
 	@echo "  make validate         - Validate spec/ with the locked engine + schema stack (#212 gate)"
-	@echo "  make ci               - Per-PR CI gates (fmt-check + lint + test + deny + audit-property + audit-static + validate)"
+	@echo "  make ci               - Local pre-merge gates (fmt-check + lint + test + deny + audit-property + audit-static + validate)"
 	@echo ""
-	@echo "Hardening (scheduled / pre-tag):"
+	@echo "Hardening (on demand; no schedule runs them):"
 	@echo "  make cargo-audit      - cargo audit (RUSTSEC advisories)"
+	@echo "  make semver-check     - Compare the public API with the last release tag (NFR-010)"
 	@echo "  make mutants          - Run behavioral mutants and retain results under MUTANTS_OUTPUT_DIR"
 	@echo "  make real-tool-test   - Report whether this repository has applicable real-tool tests"
 	@echo "  make fuzz             - 60s smoke run of each cargo-fuzz target"
 	@echo "  make kani             - Bounded proofs of small position and decision logic"
 	@echo "  make audit-static     - Run all scripts/audits/*.sh (globbed, #353)"
-	@echo "  make hardening        - Full pre-tag set: audit-static + cargo-audit + mutants + fuzz + loom"
+	@echo "  make hardening        - On demand: audit-static + cargo-audit + mutants + fuzz + loom + sanitize"
 
 # =============================================================================
 # Format / Lint / Test
@@ -289,6 +290,14 @@ deny-grammars:
 cargo-audit:
 	$(CARGO) audit
 
+# NFR-010: the public API against the last release tag. Run by hand by the
+# person who cuts a release; needs cargo-semver-checks.
+.PHONY: semver-check
+semver-check:
+	@tag=$$(git describe --tags --abbrev=0 --match 'v[0-9]*') || exit 1; \
+	echo "semver-check: public API against $$tag"; \
+	$(CARGO) semver-checks check-release -p quire-rs --baseline-rev "$$tag"
+
 .PHONY: audit-property
 audit-property:
 	bash scripts/check_property_purity.sh
@@ -318,18 +327,23 @@ audit-static:
 	done
 
 # =============================================================================
-# Hardening (scheduled-only in CI; available locally on demand)
+# Hardening (on demand; no schedule runs them)
 # =============================================================================
 
 # miri target retired — ADR 0006 (first-party UB is compile-impossible via
 # forbid(unsafe_code); dependency advisories via cargo-audit; the concurrent body cache via TSAN).
+
+# cargo-mutants builds and tests a copy of the tree, where the relative
+# provider defaults below name nothing, so hand it absolute roots.
+MUTANTS_PROVIDERS = VALIDATION_PROCESS_ROOT="$(abspath $(VALIDATION_PROCESS_ROOT))" VALIDATION_ISO_ROOT="$(abspath $(VALIDATION_ISO_ROOT))"
 
 .PHONY: mutants
 mutants:
 	@echo "Mutation results: $(MUTANTS_OUTPUT_DIR)"
 	@mutation_jobs="$${CARGO_BUILD_JOBS:-2}"; \
 	  echo "Mutation worker jobs: $$mutation_jobs"; \
-	  CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)"
+	  mkdir -p "$(MUTANTS_OUTPUT_DIR)"; \
+	  $(MUTANTS_PROVIDERS) CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)"
 
 # There are no applicable ignored tests for the local git/SSH/gitsign,
 # Syft, OSV-Scanner, or Z3/cvc5 real-tool lane in this repository. Retain that
@@ -371,7 +385,8 @@ mutants-fr:
 	fi; \
 	echo "$(FR) mutation scope:"; echo "$$files" | sed 's/^/  /'; \
 	args=""; for f in $$files; do args="$$args --file $$f"; done; \
-	$(CARGO) mutants -p quire-rs $$args --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)/$(FR)" $(MUTANTS_ARGS)
+	mkdir -p "$(MUTANTS_OUTPUT_DIR)"; \
+	$(MUTANTS_PROVIDERS) $(CARGO) mutants -p quire-rs $$args --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)/$(FR)" $(MUTANTS_ARGS)
 
 .PHONY: mutants-scope
 mutants-scope:

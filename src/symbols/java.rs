@@ -20,7 +20,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{RawSymbol, Run, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 /// The annotations that make a method a test: JUnit 4, JUnit 5 and TestNG.
@@ -54,7 +54,7 @@ struct Scope {
     /// The package and the declarations around, as a dotted path.
     prefix: Option<Rc<str>>,
     depth: usize,
-    ignored: bool,
+    run: Run,
     /// Inside a method or an anonymous class, where no runner looks for tests.
     hidden: bool,
     /// The `@Test` of the class directly around.
@@ -73,7 +73,8 @@ struct Modifiers {
     candidates: Vec<SourceAttribute>,
     test: Option<TestMark>,
     is_testng_helper: bool,
-    is_ignored: bool,
+    /// What its `@Disabled`, `@Ignore` or conditional annotations say.
+    run: Run,
     is_public: bool,
     is_static: bool,
 }
@@ -122,7 +123,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     let start = Scope {
         prefix: package(parsed.root_node(), text).map(Rc::from),
         depth: 0,
-        ignored: false,
+        run: Run::Always,
         hidden: false,
         class_test: None,
     };
@@ -138,7 +139,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
         let modifiers = modifiers(node, text);
         let hidden = scope.hidden || !is_member(place);
         let test = test_mark(node, &modifiers, scope, text).filter(|_| !hidden);
-        let ignored = scope.ignored || modifiers.is_ignored;
+        let run = scope.run.max(modifiers.run);
         let qualified_name = match &scope.prefix {
             Some(prefix) => format!("{prefix}.{name}"),
             None => name.to_owned(),
@@ -165,12 +166,21 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
                 .map(str::to_owned),
             tag_comments: Vec::new(),
             body_calls: Vec::new(),
-            ignored: test.is_some_and(|test| ignored || !test.is_enabled),
+            run: test.map_or(
+                Run::Always,
+                |test| {
+                    if test.is_enabled {
+                        run
+                    } else {
+                        Run::Never
+                    }
+                },
+            ),
         });
         Below::All(Scope {
             prefix: Some(qualified_name.into()),
             depth: scope.depth + 1,
-            ignored,
+            run,
             hidden: hidden || kind == SymbolKind::Function,
             class_test: modifiers
                 .test
@@ -290,7 +300,7 @@ fn modifiers(node: Node<'_>, text: &str) -> Modifiers {
                     found.test = Some(TestMark { is_enabled });
                 }
                 found.is_testng_helper |= TESTNG_HELPERS.contains(&name);
-                found.is_ignored |= matches!(name, "Disabled" | "Ignore");
+                found.run = found.run.max(annotation_run(name));
                 found.candidates.push(SourceAttribute {
                     text: text_of(modifier, text).to_owned(),
                     line: modifier.start_position().row + 1,
@@ -300,6 +310,30 @@ fn modifiers(node: Node<'_>, text: &str) -> Modifiers {
         }
     }
     found
+}
+
+/// What an annotation says about whether the tests under it run.
+#[implements("FR-051-AC-27")]
+fn annotation_run(name: &str) -> Run {
+    match name {
+        "Disabled" | "Ignore" => Run::Never,
+        "DisabledInNativeImage" => Run::Gated,
+        _ if [
+            "DisabledIf",
+            "DisabledOn",
+            "DisabledFor",
+            "EnabledIf",
+            "EnabledOn",
+            "EnabledFor",
+            "EnabledIn",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix)) =>
+        {
+            Run::Gated
+        }
+        _ => Run::Always,
+    }
 }
 
 /// The last name of an annotation.

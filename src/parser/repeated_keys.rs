@@ -236,6 +236,16 @@ mod walk {
         Node(state).deserialize(serde_yaml::Deserializer::from_str(yaml))
     }
 
+    /// The first key a JSON text gives twice in one object, as
+    /// `clauses[0].title`. None for a text that is no JSON.
+    pub(super) fn repeated_json_key(bytes: &[u8]) -> Option<String> {
+        let mut state = State::default();
+        Node(&mut state)
+            .deserialize(&mut serde_json::Deserializer::from_slice(bytes))
+            .ok()?;
+        state.found.into_iter().next().map(|(path, _, _)| path)
+    }
+
     pub(super) fn repeated_keys(
         yaml: &str,
         first_line: usize,
@@ -455,6 +465,11 @@ mod walk {
             value.newtype_variant_seed(Key(&mut State::default()))
         }
     }
+}
+/// The first key a JSON text gives twice in one object.
+#[implements("FR-073-AC-16")]
+pub(crate) fn repeated_json_key(bytes: &[u8]) -> Option<String> {
+    walk::repeated_json_key(bytes)
 }
 
 /// Refuse a YAML text, whose first line is line `first_line` of its file, that

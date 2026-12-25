@@ -27,7 +27,8 @@ use crate::diagnostic::Diagnostic;
 use crate::error::QuireError;
 use crate::extract::dsl::{EdgeTarget, EmitEdge, ExtractionDsl, IterateKind, IterateOver};
 use crate::extract::locator::{
-    eval_locator, eval_locator_located_at, is_whole_value_mustache, Locator,
+    eval_locator, eval_locator_located_at, frontmatter_targets, is_whole_value_mustache,
+    target_strings, Locator,
 };
 
 /// The 1-based source line of an authored frontmatter key path.
@@ -260,23 +261,26 @@ fn emit_edges_for_scope(
     };
     let mut out = Vec::new();
     for spec in specs {
-        let targets: Vec<String> = match &spec.target {
-            EdgeTarget::Static(target) => vec![target.clone()],
-            EdgeTarget::Locator(locator) => eval_locator(scope, locator)
-                .0
-                .into_iter()
-                .filter_map(|v| v.as_str().map(ToString::to_string))
-                .collect(),
-        };
-        for target in targets {
-            if !target.is_empty() {
-                out.push(ExtractedEdge {
-                    record_index,
-                    edge_type: spec.edge_type.clone(),
-                    target,
-                });
-            }
-        }
+        let targets: Vec<String> =
+            match &spec.target {
+                EdgeTarget::Static(target) if target.is_empty() => Vec::new(),
+                EdgeTarget::Static(target) => vec![target.clone()],
+                EdgeTarget::Locator(locator) => {
+                    frontmatter_targets(scope.frontmatter.as_ref(), locator).unwrap_or_else(|| {
+                        target_strings(eval_locator(scope, locator).0.into_iter().flat_map(
+                            |value| match value {
+                                Value::Array(items) => items,
+                                scalar => vec![scalar],
+                            },
+                        ))
+                    })
+                }
+            };
+        out.extend(targets.into_iter().map(|target| ExtractedEdge {
+            record_index,
+            edge_type: spec.edge_type.clone(),
+            target,
+        }));
     }
     out
 }
@@ -1265,5 +1269,21 @@ yield_pattern:
         assert_eq!(r.edges[0].record_index, 0);
         assert_eq!(r.edges[0].edge_type, "references");
         assert_eq!(r.edges[0].target, "FR-100");
+    }
+
+    #[trace("FR-011-AC-19")]
+    // A frontmatter list gives one edge per string element; a placeholder and a
+    // non-string give none.
+    #[test]
+    fn emit_edges_reads_each_element_of_a_frontmatter_list() {
+        let d = parse_document(
+            "---\nserves:\n  - FR-001\n  - \"{{ id }}\"\n  - 7\n  - FR-002\n---\n## Body\n",
+        );
+        let dsl = dsl_from(
+            "yield_pattern:\n  match:\n    served:\n      from: frontmatter_field\n      path: [serves]\nemit_edges:\n  - type: references\n    target:\n      from: frontmatter_field\n      path: [serves]\n",
+        );
+        let r = extract(&d, &dsl).expect("ok");
+        let targets: Vec<_> = r.edges.iter().map(|e| e.target.as_str()).collect();
+        assert_eq!(targets, ["FR-001", "FR-002"]);
     }
 }

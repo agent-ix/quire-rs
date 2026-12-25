@@ -253,6 +253,27 @@ mod with_adapters {
 
     #[trace("FR-051-AC-91")]
     #[test]
+    fn a_name_with_a_lower_case_letter_is_no_mark() {
+        let model = model(Vec::new(), forms("Ix_Implements"));
+        let extraction = extract("a.c", "Ix_Implements(\"FR-001-AC-1\");\nvoid f(void) { }\n");
+        assert!(bind(&extraction, &model).implements.is_empty());
+    }
+
+    // `} NAME(..);` names the declarator of the type above it.
+    #[trace("FR-051-AC-91")]
+    #[test]
+    fn a_call_on_the_line_of_a_closing_brace_is_no_mark() {
+        let source = "struct s { int a; } IX_IMPLEMENTS(\"FR-001-AC-1\");\nvoid f(void) { }\n";
+        let model = model(Vec::new(), forms("IX_IMPLEMENTS"));
+        // Not C without the macro, so the file is reported unread as well.
+        for (path, language) in [("a.c", SourceLanguage::C), ("a.cpp", SourceLanguage::Cpp)] {
+            let extraction = extract_file(path, language, source);
+            assert!(bind(&extraction, &model).implements.is_empty(), "{path}");
+        }
+    }
+
+    #[trace("FR-051-AC-91")]
+    #[test]
     fn a_pattern_that_matches_a_part_of_a_mark_binds_nothing_and_is_reported() {
         let partial = vec![json!({"name": "part", "language": "c", "syntax": "c_macro",
             "pattern": r#"IX_IMPLEMENTS\("([^"]+)""#})];

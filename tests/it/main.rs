@@ -15,6 +15,7 @@ mod audit_table;
 mod bundle_validate;
 mod c_cpp_marks;
 mod c_cpp_symbols;
+mod clause_members;
 mod clause_publishable;
 mod combinatorial;
 mod core_record;
@@ -29,6 +30,7 @@ mod coverage_rollup;
 mod cross_repo;
 mod csharp_symbols;
 mod declaration_drop;
+mod declared_reference_fields;
 #[cfg(any(
     feature = "c-symbols",
     feature = "cpp-symbols",
@@ -76,6 +78,7 @@ mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;
+mod linked_record_conditions;
 mod located_findings;
 mod markdown_validation;
 #[cfg(all(
@@ -87,6 +90,7 @@ mod marker_syntax;
 mod module_files;
 #[cfg(unix)]
 mod mutation_target;
+mod never_run;
 mod no_hidden_recompile;
 mod obligation_criticality;
 mod obligations;
@@ -140,6 +144,8 @@ mod source_symbols;
 #[cfg(feature = "rust-symbols")]
 mod source_walk;
 mod spec_dogfood;
+mod stress_coverage;
+mod stress_resolve_write;
 mod strict_decision;
 mod trace_dogfood;
 mod trace_reference_kinds;

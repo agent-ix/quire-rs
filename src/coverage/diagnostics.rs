@@ -1,6 +1,6 @@
 //! Diagnostics derived after coverage reconciliation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ix_trace_rs::implements;
@@ -11,7 +11,7 @@ use crate::metric::Metric;
 use crate::registry::Registry;
 use crate::traceability::TraceabilityModel;
 
-use super::{CoverageDiagnostic, CriteriaCounts};
+use super::{CoverageDiagnostic, CriteriaCounts, MintedTargetRecord};
 
 /// Structured action contract for every registered coverage diagnostic.
 ///
@@ -93,6 +93,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             format!("frontmatter key `{value}`"),
             locus,
             "keep one of the entries, and join their values when both are meant",
+        ),
+        "repeated-row-id" => FindingGuidance::remedy(
+            format!("id `{value}`"),
+            locus,
+            "give each row its own id, or remove the copy",
         ),
         "low-symbol-binding" => FindingGuidance::diagnostic(
             format!("{value} evidence-symbol binding"),
@@ -223,6 +228,34 @@ pub(super) fn repeated_key_diagnostics(
                     value: Some(key.path.clone()),
                     guidance: None,
                 })
+        })
+        .collect()
+}
+
+/// One diagnostic for each id that a trace target mints on more than one line
+/// of one document: each line is counted, and one mark backs them all.
+#[implements("FR-050-AC-87")]
+pub(super) fn repeated_row_diagnostics(minted: &[MintedTargetRecord]) -> Vec<CoverageDiagnostic> {
+    let mut lines: BTreeMap<(&str, &str, &str), BTreeSet<usize>> = BTreeMap::new();
+    for record in minted {
+        lines
+            .entry((&record.document, &record.id, &record.target))
+            .or_default()
+            .insert(record.line);
+    }
+    lines
+        .into_iter()
+        .filter_map(|((path, id, target), lines)| {
+            let line = *lines.iter().nth(1)?;
+            Some(CoverageDiagnostic {
+                declaration: target.to_string(),
+                reason: "repeated-row-id".to_string(),
+                message: format!("{path}: {id} is on {} lines", lines.len()),
+                path: Some(path.to_string()),
+                line: Some(line),
+                value: Some(id.to_string()),
+                guidance: None,
+            })
         })
         .collect()
 }

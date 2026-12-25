@@ -44,6 +44,7 @@ When walking the document body to collect heading positions, the parser SHALL tr
 | FR-007-AC-7 | A fence nested in an ordered list item (`1.  ` marker) or in a nested bullet is recognised at its content column, so a heading-like line inside it is not a heading; once a heading line ends the list (FR-007-AC-9), indentation is measured from column 0 again. | Test |
 | FR-007-AC-8 | A fence left open inside a list item ends at the first non-blank line indented less than the item's content column: for `- item\n\n  \`\`\`\n  x\n## H` the walk returns the heading `H`, and `extract_diagrams` returns the block holding `x` with no section; an unclosed top-level fence still runs to the end of the document. | Test |
 | FR-007-AC-9 | A lazy continuation line keeps its list item open (a fence four spaces in after `- item\ntext\n\n` opens, one after a heading line does not), and a `2.` marker after a paragraph line opens no item while `1.` does and a sibling `10.` after `9.` does, as does a `2.` that is a sibling of an outer item while the previous line was in a nested one (the nested item ends). | Test |
+| FR-007-AC-10 | A `<!--` inside an inline code span opens no comment, and neither does a `<!--` after other text on its line when no later line holds `-->`: the headings after it are still headings. A `<!--` at the start of a line that is never closed runs to the end of the document. | Test |
 
 ## Dependencies
 

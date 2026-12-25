@@ -29,7 +29,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, Run, SourceAttribute, SymbolKind};
 
 /// The kinds that may stand in a compilation unit: context clauses, library
 /// units, subunits and pragmas. The grammar also accepts statements there.
@@ -215,7 +215,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
                 container: item.container,
                 tag_comments: block,
                 body_calls: Vec::new(),
-                ignored: false,
+                run: Run::Always,
             }
         })
         .collect())

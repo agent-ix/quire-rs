@@ -822,6 +822,7 @@ pub(crate) fn not_a_document(path: &Path, text: &str, status: FrontmatterStatus)
     Diagnostic::DocumentWithoutFrontmatter {
         path: path.to_path_buf(),
         malformed: status == FrontmatterStatus::Malformed || opens_frontmatter(text),
+        blank: text.trim_start_matches('\u{feff}').trim().is_empty(),
         stated_ids: Vec::new(),
     }
 }

@@ -1,0 +1,627 @@
+//! FR-050-AC-88/89, FR-051-AC-113: a test that never runs backs nothing, a
+//! gated test is reported as gated, and unread criteria are named.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ix_trace_rs::trace;
+use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
+use quire_rs::symbols::{extract_file, extract_tree, trace};
+use quire_rs::traceability::SourceLanguage;
+use quire_rs::{Registry, Spec};
+
+const HEADER: &str = "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n";
+const TABLE: &str = "| ID | Criteria | Verification |\n|----|----------|--------------|\n\
+                     | FR-001-AC-1 | The system shall do it. | Test |\n";
+
+fn tmpdir(suffix: &str) -> PathBuf {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "quire-rs-never-run-{}-{suffix}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("mkdir");
+    path
+}
+
+fn write(path: &Path, body: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, body).expect("write");
+}
+
+fn report(suffix: &str, fr_body: &str, sources: &[(&str, &str)]) -> CoverageReport {
+    let root = tmpdir(suffix);
+    let (scope, source) = (root.join("spec"), root.join("code"));
+    write(&scope.join("FR-001.md"), &format!("{HEADER}{fr_body}"));
+    fs::create_dir_all(&source).expect("mkdir");
+    for (path, body) in sources {
+        write(&source.join(path), body);
+    }
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let graph = trace::bind(
+        &extract_tree(&source),
+        registry.traceability().expect("model"),
+    );
+    compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute")
+}
+
+fn criteria(sources: &[(&str, &str)], suffix: &str) -> CoverageReport {
+    report(
+        suffix,
+        &format!("## Acceptance Criteria\n\n{TABLE}"),
+        sources,
+    )
+}
+
+fn status(report: &CoverageReport) -> CoverageMatrixStatus {
+    report.coverage_matrix[0].criteria[0].status
+}
+
+fn test_fn(name: &str, attributes: &str) -> String {
+    format!("#[trace(\"FR-001-AC-1\")]\n#[test]\n{attributes}fn {name}() {{}}\n")
+}
+
+#[trace("FR-050-AC-88", "FR-051-AC-113")]
+#[test]
+fn a_test_that_never_runs_backs_nothing() {
+    let cases: &[(&str, String)] = &[
+        ("ignore", test_fn("t", "#[ignore]\n")),
+        ("ignore-blank", format!("#[ignore]\n\n{}", test_fn("t", ""))),
+        ("cfg-any", test_fn("t", "#[cfg(any())]\n")),
+        ("cfg-nested", test_fn("t", "#[cfg(all(unix, any()))]\n")),
+        ("cfg-not-test", test_fn("t", "#[cfg(not(test))]\n")),
+        ("cfg-false", test_fn("t", "#[cfg(false)]\n")),
+        (
+            "cfg-attr-ignore",
+            test_fn("t", "#[cfg_attr(all(), ignore)]\n"),
+        ),
+        (
+            "cfg-attr-cfg",
+            test_fn("t", "#[cfg_attr(test, cfg(any()))]\n"),
+        ),
+        (
+            "mod",
+            format!("#[cfg(any())]\nmod dead {{\n{}}}\n", test_fn("t", "")),
+        ),
+        (
+            "inner-mod",
+            format!("mod dead {{\n#![cfg(any())]\n{}}}\n", test_fn("t", "")),
+        ),
+        ("file", format!("#![cfg(any())]\n{}", test_fn("t", ""))),
+        (
+            "proptest",
+            "#[cfg(any())]\nproptest! {\n    #[trace(\"FR-001-AC-1\")]\n    #[test]\n    \
+             fn t(a in 0..1) {}\n}\n"
+                .to_string(),
+        ),
+    ];
+    for (name, source) in cases {
+        let report = criteria(&[("lib.rs", source)], name);
+        assert_eq!(report.totals.backed, 0, "{name}");
+        assert!(!report.unbacked_rows.is_empty(), "{name}");
+        assert_eq!(
+            status(&report),
+            CoverageMatrixStatus::TaggedByIgnoredTest,
+            "{name}"
+        );
+    }
+}
+
+#[trace("FR-050-AC-88", "FR-051-AC-113")]
+#[test]
+fn a_module_declaration_that_never_compiles_reaches_its_file() {
+    let dead = test_fn("t", "");
+    for (name, declaring, lib, path) in [
+        (
+            "file-mod",
+            "lib.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "dead.rs",
+        ),
+        (
+            "dir-mod",
+            "lib.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "dead/mod.rs",
+        ),
+        (
+            "path-attr",
+            "lib.rs",
+            "#[cfg(any())]\n#[path = \"other.rs\"]\nmod dead;\n",
+            "other.rs",
+        ),
+        (
+            "inline-parent",
+            "lib.rs",
+            "#[cfg(any())]\nmod outer {\n    mod dead;\n}\n",
+            "outer/dead.rs",
+        ),
+        (
+            "test-root",
+            "tests/main.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "tests/dead.rs",
+        ),
+    ] {
+        let report = criteria(&[(declaring, lib), (path, &dead)], name);
+        assert_eq!(report.totals.backed, 0, "{name}");
+    }
+    let transitive = criteria(
+        &[
+            ("lib.rs", "#[cfg(any())]\nmod a;\n"),
+            ("a.rs", "mod b;\n"),
+            ("a/b.rs", &dead),
+        ],
+        "transitive",
+    );
+    assert_eq!(transitive.totals.backed, 0);
+}
+
+#[trace("FR-050-AC-88", "FR-051-AC-113", "FR-050-AC-49")]
+#[test]
+fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
+    for (name, source) in [
+        ("feature", test_fn("t", "#[cfg(feature = \"x\")]\n")),
+        ("platform", test_fn("t", "#[cfg(unix)]\n")),
+        ("maybe-ignored", test_fn("t", "#[cfg_attr(miri, ignore)]\n")),
+        (
+            "gated-and-ignored-siblings",
+            test_fn("a", "#[ignore]\n") + &test_fn("b", "#[cfg(unix)]\n"),
+        ),
+    ] {
+        let report = criteria(&[("lib.rs", &source)], name);
+        assert_eq!(report.totals.backed, 1, "{name}");
+        assert_eq!(status(&report), CoverageMatrixStatus::Gated, "{name}");
+    }
+    for (name, source) in [
+        (
+            "mixed",
+            test_fn("a", "#[ignore]\n") + &test_fn("b", "#[cfg(unix)]\n") + &test_fn("c", ""),
+        ),
+        (
+            "cfg-test",
+            format!("#[cfg(test)]\nmod tests {{\n{}}}\n", test_fn("t", "")),
+        ),
+        (
+            "cfg-all-test",
+            test_fn("t", "#[cfg(all(test, not(any())))]\n"),
+        ),
+        ("cfg-not-kani", test_fn("t", "#[cfg(not(kani))]\n")),
+        (
+            "cfg-attr-never",
+            test_fn("t", "#[cfg_attr(any(), ignore)]\n"),
+        ),
+    ] {
+        let report = criteria(&[("lib.rs", &source)], name);
+        assert_eq!(status(&report), CoverageMatrixStatus::Tagged, "{name}");
+    }
+    let twice = criteria(
+        &[
+            (
+                "lib.rs",
+                "#[cfg(feature = \"x\")]\nmod a;\n#[cfg(not(feature = \"x\"))]\n\
+                 #[path = \"a.rs\"]\nmod b;\n#[path = \"a.rs\"]\nmod c;\n",
+            ),
+            ("a.rs", &test_fn("t", "")),
+        ],
+        "declared-twice",
+    );
+    assert_eq!(status(&twice), CoverageMatrixStatus::Tagged);
+}
+
+#[trace("FR-050-AC-89")]
+#[test]
+fn unread_criteria_are_named_and_refused() {
+    for (name, body) in [
+        ("misspelled", format!("## Acceptance Criterias\n\n{TABLE}")),
+        ("absent", "## Description\n\nIt does.\n".to_string()),
+        ("empty", "## Acceptance Criteria\n\n".to_string()),
+        (
+            "bullets",
+            "## Acceptance Criteria\n\n- FR-001-AC-1 it does\n".to_string(),
+        ),
+        (
+            "no-id-column",
+            format!(
+                "## Acceptance Criteria\n\n{}",
+                TABLE.replace("| ID |", "| Ident |")
+            ),
+        ),
+    ] {
+        let report = report(name, &body, &[]);
+        let unread: Vec<_> = report
+            .unread_documents
+            .iter()
+            .map(|unread| (unread.path.as_str(), unread.reason.as_str()))
+            .collect();
+        assert_eq!(unread, [("FR-001.md", "criteria-not-read")], "{name}");
+        assert!(report.require_all_read().is_err(), "{name}");
+    }
+    let good = format!("## Acceptance Criteria\n\n{TABLE}");
+    let dropped = TABLE.replace("AC-1", "AC-2");
+    let second = report(
+        "second",
+        &format!("{good}\n## Acceptance Criterias\n\n{dropped}"),
+        &[],
+    );
+    assert_eq!(second.unread_documents.len(), 1);
+    assert!(second.require_all_read().is_err());
+    let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
+    assert!(control.unread_documents.is_empty());
+}
+
+const OPTIONAL_SECTION_MODULE: &str = r"name: optional-constraints
+version: 0.1.0
+artifact_types:
+- name: FR
+  grammar_ref: iso-spec-core
+traceability:
+  trace_targets:
+  - name: acceptance-criterion
+    archetype: FR
+    section: Acceptance Criteria
+    id_column: ID
+  - name: constraint
+    archetype: FR
+    section: Constraints
+    id_column: ID
+    required: false
+  obligations:
+  - name: acceptance-criterion
+    target: acceptance-criterion
+    statement_column: Criteria
+    method_column: Verification
+  - name: constraint
+    target: constraint
+    statement_column: Criteria
+    method_column: Verification
+";
+
+#[trace("FR-050-AC-89")]
+#[test]
+fn a_misspelled_optional_section_is_named_and_an_absent_one_is_not() {
+    let root = tmpdir("optional");
+    write(&root.join("module/manifest.yaml"), OPTIONAL_SECTION_MODULE);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    let good = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let unread = |body: &str| {
+        write(&scope.join("FR-001.md"), body);
+        let graph = trace::bind(
+            &extract_tree(&root.join("module")),
+            registry.traceability().expect("model"),
+        );
+        compute(&Spec::from_path(&scope), &registry, &graph, &scope)
+            .expect("compute")
+            .unread_documents
+            .len()
+    };
+    assert_eq!(unread(&good), 0, "an absent optional section");
+    let dropped = TABLE.replace("AC-1", "CON-1");
+    assert_eq!(unread(&format!("{good}\n## Constraint\n\n{dropped}")), 1);
+}
+
+fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {
+    extract_file(path, language, source)
+        .symbols
+        .into_iter()
+        .filter(|symbol| symbol.kind.as_str() == "test_function")
+        .map(|symbol| (symbol.qualified_name, symbol.ignored, symbol.gated))
+        .collect()
+}
+
+fn expect(states: Vec<(String, bool, bool)>, expected: &[(&str, bool, bool)]) {
+    for (name, ignored, gated) in expected {
+        let found = states
+            .iter()
+            .find(|(qualified, ..)| qualified.ends_with(name))
+            .unwrap_or_else(|| panic!("no symbol {name} in {states:?}"));
+        assert_eq!((found.1, found.2), (*ignored, *gated), "{name}");
+    }
+}
+
+#[cfg(feature = "python-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn python_skip_forms_are_ignored_or_gated() {
+    let source = "import pytest\n\n\
+        @pytest.mark.skipif(True, reason='x')\ndef test_never():\n    pass\n\n\
+        @pytest.mark.xfail(run=False)\ndef test_not_run():\n    pass\n\n\
+        @pytest.mark.skipif(sys.platform == 'win32', reason='x')\ndef test_maybe():\n    pass\n\n\
+        @pytest.mark.skipif(False, reason='x')\ndef test_always():\n    pass\n\n\
+        @pytest.mark.xfail\ndef test_xfail():\n    pass\n";
+    expect(
+        run_states("test_a.py", SourceLanguage::Python, source),
+        &[
+            ("test_never", true, false),
+            ("test_not_run", true, false),
+            ("test_maybe", false, true),
+            ("test_always", false, false),
+            ("test_xfail", false, false),
+        ],
+    );
+    let xfail = "import pytest\n\n\
+        @pytest.mark.xfail(run=False, reason='a, b')\ndef test_bare():\n    pass\n\n\
+        @pytest.mark.xfail(True, run=False)\ndef test_true():\n    pass\n\n\
+        @pytest.mark.xfail(condition=True, run=False)\ndef test_keyword_true():\n    pass\n\n\
+        @pytest.mark.xfail(False, run=False)\ndef test_false():\n    pass\n\n\
+        @pytest.mark.xfail(run=False, condition=False)\ndef test_keyword_false():\n    pass\n\n\
+        @pytest.mark.xfail(sys.platform == 'win32', run=False)\ndef test_cond():\n    pass\n\n\
+        @pytest.mark.xfail(run=False, condition=sys.maxsize > 1)\ndef test_keyword_cond():\n    pass\n\n\
+        @pytest.mark.xfail(sys.platform == 'win32')\ndef test_runs():\n    pass\n";
+    expect(
+        run_states("test_c.py", SourceLanguage::Python, xfail),
+        &[
+            ("test_bare", true, false),
+            ("test_true", true, false),
+            ("test_keyword_true", true, false),
+            ("test_false", false, false),
+            ("test_keyword_false", false, false),
+            ("test_cond", false, true),
+            ("test_keyword_cond", false, true),
+            ("test_runs", false, false),
+        ],
+    );
+    let module = "import pytest\npytestmark = pytest.mark.xfail(sys.flag, run=False)\n\
+                  def test_module():\n    pass\n";
+    expect(
+        run_states("test_d.py", SourceLanguage::Python, module),
+        &[("test_module", false, true)],
+    );
+    let undotted = "from unittest import skipIf\n\n\
+        @skipIf(True, 'r')\ndef test_undotted():\n    pass\n";
+    expect(
+        run_states("test_e.py", SourceLanguage::Python, undotted),
+        &[("test_undotted", true, false)],
+    );
+    let listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.skip]\n\
+                  def test_listed():\n    pass\n";
+    expect(
+        run_states("test_b.py", SourceLanguage::Python, listed),
+        &[("test_listed", true, false)],
+    );
+}
+
+#[cfg(feature = "python-symbols")]
+#[trace("FR-051-AC-27", "FR-050-AC-88")]
+#[test]
+fn python_keyword_conditions_and_class_marks_are_read() {
+    let keyword = "import pytest\nimport unittest\n\n\
+        @pytest.mark.skipif(condition=True, reason='x')\ndef test_kw_true():\n    pass\n\n\
+        @pytest.mark.skipif(reason='x', condition=False)\ndef test_kw_false():\n    pass\n\n\
+        @pytest.mark.skipif(condition=sys.flag, reason='x')\ndef test_kw_cond():\n    pass\n\n\
+        @pytest.mark.skipif(reason='x')\ndef test_no_condition():\n    pass\n\n\
+        @unittest.skipIf(condition=True, reason='x')\ndef test_if_true():\n    pass\n\n\
+        @unittest.skipIf(condition=False, reason='x')\ndef test_if_false():\n    pass\n\n\
+        @unittest.skipUnless(condition=False, reason='x')\ndef test_unless_false():\n    pass\n\n\
+        @unittest.skipUnless(condition=True, reason='x')\ndef test_unless_true():\n    pass\n";
+    expect(
+        run_states("test_k.py", SourceLanguage::Python, keyword),
+        &[
+            ("test_kw_true", true, false),
+            ("test_kw_false", false, false),
+            ("test_kw_cond", false, true),
+            ("test_no_condition", true, false),
+            ("test_if_true", true, false),
+            ("test_if_false", false, false),
+            ("test_unless_false", true, false),
+            ("test_unless_true", false, false),
+        ],
+    );
+    let classes = "import pytest\n\n\
+        class TestSkipped:\n    pytestmark = pytest.mark.skip(reason='x')\n\
+        \x20   def test_skipped(self):\n        pass\n\
+        \x20   class TestInner:\n        def test_inner(self):\n            pass\n\n\
+        class TestListed:\n    pytestmark = [pytest.mark.slow, pytest.mark.skipif(condition=True)]\n\
+        \x20   def test_listed(self):\n        pass\n\n\
+        class TestGated:\n    pytestmark = (pytest.mark.skipif(sys.flag, reason='x'),)\n\
+        \x20   def test_gated(self):\n        pass\n\n\
+        class TestRuns:\n    pytestmark = [pytest.mark.slow, pytest.mark.skipif(False)]\n\
+        \x20   def test_runs(self):\n        pass\n\n\
+        def test_outside():\n    pass\n";
+    expect(
+        run_states("test_l.py", SourceLanguage::Python, classes),
+        &[
+            ("test_skipped", true, false),
+            ("test_inner", true, false),
+            ("test_listed", true, false),
+            ("test_gated", false, true),
+            ("test_runs", false, false),
+            ("test_outside", false, false),
+        ],
+    );
+    let module = "import pytest\npytestmark = [pytest.mark.skipif(condition=True, reason='x')]\n\
+                  def test_module_never():\n    pass\n";
+    expect(
+        run_states("test_m.py", SourceLanguage::Python, module),
+        &[("test_module_never", true, false)],
+    );
+    let aliased = "import pytest\nimport unittest\nfrom pytest import mark\n\n\
+        skipif = pytest.mark.skipif(sys.flag, reason='x')\n\
+        skipIf = unittest.skipIf(sys.flag, 'x')\n\
+        xfail = pytest.mark.xfail(sys.flag)\n\n\
+        @skipif\ndef test_alias_bare():\n    pass\n\n\
+        @skipif(reason='y')\ndef test_alias_reason():\n    pass\n\n\
+        @skipif(True)\ndef test_alias_true():\n    pass\n\n\
+        @skipif(condition=True)\ndef test_alias_kw_true():\n    pass\n\n\
+        @skipIf\ndef test_alias_camel():\n    pass\n\n\
+        @xfail(run=False)\ndef test_alias_xfail():\n    pass\n\n\
+        @pytest.mark.skipif\ndef test_written_bare():\n    pass\n\n\
+        @mark.skipif(reason='x')\ndef test_imported_mark():\n    pass\n";
+    expect(
+        run_states("test_n.py", SourceLanguage::Python, aliased),
+        &[
+            ("test_alias_bare", false, true),
+            ("test_alias_reason", false, true),
+            ("test_alias_true", true, false),
+            ("test_alias_kw_true", true, false),
+            ("test_alias_camel", false, true),
+            ("test_alias_xfail", false, true),
+            ("test_written_bare", true, false),
+            ("test_imported_mark", true, false),
+        ],
+    );
+    let aliased_module = "import pytest\nskipif = pytest.mark.skipif(sys.flag, reason='x')\n\
+                          pytestmark = skipif\ndef test_alias_module():\n    pass\n";
+    expect(
+        run_states("test_o.py", SourceLanguage::Python, aliased_module),
+        &[("test_alias_module", false, true)],
+    );
+}
+
+#[cfg(feature = "typescript-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn typescript_skip_forms_are_ignored_or_gated() {
+    let source = "it.todo('todo', () => {});\ntest.fixme('fixme', () => {});\n\
+                  it.skipIf(ci)('skip-if', () => {});\ndescribe.runIf(ci)('s', () => { it('run-if', () => {}); });\n\
+                  it('plain', () => {});\n";
+    expect(
+        run_states("a.test.ts", SourceLanguage::Typescript, source),
+        &[
+            ("todo", true, false),
+            ("fixme", true, false),
+            ("skip-if", false, true),
+            ("run-if", false, true),
+            ("plain", false, false),
+        ],
+    );
+}
+
+#[cfg(feature = "go-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_go_build_constraint_gates_its_file() {
+    let body = "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n";
+    expect(
+        run_states(
+            "a_test.go",
+            SourceLanguage::Go,
+            &format!("//go:build integration\n\n{body}"),
+        ),
+        &[("TestA", false, true)],
+    );
+    expect(
+        run_states("a_test.go", SourceLanguage::Go, body),
+        &[("TestA", false, false)],
+    );
+}
+
+#[cfg(feature = "java-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_java_conditional_annotation_gates() {
+    let source = "class A {\n  @Test\n  @EnabledOnOs(OS.LINUX)\n  void gated() {}\n  \
+                  @Test\n  void plain() {}\n}\n\
+                  @DisabledIfSystemProperty(named = \"a\", matches = \"b\")\nclass B {\n  \
+                  @Test\n  void inherited() {}\n}\n";
+    expect(
+        run_states("A.java", SourceLanguage::Java, source),
+        &[
+            ("gated", false, true),
+            ("plain", false, false),
+            ("inherited", false, true),
+        ],
+    );
+}
+
+#[cfg(feature = "csharp-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_csharp_conditional_skip_gates() {
+    let source = "class A {\n  [Fact(Skip = \"x\", SkipWhen = nameof(Ci))]\n  \
+                  public void Gated() {}\n}\n";
+    expect(
+        run_states("A.cs", SourceLanguage::Csharp, source),
+        &[("Gated", false, true)],
+    );
+}
+
+#[cfg(feature = "cpp-symbols")]
+#[trace("FR-051-AC-114")]
+#[test]
+fn an_empty_googletest_prefix_leaves_its_file_readable() {
+    let body = "#include <gtest/gtest.h>\n\
+                class Suite : public testing::TestWithParam<int> {};\n\
+                // Trace: FR-001-AC-1\n\
+                TEST_P(Suite, Works) { EXPECT_TRUE(true); }\n";
+    for instantiation in [
+        "INSTANTIATE_TEST_SUITE_P(, Suite, testing::Values(1));\n",
+        "INSTANTIATE_TEST_SUITE_P( /* none */ ,\n    Suite, testing::Values(1, 2));\n",
+        "INSTANTIATE_TEST_CASE_P(, Suite, testing::Values(1));\n",
+    ] {
+        let source = format!("{body}{instantiation}");
+        let extraction = extract_file("a_test.cpp", SourceLanguage::Cpp, &source);
+        assert!(extraction.diagnostics.is_empty(), "{instantiation}");
+        assert!(
+            extraction
+                .symbols
+                .iter()
+                .any(|symbol| symbol.kind.as_str() == "test_function"),
+            "{instantiation}"
+        );
+    }
+    for broken in [
+        "INSTANTIATE_TEST_SUITE_P(, Suite, testing::Values(1);\n}}}\n",
+        "other(, x);\n",
+    ] {
+        let source = format!("{body}{broken}");
+        let extraction = extract_file("a_test.cpp", SourceLanguage::Cpp, &source);
+        assert!(
+            extraction.diagnostics.iter().any(|d| d.unread.is_some()),
+            "{broken}"
+        );
+    }
+}
+
+#[cfg(feature = "typescript-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_literal_condition_decides_a_typescript_skip() {
+    let source = "it.skipIf(true)('skip-true', () => {});\nit.runIf(false)('run-false', () => {});\n\
+                  it.skipIf(false)('skip-false', () => {});\nit.runIf(true)('run-true', () => {});\n";
+    expect(
+        run_states("a.test.ts", SourceLanguage::Typescript, source),
+        &[
+            ("skip-true", true, false),
+            ("run-false", true, false),
+            ("skip-false", false, false),
+            ("run-true", false, false),
+        ],
+    );
+}
+
+#[cfg(feature = "c-symbols")]
+#[trace("FR-051-AC-115", "FR-051-AC-70")]
+#[test]
+fn a_c_conditional_gates_and_if_0_never_runs() {
+    let source = "#include \"unity.h\"\n#ifndef A_H\n#define A_H\nvoid guarded(void) {}\n\
+                  #ifdef FEATURE\nvoid gated(void) {}\n#endif\n#if 0\nvoid off(void) {}\n\
+                  #endif\n#endif\nint main(void) { UNITY_BEGIN(); RUN_TEST(guarded); \
+                  RUN_TEST(gated); return UNITY_END(); }\n";
+    let states = run_states("a.c", SourceLanguage::C, source);
+    assert!(
+        states.iter().all(|(name, ..)| !name.ends_with("off")),
+        "{states:?}"
+    );
+    expect(states, &[("guarded", false, false), ("gated", false, true)]);
+}
+
+#[trace("FR-051-AC-115")]
+#[test]
+fn a_cargo_target_with_required_features_is_gated() {
+    let manifest = "[package]\nname = \"p\"\n\n[[test]]\nname = \"slow\"\n\
+                    required-features = [\"f\"]\n";
+    let report = criteria(
+        &[
+            ("Cargo.toml", manifest),
+            ("tests/slow/main.rs", "mod inner;\n"),
+            ("tests/slow/inner.rs", &test_fn("t", "")),
+        ],
+        "required-features",
+    );
+    assert_eq!(status(&report), CoverageMatrixStatus::Gated);
+}

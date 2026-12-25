@@ -39,7 +39,9 @@ mod reconcile;
 mod row_binding;
 
 use declarations::criteria_counts;
-use diagnostics::{catch_all_documents, hollow_denominators, repeated_key_diagnostics};
+use diagnostics::{
+    catch_all_documents, hollow_denominators, repeated_key_diagnostics, repeated_row_diagnostics,
+};
 use reconcile::reconcile;
 
 /// Why a coverage run produced no report.
@@ -670,6 +672,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-target-has-no-children",
     "range-in-trace-tag",
     "repeated-frontmatter-key",
+    "repeated-row-id",
     "section-holds-no-table",
     "section-matches-nothing",
     "status-column-matches-nothing",
@@ -907,6 +910,9 @@ pub struct CoverageMatrixBinder {
     /// `true`, matching the symbol-table record and `VerifiesRelation`.
     #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
     pub ignored: bool,
+    /// Whether it runs under some condition only (FR-051-AC-27).
+    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
+    pub gated: bool,
 }
 
 /// A `coverage_matrix` criterion's computed static status (CR-187,
@@ -918,8 +924,10 @@ pub enum CoverageMatrixStatus {
     QualifiedRecord,
     /// The criterion's own declaration is explicitly retired.
     Retired,
-    /// One or more binders, at least one not ignored.
+    /// One or more binders, at least one that neither is ignored nor gated.
     Tagged,
+    /// Backed only by tests that run under some condition (FR-051-AC-27).
+    Gated,
     /// Zero binders.
     Untagged,
     /// One or more binders, every one marked ignored (FR-051-AC-27).
@@ -1093,6 +1101,7 @@ fn compute_inner(
     if let Some(evidence) = &mut evidence {
         evidence.check_context(spec, model, root);
     }
+    let spec = &*spec.with_reference_fields(registry);
     let (mut report, minting_census, declared_ids) =
         reconcile(spec, model, graph, root, registry, evidence.as_ref());
     // CR-028: the criteria counts are computed here rather than inside
@@ -1119,7 +1128,11 @@ fn compute_inner(
     // FR-090: the vocabulary of each carried field lives in the same schemas.
     report.carried_vocabulary = crate::corpus::field_rules::carried_vocabulary(registry).values;
     // FR-050-AC-80: a document that was not read is in none of the counts.
-    report.unread_documents = spec.unread_documents(Some(registry), &[root]);
+    // FR-050-AC-89: beside them, the ones whose criteria were not read.
+    let mut unread = spec.unread_documents(Some(registry), &[root]);
+    unread.append(&mut report.unread_documents);
+    unread.sort_by(|a, b| (&a.repo, &a.path).cmp(&(&b.repo, &b.path)));
+    report.unread_documents = unread;
     // FR-063: last, because a metric describes a number the steps above
     // finished computing — `criteria` in particular is set here rather than in
     // `reconcile`.
@@ -1136,6 +1149,9 @@ fn compute_inner(
     report
         .diagnostics
         .extend(repeated_key_diagnostics(spec, model, root));
+    report
+        .diagnostics
+        .extend(repeated_row_diagnostics(&report.minted_targets));
     for diagnostic in &mut report.diagnostics {
         diagnostic.guidance = Some(diagnostics::guidance_for(diagnostic));
     }

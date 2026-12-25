@@ -274,6 +274,7 @@ pub fn validate_bundle(
     document_root: &Path,
     reference_root: &Path,
 ) -> BundleReport {
+    let spec = &*spec.with_reference_fields(registry);
     let criteria = RelationContext::build(spec, registry, &[reference_root]);
     let mut report = dropped_declaration_report(registry);
     let part = validate_view(
@@ -336,6 +337,7 @@ pub fn validate_corpus(
         });
     }
     let mut report = dropped_declaration_report(registry);
+    let corpus = &*corpus.with_reference_fields(registry);
     let reference_roots: Vec<&Path> = roots.iter().map(|(_, reference)| *reference).collect();
     let criteria = RelationContext::build(corpus, registry, &reference_roots);
     for (member, (document_root, reference_root)) in roots.iter().enumerate() {
@@ -736,6 +738,7 @@ fn validate_view_findings(
         registry,
         reference_root,
         &criteria.flow_edges,
+        criteria.evaluation_date,
         &mut report,
     );
 

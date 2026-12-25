@@ -126,6 +126,7 @@ impl Fixture {
                 column: evidence.column,
                 kind: evidence.kind,
                 ignored: evidence.ignored,
+                gated: evidence.gated,
             }],
             implements: vec![ImplementsRelation {
                 symbol_id: production.id.clone(),
@@ -362,6 +363,7 @@ traceability:
             column: test_symbol.column,
             kind: test_symbol.kind,
             ignored: false,
+            gated: false,
         }],
         ..SymbolGraph::default()
     };
@@ -1055,4 +1057,22 @@ traceability:
             ),
         ]
     );
+}
+
+#[trace("FR-050-AC-88")]
+#[test]
+fn a_never_run_test_yields_no_verifies_relation() {
+    let verifies = |fixture: &Fixture| {
+        fixture
+            .export()
+            .expect("export")
+            .relations
+            .iter()
+            .filter(|relation| matches!(relation, AssuranceRelation::Verifies { .. }))
+            .count()
+    };
+    let mut fixture = Fixture::new();
+    assert_eq!(verifies(&fixture), 1, "a running test verifies");
+    fixture.graph.verifies[0].ignored = true;
+    assert_eq!(verifies(&fixture), 0, "a never-run test verifies nothing");
 }

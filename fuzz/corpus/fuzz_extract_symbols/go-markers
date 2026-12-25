@@ -1,0 +1,10 @@
+package a
+
+import "testing"
+
+func TestAdds(t *testing.T) {
+	trace(t, "FR-001-AC-1")
+	if 1+1 != 2 {
+		t.Fatal("sum")
+	}
+}
