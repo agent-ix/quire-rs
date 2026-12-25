@@ -105,7 +105,7 @@ pub enum RowState {
 /// from the denominator is too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Criteria {
-    /// Criteria with status `tagged` or `qualified-record`.
+    /// Criteria with status `tagged`, `gated` or `qualified-record`.
     pub backed: usize,
     /// Measured criteria not backed.
     pub unbacked: usize,
