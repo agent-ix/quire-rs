@@ -147,6 +147,8 @@ must contribute nothing, not an edge to `repo`.
 | FR-026-AC-14 | Every clause of the relative-destination filter is checked **one exclusion at a time**: an empty destination, any `scheme://` form, a bare `#anchor`, `mailto:`, `tel:`, and a non-`.md` extension each yield no stub, including where the excluded form also carries a `.md` tail. AC-9 stated this and nothing tested it — the gap was found by mutating each `&&` in the filter to `\|\|` with no test failing (CR-071). | Test |
 | FR-026-AC-15 | A frontmatter field declared as a reference field (source 4), scalar or list, gives the same edges, dangling diagnostics, bundle findings and coverage rows as the same targets written as `ix://` body links, also for an NFR target and for a target in a second corpus member; an unresolvable value is the same finding as a dangling link; a target in both the field and a body link is one edge; a field that no loaded module declares gives no edge. | Test |
 | FR-026-AC-16 | Bundle validation (one and several members), coverage, the relation report, the design join and the assurance export read the declared fields of the registry they are given. `Spec::with_reference_fields(registry)` gives the same edge set to a caller that reads edges itself. | Test |
+| FR-026-AC-17 | Two edges are equal exactly when `source`, `target`, `edge_type`, `resolution`, `authorities`, `source_repo`, `target_repo` and `references` are all equal; a difference in any one of them makes the edges unequal. | Test |
+| FR-026-AC-18 | Spellings of one dangling target under different unloaded authorities give one edge that lists every authority, sorted and without repeats; a bare spelling of the same target empties the list. | Test |
 
 ## Constraints
 
