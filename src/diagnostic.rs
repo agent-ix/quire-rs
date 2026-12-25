@@ -371,6 +371,7 @@ impl std::fmt::Display for Diagnostic {
                 path,
                 malformed,
                 stated_ids,
+                ..
             } => {
                 if *malformed {
                     write!(
