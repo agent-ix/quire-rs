@@ -19,7 +19,9 @@ use std::sync::Arc;
 
 use ix_trace_rs::implements;
 
-use crate::corpus::resolve::{declared_references, ix_authority, resolve, Edge, Index};
+use crate::corpus::resolve::{
+    declared_references, extract_target_id, ix_authority, resolve, Edge, Index,
+};
 use crate::corpus::walk::{load_repo, LoadedDocument, RepoLoad};
 use crate::corpus::ArtifactId;
 use crate::diagnostic::Diagnostic;
@@ -403,6 +405,13 @@ impl Spec {
                 .copied(),
             None => Some(source_member),
         }
+    }
+
+    /// The document an authored reference `raw` of a document of
+    /// `source_member` names, looked up as an edge target is (FR-026, FR-085).
+    pub(crate) fn reference_slot(&self, source_member: usize, raw: &str) -> Option<usize> {
+        let member = self.reference_member(source_member, raw)?;
+        self.inner.ids[member].get(extract_target_id(raw)).copied()
     }
 
     /// The view's member, or the identity of the lone member of an unscoped

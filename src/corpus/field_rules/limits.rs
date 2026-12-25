@@ -183,12 +183,7 @@ impl Run<'_> {
         let spec = self.spec;
         for slot in self.documents_of(&rule.from) {
             let doc = spec.doc(slot);
-            let selected = rule.selector.as_ref().is_none_or(|selector| {
-                doc.frontmatter()
-                    .and_then(|frontmatter| frontmatter.get(selector.field()))
-                    .is_some_and(|value| selector.selects(value))
-            });
-            if !selected {
+            if !Self::selects(rule.selector.as_ref(), doc) {
                 continue;
             }
             let id = artifact_key(doc);

@@ -1,9 +1,11 @@
-//! Declared field limits and row orders (FR-107, FR-108).
+//! Declared field limits, row orders and link agreements (FR-107, FR-108, FR-109).
 //!
 //! * [`FieldLimit`] — an amount or a time a record states is held to a limit
 //!   on the same record or on one it links to.
 //! * [`RowOrder`] — the order a table states is held to the links between the
 //!   records it lists.
+//! * [`LinkAgreement`] — the records a record links to concern the record it
+//!   concerns itself.
 //!
 //! Every archetype, field, section, column and verb comes from the module.
 
@@ -322,6 +324,129 @@ pub struct RowOrder {
     pub check: String,
 }
 
+/// A table whose rows name records (FR-109).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemTable {
+    /// Heading or headings the table sits under.
+    pub section: SectionNames,
+    /// Column naming the listed record.
+    #[serde(default)]
+    pub item_column: String,
+}
+
+/// How a linked record states what it concerns (FR-109).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Concerns {
+    /// Through its own links.
+    Reaches(RecordLink),
+    /// As the rows of a table.
+    Lists(ItemTable),
+}
+
+/// Linked records that must concern the record's own subject (FR-109).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "RawLinkAgreement", into = "RawLinkAgreement")]
+pub struct LinkAgreement {
+    /// Declaration name, reported in diagnostics.
+    pub name: String,
+    /// Archetypes whose documents are checked.
+    pub from: Vec<String>,
+    /// Optional FR-058 `where` selector narrowing the checked documents.
+    pub selector: Option<WhereSelector>,
+    /// From the checked record to the one record it concerns.
+    pub subject: RecordLink,
+    /// From the checked record to the records that must concern it too.
+    pub link: RecordLink,
+    /// What each linked record concerns.
+    pub concerns: Concerns,
+    /// The `<check>` half of the `trace:<check>` severity key.
+    pub check: String,
+}
+
+/// The authored shape: `where` stays raw so its rejection names the entry.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLinkAgreement {
+    #[serde(default)]
+    name: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_names",
+        serialize_with = "serialize_names"
+    )]
+    from: Vec<String>,
+    /// `where: null` stays `Some(Null)` so it is rejected, not read as absent.
+    #[serde(
+        default,
+        rename = "where",
+        deserialize_with = "super::deserialize_present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    selector: Option<serde_json::Value>,
+    subject: RecordLink,
+    link: RecordLink,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reaches: Option<RecordLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lists: Option<ItemTable>,
+    #[serde(default)]
+    check: String,
+}
+
+impl TryFrom<RawLinkAgreement> for LinkAgreement {
+    type Error = String;
+
+    fn try_from(raw: RawLinkAgreement) -> Result<Self, String> {
+        let selector = raw
+            .selector
+            .as_ref()
+            .map(|value| WhereSelector::parse("link_agreement", &raw.name, value))
+            .transpose()?;
+        let concerns = match (raw.reaches, raw.lists) {
+            (Some(link), None) => Concerns::Reaches(link),
+            (None, Some(table)) => Concerns::Lists(table),
+            _ => {
+                return Err(format!(
+                    "traceability: link_agreement entry '{}' must have exactly one of `reaches` \
+                     and `lists`",
+                    raw.name
+                ))
+            }
+        };
+        Ok(Self {
+            name: raw.name,
+            from: raw.from,
+            selector,
+            subject: raw.subject,
+            link: raw.link,
+            concerns,
+            check: raw.check,
+        })
+    }
+}
+
+impl From<LinkAgreement> for RawLinkAgreement {
+    fn from(rule: LinkAgreement) -> Self {
+        let (reaches, lists) = match rule.concerns {
+            Concerns::Reaches(link) => (Some(link), None),
+            Concerns::Lists(table) => (None, Some(table)),
+        };
+        Self {
+            name: rule.name,
+            from: rule.from,
+            selector: rule.selector.map(|selector| {
+                serde_json::json!({"field": selector.field(), "values": selector.values()})
+            }),
+            subject: rule.subject,
+            link: rule.link,
+            reaches,
+            lists,
+            check: rule.check,
+        }
+    }
+}
+
 fn check_link(section: &str, entry: &str, key: &str, link: &RecordLink) -> Result<(), String> {
     check_names(section, entry, &format!("{key}` `edges"), &link.edges)?;
     check_names(section, entry, &format!("{key}` `to"), &link.to)
@@ -363,5 +488,30 @@ pub(super) fn check_row_order(rule: &RowOrder) -> Result<(), String> {
         ));
     }
     check_link(section, entry, "after", &rule.after)?;
+    check_token(section, entry, &rule.check)
+}
+
+/// Shape-validate one `link_agreement` entry (FR-109).
+pub(super) fn check_link_agreement(rule: &LinkAgreement) -> Result<(), String> {
+    let (section, entry) = ("link_agreement", rule.name.as_str());
+    check_entry_name(section, entry)?;
+    check_names(section, entry, "from", &rule.from)?;
+    check_link(section, entry, "subject", &rule.subject)?;
+    check_link(section, entry, "link", &rule.link)?;
+    match &rule.concerns {
+        Concerns::Reaches(link) => {
+            check_link(section, entry, "reaches", link)?;
+            if !link.to.iter().any(|kind| rule.subject.to.contains(kind)) {
+                return Err(format!(
+                    "traceability: link_agreement entry '{entry}' has a `reaches` that shares no \
+                     `to` archetype with `subject`, so no linked record could agree"
+                ));
+            }
+        }
+        Concerns::Lists(table) => {
+            check_sections(section, entry, &table.section)?;
+            check_field(section, entry, "item_column", &table.item_column)?;
+        }
+    }
     check_token(section, entry, &rule.check)
 }

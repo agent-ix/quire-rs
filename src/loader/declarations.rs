@@ -282,6 +282,13 @@ fn cross_module_conflicts(modules: &[LoadedModule]) -> Vec<Drop> {
         |model| &model.row_order,
         |rule| rule.name.as_str(),
     );
+    differing_bodies(
+        modules,
+        &mut drops,
+        DeclarationKind::LinkAgreement,
+        |model| &model.link_agreement,
+        |rule| rule.name.as_str(),
+    );
     for (name, entries) in carried {
         if entries.iter().any(|(_, key)| *key != entries[0].1) {
             let declaring = entries.iter().map(|(index, _)| *index).collect();

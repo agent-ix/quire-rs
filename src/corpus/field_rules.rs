@@ -1,12 +1,13 @@
-//! Carried fields and field-value rules (FR-090, FR-091, FR-107, FR-108).
+//! Carried fields and field-value rules (FR-090, FR-091, FR-107, FR-108, FR-109).
 //!
-//! Six declarations, all module data; the limits and row orders are evaluated in
-//! [`limits`] and [`row_order`]. This file holds no archetype, field,
+//! Seven declarations, all module data; the limits, row orders and link agreements
+//! are evaluated in [`limits`], [`row_order`] and [`agreement`]. This file holds no archetype, field,
 //! verb, rank or value: each is read from the declaring module's manifest, and
 //! the rank order of a value is the position in an `enum` of a frontmatter
 //! schema (as FR-059 reads a vocabulary). It reports; it never assigns, fills
 //! in, suggests or writes a value.
 
+mod agreement;
 mod limits;
 mod row_order;
 
@@ -108,9 +109,9 @@ struct Run<'a> {
     found: Vec<Found>,
 }
 
-/// Implements: FR-090, FR-091, FR-107, FR-108
+/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109
 /// Check the declared carried fields, field consistency, required fields,
-/// vocabulary rules, field limits and row orders.
+/// vocabulary rules, field limits, row orders and link agreements.
 ///
 /// A no-op when the module declares none of them (FR-091-AC-6), so a module
 /// that has not adopted them sees byte-identical output. Every finding is
@@ -131,6 +132,7 @@ pub(crate) fn validate_field_rules(
         && model.vocabulary.is_empty()
         && model.field_limits.is_empty()
         && model.row_order.is_empty()
+        && model.link_agreement.is_empty()
     {
         return;
     }
@@ -168,6 +170,10 @@ pub(crate) fn validate_field_rules(
         let problems = run.undeclared(rule.from.iter().chain(&rule.after.to));
         run.report_problems("row_order", &rule.name, problems);
         run.row_order(rule);
+    }
+    for rule in &model.link_agreement {
+        run.check_agreement_is_live(rule);
+        run.link_agreement(rule);
     }
 
     run.found.sort();
@@ -288,6 +294,16 @@ impl Run<'_> {
             }
         }
         out
+    }
+
+    /// Whether `selector` selects `doc` (FR-058-AC-12); without one every
+    /// document is selected.
+    fn selects(selector: Option<&WhereSelector>, doc: &LoadedDocument) -> bool {
+        selector.is_none_or(|selector| {
+            doc.frontmatter()
+                .and_then(|frontmatter| frontmatter.get(selector.field()))
+                .is_some_and(|value| selector.selects(value))
+        })
     }
 
     /// Whether the document at `slot` is of one of `archetypes`.

@@ -522,8 +522,7 @@ impl Spec {
 /// The semantic bundle index of one view (FR-070 Inputs): the view's own
 /// artifacts, plus every other member's identity and artifact inventory so a
 /// typed `ix://` reference into a sibling member resolves (FR-085). The one
-/// place that index is built, read by document validation and by the
-/// relationship rows the acyclic check walks (FR-058).
+/// place that index is built, read by document validation and by path queries.
 pub(crate) fn semantic_index_of(spec: &Spec, registry: &Registry) -> crate::semantic::BundleIndex {
     let mut index = crate::semantic::BundleIndex::from_documents(
         spec.view_identity().unwrap_or_default(),

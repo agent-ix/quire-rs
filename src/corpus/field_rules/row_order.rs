@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 use super::{Found, Linked, Run};
 use crate::corpus::declared_tables::{tables_of_sections, undecorated, ScannedRow, ScannedTable};
 use crate::corpus::relation_edges::RelationEdges;
-use crate::corpus::resolve::{extract_target_id, normalize_lexical};
+use crate::corpus::resolve::normalize_lexical;
 use crate::corpus::spec::artifact_key;
 use crate::corpus::walk::LoadedDocument;
 use crate::traceability::RowOrder;
@@ -23,7 +23,7 @@ struct Listed {
 
 /// The reference an item cell holds: the target of a Markdown link, or the text
 /// without code and emphasis marks.
-fn reference_of(cell: &str) -> &str {
+pub(super) fn reference_of(cell: &str) -> &str {
     let bare = cell.trim_matches(|c: char| matches!(c, '`' | '*' | '_') || c.is_whitespace());
     bare.strip_prefix('[')
         .and_then(|rest| rest.split_once("]("))
@@ -250,7 +250,7 @@ impl Run<'_> {
     /// The document a cell of the document at `from` names, looked up as an
     /// authored edge target is (FR-026, FR-085).
     #[implements("FR-108-AC-6")]
-    fn resolve_cell(&self, from: usize, reference: &str) -> Option<usize> {
+    pub(super) fn resolve_cell(&self, from: usize, reference: &str) -> Option<usize> {
         let spec = self.spec;
         let source_member = spec.member_of(from);
         let target = reference.split('#').next().unwrap_or(reference);
@@ -261,10 +261,7 @@ impl Run<'_> {
                 .member_slots(source_member)
                 .find(|&slot| normalize_lexical(&spec.doc(slot).path) == path);
         }
-        let member = spec.reference_member(source_member, target)?;
-        spec.inner.ids[member]
-            .get(extract_target_id(target))
-            .copied()
+        spec.reference_slot(source_member, target)
     }
 }
 

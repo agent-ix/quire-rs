@@ -751,7 +751,7 @@ fn drop_unreadable_entries(
             .map_err(|error| error.to_string())
     }
     type Reader = fn(&Value) -> Result<(), String>;
-    let lists: [(&str, t::DeclarationKind, &str, Reader); 15] = [
+    let lists: [(&str, t::DeclarationKind, &str, Reader); 16] = [
         (
             "trace_targets",
             t::DeclarationKind::TraceTarget,
@@ -823,6 +823,12 @@ fn drop_unreadable_entries(
             t::DeclarationKind::RowOrder,
             "name",
             readable::<t::RowOrder>,
+        ),
+        (
+            "link_agreement",
+            t::DeclarationKind::LinkAgreement,
+            "name",
+            readable::<t::LinkAgreement>,
         ),
         (
             "flow_rules",

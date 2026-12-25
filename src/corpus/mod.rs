@@ -23,7 +23,7 @@ mod flow_rules;
 mod git_index;
 pub mod glossary;
 pub mod query;
-mod relation_edges;
+pub(crate) mod relation_edges;
 pub mod relation_report;
 pub mod required_relations;
 pub mod resolve;
