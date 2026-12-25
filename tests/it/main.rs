@@ -90,6 +90,7 @@ mod marker_syntax;
 mod module_files;
 #[cfg(unix)]
 mod mutation_target;
+mod never_run;
 mod no_hidden_recompile;
 mod obligation_criticality;
 mod obligations;

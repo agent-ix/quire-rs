@@ -642,7 +642,8 @@ fn project_relations(
             freshness: AssuranceFreshness::NotApplicable,
         });
     }
-    for relation in &graph.verifies {
+    // FR-050-AC-88: a test that never runs verifies nothing.
+    for relation in graph.verifies.iter().filter(|relation| !relation.ignored) {
         relations.push(AssuranceRelation::Verifies {
             source: relation.symbol_id.clone(),
             target: relation.trace_id.clone(),

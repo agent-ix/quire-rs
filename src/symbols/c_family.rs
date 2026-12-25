@@ -11,7 +11,7 @@ use quire_code_extraction::{parse_file, Language, ParsedFile};
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
 use super::macro_marks::{self, Mark, Marks};
 use super::unity_fixture::{self, Fixture};
-use super::{macro_names, RawSymbol, SourceAttribute, SymbolKind};
+use super::{macro_names, RawSymbol, Run, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 #[derive(Clone, Copy)]
@@ -104,9 +104,9 @@ pub(crate) fn read_macro_names(
     }
 }
 
-/// What a second reading must keep of a symbol: its name, its kind, whether it is
-/// ignored, and its comments and marks.
-type Kept<'a> = (&'a str, &'a str, bool, Vec<(usize, &'a str)>);
+/// What a second reading must keep of a symbol: its name, its kind, whether it
+/// runs, and its comments and marks.
+type Kept<'a> = (&'a str, &'a str, Run, Vec<(usize, &'a str)>);
 
 /// Whether each of `symbols` is in `others` too, with the same claims.
 fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
@@ -122,7 +122,7 @@ fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
             let key = (
                 symbol.qualified_name.as_str(),
                 symbol.kind.as_str(),
-                symbol.ignored,
+                symbol.run,
                 comments,
             );
             *counts.entry(key).or_insert(0) += 1;
@@ -147,10 +147,31 @@ fn blank(source: &str, ranges: &[Range<usize>]) -> Option<String> {
     String::from_utf8(text).ok()
 }
 
+/// `source` with the comma after an empty instantiation prefix blanked:
+/// `INSTANTIATE_TEST_SUITE_P(, Suite, ...)` is valid GoogleTest that the
+/// grammar cannot read. Offsets and lines stay.
+#[implements("FR-051-AC-114")]
+fn blank_empty_prefixes(source: &str) -> Option<String> {
+    const INSTANTIATIONS: [&str; 4] = [
+        "INSTANTIATE_TEST_SUITE_P",
+        "INSTANTIATE_TEST_CASE_P",
+        "INSTANTIATE_TYPED_TEST_SUITE_P",
+        "INSTANTIATE_TYPED_TEST_CASE_P",
+    ];
+    let commas: Vec<Range<usize>> = macro_names::tokens(source)
+        .windows(3)
+        .filter(|w| INSTANTIATIONS.contains(&w[0].text) && w[1].text == "(" && w[2].text == ",")
+        .map(|w| w[2].start..w[2].end())
+        .collect();
+    (!commas.is_empty()).then(|| blank(source, &commas))?
+}
+
 /// Read `text`, which is `source` or a copy with some bytes replaced by spaces.
 #[implements("FR-051-AC-93")]
 fn read(source: &str, text: &str, language: Language, cpp: bool) -> Result<Parsed, String> {
     let family = if cpp { Family::Cpp } else { Family::C };
+    let prefixed = blank_empty_prefixes(text);
+    let text = prefixed.as_deref().unwrap_or(text);
     let marks = macro_marks::find(text);
     let text = &*marks.blank(text);
     let (text, fixtures) = match family {
@@ -352,6 +373,46 @@ fn is_disabled(place: Place<'_, '_>, source: &str) -> bool {
         Some("1") => is_alternative,
         _ => false,
     }
+}
+
+/// Whether the node at `place` stands in a conditional that the source does not
+/// decide, the include guard of the file apart.
+#[implements("FR-051-AC-115")]
+fn is_gated(mut place: Place<'_, '_>, source: &str) -> bool {
+    while let Some(parent) = place.parent() {
+        let node = parent.node();
+        let undecided = match node.kind() {
+            "preproc_if" => !matches!(
+                node.child_by_field_name("condition")
+                    .map(|condition| node_text(condition, source)),
+                Some("0" | "1")
+            ),
+            "preproc_ifdef" => !is_include_guard(node, source),
+            _ => false,
+        };
+        if undecided {
+            return true;
+        }
+        place = parent;
+    }
+    false
+}
+
+/// Whether `conditional` is `#ifndef G` followed by `#define G`.
+fn is_include_guard(conditional: Node<'_>, source: &str) -> bool {
+    let Some(name) = conditional.child_by_field_name("name") else {
+        return false;
+    };
+    let name = node_text(name, source);
+    conditional
+        .child(0)
+        .is_some_and(|directive| directive.kind() == "#ifndef")
+        && conditional.named_child(1).is_some_and(|define| {
+            define.kind() == "preproc_def"
+                && define
+                    .child_by_field_name("name")
+                    .is_some_and(|defined| node_text(defined, source) == name)
+        })
 }
 
 /// Whether `node` names the type of a `new` expression or a trailing return
@@ -788,7 +849,13 @@ impl Reading<'_> {
             container: container.map(str::to_owned),
             tag_comments: comments,
             body_calls: Vec::new(),
-            ignored,
+            run: if ignored {
+                Run::Never
+            } else if kind != SymbolKind::Container && is_gated(place, self.source) {
+                Run::Gated
+            } else {
+                Run::Always
+            },
         }
     }
 }

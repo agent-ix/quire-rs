@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::{RawSymbol, SymbolKind};
+use super::{RawSymbol, Run, SymbolKind};
 
 /// Keywords that open a file header rather than a declaration.
 const HEADER_KEYWORDS: [&str; 3] = ["language", "profile", "model"];
@@ -68,7 +68,7 @@ pub(crate) fn scan(source: &str) -> QslScan {
                         container: None,
                         tag_comments: Vec::new(),
                         body_calls: Vec::new(),
-                        ignored: false,
+                        run: Run::Always,
                     });
                     open_decl = Some(symbols.len() - 1);
                 }

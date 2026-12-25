@@ -102,6 +102,9 @@ pub struct SymbolRecord {
     /// predating this field.
     #[serde(default, skip_serializing_if = "is_false")]
     pub ignored: bool,
+    /// Whether it runs under some condition only (FR-051-AC-27).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gated: bool,
 }
 
 /// `skip_serializing_if` predicate for a `bool` that is off by default.
@@ -233,6 +236,7 @@ pub fn build(extraction: &SymbolExtraction, graph: Option<&SymbolGraph>) -> Symb
             ),
             formalizes: tidy(formalizes.remove(symbol.id.as_str()).unwrap_or_default()),
             ignored: symbol.ignored,
+            gated: symbol.gated,
         })
         .collect();
 

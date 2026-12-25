@@ -20,7 +20,7 @@ use quire_code_extraction::{parse_file, Language};
 
 use super::csharp_branches::Branches;
 use super::descent::{descend, too_many_scopes, Below, MAX_SCOPES};
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{RawSymbol, Run, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 /// The attributes that make a method a test: xUnit, NUnit and MSTest.
@@ -55,7 +55,7 @@ enum Fault {
 struct Scope {
     prefix: Option<Rc<str>>,
     depth: usize,
-    ignored: bool,
+    run: Run,
 }
 
 /// The attributes of one declaration.
@@ -63,8 +63,8 @@ struct Scope {
 struct Attributes {
     candidates: Vec<SourceAttribute>,
     is_test: bool,
-    /// A `Fact` or `Theory` with a `Skip` reason.
-    is_skipped: bool,
+    /// What the `Skip` of its `Fact` or `Theory` says.
+    skip: Run,
     has_ignore: bool,
 }
 
@@ -115,7 +115,7 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
     let start = Scope {
         prefix: None,
         depth: 0,
-        ignored: false,
+        run: Run::Always,
     };
     descend(parsed.root_node(), start, |place, scope| {
         let node = place.node();
@@ -137,7 +137,11 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
             None => name,
         };
         let is_test = attributes.is_test && node.kind() == "method_declaration";
-        let ignored = scope.ignored || attributes.has_ignore;
+        let run = scope.run.max(if attributes.has_ignore {
+            Run::Never
+        } else {
+            Run::Always
+        });
         let declared = declared_at(node);
         symbols.push(RawSymbol {
             attributes: attributes.candidates,
@@ -158,12 +162,16 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
             container,
             tag_comments: Vec::new(),
             body_calls: Vec::new(),
-            ignored: is_test && (ignored || attributes.is_skipped),
+            run: if is_test {
+                run.max(attributes.skip)
+            } else {
+                Run::Always
+            },
         });
         Below::All(Scope {
             prefix: Some(qualified_name.into()),
             depth: scope.depth + 1,
-            ignored,
+            run,
         })
     });
     match fault {
@@ -248,7 +256,9 @@ fn attributes(node: Node<'_>, text: &str) -> Attributes {
         {
             let name = simple_name(attribute, text);
             found.is_test |= TEST_ATTRIBUTES.contains(&name);
-            found.is_skipped |= matches!(name, "Fact" | "Theory") && names_a_skip(attribute, text);
+            if matches!(name, "Fact" | "Theory") {
+                found.skip = found.skip.max(skip_run(attribute, text));
+            }
             found.has_ignore |= name == "Ignore";
             found.candidates.push(SourceAttribute {
                 text: text_of(attribute, text).to_owned(),
@@ -275,8 +285,10 @@ fn simple_name<'s>(attribute: Node<'_>, text: &'s str) -> &'s str {
     ""
 }
 
-/// Whether a `Fact` or `Theory` has a `Skip` reason that holds in every run.
-fn names_a_skip(attribute: Node<'_>, text: &str) -> bool {
+/// What the `Skip` reason of a `Fact` or `Theory` says: a `SkipWhen` or
+/// `SkipUnless` beside it gates the test.
+#[implements("FR-051-AC-27")]
+fn skip_run(attribute: Node<'_>, text: &str) -> Run {
     let (mut lists, mut members) = (attribute.walk(), attribute.walk());
     let mut skips = false;
     for list in attribute
@@ -287,12 +299,16 @@ fn names_a_skip(attribute: Node<'_>, text: &str) -> bool {
             let name = argument.child_by_field_name("name");
             match name.map(|name| text_of(name, text)) {
                 Some("Skip") => skips = !text_of(argument, text).trim_end().ends_with("null"),
-                Some("SkipWhen" | "SkipUnless") => return false,
+                Some("SkipWhen" | "SkipUnless") => return Run::Gated,
                 _ => {}
             }
         }
     }
-    skips
+    if skips {
+        Run::Never
+    } else {
+        Run::Always
+    }
 }
 
 fn text_of<'s>(node: Node<'_>, text: &'s str) -> &'s str {

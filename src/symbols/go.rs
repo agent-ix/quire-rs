@@ -21,7 +21,7 @@ use quire_code_extraction::{parse_file, Language};
 use regex::Regex;
 
 use super::descent::{descend, Below, Place};
-use super::{RawSymbol, SourceAttribute, SymbolKind, UnreadCall};
+use super::{RawSymbol, Run, SourceAttribute, SymbolKind, UnreadCall};
 
 /// The longest text that names what is wrong with a call, in bytes. An argument can
 /// be a function literal that holds further calls, so whole texts would repeat.
@@ -43,6 +43,14 @@ struct Block {
     first_line: usize,
     /// Each `//` comment that is alone on its line, in source order.
     lines: Vec<SourceAttribute>,
+}
+
+/// Whether a build constraint stands before the package clause.
+fn has_build_constraint(source: &str) -> bool {
+    source
+        .lines()
+        .take_while(|line| !line.starts_with("package "))
+        .any(|line| line.starts_with("//go:build") || line.starts_with("// +build"))
 }
 
 /// Read one file, or say why it cannot be read whole.
@@ -93,6 +101,16 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Parsed, String> {
         Below::Named(*function)
     });
     keep_declared_containers(&mut parsed.symbols);
+    // FR-051-AC-27: a constraint leaves the file out of some builds.
+    if has_build_constraint(source) {
+        for symbol in parsed
+            .symbols
+            .iter_mut()
+            .filter(|s| s.kind.binds_trace_ids())
+        {
+            symbol.run = Run::Gated;
+        }
+    }
     Ok(parsed)
 }
 
@@ -198,7 +216,7 @@ fn symbol(
         container,
         tag_comments: block.lines,
         body_calls: Vec::new(),
-        ignored: false,
+        run: Run::Always,
     }
 }
 
