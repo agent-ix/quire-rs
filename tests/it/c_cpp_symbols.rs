@@ -2535,7 +2535,12 @@ fn a_framework_test_that_does_not_count_says_why() {
         (
             "#include <gtest/gtest.h>\n#undef TEST\nTEST(Suite, Case) { }\n",
             "uncounted-test: tests/suite.cpp:3 TEST ",
-            "this file defines or undefines the macro itself",
+            "this file defines or undefines the macro itself on line 2",
+        ),
+        (
+            "#include <gtest/gtest.h>\n\n#define TEST(a, b) void a##b()\nTEST(Suite, Case) { }\n",
+            "uncounted-test: tests/suite.cpp:4 TEST ",
+            "this file defines or undefines the macro itself on line 3",
         ),
         (
             "#include <gtest/gtest.h>\n#ifdef SLOW\nTEST(Suite, Case) { }\n#endif\n",
@@ -3667,6 +3672,20 @@ fn unity_fixture_macros_are_read_without_expansion() {
         .map(|s| (s.qualified_name.as_str(), s.kind, s.line - 3, s.ignored))
         .collect();
     assert_eq!(moved, symbols);
+    // A file that defines the macro itself is told on which line.
+    let own = extract_file(
+        "t/a.c",
+        SourceLanguage::C,
+        "#include <unity_fixture.h>\n#undef TEST\nTEST(Cart, Works) {}\n",
+    );
+    assert!(own.symbols.is_empty(), "{:#?}", own.symbols);
+    assert!(
+        own.diagnostics.iter().any(|d| d
+            .reason
+            .contains("this file defines or undefines the macro itself on line 2")),
+        "{:?}",
+        own.diagnostics
+    );
     // Without the include the file is unreadable, as before.
     let bare = extract_file("t/a.c", SourceLanguage::C, "TEST(Cart, Works) {}\n");
     assert!(bare.symbols.is_empty());
