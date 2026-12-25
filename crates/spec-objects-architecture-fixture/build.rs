@@ -61,9 +61,8 @@ fn main() {
 /// Fetch `@agent-ix/spec-objects-architecture@<version>` and copy its
 /// `manifest.yaml`, `schemas/`, and authoring templates into `out_dir/module`.
 ///
-/// Releases up to 0.16.0 ship the authoring templates under `skeletons/`
-/// (PLAT-3109). They are placed under `templates/` whichever name the package
-/// uses, so the tests read one layout.
+/// The pinned release ships the authoring templates under `skeletons/`; they
+/// are placed under `templates/` in `out_dir/module`.
 ///
 /// Idempotent per `out_dir`: `marker` is written **last**, only after every
 /// copy below has succeeded, and is what a later build checks. An
@@ -117,12 +116,7 @@ fn fetch_spec_objects_architecture(version: &str, out_dir: &Path) -> Result<(), 
     fs::copy(package_dir.join(name), dest.join(name))
         .unwrap_or_else(|e| panic!("copy {name}: {e}"));
     copy_dir(&package_dir.join("schemas"), &dest.join("schemas"));
-    let templates = ["templates", "skeletons"]
-        .map(|name| package_dir.join(name))
-        .into_iter()
-        .find(|dir| dir.is_dir())
-        .unwrap_or_else(|| panic!("no templates/ or skeletons/ in {}", package_dir.display()));
-    copy_dir(&templates, &dest.join("templates"));
+    copy_dir(&package_dir.join("skeletons"), &dest.join("templates"));
 
     // OUT_DIR hygiene: `package_dir` (the unpacked npm-pack tree) is
     // intermediate once its files are copied into `dest` — keep only the

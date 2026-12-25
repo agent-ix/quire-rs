@@ -8,8 +8,8 @@ name: python-bindings
 # nothing ran it for a long time: TC-715 sat asserting check ids that CR-014 had
 # renamed and nothing caught it.
 #
-# Every workflow in this repo is manual-dispatch by deliberate policy, so the
-# recurrence guard is local rather than a PR trigger: `make test` builds the
+# Every test and check workflow in this repo is manual-dispatch by deliberate
+# policy, so the recurrence guard is local rather than a PR trigger: `make test` builds the
 # extension and runs this suite less its wall-clock tests, which
 # `make ci-python` includes.
 

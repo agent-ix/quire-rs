@@ -418,10 +418,17 @@ pub(super) fn resolve(
         }
     }
 
-    // A `record_keys` entry no endpoint archetype declares would select nothing
-    // in every report, so the relation naming it is dropped.
+    // A `to_require` value outside its field's enum would exclude nothing, and a
+    // `record_keys` entry no endpoint archetype declares would select nothing in
+    // every report, so the relation naming either is dropped.
     for relation in &merged.required_relations {
-        let Some(reason) = super::undeclared_record_key(relation, archetypes) else {
+        let refused = flow_rules::to_require_outside_enum(relation, archetypes)
+            .map(|reason| (reason, RequiredRelationDropCause::InvalidDeclaration))
+            .or_else(|| {
+                super::undeclared_record_key(relation, archetypes)
+                    .map(|reason| (reason, RequiredRelationDropCause::UndeclaredRecordKey))
+            });
+        let Some((reason, cause)) = refused else {
             continue;
         };
         for (index, module) in outcome.modules.iter().enumerate() {
@@ -438,7 +445,7 @@ pub(super) fn resolve(
                         &relation.name,
                         format!("merged selected traceability model: {reason}"),
                     )
-                    .with_required_relation_cause(RequiredRelationDropCause::UndeclaredRecordKey),
+                    .with_required_relation_cause(cause),
                 );
             }
         }

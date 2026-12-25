@@ -1,7 +1,7 @@
 //! A loom model of the lazy body cache first-touch contract. It runs no
 //! production code, so it carries no requirement tag.
 //!
-//! Run on the scheduled lane: `make loom` (sets `RUSTFLAGS=--cfg loom`).
+//! Run by hand with `make loom` (sets `RUSTFLAGS=--cfg loom`).
 //! Without the flag this file compiles to an empty test binary.
 
 #![cfg(loom)]
@@ -25,8 +25,8 @@ use loom::thread;
 // real `OnceLock` is raced for real in tests/corpus_concurrency.rs under the
 // NFR-018 TSAN lane, now over 8 threads × 16 documents and over the
 // rayon-forcing shape `python::load_repo` runs — not the single 2 × 1 case
-// this model mirrors (CR-053). `make hardening` runs `sanitize`, so the lane
-// is in the local pre-tag set rather than only on a scheduled runner.
+// this model mirrors (CR-053). The lane runs only when a person starts it, with
+// `make sanitize`, `make hardening` or a dispatch of `sanitize.yml`.
 #[test]
 fn lazy_body_first_touch_parses_once_and_agrees() {
     loom::model(|| {

@@ -77,6 +77,32 @@ string, SHALL round-trip it, and SHALL NOT write it when it is absent. Quire
 holds no dispositions: a consumer that accounts for discharge SHALL leave such a
 clause open when a disposition names it, and give the text as the reason.
 
+A clause-set file holds only the members that
+[`schemas/input/clause-set-v1.schema.json`](../../schemas/input/clause-set-v1.schema.json)
+declares, at every level. A member it does not declare could carry the text or a
+title of a source into a pack while the engine read nothing of it. Rules:
+
+- Loading SHALL refuse a clause-set file with an undeclared member in the set, a
+  clause, or any object nested in either, whatever its value.
+- Loading SHALL refuse an applicability node with a member its `op` does not take.
+- The error SHALL name the file, the member, its place in the file and, inside a
+  clause, the clause id.
+- Loading SHALL refuse a JSON or YAML clause-set file that gives a key twice in
+  one mapping, because only the last value is read and the file still holds the
+  other.
+- Loading SHALL refuse a clause-set file that it cannot read whole as data:
+  one with a YAML tag that is not a core schema tag, a key that is no scalar, a
+  lone surrogate, bytes that are not UTF-8, nesting past the reader's limit or a
+  second document. A member that the engine does not read is no exception.
+- Loading SHALL refuse two keys of one mapping that read as one name, such as
+  `0x1` and `"0x1"`, and the key `$serde_json::private::RawValue`, under which
+  the reader takes another value for the mapping. In both cases part of the file
+  would not be checked.
+- Besides the members this requirement names, the schema declares the members that
+  modules record beside them (for example `scope`, `numberSources`, `labels` and
+  a clause's `reportingObligations`). Quire checks their shape and does not read
+  them. A module that needs another member adds it to the schema first.
+
 Clause diff covers the output catalog as well as clauses. The diff reports
 catalog entries added, removed, and changed between the two versions, keyed by
 catalog name; a changed entry reports its before and after `kind`,
@@ -102,6 +128,10 @@ and its schema SHALL declare that member.
 | FR-073-AC-12 | A diff document that carries `outputCatalog` conforms to `clause-diff-v1`, and a document without the member does not. | Test |
 | FR-073-AC-13 | A `not_binding` clause names each context value that decided it, once: the value that failed an `eq`, `in` or `at_least`, the first failing term of an `all`, every term of an `any`, and, under a `not`, what made the negated term hold: the value that matched, every term of an `all`, or the first matching term of an `any`. A `binding` clause has no reason, and an `unresolved` clause names only what is missing, unknown or incomparable. | Test |
 | FR-073-AC-14 | A clause with `notExcludable` keeps the text through load and serialization, a clause without it serializes no such member, a blank text is rejected with an error that names the clause, and a diff that changes the member reports the clause and conforms to `clause-diff-v1`. | Test |
+| FR-073-AC-15 | An undeclared member in the set, a clause, or any object nested in either (rights, source, dimension, output, applicability node, crosswalk, crosswalk target, reporting obligation) fails load with an error naming the file, the member and, inside a clause, the clause id, in JSON and YAML; this includes a misspelled declared member, an empty value, a YAML key that is a number, boolean or null and a member the applicability `op` does not take. The failed set is not in the loaded module. | Test |
+| FR-073-AC-16 | A clause-set file, JSON or YAML, that gives a key twice in one mapping fails load with an error naming the file, the key and, inside a clause, the clause id. | Test |
+| FR-073-AC-17 | A clause set that carries every member the schema declares loads. | Test |
+| FR-073-AC-18 | A clause-set file that cannot be read whole (a YAML tag that is not a core schema tag, a key that is no scalar, a lone surrogate, bytes that are not UTF-8, nesting past the reader's limit, a second document), or that has the key `$serde_json::private::RawValue`, fails load with an error naming the file, wherever in the file it stands, and the set is not in the loaded module. | Test |
 
 ## Dependencies
 

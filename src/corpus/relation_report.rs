@@ -20,7 +20,10 @@ use serde::Serialize;
 
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
-use super::required_relations::{is_satisfied, obliged, rejected_by_to_where, to_where_selects};
+use super::required_relations::{
+    excluded_by_to_require, is_satisfied, obliged, passes_to_require, rejected_by_to_where,
+    to_where_selects,
+};
 use super::spec::Spec;
 use super::unread::{require_all_read, InputsUnread, UnreadInput};
 use crate::coverage::{CoverageMatrixRequirement, CoverageMatrixStatus};
@@ -273,7 +276,8 @@ pub struct KindMismatchEntry {
     pub accepted: Vec<String>,
 }
 
-/// A counterpart of an accepted kind that `to_where` rejects.
+/// A counterpart of an accepted kind that `to_where` rejects or a `to_require`
+/// test excludes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToRejectedEntry {
     /// The counterpart's id.
@@ -281,11 +285,15 @@ pub struct ToRejectedEntry {
     /// The counterpart's member identity, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
-    /// The `to_where` field.
+    /// The `to_where` field, or the failed `to_require` test's field.
     pub field: String,
     /// The counterpart's value for it as authored; absent when it has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
+    /// Why a `to_require` test excluded the counterpart (FR-105); absent for a
+    /// `to_where` rejection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// One obliged document of one relation.
@@ -609,7 +617,13 @@ fn report_of(
         errors,
         unread_documents: unread_of(corpus, registry, members),
         unread_sources: unread_sources_of(corpus, members),
-        flow: super::flow_rules::flow_report(corpus, registry, &context.flow_edges, &roots),
+        flow: super::flow_rules::flow_report(
+            corpus,
+            registry,
+            &context.flow_edges,
+            &roots,
+            context.evaluation_date,
+        ),
         repeated_keys: repeated_keys(corpus, &roots),
     }
 }
@@ -797,11 +811,13 @@ impl Context<'_> {
         let kind_of = |slot: usize| corpus.doc(slot).concept_type().unwrap_or("");
         let accepts =
             |slot: usize| accepted_kinds.is_empty() || accepted_kinds.contains(kind_of(slot));
+        let on = self.context.evaluation_date;
         let selected = |slot: usize| {
             relation
                 .to_selector
                 .as_ref()
                 .is_none_or(|selector| to_where_selects(corpus.doc(slot), selector))
+                && passes_to_require(corpus, Some(slot), relation, on)
         };
 
         let mut resolved: BTreeMap<LinkKey, (usize, BTreeSet<String>)> = BTreeMap::new();
@@ -817,21 +833,38 @@ impl Context<'_> {
         };
 
         let seen = edges.matches(relation.direction, slot);
-        let to_rejected: Vec<ToRejectedEntry> = rejected_by_to_where(corpus, relation, &seen)
-            .into_iter()
-            .map(|(other, value)| ToRejectedEntry {
+        let entry = |other: usize, field: String, reason: Option<String>| {
+            let value = corpus
+                .doc(other)
+                .frontmatter()
+                .and_then(|fm| fm.get(&field))
+                .cloned();
+            ToRejectedEntry {
                 id: corpus.doc(other).id.clone(),
                 repo: corpus
                     .member_identity(corpus.member_of(other))
                     .map(str::to_string),
-                field: relation
-                    .to_selector
-                    .as_ref()
-                    .map(|selector| selector.field().to_string())
-                    .unwrap_or_default(),
-                value: value.cloned(),
-            })
+                field,
+                value,
+                reason,
+            }
+        };
+        let to_where_field = relation
+            .to_selector
+            .as_ref()
+            .map(|selector| selector.field().to_string())
+            .unwrap_or_default();
+        let mut to_rejected: Vec<ToRejectedEntry> = rejected_by_to_where(corpus, relation, &seen)
+            .into_iter()
+            .map(|(other, _)| entry(other, to_where_field.clone(), None))
+            .chain(
+                excluded_by_to_require(corpus, relation, &seen, on)
+                    .into_iter()
+                    .map(|(other, field, why)| entry(other, field, Some(why.to_string()))),
+            )
             .collect();
+        // Each source is ordered; the row orders both together.
+        to_rejected.sort_by(|a, b| (&a.repo, &a.id).cmp(&(&b.repo, &b.id)));
         for found in &seen {
             let reading = found.reading;
             match found.counterpart {
@@ -880,7 +913,10 @@ impl Context<'_> {
             .collect();
         // A relation with `to_where` is never satisfied by a dangling edge, so
         // it is not listed as a link either.
-        if relation.to.is_empty() && relation.to_selector.is_none() {
+        if relation.to.is_empty()
+            && relation.to_selector.is_none()
+            && relation.to_require.is_empty()
+        {
             linked.extend(
                 dangling
                     .iter()
@@ -919,7 +955,7 @@ impl Context<'_> {
                     value: value.clone(),
                 }),
             document,
-            state: if is_satisfied(corpus, edges, relation, slot) {
+            state: if is_satisfied(corpus, edges, relation, slot, on) {
                 RowState::Covered
             } else {
                 RowState::Uncovered

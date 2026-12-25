@@ -1,7 +1,8 @@
 name: loom
 
-# NFR-017 — exhaustive concurrency-interleaving check of the FR-024
-# data-parallel collect. Manual-trigger for now (combinatorial cost).
+# A loom model of the lazy body cache contract (tests/concurrency.rs). It runs
+# no production code, so it is evidence about the model only; NFR-017 is
+# withdrawn. Manual trigger.
 
 on:
   workflow_dispatch:

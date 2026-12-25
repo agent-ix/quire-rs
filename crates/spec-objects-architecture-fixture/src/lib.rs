@@ -25,8 +25,8 @@ use std::path::Path;
 pub const VERSION: &str = env!("SPEC_OBJECTS_ARCHITECTURE_VERSION");
 
 /// Directory containing the fetched module's `manifest.yaml`, `schemas/`,
-/// and `templates/`. The files are the published ones; a package that still
-/// ships its authoring templates under `skeletons/` has them placed here.
+/// and `templates/`. The files are the published ones; the authoring templates
+/// the package ships under `skeletons/` are placed under `templates/`.
 ///
 /// Populated only when [`is_available`] is `true` — check that first.
 pub fn module_dir() -> &'static Path {

@@ -111,7 +111,7 @@ This specification governs a **generic, archetype-agnostic engine** that process
 
 **Cross-cutting:**
 - Safety scaffolding inherited from `agent-ix/rust-lib-cookiecutter` (clippy lints, deny.toml, `// SAFETY:` enforcement)
-- Hardening hygiene: compile-time `forbid(unsafe_code)` ([NFR-003](./non-functional/NFR-003-zero-unsafe.md)), fuzz (cargo-fuzz), mutation testing (cargo-mutants), advisory checking (cargo-audit) — all required, not opt-in. (The scheduled Miri job was retired — ADR 0006.)
+- Hardening hygiene: compile-time `forbid(unsafe_code)` ([NFR-003](./non-functional/NFR-003-zero-unsafe.md)), fuzz (cargo-fuzz), mutation testing (cargo-mutants), advisory checking (cargo-audit) — all required, not opt-in; a person starts the last three, no gate or schedule does. (The scheduled Miri job was retired — ADR 0006.)
 - Public Rust API stable across parse, validate, extract, edit and writeback surfaces
 - Engine is **offline by default** — works against the local filesystem with zero network dependencies
 

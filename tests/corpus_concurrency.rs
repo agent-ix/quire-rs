@@ -1,12 +1,13 @@
 //! Real-thread concurrency check for the parallel walk (FR-024) — the
-//! runtime counterpart to the exhaustive loom model in `concurrency.rs`.
+//! runtime counterpart to the loom model in `concurrency.rs`, which runs no
+//! production code.
 //!
 //! Threads run `load_repo` and first-touch lazy bodies over shared corpora
 //! and must produce byte-identical, path-sorted results (NFR-006) with no
 //! data race. This runs in normal `cargo test` for correctness and is the
 //! target for the ThreadSanitizer lane (NFR-018, `make sanitize`, in `make
-//! hardening` since CR-053) — TSAN instruments the rayon fan-out here for
-//! races the loom model proves are absent.
+//! hardening` since CR-053) — TSAN instruments the rayon fan-out here, which
+//! the loom model does not cover, and reports the races it observes.
 //!
 //! This file is the load-bearing control for the FR-025 once-cell, because
 //! it is the only place the **real** `OnceLock` runs: loom ships no model

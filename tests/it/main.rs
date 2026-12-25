@@ -15,6 +15,7 @@ mod audit_table;
 mod bundle_validate;
 mod c_cpp_marks;
 mod c_cpp_symbols;
+mod clause_members;
 mod clause_publishable;
 mod combinatorial;
 mod core_record;
@@ -77,6 +78,7 @@ mod javascript_sources;
 mod lean_symbols;
 #[cfg(feature = "rust-symbols")]
 mod legacy_implements_warning;
+mod linked_record_conditions;
 mod located_findings;
 mod markdown_validation;
 #[cfg(all(

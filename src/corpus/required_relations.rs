@@ -32,8 +32,8 @@ use crate::grammar::GrammarSeverity;
 use crate::ix_ref::IxRef;
 use crate::registry::Registry;
 use crate::traceability::{
-    fold_selector_value, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation,
-    WhereSelector,
+    first_exclusion, fold_selector_value, EdgeCondition, EdgeSide, EvaluationDate, Exclusion,
+    RelationDirection, RequiredRelation, WhereSelector,
 };
 use crate::validate_document::relationship_rows;
 
@@ -78,7 +78,15 @@ pub(crate) fn validate_required_relations(
     for relation in &model.required_relations {
         check_declaration_is_live(spec, registry, relation, root, &mut findings);
         if let Some(edges) = context.edges_for(relation) {
-            check_relation(spec, edges, relation, root, &model_exclude, &mut findings);
+            check_relation(
+                spec,
+                edges,
+                relation,
+                root,
+                &model_exclude,
+                context.evaluation_date,
+                &mut findings,
+            );
         }
     }
     // FR-086-AC-10: a design relation no loaded module declares names nothing
@@ -197,6 +205,59 @@ fn check_declaration_is_live(
     if let Some(selector) = &relation.selector {
         check_selector_is_live(spec, registry, relation, selector, root, out);
     }
+    check_to_require_is_live(spec, registry, relation, root, out);
+}
+
+/// Report a `to_require` field that no accepted `to` archetype (any loaded
+/// archetype under `to: []`) declares in its frontmatter schema and no document
+/// of those kinds carries (FR-105-AC-9). An absent field passes every test, so a
+/// misspelt one would silently let every counterpart count.
+#[implements("FR-105-AC-9")]
+fn check_to_require_is_live(
+    spec: &Spec,
+    registry: &Registry,
+    relation: &RequiredRelation,
+    root: &Path,
+    out: &mut Vec<(PathBuf, String, String, String)>,
+) {
+    let kinds: Vec<&str> = if relation.to.is_empty() {
+        registry.archetype_names().collect()
+    } else {
+        relation.to.iter().map(String::as_str).collect()
+    };
+    for test in &relation.to_require {
+        let field = test.field();
+        let declared = kinds.iter().any(|kind| {
+            registry
+                .archetype(kind)
+                .and_then(|a| a.frontmatter_schema.as_ref())
+                .is_some_and(|schema| declares_property(schema, field))
+        });
+        let carried = || {
+            let carries =
+                |d: &LoadedDocument| d.frontmatter().is_some_and(|fm| fm.contains_key(field));
+            if relation.to.is_empty() {
+                spec.documents().iter().any(carries)
+            } else {
+                kinds
+                    .iter()
+                    .any(|kind| spec.corpus_by_type(kind).iter().any(|d| carries(d)))
+            }
+        };
+        if !declared && !carried() {
+            out.push((
+                root.to_path_buf(),
+                String::new(),
+                "undeclared-relation-vocabulary".to_string(),
+                format!(
+                    "required relation '{}' tests `to_require` field '{field}', which no accepted \
+                     archetype declares and no counterpart-kind document carries, so the test \
+                     passes every counterpart",
+                    relation.name
+                ),
+            ));
+        }
+    }
 }
 
 /// Report a `where` that selects nothing (FR-058-AC-22): a `field` that is
@@ -274,6 +335,7 @@ fn check_relation(
     relation: &RequiredRelation,
     root: &Path,
     model_exclude: &ExcludeSet,
+    on: Option<EvaluationDate>,
     out: &mut Vec<(PathBuf, String, String, String)>,
 ) {
     // Owned, not leaked. The check token is the `<check>` half of a
@@ -335,7 +397,7 @@ fn check_relation(
                 ));
             }
         }
-        let satisfied = seen_satisfies(spec, relation, &seen);
+        let satisfied = seen_satisfies(spec, relation, &seen, on);
         if satisfied {
             continue;
         }
@@ -400,6 +462,14 @@ fn check_relation(
                     .collect();
                 message.push_str(&format!(", rejected: {}", named.join(", ")));
             }
+        }
+        let excluded = excluded_by_to_require(spec, relation, &seen, on);
+        if !excluded.is_empty() {
+            let named: Vec<String> = excluded
+                .iter()
+                .map(|(slot, field, why)| format!("'{}' ({field} {why})", spec.doc(*slot).id))
+                .collect();
+            message.push_str(&format!(", `to_require` excluded: {}", named.join(", ")));
         }
         if let (Some(sel), Some(value)) = (relation.selector.as_ref(), selected_value) {
             message.push_str(&format!(
@@ -473,17 +543,85 @@ pub(crate) fn is_satisfied(
     edges: &RelationEdges,
     relation: &RequiredRelation,
     slot: usize,
+    on: Option<EvaluationDate>,
 ) -> bool {
-    seen_satisfies(spec, relation, &edges.matches(relation.direction, slot))
+    seen_satisfies(spec, relation, &edges.matches(relation.direction, slot), on)
 }
 
 /// Whether any of the readings seen at a document is an accepted counterpart.
-fn seen_satisfies(spec: &Spec, relation: &RequiredRelation, seen: &[Match<'_>]) -> bool {
+fn seen_satisfies(
+    spec: &Spec,
+    relation: &RequiredRelation,
+    seen: &[Match<'_>],
+    on: Option<EvaluationDate>,
+) -> bool {
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
     seen.iter().any(|m| {
         target_is_accepted(spec, m.counterpart, &accepted_targets)
             && target_is_selected(spec, m.counterpart, relation.to_selector.as_ref())
+            && passes_to_require(spec, m.counterpart, relation, on)
     })
+}
+
+/// Whether the counterpart at `slot` passes every `to_require` test
+/// (FR-105). With none every counterpart does; a dangling edge has no
+/// frontmatter and never does.
+#[implements("FR-105-AC-1", "FR-105-AC-5", "FR-105-AC-10")]
+pub(crate) fn passes_to_require(
+    spec: &Spec,
+    slot: Option<usize>,
+    relation: &RequiredRelation,
+    on: Option<EvaluationDate>,
+) -> bool {
+    if relation.to_require.is_empty() {
+        return true;
+    }
+    slot.is_some_and(|slot| {
+        first_exclusion(&relation.to_require, spec.doc(slot).frontmatter(), on).is_none()
+    })
+}
+
+/// The counterparts of an accepted kind, selected by `to_where`, that a
+/// `to_require` test excludes, with the test's field and the reason, by repo
+/// then id (FR-105).
+pub(crate) fn excluded_by_to_require(
+    spec: &Spec,
+    relation: &RequiredRelation,
+    seen: &[Match<'_>],
+    on: Option<EvaluationDate>,
+) -> Vec<(usize, String, Exclusion)> {
+    if relation.to_require.is_empty() {
+        return Vec::new();
+    }
+    let accepted: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
+    let mut slots: Vec<usize> = seen
+        .iter()
+        .filter_map(|m| m.counterpart)
+        .filter(|&slot| target_is_accepted(spec, Some(slot), &accepted))
+        .filter(|&slot| target_is_selected(spec, Some(slot), relation.to_selector.as_ref()))
+        .collect();
+    sort_by_repo_then_id(spec, &mut slots);
+    slots
+        .into_iter()
+        .filter_map(|slot| {
+            first_exclusion(&relation.to_require, spec.doc(slot).frontmatter(), on)
+                .map(|(test, why)| (slot, test.field().to_string(), why))
+        })
+        .collect()
+}
+
+/// Sort counterpart slots by repo then id, each once.
+fn sort_by_repo_then_id(spec: &Spec, slots: &mut Vec<usize>) {
+    slots.sort_by(|&a, &b| {
+        let key = |slot: usize| {
+            (
+                spec.member_identity(spec.member_of(slot)),
+                &spec.doc(slot).id,
+            )
+        };
+        key(a).cmp(&key(b))
+    });
+    slots.dedup();
 }
 
 /// Whether any `when_any` condition holds for the document at `slot`: an edge
@@ -561,16 +699,7 @@ pub(crate) fn rejected_by_to_where<'a>(
         .filter(|&slot| target_is_accepted(spec, Some(slot), &accepted))
         .filter(|&slot| !to_where_selects(spec.doc(slot), selector))
         .collect();
-    slots.sort_by(|&a, &b| {
-        let key = |slot: usize| {
-            (
-                spec.member_identity(spec.member_of(slot)),
-                &spec.doc(slot).id,
-            )
-        };
-        key(a).cmp(&key(b))
-    });
-    slots.dedup();
+    sort_by_repo_then_id(spec, &mut slots);
     slots
         .into_iter()
         .map(|slot| {

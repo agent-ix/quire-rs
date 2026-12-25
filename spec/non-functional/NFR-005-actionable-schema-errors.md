@@ -48,4 +48,4 @@ LLM-driven editors ([US-001](../usecase/US-001-llm-emits-validated-patch.md)) re
 
 ## Verification
 
-- Unit tests in `tests/error_shape.rs` exercise every error variant the codebase emits.
+- Unit tests in `tests/it/error_snapshots.rs` snapshot the canonical schema errors.
