@@ -159,7 +159,7 @@ cap-std = "^4"
 rustix = { version = "^1.1.6", default-features = false, features = ["fs", "std"] }
 
 # Concurrency-permutation harness. Only compiled under `--cfg loom`; the
-# scheduled `make loom` lane sets that flag.
+# `make loom` target, run by hand, sets that flag.
 [target.'cfg(loom)'.dependencies]
 loom = "^0.7"
 

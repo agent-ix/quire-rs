@@ -15,8 +15,15 @@ serde_yaml = { package = "yaml_serde", version = "=0.10.7" }
 
 [dependencies.quire-rs]
 path = ".."
-# The C and C++ adapters read customer source too.
-features = ["c-symbols", "cpp-symbols"]
+# The opt-in adapters read customer source too.
+features = [
+    "ada-symbols",
+    "c-symbols",
+    "cpp-symbols",
+    "csharp-symbols",
+    "go-symbols",
+    "java-symbols",
+]
 
 # Prevent this from being picked up by the workspace and accidentally built
 # on stable. cargo-fuzz invokes the targets with nightly explicitly.

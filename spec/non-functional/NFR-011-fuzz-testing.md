@@ -49,6 +49,7 @@ relationships:
 - `.github/workflows/fuzz.yml` runs the targets of its own matrix for 5 minutes each. It starts only when a person dispatches it.
 - Every run, local or hosted, passes `-timeout=5 -malloc_limit_mb=100`: an input that takes longer than 5 seconds and a single allocation above 100 MB are failures.
 - A target with a structured input format keeps at least one healthy input under `fuzz/corpus/<target>/`, so a campaign starts from an accepted input.
+- A run that is cited as evidence is recorded in [INS-001](../evidence/inspections.md) with the targets, the date and time, the commit and the result.
 - A discovered crash MUST be filed as an issue with the reproducer corpus.
 - Fuzzing is NOT a pre-merge gate (too slow); discovered crashes are P0 bugs to fix.
 

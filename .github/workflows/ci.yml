@@ -188,7 +188,7 @@ jobs:
 
   # Miri (UB detection) job retired — ADR 0006. First-party UB is compile-impossible
   # via `#![forbid(unsafe_code)]` (NFR-003-AC-5); dependency advisories are covered by
-  # cargo-audit (NFR-014); the concurrency surface by loom (NFR-017). Miri produced a
+  # cargo-audit (NFR-014); the concurrent body cache by TC-816, also under TSAN (NFR-018). Miri produced a
   # Stacked-Borrows false-positive inside rayon's thread pool and is opt-in per the
   # rust-lib-cookiecutter baseline.
 

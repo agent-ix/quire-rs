@@ -1,0 +1,5 @@
+	procedure Test_Adds is
+begin
+   --  trace: FR-001-AC-1
+   null;
+end Test_Adds;

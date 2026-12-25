@@ -29,10 +29,11 @@ help:
 	@echo "  make deny             - cargo deny license and all-feature dependency bans"
 	@echo "  make audit-property   - Enforce FR-052-CON-1: no GrammarFinding in the property classifier"
 	@echo "  make validate         - Validate spec/ with the locked engine + schema stack (#212 gate)"
-	@echo "  make ci               - Per-PR CI gates (fmt-check + lint + test + deny + audit-property + audit-static + validate)"
+	@echo "  make ci               - Local pre-merge gates (fmt-check + lint + test + deny + audit-property + audit-static + validate)"
 	@echo ""
-	@echo "Hardening (scheduled / pre-tag):"
+	@echo "Hardening (on demand; no schedule runs them):"
 	@echo "  make cargo-audit      - cargo audit (RUSTSEC advisories)"
+	@echo "  make semver-check     - Compare the public API with the last release tag (NFR-010)"
 	@echo "  make mutants          - Run behavioral mutants and retain results under MUTANTS_OUTPUT_DIR"
 	@echo "  make real-tool-test   - Report whether this repository has applicable real-tool tests"
 	@echo "  make fuzz             - 60s smoke run of each cargo-fuzz target"
@@ -289,6 +290,14 @@ deny-grammars:
 cargo-audit:
 	$(CARGO) audit
 
+# NFR-010: the public API against the last release tag. Run by hand by the
+# person who cuts a release; needs cargo-semver-checks.
+.PHONY: semver-check
+semver-check:
+	@tag=$$(git describe --tags --abbrev=0 --match 'v[0-9]*') || exit 1; \
+	echo "semver-check: public API against $$tag"; \
+	$(CARGO) semver-checks check-release -p quire-rs --baseline-rev "$$tag"
+
 .PHONY: audit-property
 audit-property:
 	bash scripts/check_property_purity.sh
@@ -318,7 +327,7 @@ audit-static:
 	done
 
 # =============================================================================
-# Hardening (scheduled-only in CI; available locally on demand)
+# Hardening (on demand; no schedule runs them)
 # =============================================================================
 
 # miri target retired — ADR 0006 (first-party UB is compile-impossible via

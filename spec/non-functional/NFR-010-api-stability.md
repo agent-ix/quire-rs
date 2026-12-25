@@ -56,5 +56,5 @@ Downstream consumers (Filament editor, CLI tools, future LLM adapters) need stab
 
 ## Verification
 
-- `cargo-semver-checks`, run by hand; no make target or CI job runs it (PLAT-2755).
+- `make semver-check` runs `cargo-semver-checks` against the last release tag. The person who cuts a release runs it before tagging; no gate, schedule or workflow starts it.
 - `CHANGELOG.md` reviewed at release time.

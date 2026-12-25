@@ -1,7 +1,7 @@
 //! A loom model of the lazy body cache first-touch contract. It runs no
 //! production code, so it carries no requirement tag.
 //!
-//! Run on the scheduled lane: `make loom` (sets `RUSTFLAGS=--cfg loom`).
+//! Run by hand with `make loom` (sets `RUSTFLAGS=--cfg loom`).
 //! Without the flag this file compiles to an empty test binary.
 
 #![cfg(loom)]

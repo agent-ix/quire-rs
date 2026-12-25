@@ -1,0 +1,5 @@
+class ATest {
+    @Test
+    @Trace("FR-001-AC-1")
+    void adds() { assertEquals(2, 1 + 1); }
+}
