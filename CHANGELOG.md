@@ -7,6 +7,11 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Tests that never run, and unread criteria (PLAT-3192, PLAT-3193)
+
+- A test that never runs (`#[ignore]`, `#[cfg(any())]`, a `cfg_attr` ignore, an ignored or compiled-out module or file, and the other languages' skip forms) backs nothing in coverage (FR-050-AC-87). A test that runs under some condition only is `gated`: a new field on symbols and binders, and a new `coverage_matrix` status (FR-051-AC-27, AC-113).
+- A requirement whose criteria were not read, for example under a misspelled `Acceptance Criteria` heading, is in `unread_documents` with reason `criteria-not-read`, so a strict verdict fails (FR-050-AC-88).
+
 ### Declared reference fields (PLAT-2916)
 
 - A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.
