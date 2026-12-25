@@ -68,6 +68,10 @@ engine.
 - The repository source at a base revision and a head revision, together with
   the change between them.
 - The traceability model and specification artifacts available to the analysis.
+- The ids that resolve in the supplied specification (`available_spec_ids`).
+- The ids whose specification could not be loaded (`unavailable_spec_ids`). An
+  entry is an artifact or criterion id, or the name of an unread page, which may
+  begin with an artifact id (`FR-902-some-title`).
 - For a repository with Go source, its `go.mod` files at each revision.
 - An optional finite caller-search depth for following calls from unlinked
   changed symbols.
@@ -400,7 +404,7 @@ engine.
 | FR-099-AC-5 | Every selected test and related symbol carries a complete reason chain from a changed path and line range through the relevant symbol and exact relation id; a directly edited test carries its direct-change chain. | Test |
 | FR-099-AC-6 | Requirement-level ids match only the same normalized requirement-level id and do not expand to criterion ids; criterion ids match only the same normalized criterion id; repository-prefixed ids remain distinct from local ids. | Test |
 | FR-099-AC-7 | A changed production symbol with no bound relation is reported as unlinked. An id that is absent from supplied specs, a spec that is unavailable, and a source marker that fails to bind produce distinct findings; a path-qualified non-binding Rust attribute is not reported as a successful implementation link. Each such finding names its changed symbol and revision side. | Test |
-| FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. A criterion id of an unavailable requirement is unverifiable; a criterion that a read requirement does not state fails to resolve. | Test |
+| FR-099-AC-8 | When extraction, traceability forms, or a referenced specification are unavailable, the affected files or ids are identified as unavailable or unverifiable, and the report does not claim an empty selection or unaffected tests. A criterion id of an unavailable requirement is unverifiable; a criterion that a read requirement does not state fails to resolve. An unavailable entry that begins with an artifact id, as the file name of an unread page does (`FR-902-some-title`), makes that id and its criteria unverifiable unless the id is also available. A criterion absent from both lists, whose requirement id is in both, fails to resolve. | Test |
 | FR-099-AC-9 | For Rust, caller following resolves only statically named paths that exactly match one extracted Rust symbol path; dynamic, ambiguous, aliased, or unmatched calls are unresolved. Following stops at its finite depth, returns only nearest linked callers once even in a cycle, adds their verified tests without removing earlier selections, reports unresolved call sites, and marks depth truncation when more caller edges remain. | Test |
 | FR-099-AC-10 | A dependency revision change reports changed upstream files and extracted items, local references, selected tests with upstream-to-local-to-test reason chains and a Rust test-runner filter, and every unmatched upstream change as uncovered. An unavailable upstream tree is not reported as having no impact. Only Rust tests are selected, also when a test in another language names the changed item. | Test |
 | FR-099-AC-11 | Identical analysis inputs produce byte-identical report output and stable result ordering, without timestamps, temporary paths, or host-specific values. | Test |
