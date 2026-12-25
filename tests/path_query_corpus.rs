@@ -694,9 +694,17 @@ fn a_member_with_an_unread_document_is_partial_and_names_it() {
         reason: "symbolic link not followed".to_owned(),
     });
     assert_eq!(gaps_of(skipped), [gap("spec/other.md")]);
-    // Everything was read, and a README is no document.
+    // A record that lost its content, or its frontmatter and kept only prose.
+    for text in [
+        "",
+        " \n\t\r\n",
+        "\u{feff}\n",
+        "# Approved grant\nsome prose\n",
+    ] {
+        assert_eq!(gaps_of(load(text)), [gap("spec/sensor.md")], "{text:?}");
+    }
+    // Everything was read.
     assert_eq!(gaps_of(load(source)), []);
-    assert_eq!(gaps_of(load("# Sensors\n\nWhat is in here.\n")), []);
 
     // The same from a directory: a linked document and a linked folder.
     let temp = tempfile::tempdir().expect("walk fixture directory");
@@ -817,6 +825,99 @@ fn unread_paths_of_a_walk_below_the_repository_root_are_written_from_it() {
             "{head}"
         );
     }
+}
+
+/// A file without frontmatter is named when it is blank, or is prose in a
+/// record folder.
+#[test]
+#[trace("FR-103-AC-13")]
+fn a_blank_file_or_prose_in_a_record_folder_is_partial_and_prose_elsewhere_is_not() {
+    let gaps = |files: &[(&str, &str)]| {
+        let dir = tree(files);
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        partial_paths(dir.path())
+    };
+    const PROSE: &str = "# Notes\n\nsome prose\n";
+    let record = "---\nid: NODE\nobject: node\ntype: node\n---\n";
+    // Ordinary prose: at the root beside a record, in folders that hold no
+    // record, in a README with text, and where the model excludes it.
+    assert_eq!(
+        gaps(&[
+            ("root.md", record),
+            ("docs/guide.md", PROSE),
+            ("docs/deep/guide.md", PROSE),
+            ("grants/node.md", record),
+            ("grants/README.md", PROSE),
+            ("spec/readme.md", PROSE),
+            ("spec/fixtures/lost.md", PROSE),
+            ("spec/fixtures/empty.md", ""),
+        ]),
+        Vec::<String>::new()
+    );
+    // A folder that holds a record, a folder below it, and `spec` itself.
+    assert_eq!(
+        gaps(&[
+            ("grants/node.md", record),
+            ("grants/lost.md", PROSE),
+            ("grants/old/lost.md", PROSE),
+            ("spec/a/b/lost.md", PROSE),
+            ("docs/empty.md", ""),
+            ("docs/README.md", "  \n\n"),
+        ]),
+        [
+            "docs/README.md",
+            "docs/empty.md",
+            "grants/lost.md",
+            "grants/old/lost.md",
+            "spec/a/b/lost.md",
+        ]
+    );
+    // The member root counts for the files that stand in it.
+    assert_eq!(
+        gaps(&[("root.md", record), ("lost.md", PROSE)]),
+        ["lost.md"]
+    );
+    // A document of no loaded archetype makes no record folder.
+    let skill = "---\nname: a-skill\ntype: skill\n---\n";
+    assert_eq!(
+        gaps(&[("skills/SKILL.md", skill), ("skills/notes.md", PROSE)]),
+        Vec::<String>::new()
+    );
+    // With nothing loaded the path is still written from the repository.
+    assert_eq!(gaps(&[("spec/lost.md", PROSE)]), ["spec/lost.md"]);
+    assert_eq!(gaps(&[("spec/empty.md", "")]), ["spec/empty.md"]);
+
+    // A member below its repository root has its own record folders.
+    let member = |files: &[(&str, &str)]| {
+        let dir = tree(files);
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        partial_paths(&dir.path().join("m"))
+    };
+    assert_eq!(member(&[("m/spec/access.md", PROSE)]), ["m/spec/access.md"]);
+    assert_eq!(
+        member(&[
+            ("m/spec/roles/node.md", record),
+            ("m/spec/grants/lost.md", PROSE),
+        ]),
+        ["m/spec/grants/lost.md"]
+    );
+    assert_eq!(
+        member(&[("m/node.md", record), ("m/docs/guide.md", PROSE)]),
+        Vec::<String>::new()
+    );
+    // Without `.git`: a walk of `spec` itself, and a member of which nothing
+    // was loaded.
+    let dir = tree(&[
+        ("spec/roles/node.md", record),
+        ("spec/grants/lost.md", PROSE),
+    ]);
+    assert_eq!(partial_paths(&dir.path().join("spec")), ["grants/lost.md"]);
+    let dir = tree(&[("m/spec/access.md", PROSE)]);
+    let walk = dir.path().join("m");
+    assert_eq!(
+        partial_paths(&walk),
+        [walk.join("spec/access.md").to_str().unwrap()]
+    );
 }
 
 /// With no document and no `.git` nothing says where the walk or the repository

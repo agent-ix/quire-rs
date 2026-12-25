@@ -13,6 +13,11 @@ bumps; once 1.0 ships, semver is strict.
 - `shown_facts(archetype, document)` gives the facts that one record shows. `Registry::evidence_kinds()` and `CompiledArchetype::provides()` give the declarations.
 - An engine before this version refuses a manifest with `evidence_kinds` and ignores `provides`. It ignores `needs` too, unless it checks clause-set members (PLAT-2959), and then it refuses the clause set. So upgrade the engine before the modules that use them.
 
+### Blank and frontmatter-less records in path queries (PLAT-3218, PLAT-3219)
+
+- A path query is `partial` with `partial_source` for a document file that is empty or holds only white space, and for a file of prose without frontmatter in a record folder (FR-103-AC-13). It was `complete`.
+- `Diagnostic::DocumentWithoutFrontmatter` has a new field `blank`. A caller that builds the variant, or matches all its fields, must add it.
+
 ### Tests that never run, and unread criteria (PLAT-3192, PLAT-3193)
 
 - A test that never runs (`#[ignore]`, `#[cfg(any())]`, a `cfg_attr` ignore, an ignored or compiled-out module or file, and the other languages' skip forms) backs nothing in coverage (FR-050-AC-88). A test that runs under some condition only is `gated`: a new field on symbols and binders, and a new `coverage_matrix` status (FR-051-AC-27, AC-113).

@@ -194,10 +194,12 @@ pub enum Diagnostic {
     /// first line. Otherwise there is no block at all, and `stated_ids` are the
     /// artifact ids that the file states and no loaded document has
     /// (FR-024-AC-14): a file with one of a kind the corpus uses is a document
-    /// that lost its block, a file with none is a README.
+    /// that lost its block, a file with none is a README. `blank` says that
+    /// the file is empty or holds only white space.
     DocumentWithoutFrontmatter {
         path: PathBuf,
         malformed: bool,
+        blank: bool,
         stated_ids: Vec<String>,
     },
     /// A caller-supplied path argument failed a path-safety check.
@@ -410,6 +412,7 @@ impl std::fmt::Display for Diagnostic {
                 path,
                 malformed,
                 stated_ids,
+                ..
             } => {
                 if *malformed {
                     write!(
@@ -627,6 +630,7 @@ impl Diagnostic {
             Self::DocumentWithoutFrontmatter {
                 path,
                 malformed,
+                blank,
                 stated_ids,
             } => {
                 let mut value = json!({
@@ -634,6 +638,9 @@ impl Diagnostic {
                     "path": path.display().to_string(),
                     "malformed": malformed,
                 });
+                if *blank {
+                    value["blank"] = json!(true);
+                }
                 if !stated_ids.is_empty() {
                     value["stated_ids"] = json!(stated_ids);
                 }
