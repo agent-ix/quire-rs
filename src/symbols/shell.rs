@@ -96,6 +96,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
         tag_comments: header,
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
     }];
     for function in functions {
         let block = block_above(&comments, function.line);
@@ -112,6 +113,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
             tag_comments: block,
             body_calls: Vec::new(),
             ignored: false,
+            gated: false,
         });
     }
     Ok(Parsed {

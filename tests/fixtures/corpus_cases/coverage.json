@@ -415,5 +415,24 @@
         }
       ]
     }
+  },
+  {
+    "name": "ignored-test-backs-nothing",
+    "issue_ref": "PLAT-3192",
+    "tags": ["FR-050-AC-87", "coverage", "binding"],
+    "comment": "The only test of the criterion is ignored, so nothing runs it. It reported 100% backed.",
+    "input": {
+      "module": "name: bench\nmanifest_version: 1.0.0\nversion: 0.0.1\nartifact_types:\n- name: FR\n  grammar_ref: iso-spec-core\ntraceability:\n  trace_targets:\n  - name: acceptance-criterion\n    archetype: FR\n    section: Acceptance Criteria\n    id_column: ID\n  trace_tags:\n    markers:\n    - name: rust-trace-attribute\n      language: rust\n      pattern: '#\\[trace\\(([^)]*)\\)\\]'\n      template: '#[trace({ids})]'\n",
+      "documents": {
+        "FR-001.md": "---\nid: FR-001\ntype: FR\n---\n\n## Acceptance Criteria\n\n| ID | Criteria | Verification |\n|----|----------|--------------|\n| FR-001-AC-1 | An empty input exits 2. | Test |\n"
+      },
+      "sources": {
+        "lib.rs": "#[ignore]\n#[trace(\"FR-001-AC-1\")]\n#[test]\nfn ignored() {}\n"
+      }
+    },
+    "expect": {
+      "backed": 0,
+      "total": 1
+    }
   }
 ]

@@ -246,6 +246,7 @@ pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, Strin
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
     }];
 
     walk(parsed.root_node(), source, &module, &mut out)?;
@@ -889,6 +890,7 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
         container: Rc::from(module),
         class: None,
         ignored: false,
+        gated: false,
         depth: 0,
         test: None,
     };

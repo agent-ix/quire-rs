@@ -134,6 +134,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
+use super::rust_gate::{attribute_gate, Gate, ModDecl};
 use super::{
     annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol,
     SymbolKind,
@@ -164,7 +165,7 @@ const TEST_ATTRIBUTES: [&str; 3] = ["test", "rstest", "wasm_bindgen_test"];
 /// broken function *body* still extracts every symbol in it, including that
 /// function itself — the false-positive whole-file rejection this port
 /// exists to end.
-pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
+pub(crate) fn parse_with_modules(source: &str) -> Result<(Vec<RawSymbol>, Vec<ModDecl>), String> {
     // The file identifier `quire-code-parse` attributes a diagnostic to is
     // unused here: `mod.rs`'s `SymbolDiagnostic.path` already carries the
     // real repo-relative path (this adapter's `parse(source: &str)` contract
@@ -186,11 +187,13 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     // names (CR-061).
     let mut registered_benches: Vec<String> = Vec::new();
 
+    let mut modules = Vec::new();
     walk(
         parsed.root_node(),
         source,
         &mut out,
         &mut registered_benches,
+        &mut modules,
     )?;
 
     // At most one per file: a second `fuzz_target!` would mint a second
@@ -214,7 +217,74 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
         }
     }
 
-    Ok(out)
+    Ok((out, modules))
+}
+
+/// The symbols of `source` alone.
+#[cfg(test)]
+fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
+    parse_with_modules(source).map(|(symbols, _)| symbols)
+}
+
+fn mod_decl(place: Place<'_, '_>, source: &str, gate: Gate) -> Option<ModDecl> {
+    let node = place.node();
+    if node.child_by_field_name("body").is_some() {
+        return None;
+    }
+    let name = field_text(node, "name", source)?;
+    let mut inline = Vec::new();
+    let mut parent = node.parent();
+    while let Some(around) = parent {
+        if around.kind() == "mod_item" {
+            inline.extend(field_text(around, "name", source));
+        }
+        parent = around.parent();
+    }
+    inline.reverse();
+    let path = declaration_attributes(place, source)
+        .iter()
+        .find_map(|attribute| {
+            let rest = attribute.text.strip_prefix("#[")?.trim_start();
+            let rest = rest.strip_prefix("path")?.trim_start().strip_prefix('=')?;
+            rest.split('"').nth(1).map(str::to_owned)
+        });
+    Some(ModDecl {
+        name,
+        inline,
+        path,
+        gate,
+    })
+}
+
+/// The gate that stands on the node at `place`: its outer attributes, and the
+/// inner ones of a file or block body.
+fn node_gate(place: Place<'_, '_>, source: &str) -> Gate {
+    let node = place.node();
+    if is_annotation_node(node) {
+        return Gate::Runs;
+    }
+    let of = |attribute: Node| {
+        attribute
+            .utf8_text(source.as_bytes())
+            .map(attribute_gate)
+            .unwrap_or_default()
+    };
+    let mut gate = place
+        .before()
+        .iter()
+        .rev()
+        .take_while(|previous| is_annotation_node(**previous))
+        .filter(|previous| previous.kind() == "attribute_item")
+        .fold(Gate::Runs, |gate, previous| gate.max(of(*previous)));
+    if matches!(node.kind(), "source_file" | "declaration_list" | "block") {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if child.kind() == "inner_attribute_item" {
+                gate = gate.max(of(child));
+            }
+        }
+    }
+    gate
 }
 
 /// The innermost *container* scope around a place in the file.
@@ -224,6 +294,8 @@ struct Scope {
     name: Option<Rc<str>>,
     /// The number of declarations around the place that open a scope.
     depth: usize,
+    /// The strictest `cfg` around the place.
+    gate: Gate,
 }
 
 impl Scope {
@@ -241,6 +313,7 @@ impl Scope {
         Ok(Self {
             name: name.map(Rc::from).or_else(|| self.name.clone()),
             depth: self.depth + 1,
+            gate: self.gate,
         })
     }
 }
@@ -276,9 +349,17 @@ fn walk(
     source: &str,
     out: &mut Vec<RawSymbol>,
     registered_benches: &mut Vec<String>,
+    modules: &mut Vec<ModDecl>,
 ) -> Result<(), String> {
     descend_scopes(root, Scope::default(), |place, scope| {
         let node = place.node();
+        let scope = &Scope {
+            gate: scope.gate.max(node_gate(place, source)),
+            ..scope.clone()
+        };
+        if node.kind() == "mod_item" {
+            modules.extend(mod_decl(place, source, scope.gate));
+        }
         let inside = match node.kind() {
             "function_item" | "function_signature_item" => {
                 // A `fn` IS a container for its own body (PLAT-845): what nests
@@ -433,6 +514,7 @@ fn container_symbol(
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
     }
 }
 
@@ -467,7 +549,8 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     // (CR-187, FR-051-AC-27). `#[cfg_attr(..., ignore)]`'s outer path is
     // `cfg_attr`, not `ignore`, so the conditional form is excluded for free:
     // this reads only the attribute's own top-level path, never its args.
-    let ignored = is_test && has_attribute(place, source, "ignore");
+    let ignored = is_test && (has_attribute(place, source, "ignore") || scope.gate == Gate::Never);
+    let gated = is_test && !ignored && scope.gate == Gate::Gated;
     let leading_line = leading_span(place, is_annotation_node);
     Some(RawSymbol {
         attributes: declaration_attributes(place, source),
@@ -482,6 +565,7 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
         tag_comments: annotation_comments(source, place.before(), leading_line),
         body_calls: Vec::new(),
         ignored,
+        gated,
     })
 }
 
@@ -791,7 +875,7 @@ fn scan_token_tree_for_fns(
             return Ok(Below::All(scope.clone()));
         };
         let qualified_name = qualify(scope, node_text(name, source));
-        let (leading_line, is_test, is_ignored) =
+        let (leading_line, is_test, is_ignored, own_gate) =
             flat_leading_span_and_test(siblings, fn_at, source);
         let keyword = siblings[fn_at].start_position();
         // Only a test reads them: an attribute in a macro body implements
@@ -821,7 +905,8 @@ fn scan_token_tree_for_fns(
             // the real-`function_item` path's own rule.
             tag_comments,
             body_calls: Vec::new(),
-            ignored: is_test && is_ignored,
+            ignored: is_test && (is_ignored || scope.gate.max(own_gate) == Gate::Never),
+            gated: is_test && !is_ignored && scope.gate.max(own_gate) == Gate::Gated,
         });
         // The identical PLAT-845 rule as in `walk`: a matched `fn` is a
         // container for its own body too, so a helper nested inside a
@@ -860,10 +945,11 @@ fn flat_leading_span_and_test(
     children: &[Node],
     fn_idx: usize,
     source: &str,
-) -> (usize, bool, bool) {
+) -> (usize, bool, bool, Gate) {
     let mut boundary_row = children[fn_idx].start_position().row;
     let mut is_test = false;
     let mut is_ignored = false;
+    let mut gate = Gate::Runs;
     let mut j = fn_idx;
     loop {
         if j == 0 {
@@ -913,13 +999,14 @@ fn flat_leading_span_and_test(
                 if attribute_path_is(prev, source, "ignore") {
                     is_ignored = true;
                 }
+                gate = gate.max(attribute_gate(node_text(prev, source)));
                 boundary_row = children[j - 2].start_position().row;
                 j -= 2;
             }
             _ => break,
         }
     }
-    (boundary_row + 1, is_test, is_ignored)
+    (boundary_row + 1, is_test, is_ignored, gate)
 }
 
 /// The outer attributes and the annotation-block comments of the `proptest!`
@@ -1033,6 +1120,7 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
         tag_comments,
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
         container: None,
     })
 }

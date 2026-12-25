@@ -317,10 +317,12 @@ pub(super) fn reconcile(
     let mut unbacked_claims: Vec<CoverageMatrixUnbackedClaim> = Vec::new();
     let backed: BTreeSet<&str> = verifies
         .iter()
+        .filter(|relation| !relation.ignored)
         .map(|relation| relation.trace_id.as_str())
         .collect();
     let row_backed: BTreeSet<&str> = row_verifies
         .iter()
+        .filter(|relation| !relation.ignored)
         .map(|relation| relation.trace_id.as_str())
         .collect();
     // NFR-140: qualified tags resolve against the member they name.
@@ -328,9 +330,10 @@ pub(super) fn reconcile(
         super::qualified::Qualification::build(spec, model, graph, root, &obligations, &minted);
     for record in &mut minted {
         record.backed = backed.contains(record.id.as_str())
-            || !qualification
+            || qualification
                 .binders(&record.document, &record.id)
-                .is_empty()
+                .iter()
+                .any(|relation| !relation.ignored)
             || evidence.is_some_and(|evidence| {
                 evidence.backs_minted(&record.document, &record.id, record.line, &record.target)
             });
@@ -412,7 +415,12 @@ pub(super) fn reconcile(
             // NFR-140: a qualified tag backs through the same rule as a bare one,
             // so the qualified form is never weaker than the bare form.
             let document = relative(root, &row.path);
-            let qualified = |id: &str| !qualification.binders(&document, id).is_empty();
+            let qualified = |id: &str| {
+                qualification
+                    .binders(&document, id)
+                    .iter()
+                    .any(|relation| !relation.ignored)
+            };
             let source_backed = match row_id.as_deref() {
                 Some(id) if obligation_ids.contains(id) => backed.contains(id) || qualified(id),
                 _ if !obligation_references.is_empty() => obligation_references
@@ -1397,6 +1405,7 @@ fn coverage_matrix(
                 qualified_name: relation.symbol.clone(),
                 kind: relation.kind.as_str().to_string(),
                 ignored: relation.ignored,
+                gated: relation.gated,
             });
     }
 
@@ -1431,6 +1440,7 @@ fn coverage_matrix(
                     qualified_name: relation.symbol.clone(),
                     kind: relation.kind.as_str().to_string(),
                     ignored: relation.ignored,
+                    gated: relation.gated,
                 });
         }
         let mut binders: Vec<CoverageMatrixBinder> = by_site.into_values().collect();
@@ -1464,6 +1474,8 @@ fn coverage_matrix(
             CoverageMatrixStatus::Untagged
         } else if binders.iter().all(|b| b.ignored) {
             CoverageMatrixStatus::TaggedByIgnoredTest
+        } else if binders.iter().all(|b| b.ignored || b.gated) {
+            CoverageMatrixStatus::TaggedByGatedTest
         } else {
             CoverageMatrixStatus::Tagged
         };

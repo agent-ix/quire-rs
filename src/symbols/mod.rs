@@ -90,6 +90,8 @@ pub(crate) mod unity_fixture;
 // `wasm32-unknown-unknown` here (PLAT-843).
 #[cfg(feature = "rust-symbols")]
 pub mod rust;
+#[cfg_attr(not(feature = "rust-symbols"), allow(dead_code))]
+mod rust_gate;
 // Gated by `shell-symbols` (on by default; off under `wasm`), the same shape as
 // the other adapters: `tree-sitter-bash`'s C build script cannot cross-compile
 // for `wasm32-unknown-unknown` here either (PLAT-362).
@@ -261,6 +263,8 @@ pub struct Symbol {
     /// need not be unique (FR-051-AC-21). `false` for a kind the forms never
     /// mark (`Function`, `Benchmark`, `FuzzTarget`).
     pub ignored: bool,
+    /// Whether a Rust `cfg` leaves this test in some builds only (FR-051-AC-113).
+    pub gated: bool,
 }
 
 impl Symbol {
@@ -481,6 +485,7 @@ pub(crate) struct RawSymbol {
     pub tag_comments: Vec<SourceAttribute>,
     pub body_calls: Vec<SourceAttribute>,
     pub ignored: bool,
+    pub gated: bool,
 }
 
 /// The language an extension binds to, or `None` for a file the extractor
@@ -857,6 +862,7 @@ fn read_pending(
     mut out: SymbolExtraction,
 ) -> SymbolExtraction {
     pending.sort();
+    let mut modules = Vec::new();
     for (rel, entry) in pending {
         match entry {
             Pending::Symlink => out.diagnostics.push(SymbolDiagnostic {
@@ -872,7 +878,7 @@ fn read_pending(
                 out.lean_source_paths.insert(rel);
             }
             Pending::Source(language, abs) => match std::fs::read_to_string(&abs) {
-                Ok(source) => out.extend_with_file(&rel, language, source),
+                Ok(source) => out.extend_with_file(&rel, language, source, &mut modules),
                 Err(e) => out.diagnostics.push(SymbolDiagnostic {
                     path: rel,
                     reason: format!("unreadable: {e}"),
@@ -882,6 +888,7 @@ fn read_pending(
             },
         }
     }
+    rust_gate::apply_module_gates(&mut out.symbols, &out.files, &modules);
     out
 }
 
@@ -890,7 +897,8 @@ fn read_pending(
 #[implements("FR-051-AC-47")]
 pub fn extract_file(path: &str, language: SourceLanguage, source: &str) -> SymbolExtraction {
     let mut out = SymbolExtraction::default();
-    out.extend_with_file(path, language, source.to_string());
+    // One file alone has no `mod` declaration to follow.
+    out.extend_with_file(path, language, source.to_string(), &mut Vec::new());
     out
 }
 
@@ -937,7 +945,16 @@ impl SymbolExtraction {
         "FR-051-AC-81",
         "FR-051-AC-95"
     )]
-    fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
+    fn extend_with_file(
+        &mut self,
+        path: &str,
+        language: SourceLanguage,
+        source: String,
+        #[cfg_attr(not(feature = "rust-symbols"), allow(unused_variables))] modules: &mut Vec<(
+            String,
+            rust_gate::ModDecl,
+        )>,
+    ) {
         if let Some(cause) = generated_javascript(Path::new(path), &source) {
             self.diagnostics.push(SymbolDiagnostic {
                 path: path.to_string(),
@@ -999,7 +1016,12 @@ impl SymbolExtraction {
                 Some(Ok(scanned.symbols))
             }
             #[cfg(feature = "rust-symbols")]
-            SourceLanguage::Rust => Some(rust::parse(&source)),
+            SourceLanguage::Rust => Some(rust::parse_with_modules(&source).map(
+                |(symbols, declared)| {
+                    modules.extend(declared.into_iter().map(|decl| (path.to_string(), decl)));
+                    symbols
+                },
+            )),
             #[cfg(not(feature = "rust-symbols"))]
             SourceLanguage::Rust => {
                 self.record_unavailable(language);
@@ -1140,6 +1162,7 @@ impl SymbolExtraction {
                 tag_comments: r.tag_comments,
                 body_calls: r.body_calls,
                 ignored: r.ignored,
+                gated: r.gated,
             });
         }
         self.diagnostics
@@ -1512,7 +1535,12 @@ mod tests {
             assert_eq!(report.unavailable_languages, vec!["rust".to_string()]);
             // Only the language the tree holds is named, once.
             let mut again = out.clone();
-            again.extend_with_file("src/b.rs", SourceLanguage::Rust, String::new());
+            again.extend_with_file(
+                "src/b.rs",
+                SourceLanguage::Rust,
+                String::new(),
+                &mut Vec::new(),
+            );
             assert_eq!(again.unavailable_languages, vec![SourceLanguage::Rust]);
         }
         // A tree with no file in an unavailable language is unaffected.

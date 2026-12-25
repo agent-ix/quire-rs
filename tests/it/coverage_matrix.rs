@@ -3273,3 +3273,184 @@ fn a_reference_to_a_metric_row_is_not_dangling() {
     assert_eq!(dangling, 2, "{:?}", report.errors);
     let _ = fs::remove_dir_all(&root);
 }
+
+fn criterion_status(report: &CoverageReport, id: &str) -> CoverageMatrixStatus {
+    report
+        .coverage_matrix
+        .iter()
+        .flat_map(|requirement| &requirement.criteria)
+        .find(|criterion| criterion.id == id)
+        .unwrap_or_else(|| panic!("no criterion {id}: {:?}", report.coverage_matrix))
+        .status
+}
+
+fn criteria_fr(id: &str, heading: &str, rows: usize) -> String {
+    let rows: String = (1..=rows)
+        .map(|n| format!("| {id}-AC-{n} | It holds. | Test |\n"))
+        .collect();
+    format!(
+        "---\nid: {id}\ntype: FR\ntitle: A requirement\n---\n\n## {heading}\n\n\
+         | ID | Criteria | Verification |\n|----|----------|--------------|\n{rows}"
+    )
+}
+
+fn strict(report: &CoverageReport) -> bool {
+    quire_rs::evidence::strict_decision(report, &[], quire_rs::evidence::WaiverPolicy::Reject)
+        .is_ok()
+}
+
+#[trace("FR-050-AC-87", "FR-051-AC-27")]
+// An ignored test and a test compiled out by `cfg(any())` back nothing, so the
+// strict verdict fails; the same criteria with a test that runs pass it.
+#[test]
+fn a_test_that_cannot_run_backs_no_criterion() {
+    let root = tmpdir("cannot-run");
+    write(
+        &root,
+        "spec/FR-001.md",
+        &criteria_fr("FR-001", "Acceptance Criteria", 2),
+    );
+    write(
+        &root,
+        "src/lib.rs",
+        "#[ignore]\n#[trace(\"FR-001-AC-1\")]\n#[test]\nfn ignored() {}\n\n\
+         #[cfg(any())]\nmod never {\n    #[trace(\"FR-001-AC-2\")]\n    #[test]\n    fn compiled_out() {}\n}\n",
+    );
+    let report = report_over(&root, "iso-obligations");
+    for id in ["FR-001-AC-1", "FR-001-AC-2"] {
+        assert_eq!(
+            criterion_status(&report, id),
+            CoverageMatrixStatus::TaggedByIgnoredTest,
+            "{id}"
+        );
+    }
+    assert_eq!((report.totals.backed, report.totals.total), (0, 2));
+    assert_eq!(report.unbacked_rows.len(), 2, "{:?}", report.unbacked_rows);
+    assert!(!strict(&report));
+
+    write(
+        &root,
+        "src/runs.rs",
+        "#[trace(\"FR-001-AC-1\", \"FR-001-AC-2\")]\n#[test]\nfn runs() {}\n",
+    );
+    let report = report_over(&root, "iso-obligations");
+    assert_eq!((report.totals.backed, report.totals.total), (2, 2));
+    assert_eq!(
+        criterion_status(&report, "FR-001-AC-1"),
+        CoverageMatrixStatus::Tagged
+    );
+    assert!(strict(&report), "{:?}", report.unbacked_rows);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[trace("FR-050-AC-49", "FR-051-AC-113")]
+// A test behind a feature, whether by its own attribute, its file's inner
+// attribute, a `proptest!` block or the `mod` declaration that brings its file
+// in, is reported as gated and still backs. `cfg(test)` gates nothing.
+#[test]
+fn a_feature_gated_test_is_reported_as_gated_and_backs() {
+    let root = tmpdir("gated");
+    write(
+        &root,
+        "spec/FR-001.md",
+        &criteria_fr("FR-001", "Acceptance Criteria", 6),
+    );
+    write(
+        &root,
+        "src/lib.rs",
+        "#[cfg(feature = \"extra\")]\n#[trace(\"FR-001-AC-1\")]\n#[test]\nfn own() {}\n\n\
+         #[cfg(feature = \"extra\")]\nmod outer;\n\n\
+         #[cfg(test)]\nmod plain {\n    #[trace(\"FR-001-AC-4\")]\n    #[test]\n    fn runs() {}\n}\n\n\
+         #[cfg(unix)]\nproptest! {\n    #[trace(\"FR-001-AC-5\")]\n    #[test]\n    fn property(x in 0..1) {}\n}\n\n\
+         #[cfg(any())]\n#[path = \"elsewhere/dead.rs\"]\nmod dead;\n",
+    );
+    write(&root, "src/outer.rs", "mod inner;\n");
+    write(
+        &root,
+        "src/outer/inner.rs",
+        "#[trace(\"FR-001-AC-2\")]\n#[test]\nfn through_two_declarations() {}\n",
+    );
+    write(
+        &root,
+        "src/file.rs",
+        "#![cfg(target_os = \"linux\")]\n\n#[trace(\"FR-001-AC-3\")]\n#[test]\nfn whole_file() {}\n",
+    );
+    write(
+        &root,
+        "src/elsewhere/dead.rs",
+        "#[trace(\"FR-001-AC-6\")]\n#[test]\nfn never_compiled() {}\n",
+    );
+    let report = report_over(&root, "iso-obligations");
+    for id in ["FR-001-AC-1", "FR-001-AC-2", "FR-001-AC-3", "FR-001-AC-5"] {
+        assert_eq!(
+            criterion_status(&report, id),
+            CoverageMatrixStatus::TaggedByGatedTest,
+            "{id}"
+        );
+    }
+    assert_eq!(
+        criterion_status(&report, "FR-001-AC-4"),
+        CoverageMatrixStatus::Tagged
+    );
+    assert_eq!(
+        criterion_status(&report, "FR-001-AC-6"),
+        CoverageMatrixStatus::TaggedByIgnoredTest
+    );
+    assert_eq!((report.totals.backed, report.totals.total), (5, 6));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[trace("FR-050-AC-88")]
+// A misspelled criteria heading drops the requirement's rows: the report names
+// the document as unread and the strict verdict fails. The same tree with the
+// heading spelled right has nothing unread.
+#[test]
+fn a_requirement_whose_criteria_were_not_read_fails_strict() {
+    let root = tmpdir("criteria-not-read");
+    write(
+        &root,
+        "spec/FR-001.md",
+        &criteria_fr("FR-001", "Acceptance Criteria", 1),
+    );
+    write(
+        &root,
+        "spec/FR-002.md",
+        &criteria_fr("FR-002", "Acceptance Criterias", 1),
+    );
+    write(
+        &root,
+        "src/lib.rs",
+        "#[trace(\"FR-001-AC-1\")]\n#[test]\nfn runs() {}\n",
+    );
+    let report = report_over(&root, "iso-obligations");
+    let unread: Vec<(&str, &str)> = report
+        .unread_documents
+        .iter()
+        .map(|unread| (unread.path.as_str(), unread.reason.as_str()))
+        .collect();
+    assert_eq!(unread, [("spec/FR-002.md", "criteria-not-read")]);
+    assert!(!strict(&report));
+    assert!(report.require_all_read().is_err());
+
+    write(
+        &root,
+        "spec/FR-002.md",
+        &criteria_fr("FR-002", "Acceptance Criteria", 1),
+    );
+    write(
+        &root,
+        "src/more.rs",
+        "#[trace(\"FR-002-AC-1\")]\n#[test]\nfn runs_too() {}\n",
+    );
+    let report = report_over(&root, "iso-obligations");
+    assert!(
+        report.unread_documents.is_empty(),
+        "{:?}",
+        report.unread_documents
+    );
+    assert!(strict(&report), "{:?}", report.unbacked_rows);
+
+    let _ = fs::remove_dir_all(&root);
+}

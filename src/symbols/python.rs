@@ -165,6 +165,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
     }];
 
     // A module-level `pytestmark = pytest.mark.skip(...)` marks every test in

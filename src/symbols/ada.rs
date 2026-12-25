@@ -216,6 +216,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
                 tag_comments: block,
                 body_calls: Vec::new(),
                 ignored: false,
+                gated: false,
             }
         })
         .collect())

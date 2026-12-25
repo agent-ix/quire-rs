@@ -199,6 +199,7 @@ fn symbol(
         tag_comments: block.lines,
         body_calls: Vec::new(),
         ignored: false,
+        gated: false,
     }
 }
 

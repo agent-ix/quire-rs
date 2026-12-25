@@ -123,6 +123,7 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
         prefix: package(parsed.root_node(), text).map(Rc::from),
         depth: 0,
         ignored: false,
+        gated: false,
         hidden: false,
         class_test: None,
     };

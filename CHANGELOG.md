@@ -7,6 +7,12 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A test that cannot run backs nothing (PLAT-3192, PLAT-3193)
+
+- An ignored test backs no row, and a test that `cfg(any())` or an equal predicate compiles out is ignored (FR-050-AC-87, FR-051-AC-27). A `--strict` run that passed on them now fails.
+- `coverage_matrix` reports `tagged-by-gated-test` for a criterion whose tests a `cfg` compiles in some builds only, and each such binder carries `gated` (FR-051-AC-113). `VerifiesRelation`, `CoverageMatrixBinder` and `Symbol` have the new `gated` field, and `CoverageMatrixStatus` the new variant.
+- A document that a counted trace target read no rows from, as under a misspelled `## Acceptance Criteria`, is in `unread_documents` with reason `criteria-not-read` (FR-050-AC-88).
+
 ### Declared reference fields (PLAT-2916)
 
 - A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.

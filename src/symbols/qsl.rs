@@ -69,6 +69,7 @@ pub(crate) fn scan(source: &str) -> QslScan {
                         tag_comments: Vec::new(),
                         body_calls: Vec::new(),
                         ignored: false,
+                        gated: false,
                     });
                     open_decl = Some(symbols.len() - 1);
                 }

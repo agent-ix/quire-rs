@@ -44,6 +44,9 @@ pub enum UnreadReason {
     /// The document's `type` is not the name of a loaded archetype, so no
     /// declaration of a module selects the document.
     UnknownType,
+    /// The document was read, and a counted trace target of the module read no
+    /// rows from it (FR-050-AC-88).
+    CriteriaNotRead,
 }
 
 impl UnreadReason {
@@ -57,6 +60,7 @@ impl UnreadReason {
             Self::MalformedFrontmatter => "malformed-frontmatter",
             Self::NoFrontmatter => "no-frontmatter",
             Self::UnknownType => "unknown-type",
+            Self::CriteriaNotRead => "criteria-not-read",
         }
     }
 }

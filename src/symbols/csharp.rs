@@ -116,6 +116,7 @@ fn read(text: &str, branches: &Branches) -> Result<Vec<RawSymbol>, Fault> {
         prefix: None,
         depth: 0,
         ignored: false,
+        gated: false,
     };
     descend(parsed.root_node(), start, |place, scope| {
         let node = place.node();

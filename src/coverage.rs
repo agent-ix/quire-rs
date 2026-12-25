@@ -29,7 +29,7 @@ use crate::metric::{Metric, MetricShape};
 use crate::obligation::Obligation;
 use crate::registry::Registry;
 use crate::symbols::trace::{BindingCensus, SymbolGraph, UnmatchedTag};
-use crate::traceability::TraceabilityModel;
+use crate::traceability::{TraceTargetEvidence, TraceabilityModel};
 
 mod binding_diagnostics;
 mod declarations;
@@ -907,6 +907,9 @@ pub struct CoverageMatrixBinder {
     /// `true`, matching the symbol-table record and `VerifiesRelation`.
     #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
     pub ignored: bool,
+    /// FR-051-AC-113. Serialized only when `true`.
+    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
+    pub gated: bool,
 }
 
 /// A `coverage_matrix` criterion's computed static status (CR-187,
@@ -918,12 +921,15 @@ pub enum CoverageMatrixStatus {
     QualifiedRecord,
     /// The criterion's own declaration is explicitly retired.
     Retired,
-    /// One or more binders, at least one not ignored.
+    /// One or more binders, at least one neither ignored nor gated.
     Tagged,
     /// Zero binders.
     Untagged,
     /// One or more binders, every one marked ignored (FR-051-AC-27).
     TaggedByIgnoredTest,
+    /// No binder runs in every build, and at least one is gated by a `cfg`
+    /// (FR-051-AC-113). Backed, as `Tagged` is.
+    TaggedByGatedTest,
     /// A live criterion's declared `method` is in `no_source_symbol`;
     /// this takes precedence over its binder count.
     MethodWithoutSymbol,
@@ -1121,6 +1127,11 @@ fn compute_inner(
     report.carried_vocabulary = crate::corpus::field_rules::carried_vocabulary(registry).values;
     // FR-050-AC-80: a document that was not read is in none of the counts.
     report.unread_documents = spec.unread_documents(Some(registry), &[root]);
+    let criteria_not_read = criteria_not_read(model, &report);
+    report.unread_documents.extend(criteria_not_read);
+    report
+        .unread_documents
+        .sort_by(|left, right| left.path.cmp(&right.path));
     // FR-063: last, because a metric describes a number the steps above
     // finished computing — `criteria` in particular is set here rather than in
     // `reconcile`.
@@ -1144,6 +1155,40 @@ fn compute_inner(
         suspicion.guidance = Some(suspicion.structured_guidance());
     }
     Ok((report, declared_ids))
+}
+
+/// The documents a counted trace target selected and read no rows from
+/// (FR-050-AC-88), one entry each.
+#[implements("FR-050-AC-88")]
+fn criteria_not_read(
+    model: &TraceabilityModel,
+    report: &CoverageReport,
+) -> Vec<crate::corpus::UnreadInput> {
+    let counted: BTreeSet<&str> = model
+        .trace_targets
+        .iter()
+        .filter(|target| target.evidence != TraceTargetEvidence::ReferenceOnly)
+        .map(|target| target.name.as_str())
+        .collect();
+    let mut seen = BTreeSet::new();
+    report
+        .diagnostics
+        .iter()
+        .filter(|found| {
+            matches!(
+                found.reason.as_str(),
+                "section-matches-nothing" | "id-column-matches-nothing" | "section-holds-no-table"
+            ) && counted.contains(found.declaration.as_str())
+        })
+        .filter_map(|found| Some((found.path.as_ref()?, &found.message)))
+        .filter(|(path, _)| seen.insert(path.as_str()))
+        .map(|(path, message)| crate::corpus::UnreadInput {
+            path: path.clone(),
+            repo: None,
+            reason: crate::corpus::UnreadReason::CriteriaNotRead,
+            message: message.clone(),
+        })
+        .collect()
 }
 
 /// Every headline number the coverage payload emits, enveloped (FR-063-AC-3).
