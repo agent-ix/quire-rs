@@ -789,6 +789,7 @@ impl Reading<'_> {
             tag_comments: comments,
             body_calls: Vec::new(),
             ignored,
+            gated: false,
         }
     }
 }

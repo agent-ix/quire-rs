@@ -444,6 +444,7 @@ impl<'a> Walk<'a> {
                     tag_comments: Vec::new(),
                     body_calls: Vec::new(),
                     ignored: class_ignored && is_suite,
+                    gated: false,
                 });
                 let inside = Here {
                     position: Position::Suite(Suite::Class),
@@ -511,6 +512,7 @@ impl<'a> Walk<'a> {
                     tag_comments,
                     body_calls: Vec::new(),
                     ignored,
+                    gated: false,
                 });
                 // A `def` is never a container for its own nested `def`s (see
                 // this module's own docs) — go on with the *same* class
