@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Undeclared clause-set members (PLAT-2959)
+
+- A clause-set file with a member that `schemas/input/clause-set-v1.schema.json` does not declare now fails to load, at every level of the file (FR-073-AC-15). A JSON file that gives a key twice now fails too (FR-073-AC-16). A clause `title` is a declared member and still loads.
+
 ### Declared reference fields (PLAT-2916)
 
 - A frontmatter field that a module declares through `body_extraction.emit_edges` with a `frontmatter_field` target gives the same edges, findings and coverage rows as `ix://` body links, scalar or list (FR-026-AC-15, AC-16). `Spec::with_reference_fields(registry)` gives that edge set to a caller that reads edges itself.
