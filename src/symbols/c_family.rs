@@ -1,5 +1,6 @@
 //! Shared structural extraction for C-family grammars (FR-051).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -706,14 +707,16 @@ impl Reading<'_> {
                         has_error(node),
                     ));
                 } else {
-                    let cause = if enabled {
+                    let cause: Cow<'_, str> = if enabled {
                         "it needs its own arguments, no type or macro before it and a place \
                          at file or namespace level, outside any conditional"
-                    } else if includes.redefined.contains_key(macro_name) {
-                        "this file defines or undefines the macro itself"
+                            .into()
+                    } else if let Some(line) = includes.redefined.get(macro_name) {
+                        redefined_cause(*line).into()
                     } else {
                         "this file must itself include gtest/gtest.h or CppUTest/TestHarness.h, \
                          whichever defines the macro, and not both"
+                            .into()
                     };
                     let text = format!("{macro_name} counts as no test here: {cause}");
                     out.report(node, "uncounted-test", text);
@@ -781,11 +784,12 @@ impl Reading<'_> {
     ) {
         let node = place.node();
         let macro_name = fixture.macro_name;
-        let cause = if self.includes.redefined.contains_key(macro_name) {
-            "this file defines or undefines the macro itself"
+        let cause: Cow<'_, str> = if let Some(line) = self.includes.redefined.get(macro_name) {
+            redefined_cause(*line).into()
         } else if !self.includes.unity_fixture || !is_scope_level_definition(place) {
             "it needs a place at file level, outside any conditional, after an include \
              of unity_fixture.h"
+                .into()
         } else {
             let (kind, name, ignored) = match &fixture.name {
                 Some(name) => (
@@ -1412,6 +1416,12 @@ fn is_standalone_comment(comment: Node<'_>, source: &str) -> bool {
         .map_or(source.len(), |offset| comment.end_byte() + offset);
     source[line_start..comment.start_byte()].trim().is_empty()
         && source[comment.end_byte()..line_end].trim().is_empty()
+}
+
+/// Why a test macro counts for nothing in a file whose directive on `line`
+/// defines or undefines it.
+fn redefined_cause(line: usize) -> String {
+    format!("this file defines or undefines the macro itself on line {line}")
 }
 
 /// The macros that run a Unity test: a file that defines or undefines one of
