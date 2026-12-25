@@ -10,10 +10,11 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
     let temp = tempfile::tempdir().expect("temporary directory");
     let fake_cargo = temp.path().join("fake-cargo");
     let capture = temp.path().join("invocation.txt");
-    let output_dir = temp.path().join("mutation-output");
+    // The parent does not exist: the target has to create it.
+    let output_dir = temp.path().join("missing").join("mutation-output");
     fs::write(
         &fake_cargo,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\nprintf 'CARGO_BUILD_JOBS=%s\\n' \"$CARGO_BUILD_JOBS\" >> \"$CAPTURE_FILE\"\nexit \"$FAKE_CARGO_STATUS\"\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CAPTURE_FILE\"\nprintf 'CARGO_BUILD_JOBS=%s\\n' \"$CARGO_BUILD_JOBS\" >> \"$CAPTURE_FILE\"\nprintf '%s\\n' \"$VALIDATION_PROCESS_ROOT\" \"$VALIDATION_ISO_ROOT\" >> \"$CAPTURE_FILE\"\nexit \"$FAKE_CARGO_STATUS\"\n",
     )
     .expect("write fake cargo executable");
     fs::set_permissions(&fake_cargo, fs::Permissions::from_mode(0o755))
@@ -24,6 +25,8 @@ fn invoke_mutation_target(status: i32) -> (tempfile::TempDir, Output, String) {
         .arg(format!("CARGO={}", fake_cargo.display()))
         .arg(format!("MUTANTS_OUTPUT_DIR={}", output_dir.display()))
         .env("CARGO_BUILD_JOBS", "3")
+        .env_remove("VALIDATION_PROCESS_ROOT")
+        .env_remove("VALIDATION_ISO_ROOT")
         .env("CAPTURE_FILE", &capture)
         .env("FAKE_CARGO_STATUS", status.to_string())
         .output()
@@ -66,4 +69,23 @@ fn local_mutation_target_delegates_to_behavioral_scoped_cargo_mutants() {
 fn local_mutation_target_propagates_a_nonzero_cargo_mutants_result() {
     let (_temp, output, _captured) = invoke_mutation_target(37);
     assert!(!output.status.success(), "make hid fake cargo's failure");
+}
+
+#[test]
+#[trace("NFR-013-AC-2")]
+fn local_mutation_target_runs_from_a_copy_of_the_tree() {
+    let (temp, _output, captured) = invoke_mutation_target(0);
+    assert!(
+        temp.path().join("missing/mutation-output").is_dir(),
+        "the output directory and its parent were not created"
+    );
+    // cargo-mutants tests a copy of the tree, so a relative root names nothing.
+    for provider in ["spec-artifacts-process", "spec-artifacts-iso"] {
+        assert!(
+            captured
+                .lines()
+                .any(|line| line.starts_with('/') && line.ends_with(provider)),
+            "no absolute {provider} root in {captured}"
+        );
+    }
 }

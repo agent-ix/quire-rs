@@ -1067,3 +1067,46 @@ fn the_advisory_names_a_line_that_binds() {
         "{comment:?}"
     );
 }
+
+/// A form that spells the path reads a qualified attribute once, not once as
+/// written and once more in its short spelling.
+#[test]
+#[trace("FR-051-AC-6")]
+fn a_qualified_attribute_that_its_form_spells_is_read_once() {
+    let markers = vec![form(
+        "rust-qualified",
+        "rust",
+        r#"#\[(?:ix_trace_rs::)?trace\(((?:\s*"[^"]*"\s*,?)+)\)\]"#,
+    )];
+    let registry = registry(markers);
+    let extraction = extract_file(
+        "src/lib.rs",
+        quire_rs::traceability::SourceLanguage::Rust,
+        "#[ix_trace_rs::trace(\"FR-001-AC-1\")]\n#[test]\nfn holds() {}\n",
+    );
+    let graph = bind(&extraction, registry.traceability().unwrap());
+    assert_eq!(graph.verifies.len(), 1);
+    assert!(graph.diagnostics.is_empty(), "{:?}", graph.diagnostics);
+}
+
+/// A form whose template writes an Ada comment binds under the comment opener,
+/// though its pattern starts at the word.
+#[cfg(feature = "ada-symbols")]
+#[test]
+#[trace("FR-051-AC-78")]
+fn an_ada_form_whose_template_writes_a_comment_binds_below_the_opener() {
+    let markers = vec![json!({
+        "name": "ada-line", "language": "ada",
+        "pattern": r"Verifies:\s*(FR-[0-9]+-AC-[0-9]+)",
+        "template": "--  Verifies: {ids}",
+    })];
+    let registry = registry(markers);
+    let extraction = extract_file(
+        "tests/lamp.adb",
+        quire_rs::traceability::SourceLanguage::Ada,
+        "package body Lamp_Tests is\n\n   --  Verifies: FR-001-AC-1\n   procedure Test_Switch_On (T : in out Test) is\n   begin\n      null;\n   end Test_Switch_On;\n\nend Lamp_Tests;\n",
+    );
+    let graph = bind(&extraction, registry.traceability().unwrap());
+    let bound: Vec<_> = graph.verifies.iter().map(|r| r.trace_id.as_str()).collect();
+    assert_eq!(bound, ["FR-001-AC-1"]);
+}

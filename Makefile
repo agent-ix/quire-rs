@@ -324,12 +324,17 @@ audit-static:
 # miri target retired — ADR 0006 (first-party UB is compile-impossible via
 # forbid(unsafe_code); dependency advisories via cargo-audit; the concurrent body cache via TSAN).
 
+# cargo-mutants builds and tests a copy of the tree, where the relative
+# provider defaults below name nothing, so hand it absolute roots.
+MUTANTS_PROVIDERS = VALIDATION_PROCESS_ROOT="$(abspath $(VALIDATION_PROCESS_ROOT))" VALIDATION_ISO_ROOT="$(abspath $(VALIDATION_ISO_ROOT))"
+
 .PHONY: mutants
 mutants:
 	@echo "Mutation results: $(MUTANTS_OUTPUT_DIR)"
 	@mutation_jobs="$${CARGO_BUILD_JOBS:-2}"; \
 	  echo "Mutation worker jobs: $$mutation_jobs"; \
-	  CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)"
+	  mkdir -p "$(MUTANTS_OUTPUT_DIR)"; \
+	  $(MUTANTS_PROVIDERS) CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 $(CARGO) mutants -p quire-rs --jobs="$$mutation_jobs" --file 'src/parser/**' --file 'src/extract/**' --file src/corpus/resolve.rs --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)"
 
 # There are no applicable ignored tests for the local git/SSH/gitsign,
 # Syft, OSV-Scanner, or Z3/cvc5 real-tool lane in this repository. Retain that
@@ -371,7 +376,8 @@ mutants-fr:
 	fi; \
 	echo "$(FR) mutation scope:"; echo "$$files" | sed 's/^/  /'; \
 	args=""; for f in $$files; do args="$$args --file $$f"; done; \
-	$(CARGO) mutants -p quire-rs $$args --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)/$(FR)" $(MUTANTS_ARGS)
+	mkdir -p "$(MUTANTS_OUTPUT_DIR)"; \
+	$(MUTANTS_PROVIDERS) $(CARGO) mutants -p quire-rs $$args --cargo-arg=--locked --output "$(MUTANTS_OUTPUT_DIR)/$(FR)" $(MUTANTS_ARGS)
 
 .PHONY: mutants-scope
 mutants-scope:
