@@ -23,7 +23,26 @@
 
 pub mod call_marks;
 pub mod lean_bindings;
+pub(crate) mod lines;
+#[cfg(all(
+    test,
+    any(
+        feature = "rust-symbols",
+        feature = "python-symbols",
+        feature = "typescript-symbols",
+        feature = "shell-symbols",
+        feature = "c-symbols",
+        feature = "cpp-symbols",
+        feature = "ada-symbols",
+        feature = "csharp-symbols",
+        feature = "java-symbols",
+        feature = "go-symbols"
+    )
+))]
+mod many_siblings;
+mod owners;
 pub(crate) mod qsl;
+pub(crate) mod steps;
 // Gated by `python-symbols` (on by default; off under `wasm` — see that
 // feature's own Cargo.toml comment): `quire-code-extraction` pulls in a
 // tree-sitter grammar with a C build script that cannot cross-compile for
@@ -262,6 +281,7 @@ impl Symbol {
     pub fn attached_source<'s>(&self, source: &'s str) -> String {
         source
             .lines()
+            .inspect(|_| steps::count(1))
             .skip(self.leading_line.saturating_sub(1))
             .take(self.end_line.saturating_sub(self.leading_line) + 1)
             .collect::<Vec<&'s str>>()

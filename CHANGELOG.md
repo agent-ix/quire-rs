@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Large source files (PLAT-2763)
+
+- Extracting one file and binding its tags takes time in proportion to the size of the file. It grew with the square of the number of declarations in Rust, Python, TypeScript, JavaScript, C, C++ and shell files (FR-051-AC-112). `cargo bench --bench symbols` gives the times.
+
 ### A member's semantic bundle index (PLAT-3052)
 
 - `Spec::member_semantic_index(member, registry)` returns the `BundleIndex` corpus validation checks that member against.

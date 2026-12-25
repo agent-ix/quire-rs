@@ -293,6 +293,10 @@ harness = false
 name = "plain_language"
 harness = false
 
+[[bench]]
+name = "symbols"
+harness = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -16,15 +16,16 @@
 //! Shell forms read comment nodes whatever `syntax` they declare: shell has no
 //! other construct a marker can be (FR-051, Trace-tag grammar).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use ix_trace_rs::implements;
 use regex::Regex;
 
 use super::trace::{
     marker_ids, range_pattern, ImplementsRelation, RangeInTraceTag, SymbolGraph, TraceDiagnostic,
     VerifiesRelation,
 };
-use super::{SourceAttribute, Symbol, SymbolExtraction, SymbolKind};
+use super::{steps, SourceAttribute, Symbol, SymbolExtraction, SymbolKind};
 use crate::corpus::declared_tables::ExcludeSet;
 use crate::traceability::{SourceLanguage, TraceMarkerForm, TraceMarkerSyntax, TraceabilityModel};
 
@@ -188,40 +189,20 @@ impl<'m> ShellBinder<'m> {
         if self.markers.is_empty() {
             return;
         }
+        let mut by_file = tag_channels(extraction);
         for file in &extraction.files {
             if file.language != SourceLanguage::Shell {
                 continue;
             }
-            let in_channel = |kind: SymbolKind| -> BTreeSet<usize> {
-                extraction
-                    .symbols
-                    .iter()
-                    .filter(|s| s.path == file.path && s.kind == kind)
-                    .flat_map(|s| s.tag_comments.iter().map(|c| c.line))
-                    .collect()
-            };
-            let header = in_channel(SymbolKind::EntryPoint);
-            let blocks = in_channel(SymbolKind::Function);
-            // The function owning each block line, so a range finding names it.
-            let owner = |line: usize| -> &str {
-                extraction
-                    .symbols
-                    .iter()
-                    .find(|s| {
-                        s.path == file.path
-                            && s.kind == SymbolKind::Function
-                            && s.tag_comments.iter().any(|c| c.line == line)
-                    })
-                    .map_or("entry_point", |s| s.qualified_name.as_str())
-            };
+            let channels = by_file.remove(file.path.as_str()).unwrap_or_default();
             let eligible = self.eligible(&file.path);
             for comment in &file.comments {
-                let reason = if header.contains(&comment.line) {
+                let reason = if channels.header.contains(&comment.line) {
                     if eligible {
                         continue;
                     }
                     OUTSIDE_ENTRY_PATHS
-                } else if blocks.contains(&comment.line) {
+                } else if channels.blocks.contains_key(&comment.line) {
                     FUNCTION_NOT_EVIDENCE
                 } else {
                     NOT_IN_TAG_CHANNEL
@@ -236,7 +217,7 @@ impl<'m> ShellBinder<'m> {
                                 // already reported by the binder.
                                 graph.range_diagnostics.push(RangeInTraceTag {
                                     path: file.path.clone(),
-                                    symbol: owner(comment.line).to_string(),
+                                    symbol: channels.owner(comment.line).to_string(),
                                     line: comment.line,
                                     range_text: trace_id,
                                 });
@@ -258,6 +239,51 @@ impl<'m> ShellBinder<'m> {
         });
         graph.shell_findings.dedup();
     }
+}
+
+/// The lines of one script that a tag can stand on.
+#[derive(Default)]
+struct TagChannels<'a> {
+    header: BTreeSet<usize>,
+    /// Each line of a function's comment block, with the name of the function.
+    blocks: BTreeMap<usize, &'a str>,
+}
+
+impl<'a> TagChannels<'a> {
+    /// The symbol that owns `line`, so that a range finding names it.
+    fn owner(&self, line: usize) -> &'a str {
+        self.blocks.get(&line).copied().unwrap_or("entry_point")
+    }
+}
+
+/// The tag channels of every script, by path.
+#[implements("FR-051-AC-112")]
+fn tag_channels(extraction: &SymbolExtraction) -> BTreeMap<&str, TagChannels<'_>> {
+    let mut by_file: BTreeMap<&str, TagChannels> = BTreeMap::new();
+    for symbol in &extraction.symbols {
+        steps::count(1);
+        if symbol.language != SourceLanguage::Shell {
+            continue;
+        }
+        let channels = by_file.entry(symbol.path.as_str()).or_default();
+        for comment in &symbol.tag_comments {
+            steps::count(1);
+            match symbol.kind {
+                SymbolKind::EntryPoint => {
+                    channels.header.insert(comment.line);
+                }
+                SymbolKind::Function => {
+                    // Two functions can share a line; the first one owns it.
+                    channels
+                        .blocks
+                        .entry(comment.line)
+                        .or_insert(&symbol.qualified_name);
+                }
+                _ => {}
+            }
+        }
+    }
+    by_file
 }
 
 /// The first `entry_paths` pattern that does not compile, with the reason; the

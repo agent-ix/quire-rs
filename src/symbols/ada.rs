@@ -29,7 +29,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
-use super::{RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
 
 /// The kinds that may stand in a compilation unit: context clauses, library
 /// units, subunits and pragmas. The grammar also accepts statements there.
@@ -400,6 +400,7 @@ impl Registrations {
     }
 
     /// The folded simple names of the registered routines.
+    #[implements("FR-051-AC-112")]
     fn routines(&self) -> BTreeSet<String> {
         let plain_create = !self.callers.is_disjoint(&self.used);
         let registers = |callee: &str| match callee.rsplit_once('.') {
@@ -409,15 +410,29 @@ impl Registrations {
             }
             None => plain_create,
         };
-        let ranges: Vec<&Range<usize>> = self
+        let mut ranges: Vec<(usize, usize)> = self
             .calls
             .iter()
             .filter(|(_, callee)| registers(callee))
-            .map(|(range, _)| range)
+            .map(|(range, _)| (range.start, range.end))
             .collect();
-        self.accessed
-            .iter()
-            .filter(|(at, _)| ranges.iter().any(|range| range.contains(at)))
+        ranges.sort_unstable();
+        let mut accessed: Vec<&(usize, String)> = self.accessed.iter().collect();
+        accessed.sort_unstable();
+        // One pass over both in order of position: an access is inside a call
+        // where a call that starts before it reaches past it.
+        let mut ahead = ranges.into_iter().peekable();
+        let mut reach = 0;
+        accessed
+            .into_iter()
+            .filter(|(at, _)| {
+                steps::count(1);
+                while let Some((_, end)) = ahead.next_if(|(start, _)| start <= at) {
+                    steps::count(1);
+                    reach = reach.max(end);
+                }
+                *at < reach
+            })
             .map(|(_, name)| name.clone())
             .collect()
     }
