@@ -303,6 +303,31 @@ fn many_ada_siblings_take_linear_work() {
     );
 }
 
+#[cfg(feature = "ada-symbols")]
+#[trace("FR-051-AC-112")]
+#[test]
+fn many_ada_registrations_take_linear_work() {
+    assert_linear(
+        "src/lamp.adb",
+        "package body Lamp is\n\n",
+        "   --  implements: FR-001-AC-1\n   procedure On_%% is\n   begin\n      null;\n   end On_%%;\n\n",
+        [
+            "   procedure Register_Tests (T : in out Test_Case) is\n   begin\n",
+            "      Register_Routine (T, On_%%'Access, \"on\");\n",
+            "   end Register_Tests;\nend Lamp;\n",
+        ],
+        // A registered procedure is a test, which `implements` does not mark.
+        |graph| {
+            assert!(graph.implements.is_empty());
+            graph
+                .defined_in
+                .iter()
+                .filter(|(_, name, _)| name.contains("On_"))
+                .count()
+        },
+    );
+}
+
 #[cfg(feature = "csharp-symbols")]
 #[trace("FR-051-AC-112")]
 #[test]

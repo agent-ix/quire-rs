@@ -1,5 +1,6 @@
 //! The innermost symbol at each line of one file (FR-077-AC-2).
 
+use std::cmp::Reverse;
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
@@ -65,18 +66,20 @@ impl<'a> Owners<'a> {
             .take_while(|symbol| rank(symbol) == top)
             .inspect(|_| steps::count(1))
             .filter(|symbol| line <= symbol.end_line)
-            .max_by_key(|symbol| {
-                (
+            // Walking backwards, the first of the smallest reversed keys is the
+            // best symbol, and on a full tie the one that was declared last.
+            .min_by_key(|symbol| {
+                Reverse((
                     (symbol.line, symbol.column) <= (line, column),
                     symbol.line,
                     symbol.column,
-                )
+                ))
             })
             .copied()
     }
 }
 
-#[cfg(all(test, feature = "python-symbols"))]
+#[cfg(all(test, any(feature = "python-symbols", feature = "shell-symbols")))]
 mod tests {
     use ix_trace_rs::trace;
 
@@ -100,6 +103,21 @@ mod tests {
             .copied()
     }
 
+    /// A shell function on the first line starts where the script's own symbol
+    /// does; the function owns the lines.
+    #[cfg(feature = "shell-symbols")]
+    #[trace("FR-077-AC-2")]
+    #[test]
+    fn a_function_on_the_first_line_of_a_script_owns_its_lines() {
+        let source = "lamp() {\n  :  # See FR-009.\n}\n";
+        let extraction = extract_file("lamp.sh", SourceLanguage::Shell, source);
+        let symbols = extraction.symbols.iter().collect::<Vec<_>>();
+        let owner = Owners::new(symbols.clone()).at(2, 9).expect("an owner");
+        assert_eq!(owner.qualified_name, "lamp");
+        assert_eq!(Some(owner), innermost(&symbols, 2, 9));
+    }
+
+    #[cfg(feature = "python-symbols")]
     #[trace("FR-051-AC-112", "FR-077-AC-2")]
     #[test]
     fn the_pass_finds_the_innermost_symbol_at_every_line() {
