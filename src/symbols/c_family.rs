@@ -104,9 +104,9 @@ pub(crate) fn read_macro_names(
     }
 }
 
-/// What a second reading must keep of a symbol: its name, its kind, whether it is
-/// ignored, and its comments and marks.
-type Kept<'a> = (&'a str, &'a str, bool, Vec<(usize, &'a str)>);
+/// What a second reading must keep of a symbol: its name, its kind, whether it
+/// runs, and its comments and marks.
+type Kept<'a> = (&'a str, &'a str, Run, Vec<(usize, &'a str)>);
 
 /// Whether each of `symbols` is in `others` too, with the same claims.
 fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
@@ -122,7 +122,7 @@ fn keeps_all(symbols: &[RawSymbol], others: &[RawSymbol]) -> bool {
             let key = (
                 symbol.qualified_name.as_str(),
                 symbol.kind.as_str(),
-                symbol.ignored,
+                symbol.run,
                 comments,
             );
             *counts.entry(key).or_insert(0) += 1;
