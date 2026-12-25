@@ -213,6 +213,10 @@ General:
   line, or a
   second parameter table under one operation, is
   `semantic.duplicate-operation-line`.
+- The engine SHALL emit the error `semantic.row-outside-table` at each row
+  outside every table
+  ([FR-010](./FR-010-query-api.md#row-outside-every-table)) under an operation
+  heading, so no parameter is lost in silence.
 
 > **CR-199 note (2026-11-08, agent-ix/quire-rs#433, PLAT-57):** the original
 > text allowed only clause ids in `Pre:`/`Post:` and in a transition `Guard`,
@@ -253,6 +257,7 @@ General:
 | FR-071-AC-14 | With `operations` `unavailable` (an erroring entry) or an operation dropped, no `operationExpressions` entry is emitted for it, and none appears without its operation. | Test |
 | FR-071-AC-15 | An operation with `Fails: MissingFailure` outside fences exposes the exact type name and its byte span even when the name is absent from the bundle index. `fails` is absent from semantic extraction for an operation with no row or only a fenced example, and absent from the schema-validated semantic-core declaration record of every operation. | Test |
 | FR-071-AC-16 | An empty `Fails:` row or one with more than one type name emits `semantic.invalid-fails`; a second `Fails:` row emits `semantic.duplicate-operation-line` at that row. Either error makes `operations` unavailable with no partial declarations. | Test |
+| FR-071-AC-17 | (PLAT-3233) A parameter row below a blank line under an operation yields `semantic.row-outside-table` at the row and the `operations` kind `unavailable`; an operation whose `Pre:` line holds `a \| b` yields none. | Test |
 
 ## Change record
 

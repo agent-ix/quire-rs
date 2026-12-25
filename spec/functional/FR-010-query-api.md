@@ -82,6 +82,31 @@ reader of the engine takes criteria, constraints, terms or records through them.
 A reader that cannot use one of these tables SHALL name it with its line when the
 table states something that is then in no result.
 
+<a id="row-outside-every-table"></a>
+
+### A row outside every table (PLAT-3233)
+
+A blank line, a line of text or a missing separator line cuts a row off from its
+table, and the row is then in no result although the page still shows it. A reader
+that takes the rows of a section into a record SHALL report each such row at its
+line. A line is a **row outside every table** when no table that the reader takes
+holds it and one of these is true:
+
+- it begins with a pipe, or ends with one that is not escaped;
+- it splits at its pipes into as many cells, two or more, as the table above it
+  in the section, or as the first table when none is above it;
+- it holds a pipe and follows a line of the table without a blank line between,
+  where a Markdown renderer shows it as a row;
+- it holds a pipe and the next line is the separator line of a table.
+
+The marks of a block quote around the line are not part of it, so a quoted row
+counts. Indentation is no exception, because an indented table is read as a table.
+These lines are none: a line of a fenced code block, also of one in a list item or
+a block quote; the text of an HTML comment; a heading; a separator line; a line of
+blank cells; an item of a bullet list whose text does not begin with a pipe. Except for a pipe that begins the line, a pipe in a code span or behind a
+backslash is text. A sentence that names a choice such as `` `a | b` `` is thus no
+row. Line endings, LF or CRLF, make no difference.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -98,6 +123,7 @@ table states something that is then in no result.
 | FR-010-AC-10 | (CR-008) `line` of a block in a document with CRLF line endings, and in one with a leading byte-order mark, equals the 1-based position of its opening fence line in the file text, with and without frontmatter. | Test |
 | FR-010-AC-11 | (CR-008) A fence left open inside a list item ends the block at the first non-blank line indented less than the item's content column (the block keeps the lines before it, and `section` follows later headings); a lazy continuation line keeps the item open. | Test |
 | FR-010-AC-12 | (PLAT-2873) The tables of a section are those of every section with the heading, in document order: a second table after a sentence, a table under a deeper heading and a table of a second section with the same heading are given with the line of each row. A table in a fenced code block, and one under the next heading of the same level, are not. | Test |
+| FR-010-AC-13 | (PLAT-3233) A row is outside every table after a blank line, a line of text, a comment line or a subheading, without a leading pipe, in a block quote, and in a table without its separator line; each is given with its line, for LF and CRLF alike. A pipe in a fenced code block (also in a list item or block quote), an HTML comment, a code span, an escaped pipe, a heading and a sentence with another number of cells than the table yield none. | Test |
 
 ## Dependencies
 
