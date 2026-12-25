@@ -1101,7 +1101,12 @@ fn mint_arrow_const_declarators(
             continue;
         };
         let anchor = stmt_anchor(place);
-        let mut symbol = scope.symbol_at(anchor, scope.qualify(name), SymbolKind::Function, false);
+        let mut symbol = scope.symbol_at(
+            anchor,
+            scope.qualify(name),
+            SymbolKind::Function,
+            Run::Always,
+        );
         symbol.attributes = candidates;
         symbol.position = Some(TraceMarkerSyntax::TypescriptWrapper);
         out.push(symbol);

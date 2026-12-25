@@ -311,22 +311,20 @@ impl<'a> Walk<'a> {
     #[implements("FR-051-AC-27")]
     fn decorator_run(&self, node: Node) -> Run {
         let Ok(text) = node.utf8_text(self.source.as_bytes()) else {
-            return false;
+            return Run::Always;
         };
         let text = text.trim_start_matches('@').trim();
         let head = text.split('(').next().unwrap_or(text).trim();
-        if matches!(head, "pytest.mark.skip" | "unittest.skip") {
-            return true;
+        let skips = matches!(head, "pytest.mark.skip" | "unittest.skip")
+            || self.unittest.skip_names.contains(head)
+            || head
+                .strip_suffix(".skip")
+                .is_some_and(|module| self.unittest.modules.contains(module));
+        if skips {
+            Run::Never
+        } else {
+            conditional_run(text)
         }
-        if self.unittest.skip_names.contains(head) {
-            return true;
-        }
-        if let Some(module) = head.strip_suffix(".skip") {
-            if self.unittest.modules.contains(module) {
-                return true;
-            }
-        }
-        false
     }
 
     /// Mint a [`RawSymbol`] for each declaration below the module node `root`,

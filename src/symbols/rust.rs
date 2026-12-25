@@ -2273,19 +2273,22 @@ mod tests {
     #[test]
     fn tc1939_ignore_attribute_marks_the_symbol_ignored() {
         let before = parse("#[ignore]\n#[test]\nfn t() {\n}\n").expect("valid");
-        assert!(before[0].ignored, "#[ignore] before #[test]");
+        assert!(before[0].run == Run::Never, "#[ignore] before #[test]");
 
         let after = parse("#[test]\n#[ignore]\nfn t() {\n}\n").expect("valid");
-        assert!(after[0].ignored, "#[ignore] after #[test]");
+        assert!(after[0].run == Run::Never, "#[ignore] after #[test]");
 
         let reasoned = parse("#[test]\n#[ignore = \"flaky\"]\nfn t() {\n}\n").expect("valid");
-        assert!(reasoned[0].ignored, "#[ignore] with a reason string");
+        assert!(
+            reasoned[0].run == Run::Never,
+            "#[ignore] with a reason string"
+        );
 
         let conditional =
             parse("#[test]\n#[cfg_attr(target_os = \"windows\", ignore)]\nfn t() {\n}\n")
                 .expect("valid");
         assert!(
-            !conditional[0].ignored && conditional[0].gated,
+            conditional[0].run == Run::Gated,
             "a conditional ignore gates the test rather than ignoring it"
         );
     }
@@ -2321,11 +2324,11 @@ mod tests {
         let never_panics = by_name("never_panics");
         assert_eq!(never_panics.kind, SymbolKind::TestFunction);
         assert!(
-            never_panics.ignored,
+            never_panics.run == Run::Never,
             "an ignored proptest test stays ignored"
         );
         assert!(
-            !by_name("tiers_compose").ignored,
+            by_name("tiers_compose").run == Run::Always,
             "a sibling proptest test without #[ignore] is a control"
         );
     }
@@ -2355,7 +2358,10 @@ mod tests {
                 .find(|s| s.qualified_name == name)
                 .unwrap_or_else(|| panic!("no symbol {name}: {symbols:?}"));
             assert_eq!(symbol.kind, SymbolKind::Function, "{name}");
-            assert!(!symbol.ignored, "{name} is not a test, so not ignored");
+            assert!(
+                symbol.run == Run::Always,
+                "{name} is not a test, so not ignored"
+            );
         }
     }
 }

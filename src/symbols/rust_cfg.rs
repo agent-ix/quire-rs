@@ -74,18 +74,20 @@ fn evaluate(predicate: &str, depth: usize) -> Option<bool> {
     };
     let mut values = arguments.iter().map(|p| evaluate(p, depth + 1));
     match name {
-        "all" => values.try_fold(true, |all, value| match value {
-            Some(false) => Err(()),
-            Some(true) => Ok(all),
-            None => Ok(false),
-        })
-        .map_or(Some(false), |all| all.then_some(true)),
-        "any" => values.try_fold(false, |unknown, value| match value {
-            Some(true) => Err(()),
-            Some(false) => Ok(unknown),
-            None => Ok(true),
-        })
-        .map_or(Some(true), |unknown| (!unknown).then_some(false)),
+        "all" => values
+            .try_fold(true, |all, value| match value {
+                Some(false) => Err(()),
+                Some(true) => Ok(all),
+                None => Ok(false),
+            })
+            .map_or(Some(false), |all| all.then_some(true)),
+        "any" => values
+            .try_fold(false, |unknown, value| match value {
+                Some(true) => Err(()),
+                Some(false) => Ok(unknown),
+                None => Ok(true),
+            })
+            .map_or(Some(true), |unknown| (!unknown).then_some(false)),
         "not" if arguments.len() == 1 => values.next().flatten().map(|value| !value),
         _ => None,
     }
@@ -95,9 +97,7 @@ fn evaluate(predicate: &str, depth: usize) -> Option<bool> {
 /// name up to a `=`, with no arguments.
 fn split_meta(meta: &str) -> (&str, Option<Vec<&str>>) {
     let meta = meta.trim();
-    let call = meta
-        .strip_suffix(')')
-        .and_then(|rest| rest.split_once('('));
+    let call = meta.strip_suffix(')').and_then(|rest| rest.split_once('('));
     match call {
         Some((name, inner)) if !name.contains(['=', '"']) => {
             (name.trim(), Some(split_arguments(inner)))

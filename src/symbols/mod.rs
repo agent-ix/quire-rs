@@ -83,6 +83,8 @@ mod macro_names;
 mod modules;
 #[cfg(feature = "python-symbols")]
 pub mod python;
+#[cfg(feature = "rust-symbols")]
+mod rust_cfg;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 pub(crate) mod unity_fixture;
 // Gated by `rust-symbols` (on by default; off under `wasm` — see that
