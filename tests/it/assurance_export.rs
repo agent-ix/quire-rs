@@ -126,6 +126,7 @@ impl Fixture {
                 column: evidence.column,
                 kind: evidence.kind,
                 ignored: evidence.ignored,
+                gated: evidence.gated,
             }],
             implements: vec![ImplementsRelation {
                 symbol_id: production.id.clone(),
