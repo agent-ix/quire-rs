@@ -1,0 +1,7 @@
+
+class ATests
+{
+    [Test]
+    [Trace("FR-001-AC-1")]
+    public void Adds() { Assert.AreEqual(2, 1 + 1); }
+}

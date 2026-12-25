@@ -49,6 +49,7 @@ relationships:
 - `.github/workflows/fuzz.yml` runs the targets of its own matrix for 5 minutes each. It starts only when a person dispatches it.
 - Every run, local or hosted, passes `-timeout=5 -malloc_limit_mb=100`: an input that takes longer than 5 seconds and a single allocation above 100 MB are failures.
 - A target with a structured input format keeps at least one healthy input under `fuzz/corpus/<target>/`, so a campaign starts from an accepted input.
+- A run that is cited as evidence is recorded in [INS-001](../evidence/inspections.md) with the targets, the date and time, the commit and the result.
 - A discovered crash MUST be filed as an issue with the reproducer corpus.
 - Fuzzing is NOT a pre-merge gate (too slow); discovered crashes are P0 bugs to fix.
 
@@ -66,10 +67,14 @@ Parser, schema loader, and DSL evaluator all consume input that may be hostile o
 > each row names the property it checks. The rule that fuzzing runs before each
 > release is removed: nothing enforced it, and the last five hosted runs failed.
 
+> **CR note (2026-12-24, PLAT-2598):** AC-2 and the crash metric no longer name
+> the canonical baseline runner: whether a target crashes is not a timing
+> measurement.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | NFR-011-AC-1 | `fuzz/fuzz_targets/` contains the targets listed above, each built by `cargo +nightly fuzz`. | Inspection |
-| NFR-011-AC-2 | Each target runs cleanly for 60 seconds on the canonical baseline runner without producing a crash. | Fuzzing (`cargo-fuzz`) |
+| NFR-011-AC-2 | Each target runs cleanly for 60 seconds without producing a crash. | Fuzzing (`cargo-fuzz`) |
 | NFR-011-AC-3 | `make fuzz` takes its targets from `cargo fuzz list`, runs each for 60 seconds, and fails when a target fails or none is listed. | Demonstration |
 | NFR-011-AC-4 | A documented crash reproducer (when discovered) is committed under `fuzz/corpus/<target>/` with a regression test under `tests/regression/`. | Demonstration |
 | NFR-011-AC-5 | `.github/workflows/fuzz.yml` starts by manual dispatch only, and its matrix names the targets listed above. | Inspection |
@@ -79,7 +84,7 @@ Parser, schema loader, and DSL evaluator all consume input that may be hostile o
 | Metric | Target | Threshold | Method |
 |--------|--------|-----------|--------|
 | Listed `cargo-fuzz` targets that are absent or do not build | 0 | 0 | Inspection (`fuzz/fuzz_targets/`) |
-| Crashes per target in 60s smoke run (canonical runner) | 0 | 0 | fuzzing (cargo-fuzz) |
+| Crashes per target in 60s smoke run | 0 | 0 | fuzzing (cargo-fuzz) |
 | Discovered crash committed as reproducer + regression test | Pass | Pass | Inspection |
 
 ## Verification
