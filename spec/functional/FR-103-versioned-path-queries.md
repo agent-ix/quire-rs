@@ -170,7 +170,11 @@ without a frontmatter block that stands in a record folder. A record folder is
 the directory `spec` of the member, everything below it included, and every
 directory that holds a loaded document whose `object` or `type` names a loaded
 archetype, with the directories below it; the member root counts only for the
-files that stand in it. A file named `README.md` that has text is not a record.
+files that stand in it. The member is what stands at or below the walk root, so
+these directories are read from there, whatever stands above it; a walk root
+called `spec` is itself the directory `spec`, as is one that the path from the
+repository root places below `spec`. When no document of the member was loaded,
+any directory called `spec` in the path counts. A file named `README.md` that has text is not a record.
 Prose elsewhere stays outside the corpus. Each
 emits one `partial_source` with the path in `reference`, in place of the one
 without a `reference`. The path of an unread input is relative to the member's
