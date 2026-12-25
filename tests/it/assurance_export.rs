@@ -362,6 +362,7 @@ traceability:
             column: test_symbol.column,
             kind: test_symbol.kind,
             ignored: false,
+            gated: false,
         }],
         ..SymbolGraph::default()
     };

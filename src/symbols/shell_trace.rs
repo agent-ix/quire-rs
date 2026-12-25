@@ -149,6 +149,7 @@ impl<'m> ShellBinder<'m> {
                             column: symbol.column,
                             kind: symbol.kind,
                             ignored: symbol.ignored,
+                            gated: symbol.gated,
                         });
                     }
                 }

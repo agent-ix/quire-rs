@@ -80,6 +80,7 @@ pub(crate) mod java;
 pub(crate) mod macro_marks;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
 mod macro_names;
+mod modules;
 #[cfg(feature = "python-symbols")]
 pub mod python;
 #[cfg(any(feature = "c-symbols", feature = "cpp-symbols"))]
@@ -111,6 +112,7 @@ use ix_trace_rs::implements;
 
 use crate::corpus::{UnreadInput, UnreadReason};
 use crate::traceability::{SourceLanguage, TraceMarkerSyntax};
+use modules::ModuleDeclaration;
 
 /// What a symbol is. `kind` is part of the identity: a `Container` named `Foo`
 /// and a function named `Foo` in the same file are different symbols.
@@ -261,6 +263,9 @@ pub struct Symbol {
     /// need not be unique (FR-051-AC-21). `false` for a kind the forms never
     /// mark (`Function`, `Benchmark`, `FuzzTarget`).
     pub ignored: bool,
+    /// Whether a form lets it run under some condition only (FR-051-AC-27).
+    /// Never set beside `ignored`.
+    pub gated: bool,
 }
 
 impl Symbol {
@@ -480,7 +485,7 @@ pub(crate) struct RawSymbol {
     pub container: Option<String>,
     pub tag_comments: Vec<SourceAttribute>,
     pub body_calls: Vec<SourceAttribute>,
-    pub ignored: bool,
+    pub run: Run,
 }
 
 /// The language an extension binds to, or `None` for a file the extractor
@@ -857,6 +862,7 @@ fn read_pending(
     mut out: SymbolExtraction,
 ) -> SymbolExtraction {
     pending.sort();
+    let mut declarations = Vec::new();
     for (rel, entry) in pending {
         match entry {
             Pending::Symlink => out.diagnostics.push(SymbolDiagnostic {
@@ -872,7 +878,10 @@ fn read_pending(
                 out.lean_source_paths.insert(rel);
             }
             Pending::Source(language, abs) => match std::fs::read_to_string(&abs) {
-                Ok(source) => out.extend_with_file(&rel, language, source),
+                Ok(source) => {
+                    let modules = out.extend_with_file(&rel, language, source);
+                    declarations.extend(modules.into_iter().map(|module| (rel.clone(), module)));
+                }
                 Err(e) => out.diagnostics.push(SymbolDiagnostic {
                     path: rel,
                     reason: format!("unreadable: {e}"),
@@ -882,6 +891,8 @@ fn read_pending(
             },
         }
     }
+    let files = out.files.iter().map(|file| file.path.as_str()).collect();
+    modules::apply(&mut out.symbols, &files, &declarations);
     out
 }
 
@@ -937,7 +948,12 @@ impl SymbolExtraction {
         "FR-051-AC-81",
         "FR-051-AC-95"
     )]
-    fn extend_with_file(&mut self, path: &str, language: SourceLanguage, source: String) {
+    fn extend_with_file(
+        &mut self,
+        path: &str,
+        language: SourceLanguage,
+        source: String,
+    ) -> Vec<ModuleDeclaration> {
         if let Some(cause) = generated_javascript(Path::new(path), &source) {
             self.diagnostics.push(SymbolDiagnostic {
                 path: path.to_string(),
@@ -945,7 +961,7 @@ impl SymbolExtraction {
                 severity: DiagnosticSeverity::Warning,
                 unread: Some(UnreadReason::SourceKindNotRead),
             });
-            return;
+            return Vec::new();
         }
         // FR-051-AC-29: a build without the language's adapter cannot measure
         // the file. That is a fact about the binary, not about this file, so
@@ -981,6 +997,8 @@ impl SymbolExtraction {
         #[cfg_attr(not(feature = "c-symbols"), allow(unused_mut))]
         let mut language = language;
         let mut unbalanced_braces = false;
+        #[cfg_attr(not(feature = "rust-symbols"), allow(unused_mut))]
+        let mut modules = Vec::new();
         let parsed: Option<Result<Vec<RawSymbol>, String>> = match language {
             SourceLanguage::Qsl => {
                 let scanned = qsl::scan(&source);
@@ -999,7 +1017,12 @@ impl SymbolExtraction {
                 Some(Ok(scanned.symbols))
             }
             #[cfg(feature = "rust-symbols")]
-            SourceLanguage::Rust => Some(rust::parse(&source)),
+            SourceLanguage::Rust => {
+                Some(rust::parse_with_modules(&source).map(|(symbols, found)| {
+                    modules = found;
+                    symbols
+                }))
+            }
             #[cfg(not(feature = "rust-symbols"))]
             SourceLanguage::Rust => {
                 self.record_unavailable(language);
@@ -1098,7 +1121,9 @@ impl SymbolExtraction {
                 None
             }
         };
-        let Some(parsed) = parsed else { return };
+        let Some(parsed) = parsed else {
+            return Vec::new();
+        };
         let raw = match parsed {
             Ok(raw) => raw,
             Err(reason) => {
@@ -1108,7 +1133,7 @@ impl SymbolExtraction {
                     severity: DiagnosticSeverity::Error,
                     unread: Some(UnreadReason::Unparseable),
                 });
-                return;
+                return Vec::new();
             }
         };
         // FR-051-AC-67, AC-69: the rest of the file is read, so this is a warning.
@@ -1139,7 +1164,8 @@ impl SymbolExtraction {
                 container: r.container,
                 tag_comments: r.tag_comments,
                 body_calls: r.body_calls,
-                ignored: r.ignored,
+                ignored: r.run == Run::Never,
+                gated: r.run == Run::Gated,
             });
         }
         self.diagnostics
@@ -1158,6 +1184,7 @@ impl SymbolExtraction {
             unbalanced_braces,
         });
         self.files.sort_by(|a, b| a.path.cmp(&b.path));
+        modules
     }
 }
 

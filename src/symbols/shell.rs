@@ -35,7 +35,7 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, MAX_SCOPES};
-use super::{steps, RawSymbol, SourceAttribute, SymbolKind};
+use super::{steps, RawSymbol, Run, SourceAttribute, SymbolKind};
 
 /// What one `.sh` file yields.
 pub(crate) struct Parsed {
@@ -95,7 +95,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
         container: None,
         tag_comments: header,
         body_calls: Vec::new(),
-        ignored: false,
+        run: Run::Always,
     }];
     for function in functions {
         let block = block_above(&comments, function.line);
@@ -111,7 +111,7 @@ pub(crate) fn parse(source: &str) -> Result<Parsed, String> {
             container: function.container,
             tag_comments: block,
             body_calls: Vec::new(),
-            ignored: false,
+            run: Run::Always,
         });
     }
     Ok(Parsed {

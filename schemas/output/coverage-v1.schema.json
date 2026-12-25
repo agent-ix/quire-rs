@@ -529,6 +529,7 @@
         "language",
         "candidates",
         "tagged",
+        "gated",
         "bound",
         "forms"
       ],
@@ -1284,6 +1285,10 @@
         "ignored": {
           "type": "boolean",
           "description": "FR-051-AC-27. Serialized only when true."
+        },
+        "gated": {
+          "type": "boolean",
+          "description": "FR-051-AC-27: runs under some condition only. Serialized only when true."
         }
       }
     },
@@ -1293,6 +1298,7 @@
         "qualified-record",
         "retired",
         "tagged",
+        "gated",
         "untagged",
         "tagged-by-ignored-test",
         "method-without-symbol",
@@ -1555,7 +1561,7 @@
         },
         "reason": {
           "type": "string",
-          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter` or `unknown-type`, and `unparseable` or `source-kind-not-read` for a source file. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
+          "description": "Stable machine token: `unreadable`, `unreadable-directory`, `malformed-frontmatter`, `no-frontmatter`, `unknown-type` or `criteria-not-read`, and `unparseable` or `source-kind-not-read` for a source file. Deliberately NOT an enum, so an older schema reads a payload with a newer reason."
         },
         "message": {
           "type": "string",

@@ -907,6 +907,9 @@ pub struct CoverageMatrixBinder {
     /// `true`, matching the symbol-table record and `VerifiesRelation`.
     #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
     pub ignored: bool,
+    /// Whether it runs under some condition only (FR-051-AC-27).
+    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
+    pub gated: bool,
 }
 
 /// A `coverage_matrix` criterion's computed static status (CR-187,
@@ -918,8 +921,10 @@ pub enum CoverageMatrixStatus {
     QualifiedRecord,
     /// The criterion's own declaration is explicitly retired.
     Retired,
-    /// One or more binders, at least one not ignored.
+    /// One or more binders, at least one that neither is ignored nor gated.
     Tagged,
+    /// Backed only by tests that run under some condition (FR-051-AC-27).
+    Gated,
     /// Zero binders.
     Untagged,
     /// One or more binders, every one marked ignored (FR-051-AC-27).
@@ -1120,7 +1125,11 @@ fn compute_inner(
     // FR-090: the vocabulary of each carried field lives in the same schemas.
     report.carried_vocabulary = crate::corpus::field_rules::carried_vocabulary(registry).values;
     // FR-050-AC-80: a document that was not read is in none of the counts.
-    report.unread_documents = spec.unread_documents(Some(registry), &[root]);
+    // FR-050-AC-88: beside them, the ones whose criteria were not read.
+    let mut unread = spec.unread_documents(Some(registry), &[root]);
+    unread.append(&mut report.unread_documents);
+    unread.sort_by(|a, b| (&a.repo, &a.path).cmp(&(&b.repo, &b.path)));
+    report.unread_documents = unread;
     // FR-063: last, because a metric describes a number the steps above
     // finished computing — `criteria` in particular is set here rather than in
     // `reconcile`.

@@ -648,7 +648,9 @@ fn standing_of(member: &RelationReportMember<'_>) -> BTreeMap<String, Criteria> 
             match criterion.status {
                 CoverageMatrixStatus::Retired => {}
                 CoverageMatrixStatus::MethodWithoutSymbol => counts.not_measured += 1,
-                CoverageMatrixStatus::Tagged | CoverageMatrixStatus::QualifiedRecord => {
+                CoverageMatrixStatus::Tagged
+                | CoverageMatrixStatus::Gated
+                | CoverageMatrixStatus::QualifiedRecord => {
                     counts.backed += 1;
                 }
                 CoverageMatrixStatus::Untagged

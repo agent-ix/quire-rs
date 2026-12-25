@@ -134,8 +134,10 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
+use super::modules::ModuleDeclaration;
+use super::rust_cfg::{attribute_run, path_value};
 use super::{
-    annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol,
+    annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol, Run,
     SymbolKind,
 };
 
@@ -165,6 +167,14 @@ const TEST_ATTRIBUTES: [&str; 3] = ["test", "rstest", "wasm_bindgen_test"];
 /// function itself — the false-positive whole-file rejection this port
 /// exists to end.
 pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
+    parse_with_modules(source).map(|(symbols, _)| symbols)
+}
+
+/// [`parse`], with the file's `mod name;` declarations.
+#[implements("FR-051-AC-113")]
+pub(crate) fn parse_with_modules(
+    source: &str,
+) -> Result<(Vec<RawSymbol>, Vec<ModuleDeclaration>), String> {
     // The file identifier `quire-code-parse` attributes a diagnostic to is
     // unused here: `mod.rs`'s `SymbolDiagnostic.path` already carries the
     // real repo-relative path (this adapter's `parse(source: &str)` contract
@@ -186,11 +196,13 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
     // names (CR-061).
     let mut registered_benches: Vec<String> = Vec::new();
 
+    let mut modules = Vec::new();
     walk(
         parsed.root_node(),
         source,
         &mut out,
         &mut registered_benches,
+        &mut modules,
     )?;
 
     // At most one per file: a second `fuzz_target!` would mint a second
@@ -213,8 +225,14 @@ pub(crate) fn parse(source: &str) -> Result<Vec<RawSymbol>, String> {
             symbol.kind = SymbolKind::Benchmark;
         }
     }
+    // FR-051-AC-27: only a test carries a run state.
+    for symbol in out.iter_mut() {
+        if matches!(symbol.kind, SymbolKind::Function | SymbolKind::Container) {
+            symbol.run = Run::Always;
+        }
+    }
 
-    Ok(out)
+    Ok((out, modules))
 }
 
 /// The innermost *container* scope around a place in the file.
@@ -224,6 +242,10 @@ struct Scope {
     name: Option<Rc<str>>,
     /// The number of declarations around the place that open a scope.
     depth: usize,
+    /// Whether the items here run, from every enclosing `cfg`.
+    run: Run,
+    /// The inline modules around the place, outermost first.
+    modules: Rc<Vec<String>>,
 }
 
 impl Scope {
@@ -241,6 +263,8 @@ impl Scope {
         Ok(Self {
             name: name.map(Rc::from).or_else(|| self.name.clone()),
             depth: self.depth + 1,
+            run: self.run,
+            modules: self.modules.clone(),
         })
     }
 }
@@ -262,6 +286,105 @@ fn descend_scopes<'t>(
     outcome
 }
 
+/// The text of an `attribute_item` or `inner_attribute_item`, without `#[`
+/// and `]`.
+fn attribute_text<'a>(item: Node<'_>, source: &'a str) -> Option<&'a str> {
+    item.child_by_field_name("attribute")
+        .or_else(|| item.named_child(0))?
+        .utf8_text(source.as_bytes())
+        .ok()
+}
+
+/// What the outer attributes of the declaration at `place` say. An attribute
+/// belongs to the next item across blank lines and comments (FR-051-AC-113).
+#[implements("FR-051-AC-113")]
+fn outer_run(place: Place<'_, '_>, source: &str, is_test: bool) -> Run {
+    place
+        .before()
+        .iter()
+        .rev()
+        .take_while(|node| is_annotation_node(**node))
+        .filter(|node| node.kind() == "attribute_item")
+        .filter_map(|node| attribute_text(*node, source))
+        .map(|attribute| attribute_run(attribute, is_test))
+        .max()
+        .unwrap_or_default()
+}
+
+/// What the inner attributes (`#![...]`) of `body` say about all it holds.
+#[implements("FR-051-AC-113")]
+fn inner_run(body: Node, source: &str) -> Run {
+    let mut cursor = body.walk();
+    let run = body
+        .named_children(&mut cursor)
+        .filter(|node| node.kind() == "inner_attribute_item")
+        .filter_map(|node| attribute_text(node, source))
+        .map(|attribute| attribute_run(attribute, false))
+        .max()
+        .unwrap_or_default();
+    run
+}
+
+/// What the outer attributes of the `proptest!` test whose `fn` token is
+/// `children[fn_idx]` say.
+fn proptest_run(children: &[Node], fn_idx: usize, source: &str) -> Run {
+    let (mut run, mut j) = (Run::Always, fn_idx);
+    while j > 0 {
+        let prev = children[j - 1];
+        match prev.kind() {
+            "line_comment" | "block_comment" => j -= 1,
+            "token_tree" if j >= 2 && children[j - 2].kind() == "#" => {
+                let inside = node_text(prev, source)
+                    .strip_prefix('[')
+                    .and_then(|text| text.strip_suffix(']'));
+                if let Some(attribute) = inside {
+                    run = run.max(attribute_run(attribute, true));
+                }
+                j -= 2;
+            }
+            _ => break,
+        }
+    }
+    run
+}
+
+/// What the outer attributes before the top-level `statement` say.
+fn statement_run(statement: Node, source: &str) -> Run {
+    std::iter::successors(statement.prev_named_sibling(), |node| {
+        node.prev_named_sibling()
+    })
+    .take_while(|node| is_annotation_node(*node))
+    .filter(|node| node.kind() == "attribute_item")
+    .filter_map(|node| attribute_text(node, source))
+    .map(|attribute| attribute_run(attribute, false))
+    .max()
+    .unwrap_or_default()
+}
+
+/// The `mod name;` declaration at `place`, which stands in `scope`.
+#[implements("FR-051-AC-113")]
+fn module_declaration(
+    place: Place<'_, '_>,
+    source: &str,
+    scope: &Scope,
+    name: String,
+) -> ModuleDeclaration {
+    let path = place
+        .before()
+        .iter()
+        .rev()
+        .take_while(|node| is_annotation_node(**node))
+        .filter_map(|node| attribute_text(*node, source))
+        .find_map(path_value)
+        .map(str::to_owned);
+    ModuleDeclaration {
+        inline: scope.modules.to_vec(),
+        name,
+        path,
+        run: scope.run,
+    }
+}
+
 /// Mint a [`RawSymbol`] for each declaration below `root`, every nested one
 /// included — `fn`/`mod`/`impl` bodies, and anywhere else a Rust item can
 /// legally appear (an `if`, a `match` arm, a block), the same set the old
@@ -276,8 +399,13 @@ fn walk(
     source: &str,
     out: &mut Vec<RawSymbol>,
     registered_benches: &mut Vec<String>,
+    modules: &mut Vec<ModuleDeclaration>,
 ) -> Result<(), String> {
-    descend_scopes(root, Scope::default(), |place, scope| {
+    let root_scope = Scope {
+        run: inner_run(root, source),
+        ..Scope::default()
+    };
+    descend_scopes(root, root_scope, |place, outer| {
         let node = place.node();
         let inside = match node.kind() {
             "function_item" | "function_signature_item" => {
@@ -296,7 +424,17 @@ fn walk(
                 if let Some(qualified) = &name {
                     out.push(container_symbol(place, source, qualified.clone(), scope));
                 }
-                scope.inside(name, node)?
+                let mut inside = scope.inside(name, node)?;
+                if let Some(module) =
+                    field_text(node, "name", source).filter(|_| node.kind() == "mod_item")
+                {
+                    if node.child_by_field_name("body").is_some() {
+                        Rc::make_mut(&mut inside.modules).push(module);
+                    } else {
+                        modules.push(module_declaration(place, source, scope, module));
+                    }
+                }
+                inside
             }
             "struct_item" | "enum_item" => {
                 if let Some(name) = field_text(node, "name", source) {
@@ -432,7 +570,7 @@ fn container_symbol(
         container: scope.name(),
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
-        ignored: false,
+        run: Run::Always,
     }
 }
 
@@ -461,13 +599,12 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     } else {
         SymbolKind::Function
     };
-    // `#[ignore]`, with or without a reason string, before or after
-    // `#[test]` — `has_attribute` already walks every sibling in the leading
-    // annotation run, not only the one immediately above the declaration
-    // (CR-187, FR-051-AC-27). `#[cfg_attr(..., ignore)]`'s outer path is
-    // `cfg_attr`, not `ignore`, so the conditional form is excluded for free:
-    // this reads only the attribute's own top-level path, never its args.
-    let ignored = is_test && has_attribute(place, source, "ignore");
+    // FR-051-AC-27: what its own attributes, its inner ones and every
+    // enclosing item say.
+    let run = scope.run.max(outer_run(place, source, is_test)).max(
+        node.child_by_field_name("body")
+            .map_or(Run::Always, |body| inner_run(body, source)),
+    );
     let leading_line = leading_span(place, is_annotation_node);
     Some(RawSymbol {
         attributes: declaration_attributes(place, source),
@@ -481,7 +618,7 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
         container: scope.name(),
         tag_comments: annotation_comments(source, place.before(), leading_line),
         body_calls: Vec::new(),
-        ignored,
+        run,
     })
 }
 
@@ -791,8 +928,7 @@ fn scan_token_tree_for_fns(
             return Ok(Below::All(scope.clone()));
         };
         let qualified_name = qualify(scope, node_text(name, source));
-        let (leading_line, is_test, is_ignored) =
-            flat_leading_span_and_test(siblings, fn_at, source);
+        let (leading_line, is_test) = flat_leading_span_and_test(siblings, fn_at, source);
         let keyword = siblings[fn_at].start_position();
         // Only a test reads them: an attribute in a macro body implements
         // nothing (FR-062).
@@ -815,13 +951,9 @@ fn scan_token_tree_for_fns(
             leading_line,
             end_line: node.end_position().row + 1,
             container: scope.name(),
-            // FR-051-AC-27: `#[ignore]` on any
-            // function AC-3 classifies as a test, including a
-            // `proptest!`-declared one — gated on `is_test`, matching
-            // the real-`function_item` path's own rule.
             tag_comments,
             body_calls: Vec::new(),
-            ignored: is_test && is_ignored,
+            run: scope.run.max(proptest_run(siblings, fn_at, source)),
         });
         // The identical PLAT-845 rule as in `walk`: a matched `fn` is a
         // container for its own body too, so a helper nested inside a
@@ -856,14 +988,9 @@ fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
 /// above a `#[test] fn`, truncating `leading_line` there instead of reaching
 /// past it, the same class of defect PLAT-69/PLAT-846 fixed for a real
 /// `attribute_item`/`inner_attribute_item` node).
-fn flat_leading_span_and_test(
-    children: &[Node],
-    fn_idx: usize,
-    source: &str,
-) -> (usize, bool, bool) {
+fn flat_leading_span_and_test(children: &[Node], fn_idx: usize, source: &str) -> (usize, bool) {
     let mut boundary_row = children[fn_idx].start_position().row;
     let mut is_test = false;
-    let mut is_ignored = false;
     let mut j = fn_idx;
     loop {
         if j == 0 {
@@ -893,9 +1020,6 @@ fn flat_leading_span_and_test(
                 {
                     is_test = true;
                 }
-                if attribute_path_is(prev, source, "ignore") {
-                    is_ignored = true;
-                }
                 boundary_row = children[j - 3].start_position().row;
                 j -= 3;
             }
@@ -910,16 +1034,13 @@ fn flat_leading_span_and_test(
                 {
                     is_test = true;
                 }
-                if attribute_path_is(prev, source, "ignore") {
-                    is_ignored = true;
-                }
                 boundary_row = children[j - 2].start_position().row;
                 j -= 2;
             }
             _ => break,
         }
     }
-    (boundary_row + 1, is_test, is_ignored)
+    (boundary_row + 1, is_test)
 }
 
 /// The outer attributes and the annotation-block comments of the `proptest!`
@@ -1032,7 +1153,7 @@ fn fuzz_target(root: Node, source: &str) -> Option<RawSymbol> {
         end_line: span_node.end_position().row + 1,
         tag_comments,
         body_calls: Vec::new(),
-        ignored: false,
+        run: inner_run(root, source).max(statement_run(statement, source)),
         container: None,
     })
 }
@@ -2156,8 +2277,8 @@ mod tests {
             parse("#[test]\n#[cfg_attr(target_os = \"windows\", ignore)]\nfn t() {\n}\n")
                 .expect("valid");
         assert!(
-            !conditional[0].ignored,
-            "cfg_attr's conditional form is a control: its outer path is cfg_attr, not ignore"
+            !conditional[0].ignored && conditional[0].gated,
+            "a conditional ignore gates the test rather than ignoring it"
         );
     }
 

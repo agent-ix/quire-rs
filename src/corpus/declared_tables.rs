@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::spec::Spec;
+use super::unread::{UnreadInput, UnreadReason};
 use crate::ast::{QuireDocument, QuireSection};
 use crate::query::LocatedTable;
 use crate::registry::Registry;
@@ -434,6 +435,38 @@ impl ScanContext {
         if !self.diagnostics.contains(&entry) {
             self.diagnostics.push(entry);
         }
+    }
+
+    /// The documents whose criteria no minting scan could read: those a
+    /// target that an `obligations:` source reads selected, whose required
+    /// section, table or id column is missing.
+    #[implements("FR-050-AC-88")]
+    pub(crate) fn unread_criteria(&self, model: &TraceabilityModel) -> Vec<UnreadInput> {
+        let states_criteria = |name: &str| {
+            let mut sources = model.obligations.iter();
+            sources.any(|source| source.target.as_deref() == Some(name))
+        };
+        let mut unread = BTreeMap::new();
+        for (declaration, diagnostic) in &self.diagnostics {
+            let (ScanDiagnostic::SectionMatchesNothing { document, .. }
+            | ScanDiagnostic::SectionHoldsNoTable { document, .. }
+            | ScanDiagnostic::IdColumnMatchesNothing { document, .. }) = diagnostic
+            else {
+                continue;
+            };
+            if states_criteria(declaration) {
+                unread.entry(document).or_insert_with(|| UnreadInput {
+                    path: document.clone(),
+                    repo: None,
+                    reason: UnreadReason::CriteriaNotRead,
+                    message: format!(
+                        "its criteria were not read: {} by declaration '{declaration}'",
+                        scan_reason(diagnostic)
+                    ),
+                });
+            }
+        }
+        unread.into_values().collect()
     }
 
     /// The minting census so far. Read before [`Self::into_diagnostics`]

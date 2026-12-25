@@ -52,6 +52,9 @@ pub struct VerifiesRelation {
     /// Whether the verifying symbol is ignored (CR-187, FR-051-AC-27),
     /// copied straight from the binding [`Symbol::ignored`].
     pub ignored: bool,
+    /// Whether it runs under some condition only (FR-051-AC-27).
+    #[serde(default, skip_serializing_if = "crate::symbol_table::is_false")]
+    pub gated: bool,
 }
 
 /// One `implements` relation: a production symbol implements a requirement
@@ -2851,6 +2854,7 @@ fn bind_symbol(
                 column: symbol.column,
                 kind: symbol.kind,
                 ignored: symbol.ignored,
+                gated: symbol.gated,
             });
     }
 

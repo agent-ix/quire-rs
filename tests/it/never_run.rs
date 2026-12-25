@@ -1,0 +1,358 @@
+//! FR-050-AC-87/88, FR-051-AC-113: a test that never runs backs nothing, a
+//! gated test is reported as gated, and unread criteria are named.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use ix_trace_rs::trace;
+use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
+use quire_rs::symbols::{extract_file, extract_tree, trace, SourceLanguage};
+use quire_rs::{Registry, Spec};
+
+const HEADER: &str = "---\nid: FR-001\ntype: FR\ntitle: A requirement\n---\n\n";
+const TABLE: &str = "| ID | Criteria | Verification |\n|----|----------|--------------|\n\
+                     | FR-001-AC-1 | The system shall do it. | Test |\n";
+
+fn tmpdir(suffix: &str) -> PathBuf {
+    let mut path = std::env::temp_dir();
+    path.push(format!(
+        "quire-rs-never-run-{}-{suffix}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("mkdir");
+    path
+}
+
+fn write(path: &Path, body: &str) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, body).expect("write");
+}
+
+fn report(suffix: &str, fr_body: &str, sources: &[(&str, &str)]) -> CoverageReport {
+    let root = tmpdir(suffix);
+    let (scope, source) = (root.join("spec"), root.join("code"));
+    write(&scope.join("FR-001.md"), &format!("{HEADER}{fr_body}"));
+    fs::create_dir_all(&source).expect("mkdir");
+    for (path, body) in sources {
+        write(&source.join(path), body);
+    }
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let graph = trace::bind(
+        &extract_tree(&source),
+        registry.traceability().expect("model"),
+    );
+    compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute")
+}
+
+fn criteria(sources: &[(&str, &str)], suffix: &str) -> CoverageReport {
+    report(
+        suffix,
+        &format!("## Acceptance Criteria\n\n{TABLE}"),
+        sources,
+    )
+}
+
+fn status(report: &CoverageReport) -> CoverageMatrixStatus {
+    report.coverage_matrix[0].criteria[0].status
+}
+
+fn test_fn(name: &str, attributes: &str) -> String {
+    format!("#[trace(\"FR-001-AC-1\")]\n#[test]\n{attributes}fn {name}() {{}}\n")
+}
+
+#[trace("FR-050-AC-87", "FR-051-AC-113")]
+#[test]
+fn a_test_that_never_runs_backs_nothing() {
+    let cases: &[(&str, String)] = &[
+        ("ignore", test_fn("t", "#[ignore]\n")),
+        ("ignore-blank", test_fn("t", "#[ignore]\n\n")),
+        ("cfg-any", test_fn("t", "#[cfg(any())]\n")),
+        ("cfg-nested", test_fn("t", "#[cfg(all(unix, any()))]\n")),
+        ("cfg-not-test", test_fn("t", "#[cfg(not(test))]\n")),
+        ("cfg-false", test_fn("t", "#[cfg(false)]\n")),
+        (
+            "cfg-attr-ignore",
+            test_fn("t", "#[cfg_attr(all(), ignore)]\n"),
+        ),
+        (
+            "cfg-attr-cfg",
+            test_fn("t", "#[cfg_attr(test, cfg(any()))]\n"),
+        ),
+        (
+            "mod",
+            format!("#[cfg(any())]\nmod dead {{\n{}}}\n", test_fn("t", "")),
+        ),
+        (
+            "inner-mod",
+            format!("mod dead {{\n#![cfg(any())]\n{}}}\n", test_fn("t", "")),
+        ),
+        ("file", format!("#![cfg(any())]\n{}", test_fn("t", ""))),
+        (
+            "proptest",
+            "#[cfg(any())]\nproptest! {\n    #[trace(\"FR-001-AC-1\")]\n    #[test]\n    \
+             fn t(a in 0..1) {}\n}\n"
+                .to_string(),
+        ),
+    ];
+    for (name, source) in cases {
+        let report = criteria(&[("lib.rs", source)], name);
+        assert_eq!(report.totals.backed, 0, "{name}");
+        assert!(!report.unbacked_rows.is_empty(), "{name}");
+        assert_eq!(
+            status(&report),
+            CoverageMatrixStatus::TaggedByIgnoredTest,
+            "{name}"
+        );
+    }
+}
+
+#[trace("FR-050-AC-87", "FR-051-AC-113")]
+#[test]
+fn a_module_declaration_that_never_compiles_reaches_its_file() {
+    let dead = test_fn("t", "");
+    for (name, declaring, lib, path) in [
+        (
+            "file-mod",
+            "lib.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "dead.rs",
+        ),
+        (
+            "dir-mod",
+            "lib.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "dead/mod.rs",
+        ),
+        (
+            "path-attr",
+            "lib.rs",
+            "#[cfg(any())]\n#[path = \"other.rs\"]\nmod dead;\n",
+            "other.rs",
+        ),
+        (
+            "inline-parent",
+            "lib.rs",
+            "#[cfg(any())]\nmod outer {\n    mod dead;\n}\n",
+            "outer/dead.rs",
+        ),
+        (
+            "test-root",
+            "tests/main.rs",
+            "#[cfg(any())]\nmod dead;\n",
+            "tests/dead.rs",
+        ),
+    ] {
+        let report = criteria(&[(declaring, lib), (path, &dead)], name);
+        assert_eq!(report.totals.backed, 0, "{name}");
+    }
+    let transitive = criteria(
+        &[
+            ("lib.rs", "#[cfg(any())]\nmod a;\n"),
+            ("a.rs", "mod b;\n"),
+            ("a/b.rs", &dead),
+        ],
+        "transitive",
+    );
+    assert_eq!(transitive.totals.backed, 0);
+}
+
+#[trace("FR-050-AC-87", "FR-051-AC-113", "FR-050-AC-49")]
+#[test]
+fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
+    for (name, source) in [
+        ("feature", test_fn("t", "#[cfg(feature = \"x\")]\n")),
+        ("platform", test_fn("t", "#[cfg(unix)]\n")),
+        ("maybe-ignored", test_fn("t", "#[cfg_attr(miri, ignore)]\n")),
+        (
+            "gated-and-ignored-siblings",
+            test_fn("a", "#[ignore]\n") + &test_fn("b", "#[cfg(unix)]\n"),
+        ),
+    ] {
+        let report = criteria(&[("lib.rs", &source)], name);
+        assert_eq!(report.totals.backed, 1, "{name}");
+        assert_eq!(status(&report), CoverageMatrixStatus::Gated, "{name}");
+    }
+    for (name, source) in [
+        (
+            "mixed",
+            test_fn("a", "#[ignore]\n") + &test_fn("b", "#[cfg(unix)]\n") + &test_fn("c", ""),
+        ),
+        (
+            "cfg-test",
+            format!("#[cfg(test)]\nmod tests {{\n{}}}\n", test_fn("t", "")),
+        ),
+        (
+            "cfg-all-test",
+            test_fn("t", "#[cfg(all(test, not(any())))]\n"),
+        ),
+        (
+            "cfg-attr-never",
+            test_fn("t", "#[cfg_attr(any(), ignore)]\n"),
+        ),
+    ] {
+        let report = criteria(&[("lib.rs", &source)], name);
+        assert_eq!(status(&report), CoverageMatrixStatus::Tagged, "{name}");
+    }
+    let twice = criteria(
+        &[
+            (
+                "lib.rs",
+                "#[cfg(feature = \"x\")]\nmod a;\n#[cfg(not(feature = \"x\"))]\n\
+                 #[path = \"a.rs\"]\nmod b;\n#[path = \"a.rs\"]\nmod c;\n",
+            ),
+            ("a.rs", &test_fn("t", "")),
+        ],
+        "declared-twice",
+    );
+    assert_eq!(status(&twice), CoverageMatrixStatus::Tagged);
+}
+
+#[trace("FR-050-AC-88")]
+#[test]
+fn unread_criteria_are_named_and_refused() {
+    for (name, body) in [
+        ("misspelled", format!("## Acceptance Criterias\n\n{TABLE}")),
+        ("absent", "## Description\n\nIt does.\n".to_string()),
+        ("empty", "## Acceptance Criteria\n\n".to_string()),
+        (
+            "bullets",
+            "## Acceptance Criteria\n\n- FR-001-AC-1 it does\n".to_string(),
+        ),
+        (
+            "no-id-column",
+            format!(
+                "## Acceptance Criteria\n\n{}",
+                TABLE.replace("| ID |", "| Ident |")
+            ),
+        ),
+    ] {
+        let report = report(name, &body, &[]);
+        let unread: Vec<_> = report
+            .unread_documents
+            .iter()
+            .map(|unread| (unread.path.as_str(), unread.reason.as_str()))
+            .collect();
+        assert_eq!(unread, [("FR-001.md", "criteria-not-read")], "{name}");
+        assert!(report.require_all_read().is_err(), "{name}");
+    }
+    let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
+    assert!(control.unread_documents.is_empty());
+}
+
+fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {
+    extract_file(path, language, source)
+        .symbols
+        .into_iter()
+        .filter(|symbol| symbol.kind.as_str() == "test-function")
+        .map(|symbol| (symbol.qualified_name, symbol.ignored, symbol.gated))
+        .collect()
+}
+
+fn expect(states: Vec<(String, bool, bool)>, expected: &[(&str, bool, bool)]) {
+    for (name, ignored, gated) in expected {
+        let found = states
+            .iter()
+            .find(|(qualified, ..)| qualified.ends_with(name))
+            .unwrap_or_else(|| panic!("no symbol {name} in {states:?}"));
+        assert_eq!((found.1, found.2), (*ignored, *gated), "{name}");
+    }
+}
+
+#[cfg(feature = "python-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn python_skip_forms_are_ignored_or_gated() {
+    let source = "import pytest\n\n\
+        @pytest.mark.skipif(True, reason='x')\ndef test_never():\n    pass\n\n\
+        @pytest.mark.xfail(run=False)\ndef test_not_run():\n    pass\n\n\
+        @pytest.mark.skipif(sys.platform == 'win32', reason='x')\ndef test_maybe():\n    pass\n\n\
+        @pytest.mark.skipif(False, reason='x')\ndef test_always():\n    pass\n\n\
+        @pytest.mark.xfail\ndef test_xfail():\n    pass\n";
+    expect(
+        run_states("test_a.py", SourceLanguage::Python, source),
+        &[
+            ("test_never", true, false),
+            ("test_not_run", true, false),
+            ("test_maybe", false, true),
+            ("test_always", false, false),
+            ("test_xfail", false, false),
+        ],
+    );
+    let listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.skip]\n\
+                  def test_listed():\n    pass\n";
+    expect(
+        run_states("test_b.py", SourceLanguage::Python, listed),
+        &[("test_listed", true, false)],
+    );
+}
+
+#[cfg(feature = "typescript-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn typescript_skip_forms_are_ignored_or_gated() {
+    let source = "it.todo('todo', () => {});\ntest.fixme('fixme', () => {});\n\
+                  it.skipIf(ci)('skip-if', () => {});\ndescribe.runIf(ci)('s', () => { it('run-if', () => {}); });\n\
+                  it('plain', () => {});\n";
+    expect(
+        run_states("a.test.ts", SourceLanguage::TypeScript, source),
+        &[
+            ("todo", true, false),
+            ("fixme", true, false),
+            ("skip-if", false, true),
+            ("run-if", false, true),
+            ("plain", false, false),
+        ],
+    );
+}
+
+#[cfg(feature = "go-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_go_build_constraint_gates_its_file() {
+    let body = "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n";
+    expect(
+        run_states(
+            "a_test.go",
+            SourceLanguage::Go,
+            &format!("//go:build integration\n\n{body}"),
+        ),
+        &[("TestA", false, true)],
+    );
+    expect(
+        run_states("a_test.go", SourceLanguage::Go, body),
+        &[("TestA", false, false)],
+    );
+}
+
+#[cfg(feature = "java-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_java_conditional_annotation_gates() {
+    let source = "class A {\n  @Test\n  @EnabledOnOs(OS.LINUX)\n  void gated() {}\n  \
+                  @Test\n  void plain() {}\n}\n\
+                  @DisabledIfSystemProperty(named = \"a\", matches = \"b\")\nclass B {\n  \
+                  @Test\n  void inherited() {}\n}\n";
+    expect(
+        run_states("A.java", SourceLanguage::Java, source),
+        &[
+            ("gated", false, true),
+            ("plain", false, false),
+            ("inherited", false, true),
+        ],
+    );
+}
+
+#[cfg(feature = "csharp-symbols")]
+#[trace("FR-051-AC-27")]
+#[test]
+fn a_csharp_conditional_skip_gates() {
+    let source = "class A {\n  [Fact(Skip = \"x\", SkipWhen = nameof(Ci))]\n  \
+                  public void Gated() {}\n}\n";
+    expect(
+        run_states("A.cs", SourceLanguage::Csharp, source),
+        &[("Gated", false, true)],
+    );
+}

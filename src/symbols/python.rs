@@ -123,7 +123,9 @@ use quire_code_extraction::tree_sitter::Node;
 use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, Below, Place};
-use super::{annotation_comments, comment_node, leading_span, marker_node, RawSymbol, SymbolKind};
+use super::{
+    annotation_comments, comment_node, leading_span, marker_node, RawSymbol, Run, SymbolKind,
+};
 use crate::traceability::TraceMarkerSyntax;
 
 /// Parse `source` into raw symbols, or return a per-file reason to skip it.
@@ -164,7 +166,7 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
         container: None,
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
-        ignored: false,
+        run: Run::Always,
     }];
 
     // A module-level `pytestmark = pytest.mark.skip(...)` marks every test in
@@ -176,15 +178,17 @@ pub(crate) fn parse(path: &str, source: &str) -> Result<Vec<RawSymbol>, String> 
     // assignment to the module's `pytestmark`.
     let root = parsed.root_node();
     let mut cursor = root.walk();
-    let module_ignored = root
+    let module_run = root
         .named_children(&mut cursor)
-        .any(|statement| is_pytestmark_skip(statement, source));
+        .map(|statement| pytestmark_run(statement, source))
+        .max()
+        .unwrap_or_default();
 
-    let mut walker = Walk::new(&lines, source, &module, module_ignored);
+    let mut walker = Walk::new(&lines, source, &module, module_run);
     walker.walk(parsed.root_node());
     // The module's own synthetic symbol carries it too, for the same reason
     // a skipped class's own record does.
-    out[0].ignored = module_ignored;
+    out[0].run = module_run;
     out.extend(walker.out);
     Ok(out)
 }
@@ -198,7 +202,7 @@ struct ClassScope {
     /// whatever its own enclosing scope resolved to at the moment this class
     /// was entered (CR-187, FR-051-AC-27) — read directly off the real
     /// class-nesting stack, never by a post-hoc name lookup.
-    ignored: bool,
+    run: Run,
 }
 
 /// A class scope's flavour, decided once when the class is entered.
@@ -269,18 +273,18 @@ struct Walk<'a> {
     /// Whether a module-level `pytestmark = pytest.mark.skip(...)` assignment
     /// was found, resolved once before the walk starts (CR-187, FR-051-AC-27)
     /// — see `parse`'s own pre-pass.
-    module_ignored: bool,
+    module_run: Run,
 }
 
 impl<'a> Walk<'a> {
-    fn new(lines: &'a [&'a str], source: &'a str, module: &'a str, module_ignored: bool) -> Self {
+    fn new(lines: &'a [&'a str], source: &'a str, module: &'a str, module_run: Run) -> Self {
         Walk {
             lines,
             source,
             module,
             unittest: UnittestImports::default(),
             out: Vec::new(),
-            module_ignored,
+            module_run,
         }
     }
 
@@ -304,7 +308,8 @@ impl<'a> Walk<'a> {
     /// `@pytest.mark.skipif(cond)` and `@pytest.mark.xfail` share a prefix
     /// with `skip` but are a distinct decorator name, so an exact-head
     /// comparison (not a `starts_with`) is what tells them apart.
-    fn is_skip_decorator(&self, node: Node) -> bool {
+    #[implements("FR-051-AC-27")]
+    fn decorator_run(&self, node: Node) -> Run {
         let Ok(text) = node.utf8_text(self.source.as_bytes()) else {
             return false;
         };
@@ -399,15 +404,17 @@ impl<'a> Walk<'a> {
         // function marks it ignored (CR-187, FR-051-AC-27); `skipif`/`xfail`
         // are controls and never match this predicate.
         let decorated = (span_node.kind() == "decorated_definition").then_some(span_node);
-        let own_ignored = decorated
+        let own_run = decorated
             .map(decorators_of)
             .unwrap_or_default()
             .iter()
-            .any(|d| self.is_skip_decorator(*d));
+            .map(|d| self.decorator_run(*d))
+            .max()
+            .unwrap_or_default();
         // Read directly off the enclosing class (or the module pre-pass at the
         // outermost level), never by a post-hoc name lookup
         // (CR-187, FR-051-AC-27).
-        let enclosing_ignored = class.map_or(self.module_ignored, |scope| scope.ignored);
+        let enclosing_run = class.map_or(self.module_run, |scope| scope.run);
 
         match def_node.kind() {
             "class_definition" => {
@@ -428,7 +435,7 @@ impl<'a> Walk<'a> {
                 // encloses, but only a test class is a suite, so only a test
                 // class's own record carries the flag (FR-051-AC-27 scopes
                 // `ignored` to test-kind and suite-kind symbols).
-                let class_ignored = own_ignored || enclosing_ignored;
+                let class_run = own_run.max(enclosing_run);
                 let is_suite = !matches!(test_class, TestClass::None);
                 self.out.push(RawSymbol {
                     attributes: decorator_candidates(decorated, self.source),
@@ -442,14 +449,14 @@ impl<'a> Walk<'a> {
                     container: Some(container),
                     tag_comments: Vec::new(),
                     body_calls: Vec::new(),
-                    ignored: class_ignored && is_suite,
+                    run: if is_suite { class_run } else { Run::Always },
                 });
                 let inside = Here {
                     position: Position::Suite(Suite::Class),
                     class: Some(Rc::new(ClassScope {
                         qualified_name,
                         test_class,
-                        ignored: class_ignored,
+                        run: class_run,
                     })),
                 };
                 Some((def_node.child_by_field_name("body")?, inside))
@@ -473,8 +480,11 @@ impl<'a> Walk<'a> {
                 // even when its own enclosing class or module is skipped —
                 // a helper method inside a skipped `TestCase` is not itself
                 // evidence AC-27 marks.
-                let ignored =
-                    kind == SymbolKind::TestFunction && (own_ignored || enclosing_ignored);
+                let run = if kind == SymbolKind::TestFunction {
+                    own_run.max(enclosing_run)
+                } else {
+                    Run::Always
+                };
                 let leading_line = leading_span(annotated, is_annotation_node);
                 // The comments above the definition, then those between its
                 // decorators (FR-051-AC-78).
@@ -509,7 +519,7 @@ impl<'a> Walk<'a> {
                     container: Some(container),
                     tag_comments,
                     body_calls: Vec::new(),
-                    ignored,
+                    run,
                 });
                 // A `def` is never a container for its own nested `def`s (see
                 // this module's own docs) — go on with the *same* class
@@ -548,20 +558,45 @@ fn decorators_of(decorated: Node) -> Vec<Node> {
         .collect()
 }
 
+/// What a conditional mark says: `skipif`/`skipIf`/`skipUnless` gate the test,
+/// or never let it run when the written condition is a literal that says so;
+/// `xfail(run=False)` never runs it. A plain `xfail` runs.
+#[implements("FR-051-AC-27")]
+fn conditional_run(mark: &str) -> Run {
+    let (head, arguments) = mark.split_once('(').unwrap_or((mark, ""));
+    let name = head.trim().rsplit('.').next().unwrap_or_default();
+    let first = arguments
+        .split([',', ')'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    let skips_when = match name {
+        "skipif" | "skipIf" => true,
+        "skipUnless" => false,
+        "xfail" if arguments.replace(' ', "").contains("run=False") => return Run::Never,
+        _ => return Run::Always,
+    };
+    match first {
+        "True" | "False" if (first == "True") == skips_when => Run::Never,
+        "True" | "False" => Run::Always,
+        _ => Run::Gated,
+    }
+}
+
 /// Whether `statement` (a module-level statement) is a
 /// `pytestmark = pytest.mark.skip(...)` assignment (CR-187, FR-051-AC-27).
 /// Compares the head exactly, not by prefix: `pytest.mark.skipif(...)` shares
 /// a prefix with `skip` but is a control that may still run, and must not
 /// match.
-fn is_pytestmark_skip(statement: Node, source: &str) -> bool {
+fn pytestmark_run(statement: Node, source: &str) -> Run {
     if statement.kind() != "expression_statement" {
-        return false;
+        return Run::Always;
     }
     let Some(assignment) = statement
         .named_child(0)
         .filter(|n| n.kind() == "assignment")
     else {
-        return false;
+        return Run::Always;
     };
     let text = |field: &str| {
         assignment
@@ -569,12 +604,27 @@ fn is_pytestmark_skip(statement: Node, source: &str) -> bool {
             .and_then(|n| n.utf8_text(source.as_bytes()).ok())
     };
     if text("left") != Some("pytestmark") {
-        return false;
+        return Run::Always;
     }
-    let Some(rhs) = text("right") else {
-        return false;
+    let marks = match assignment.child_by_field_name("right") {
+        Some(list) if matches!(list.kind(), "list" | "tuple") => {
+            let mut cursor = list.walk();
+            list.named_children(&mut cursor).collect()
+        }
+        other => Vec::from_iter(other),
     };
-    rhs.split('(').next().unwrap_or(rhs).trim() == "pytest.mark.skip"
+    marks
+        .into_iter()
+        .filter_map(|mark| mark.utf8_text(source.as_bytes()).ok())
+        .map(|mark| {
+            if mark.split('(').next().unwrap_or(mark).trim() == "pytest.mark.skip" {
+                Run::Never
+            } else {
+                conditional_run(mark)
+            }
+        })
+        .max()
+        .unwrap_or_default()
 }
 
 /// `(container, qualified_name)` for a declaration named `name`, given the

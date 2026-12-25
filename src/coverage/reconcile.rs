@@ -315,12 +315,14 @@ pub(super) fn reconcile(
     );
     let row_verifies = row_bindings.row_evidence_relations(graph);
     let mut unbacked_claims: Vec<CoverageMatrixUnbackedClaim> = Vec::new();
+    // FR-050-AC-87: a test that never runs backs nothing.
     let backed: BTreeSet<&str> = verifies
         .iter()
         .map(|relation| relation.trace_id.as_str())
         .collect();
     let row_backed: BTreeSet<&str> = row_verifies
         .iter()
+        .filter(|relation| !relation.ignored)
         .map(|relation| relation.trace_id.as_str())
         .collect();
     // NFR-140: qualified tags resolve against the member they name.
@@ -328,9 +330,7 @@ pub(super) fn reconcile(
         super::qualified::Qualification::build(spec, model, graph, root, &obligations, &minted);
     for record in &mut minted {
         record.backed = backed.contains(record.id.as_str())
-            || !qualification
-                .binders(&record.document, &record.id)
-                .is_empty()
+            || qualification.backs(&record.document, &record.id)
             || evidence.is_some_and(|evidence| {
                 evidence.backs_minted(&record.document, &record.id, record.line, &record.target)
             });
@@ -412,7 +412,7 @@ pub(super) fn reconcile(
             // NFR-140: a qualified tag backs through the same rule as a bare one,
             // so the qualified form is never weaker than the bare form.
             let document = relative(root, &row.path);
-            let qualified = |id: &str| !qualification.binders(&document, id).is_empty();
+            let qualified = |id: &str| qualification.backs(&document, id);
             let source_backed = match row_id.as_deref() {
                 Some(id) if obligation_ids.contains(id) => backed.contains(id) || qualified(id),
                 _ if !obligation_references.is_empty() => obligation_references
@@ -686,6 +686,7 @@ pub(super) fn reconcile(
     // FR-063-AC-7: read before `into_diagnostics` consumes the context. The
     // metric is built in `compute`, where every other one is.
     let minting_census = ctx.census();
+    let unread_criteria = ctx.unread_criteria(model);
     ctx.drop_missing_archetypes_without_requirements(spec, model, registry);
 
     // CR-054: declarations that selected nothing, rendered from the one
@@ -1079,7 +1080,7 @@ pub(super) fn reconcile(
         // extraction and the symbol kinds are both in hand.
         suspicions: graph.suspicions.clone(),
         // Filled by `compute`, which holds the `Registry`.
-        unread_documents: Vec::new(),
+        unread_documents: unread_criteria,
         unread_sources: graph.unread_sources.clone(),
         totals,
     };
@@ -1397,6 +1398,7 @@ fn coverage_matrix(
                 qualified_name: relation.symbol.clone(),
                 kind: relation.kind.as_str().to_string(),
                 ignored: relation.ignored,
+                gated: relation.gated,
             });
     }
 
@@ -1431,6 +1433,7 @@ fn coverage_matrix(
                     qualified_name: relation.symbol.clone(),
                     kind: relation.kind.as_str().to_string(),
                     ignored: relation.ignored,
+                    gated: relation.gated,
                 });
         }
         let mut binders: Vec<CoverageMatrixBinder> = by_site.into_values().collect();
@@ -1464,6 +1467,8 @@ fn coverage_matrix(
             CoverageMatrixStatus::Untagged
         } else if binders.iter().all(|b| b.ignored) {
             CoverageMatrixStatus::TaggedByIgnoredTest
+        } else if binders.iter().all(|b| b.ignored || b.gated) {
+            CoverageMatrixStatus::Gated
         } else {
             CoverageMatrixStatus::Tagged
         };

@@ -11,7 +11,7 @@ use quire_code_extraction::{parse_file, Language, ParsedFile};
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
 use super::macro_marks::{self, Mark, Marks};
 use super::unity_fixture::{self, Fixture};
-use super::{macro_names, RawSymbol, SourceAttribute, SymbolKind};
+use super::{macro_names, RawSymbol, Run, SourceAttribute, SymbolKind};
 use crate::traceability::TraceMarkerSyntax;
 
 #[derive(Clone, Copy)]
@@ -788,7 +788,7 @@ impl Reading<'_> {
             container: container.map(str::to_owned),
             tag_comments: comments,
             body_calls: Vec::new(),
-            ignored,
+            run: if ignored { Run::Never } else { Run::Always },
         }
     }
 }

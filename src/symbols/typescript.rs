@@ -175,7 +175,7 @@ use quire_code_extraction::{parse_file, Language};
 
 use super::descent::{descend, too_many_scopes, Below, Place, MAX_SCOPES};
 use super::{
-    annotation_comments, holds_jsx, leading_span, marker_node, marker_text, RawSymbol,
+    annotation_comments, holds_jsx, leading_span, marker_node, marker_text, RawSymbol, Run,
     SourceAttribute, SymbolKind,
 };
 use crate::traceability::TraceMarkerSyntax;
@@ -245,7 +245,7 @@ pub(crate) fn parse_with_calls(path: &str, source: &str) -> Result<Parsed, Strin
         container: None,
         tag_comments: Vec::new(),
         body_calls: Vec::new(),
-        ignored: false,
+        run: Run::Always,
     }];
 
     walk(parsed.root_node(), source, &module, &mut out)?;
@@ -807,7 +807,7 @@ struct Scope {
     /// the declaration site, never by looking a title up after the fact: two
     /// suites sharing one title (FR-051-AC-21 permits this, TC-1944 uses it)
     /// must not let one's ignored state leak onto the other's members.
-    ignored: bool,
+    run: Run,
     /// The number of symbols around the place.
     depth: usize,
     /// The index of the test whose own code the place is in: `None` outside a
@@ -832,7 +832,7 @@ impl Scope {
         anchor: Place<'_, '_>,
         qualified_name: String,
         kind: SymbolKind,
-        ignored: bool,
+        run: Run,
     ) -> RawSymbol {
         let node = anchor.node();
         RawSymbol {
@@ -847,7 +847,7 @@ impl Scope {
             container: Some(self.container.to_string()),
             tag_comments: Vec::new(),
             body_calls: Vec::new(),
-            ignored,
+            run,
         }
     }
 }
@@ -888,7 +888,7 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
     let top = Scope {
         container: Rc::from(module),
         class: None,
-        ignored: false,
+        run: Run::Always,
         depth: 0,
         test: None,
     };
@@ -904,7 +904,7 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                     inside.class = Some(Rc::clone(&inside.container));
                     let anchor = stmt_anchor(place);
                     let mut symbol =
-                        scope.symbol_at(anchor, qualified, SymbolKind::Container, false);
+                        scope.symbol_at(anchor, qualified, SymbolKind::Container, Run::Always);
                     symbol.attributes = class_decorators(place, source);
                     symbol.position = Some(TraceMarkerSyntax::TypescriptDecorator);
                     out.push(symbol);
@@ -914,7 +914,7 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                 if let Some(name) = field_text(node, "name", source) {
                     let anchor = stmt_anchor(place);
                     let name = scope.qualify(&name);
-                    out.push(scope.symbol_at(anchor, name, SymbolKind::Function, false));
+                    out.push(scope.symbol_at(anchor, name, SymbolKind::Function, Run::Always));
                 }
             }
             // What a nested declaration encloses is its own code (AC-77).
@@ -936,7 +936,8 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                 inside.test = None;
                 if let Some(name) = method_name(node, source).filter(|n| n != "constructor") {
                     let name = scope.qualify(&name);
-                    let mut symbol = scope.symbol_at(place, name, SymbolKind::Function, false);
+                    let mut symbol =
+                        scope.symbol_at(place, name, SymbolKind::Function, Run::Always);
                     symbol.attributes = method_decorators(place, source);
                     symbol.position = Some(TraceMarkerSyntax::TypescriptDecorator);
                     out.push(symbol);
@@ -960,17 +961,17 @@ fn walk(root: Node, source: &str, module: &str, out: &mut Vec<RawSymbol>) -> Res
                     }
                 }
                 if let Some(found) = found {
-                    let ignored = found.ignored || scope.ignored;
+                    let run = found.run.max(scope.run);
                     let kind = match found.kind {
                         RegistrationKind::Test => SymbolKind::TestFunction,
                         RegistrationKind::Suite => {
                             inside.container = Rc::from(found.title.as_str());
-                            inside.ignored = ignored;
+                            inside.run = run;
                             SymbolKind::Container
                         }
                     };
                     let anchor = stmt_anchor(place);
-                    let mut symbol = scope.symbol_at(anchor, found.title, kind, ignored);
+                    let mut symbol = scope.symbol_at(anchor, found.title, kind, run);
                     inside.test = None;
                     if kind == SymbolKind::TestFunction {
                         inside.test = Some(out.len());
@@ -1196,9 +1197,9 @@ struct Registration {
     kind: RegistrationKind,
     /// Whether this registration is ignored (CR-187, FR-051-AC-27): its base
     /// name is `xtest`/`xit`/`xdescribe`, or its chain carries a `.skip`
-    /// modifier anywhere (`it.skip(...)`, `describe.skip(...)`). `.skipIf`,
-    /// `.todo` and `.fixme` are controls and do not set this.
-    ignored: bool,
+    /// modifier anywhere (`it.skip(...)`, `describe.skip(...)`).
+    /// See [`Callee::member`].
+    run: Run,
 }
 
 enum RegistrationKind {
@@ -1242,7 +1243,7 @@ fn registration(call: Node, source: &str, callees: &mut Callees) -> Option<Regis
         } else {
             RegistrationKind::Test
         },
-        ignored: callee.ignored,
+        run: callee.run,
     })
 }
 
@@ -1250,7 +1251,7 @@ fn registration(call: Node, source: &str, callees: &mut Callees) -> Option<Regis
 #[derive(Clone, Copy)]
 struct Callee {
     names_a_suite: bool,
-    ignored: bool,
+    run: Run,
 }
 
 impl Callee {
@@ -1260,17 +1261,25 @@ impl Callee {
             names_a_suite,
             // CR-187, FR-051-AC-27: these mint ignored from the moment they
             // exist, whatever else the chain carries.
-            ignored: matches!(name, "xtest" | "xit" | "xdescribe"),
+            run: if matches!(name, "xtest" | "xit" | "xdescribe") {
+                Run::Never
+            } else {
+                Run::Always
+            },
         })
     }
 
-    /// The callee with `.name` after it. A `.skip` modifier anywhere in the
-    /// chain ignores a `test`/`it`/`describe`/`suite`; `.skipIf(cond)`, `.todo`
-    /// and `.fixme` are controls, so only the exact name counts.
+    /// The callee with `.name` after it. A `.skip`, `.todo` or `.fixme` modifier
+    /// anywhere in the chain means it never runs; `.skipIf(cond)` and `.runIf(cond)`
+    /// gate it.
     fn member(self, name: &str) -> Self {
         Self {
             names_a_suite: self.names_a_suite || SUITE_NAMES.contains(&name),
-            ignored: self.ignored || name == "skip",
+            run: self.run.max(match name {
+                "skip" | "todo" | "fixme" => Run::Never,
+                "skipIf" | "runIf" => Run::Gated,
+                _ => Run::Always,
+            }),
         }
     }
 }
@@ -2391,7 +2400,8 @@ mod tests {
                 .iter()
                 .find(|s| s.qualified_name == name)
                 .unwrap_or_else(|| panic!("no symbol {name}"))
-                .ignored
+                .run
+                == Run::Never
         };
         assert!(ignored("t"), "it.skip mints ignored");
         assert!(ignored("s"), "describe.skip mints ignored");
@@ -2402,8 +2412,8 @@ mod tests {
         assert!(ignored("v"), "inherited from the ignored xdescribe suite");
         assert!(ignored("t4 %s"), "a curried xit.each still mints ignored");
         assert!(!ignored("v2"), "skipIf is a control");
-        assert!(!ignored("w"), "todo is a control");
-        assert!(!ignored("x"), "fixme is a control");
+        assert!(ignored("w"), "todo never runs");
+        assert!(ignored("x"), "fixme never runs");
     }
 
     /// ignored inheritance is resolved through the real
