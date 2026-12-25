@@ -131,6 +131,7 @@
     "applicability": {
       "type": ["object", "null"],
       "properties": {
+        "op": { "type": "string" },
         "term": { "$ref": "#/$defs/applicability" },
         "terms": { "type": "array", "items": { "$ref": "#/$defs/applicability" } }
       },

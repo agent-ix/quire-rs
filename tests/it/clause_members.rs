@@ -419,3 +419,19 @@ fn a_valid_set_with_yaml_framing_or_aliases_loads() {
         assert_eq!(outcome.modules[0].clause_sets.len(), 1);
     }
 }
+
+#[test]
+#[trace("FR-073-AC-15")]
+fn a_numeric_op_under_all_or_not_does_not_carry_undeclared_text() {
+    for pointer in [
+        "/clauses/0/applicability/terms/0",
+        "/clauses/0/applicability/terms/1/term",
+    ] {
+        let mut document = full();
+        let node = document.pointer_mut(pointer).unwrap();
+        node["op"] = json!(3);
+        node["heading"] = json!("Publisher wording");
+        let (name, body) = &forms(&document)[1];
+        refused(name, body, &["clause \"C-1\""]);
+    }
+}
