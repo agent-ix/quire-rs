@@ -5,11 +5,14 @@
 //! against `schemas/input/clause-set-v1.schema.json` before the typed reader
 //! does.
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::Validator;
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use crate::parser::repeated_keys::{keys_repeated_in, repeated_json_key, RepeatedKey};
@@ -30,15 +33,16 @@ fn validator() -> Result<&'static Validator, String> {
         .map_err(Clone::clone)
 }
 
-/// Why `bytes` may not load as a clause set, if a key is given twice or a member
-/// is not declared. A text that is no JSON or YAML passes: the typed reader
-/// refuses it with its own reason.
-#[implements("FR-073-AC-15", "FR-073-AC-16")]
+/// Why `bytes` may not load as a clause set: the file cannot be read whole, a
+/// key is given twice, or a member is not declared. The typed reader skips what
+/// it does not know and accepts there what a full read refuses, so a file that
+/// this check cannot read is refused and not left to it.
+#[implements("FR-073-AC-15", "FR-073-AC-16", "FR-073-AC-18")]
 pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
-    let document: Option<Value> = if is_json {
-        serde_json::from_slice(bytes).ok()
+    let document: Result<Value, String> = if is_json {
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())
     } else {
-        serde_yaml::from_slice(bytes).ok()
+        serde_yaml::from_slice(bytes).map_err(|error| error.to_string())
     };
     let repeated: Option<(String, String)> = if is_json {
         repeated_json_key(bytes).map(|path| {
@@ -58,15 +62,24 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
             .and_then(|rest| rest.split_once(']'))
             .and_then(|(index, _)| index.parse().ok());
         return Err(match (document.as_ref(), index) {
-            (Some(document), Some(index)) => {
+            (Ok(document), Some(index)) => {
                 format!("{reason}, in {}", clause_name(document, index))
             }
             _ => reason,
         });
     }
-    let Some(document) = document else {
-        return Ok(());
-    };
+    let document = document.map_err(|error| {
+        format!("the file cannot be read whole, so its members cannot be checked: {error}")
+    })?;
+    if is_json {
+        Entries
+            .deserialize(&mut serde_json::Deserializer::from_slice(bytes))
+            .map_err(|error| error.to_string())?;
+    } else {
+        Entries
+            .deserialize(serde_yaml::Deserializer::from_slice(bytes))
+            .map_err(|error| error.to_string())?;
+    }
     let Some(error) = validator()?.iter_errors(&document).next() else {
         return Ok(());
     };
@@ -87,6 +100,86 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
         }
         _ => format!("{error} in {place} (at {at})"),
     })
+}
+
+/// The key under which `serde_json` reads a mapping as the JSON in its string.
+const RAW_VALUE_KEY: &str = "$serde_json::private::RawValue";
+
+/// Walks every entry of a file as written. A [`Value`] keeps one of two entries
+/// whose keys read as one name (`0x1` and `"0x1"`), and takes the string under
+/// [`RAW_VALUE_KEY`] for the whole mapping, so neither can be checked from it.
+#[derive(Clone, Copy)]
+struct Entries;
+
+impl<'de> DeserializeSeed<'de> for Entries {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Entries {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON or YAML value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i128<E>(self, _: i128) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u128<E>(self, _: u128) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<(), A::Error> {
+        while items.next_element_seed(self)?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<(), A::Error> {
+        let mut names = BTreeSet::new();
+        while let Some(name) = entries.next_key::<String>()? {
+            if name == RAW_VALUE_KEY {
+                return Err(de::Error::custom(format!(
+                    "the key {name:?} is not allowed"
+                )));
+            }
+            if let Some(name) = names.replace(name) {
+                return Err(de::Error::custom(format!(
+                    "the key '{name}' is given twice in one mapping"
+                )));
+            }
+            entries.next_value_seed(self)?;
+        }
+        Ok(())
+    }
 }
 
 fn clause_name(document: &Value, index: usize) -> String {

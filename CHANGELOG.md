@@ -9,7 +9,7 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Undeclared clause-set members (PLAT-2959)
 
-- A clause-set file with a member that `schemas/input/clause-set-v1.schema.json` does not declare now fails to load, at every level of the file (FR-073-AC-15). A JSON file that gives a key twice now fails too (FR-073-AC-16). A clause `title` is a declared member and still loads.
+- A clause-set file with a member that `schemas/input/clause-set-v1.schema.json` does not declare now fails to load, at every level of the file (FR-073-AC-15). A JSON file that gives a key twice now fails too (FR-073-AC-16), and so does a file that cannot be read whole, such as one with a YAML tag or a lone surrogate (FR-073-AC-18). A clause `title` is a declared member and still loads.
 
 ### Declared reference fields (PLAT-2916)
 

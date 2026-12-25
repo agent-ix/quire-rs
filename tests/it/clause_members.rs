@@ -84,7 +84,7 @@ fn full() -> Value {
 }
 
 /// Load a module whose one clause set is `body`, written under `name`.
-fn load(name: &str, body: &str) -> LoadOutcome {
+fn load(name: &str, body: impl AsRef<[u8]>) -> LoadOutcome {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("manifest.yaml"),
@@ -96,9 +96,16 @@ fn load(name: &str, body: &str) -> LoadOutcome {
 }
 
 /// Assert that the set is refused, naming the file and every `needle`.
-fn refused(name: &str, body: &str, needles: &[&str]) {
+fn refused(name: &str, body: impl AsRef<[u8]>, needles: &[&str]) {
+    let body = body.as_ref();
     let outcome = load(name, body);
-    assert_eq!(outcome.failures.len(), 1, "{body}\n{:?}", outcome.failures);
+    assert_eq!(
+        outcome.failures.len(),
+        1,
+        "{}\n{:?}",
+        String::from_utf8_lossy(body),
+        outcome.failures
+    );
     let failure = &outcome.failures[0];
     assert!(failure.path.ends_with(name), "{:?}", failure.path);
     assert!(failure.reason.contains(name), "{}", failure.reason);
@@ -281,4 +288,134 @@ fn a_key_given_twice_is_refused_in_json_and_yaml() {
     refused("set.json", &json("", labels), &["labels.C-1"]);
     let labels = yaml("labels:\n  C-1: a\n  C-1: b\n");
     refused("set.yaml", &labels, &["labels.C-1"]);
+}
+
+/// A raw clause set in JSON: `clause` is appended to the members of clause C-1
+/// and `tail` to the members of the set.
+fn raw_json(clause: &str, tail: &str) -> String {
+    format!(
+        "{{\"schemaVersion\":\"clause-set-v1\",\"authority\":\"example.invalid\",\"id\":\"raw\",\
+         \"title\":\"Raw\",\"version\":\"1\",\
+         \"rights\":{{\"structure\":\"original\",\"text\":\"none\"}},\
+         \"clauses\":[{{\"id\":\"C-1\",\"force\":\"mandatory\"{clause}}}]{tail}}}"
+    )
+}
+
+/// A raw clause set in YAML, appended to as [`raw_json`] is.
+fn raw_yaml(clause: &str, tail: &str) -> String {
+    format!("{HEAD}clauses:\n  - id: C-1\n    force: mandatory\n{clause}{tail}")
+}
+
+#[test]
+#[trace("FR-073-AC-18")]
+fn a_file_that_cannot_be_read_whole_is_refused() {
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let yaml_values = [
+        "!x \"Publisher wording\"",
+        "{? [a] : \"Publisher wording\"}",
+        "{? {a: b} : \"Publisher wording\"}",
+        "[!x \"Publisher wording\"]",
+        &deep,
+    ];
+    for value in yaml_values {
+        for body in [
+            raw_yaml("", &format!("heading: {value}\n")),
+            raw_yaml(&format!("    heading: {value}\n"), ""),
+            raw_yaml("", &format!("scope:\n  schema: {value}\n")),
+        ] {
+            refused("set.yaml", &body, &[]);
+        }
+    }
+    for value in ["\"Publisher wording \\ud800\"", "\"\\udc00\"", &deep] {
+        for body in [
+            raw_json("", &format!(",\"heading\":{value}")),
+            raw_json(&format!(",\"heading\":{value}"), ""),
+            raw_json("", &format!(",\"scope\":{{\"schema\":{value}}}")),
+        ] {
+            refused("set.json", &body, &[]);
+        }
+    }
+    // Bytes that are not UTF-8, in a value that a reader may skip.
+    for name in ["set.json", "set.yaml"] {
+        let mut body = raw_json(",\"heading\":\"#\"", "").into_bytes();
+        let at = body.iter().position(|byte| *byte == b'#').unwrap();
+        body[at] = 0xff;
+        refused(name, body, &[]);
+    }
+    // A second document, and a byte order mark that JSON does not take.
+    let second = raw_yaml("", "---\nheading: Publisher wording\n");
+    refused("set.yaml", &second, &[]);
+    refused("set.json", format!("\u{feff}{}", raw_json("", "")), &[]);
+}
+
+#[test]
+#[trace("FR-073-AC-16", "FR-073-AC-18")]
+fn a_repeated_key_in_a_file_that_cannot_be_read_whole_is_refused() {
+    let json = raw_json(
+        ",\"title\":\"a\",\"title\":\"b\",\"heading\":\"\\ud800\"",
+        "",
+    );
+    refused("set.json", &json, &[]);
+    let yaml = raw_yaml("    title: a\n    title: b\n    heading: !x y\n", "");
+    refused("set.yaml", &yaml, &[]);
+}
+
+#[test]
+#[trace("FR-073-AC-16")]
+fn keys_that_read_as_one_name_are_refused() {
+    // The first entry of each pair would be dropped before it was checked.
+    for key in ["0x1", "~", "True"] {
+        let tail = format!(
+            "objectiveReferences:\n  \"{key}\":\n    heading: Publisher wording\n  \
+             {key}:\n    section: s\n"
+        );
+        refused("set.yaml", raw_yaml("", &tail), &["given twice"]);
+    }
+}
+
+#[test]
+#[trace("FR-073-AC-18")]
+fn a_key_that_replaces_its_mapping_is_refused() {
+    // `serde_json` reads a mapping under this key as the JSON in its string,
+    // which drops the first of two equal keys.
+    let inner = r#"{\"schema\":\"Publisher wording\",\"schema\":\"s\"}"#;
+    let member = format!("{{\"$serde_json::private::RawValue\":\"{inner}\"}}");
+    let json = raw_json("", &format!(",\"scope\":{member}"));
+    refused("set.json", &json, &["$serde_json::private::RawValue"]);
+    let yaml = raw_yaml("", &format!("scope: {member}\n"));
+    refused("set.yaml", &yaml, &["$serde_json::private::RawValue"]);
+}
+
+#[test]
+#[trace("FR-073-AC-15")]
+fn an_undeclared_number_of_any_size_is_refused() {
+    for value in ["1e999999", "123456789012345678901234567890123456789012"] {
+        let body = raw_json(&format!(",\"heading\":{value}"), "");
+        refused("set.json", &body, &["unknown field \"heading\""]);
+    }
+    for value in [".nan", ".inf", "-.inf", "1e999999"] {
+        let body = raw_yaml(&format!("    heading: {value}\n"), "");
+        refused("set.yaml", &body, &["unknown field \"heading\""]);
+    }
+}
+
+#[test]
+#[trace("FR-073-AC-17")]
+fn a_valid_set_with_yaml_framing_or_aliases_loads() {
+    for body in [
+        format!("\u{feff}{}", raw_yaml("", "")),
+        format!("---\n{}...\n", raw_yaml("", "")),
+        raw_yaml(
+            "    subjects: &who [x]\n    obligatedActors: *who\n",
+            "labels: {\"~\": a, b: c}\n",
+        ),
+    ] {
+        let outcome = load("set.yaml", &body);
+        assert!(
+            outcome.failures.is_empty(),
+            "{body}\n{:?}",
+            outcome.failures
+        );
+        assert_eq!(outcome.modules[0].clause_sets.len(), 1);
+    }
 }
