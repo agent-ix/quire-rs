@@ -14,8 +14,9 @@ use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
 use crate::corpus::UnreadReason;
-#[cfg(feature = "rust-symbols")]
 use crate::symbols::descent::{descend, Below, Place};
+#[cfg(feature = "rust-symbols")]
+use crate::symbols::lines::Spans;
 use crate::symbols::{
     extract_file, is_ignored_go, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
     SymbolExtraction, SymbolKind,
@@ -519,16 +520,11 @@ pub fn analyze_dependency_move(input: DependencyMoveInput<'_>) -> DependencyMove
         || new_revision.is_none();
     if extraction_available {
         let graph = trace::bind(&local_extraction, input.traceability);
+        let spans = Spans::new(&local_extraction);
         let symbol_sources: Vec<(&Symbol, String)> = local_extraction
             .symbols
             .iter()
-            .map(|symbol| {
-                let source = local_extraction
-                    .source_of(&symbol.path)
-                    .map(|source| symbol.attached_source(source))
-                    .unwrap_or_default();
-                (symbol, source)
-            })
+            .map(|symbol| (symbol, spans.of(symbol).unwrap_or_default()))
             .collect();
         let test_sources: Vec<(&Symbol, String)> = symbol_sources
             .iter()
@@ -838,13 +834,14 @@ fn changed_json_items(
 #[implements("FR-099-AC-10")]
 fn rust_items(path: &str, source: &str) -> BTreeMap<String, String> {
     let extraction = extract_file(path, SourceLanguage::Rust, source);
+    let spans = Spans::new(&extraction);
     extraction
         .symbols
         .iter()
         .map(|symbol| {
             (
                 symbol.qualified_name.clone(),
-                symbol.attached_source(source),
+                spans.of(symbol).unwrap_or_default(),
             )
         })
         .collect()

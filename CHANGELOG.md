@@ -7,6 +7,10 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Large source files (PLAT-2763)
+
+- Extracting one file and binding its tags takes time in proportion to the size of the file. It grew with the square of the number of declarations in Rust, Python, TypeScript, JavaScript, C, C++ and shell files (FR-051-AC-112). `cargo bench --bench symbols` gives the times.
+
 ### Unread inputs and trace markers: review findings (PLAT-2550, PLAT-2556)
 
 - With no `id_pattern`, only the kinds of the loaded documents make a file without frontmatter unread, so a page such as `ISO-9001.md` beside them is not one.
