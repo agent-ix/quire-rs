@@ -14,8 +14,8 @@ use quire_code_extraction::{parse_file, Language as CodeLanguage};
 use serde::Serialize;
 
 use crate::corpus::UnreadReason;
-use crate::symbols::descent::{descend, Below, Place};
 #[cfg(feature = "rust-symbols")]
+use crate::symbols::descent::{descend, Below, Place};
 use crate::symbols::lines::Spans;
 use crate::symbols::{
     extract_file, is_ignored_go, trace, trace_search, DiagnosticSeverity, Symbol, SymbolDiagnostic,
