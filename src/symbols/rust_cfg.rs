@@ -88,6 +88,8 @@ fn evaluate(predicate: &str, depth: usize) -> Option<bool> {
                 None => Ok(true),
             })
             .map_or(Some(true), |unknown| (!unknown).then_some(false)),
+        // No test build sets `kani`, so `not(kani)` restricts nothing.
+        "not" if arguments.iter().map(|a| a.trim()).eq(["kani"]) => Some(true),
         "not" if arguments.len() == 1 => values.next().flatten().map(|value| !value),
         _ => None,
     }

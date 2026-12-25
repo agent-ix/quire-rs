@@ -189,6 +189,7 @@ fn a_gated_test_backs_and_reads_as_gated_and_a_running_one_as_tagged() {
             "cfg-all-test",
             test_fn("t", "#[cfg(all(test, not(any())))]\n"),
         ),
+        ("cfg-not-kani", test_fn("t", "#[cfg(not(kani))]\n")),
         (
             "cfg-attr-never",
             test_fn("t", "#[cfg_attr(any(), ignore)]\n"),

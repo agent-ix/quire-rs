@@ -2401,7 +2401,7 @@ mod tests {
 
     /// TC-1940 (FR-051-AC-3, AC-18, AC-21, AC-27): `.skip`, `xit`/`xtest`,
     /// `xdescribe` mint with `ignored: true`; a suite's ignored state is
-    /// inherited by its members; `.skipIf`/`.todo`/`.fixme` are controls.
+    /// inherited by its members; `skipIf(true)`, `.todo` and `.fixme` never run.
     #[trace("FR-051-AC-3", "FR-051-AC-18", "FR-051-AC-21", "FR-051-AC-27")]
     #[test]
     fn tc1940_skip_forms_and_x_prefixed_names_mint_ignored() {
@@ -2441,7 +2441,7 @@ mod tests {
         assert!(ignored("s2"), "xdescribe mints ignored unconditionally");
         assert!(ignored("v"), "inherited from the ignored xdescribe suite");
         assert!(ignored("t4 %s"), "a curried xit.each still mints ignored");
-        assert!(!ignored("v2"), "skipIf is a control");
+        assert!(ignored("v2"), "skipIf(true) never runs");
         assert!(ignored("w"), "todo never runs");
         assert!(ignored("x"), "fixme never runs");
     }
