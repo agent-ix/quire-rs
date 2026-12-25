@@ -173,14 +173,14 @@ pub enum Diagnostic {
     /// wrong place — and silence was a real error nobody ever saw.
     /// `malformed` is the sharper finding: the file has a frontmatter block
     /// that is not a YAML mapping, is not closed, or does not begin on the
-    /// first line. Otherwise there is no block at all, and `stated_id` is the
-    /// artifact id that the file states and no loaded document has
-    /// (FR-024-AC-14): a file with one is a document that lost its block, a
-    /// file without one is a README.
+    /// first line. Otherwise there is no block at all, and `stated_ids` are the
+    /// artifact ids that the file states and no loaded document has
+    /// (FR-024-AC-14): a file with one of a kind the corpus uses is a document
+    /// that lost its block, a file with none is a README.
     DocumentWithoutFrontmatter {
         path: PathBuf,
         malformed: bool,
-        stated_id: Option<String>,
+        stated_ids: Vec<String>,
     },
     /// A caller-supplied path argument failed a path-safety check.
     ///
@@ -368,7 +368,7 @@ impl std::fmt::Display for Diagnostic {
             Self::DocumentWithoutFrontmatter {
                 path,
                 malformed,
-                stated_id,
+                stated_ids,
             } => {
                 if *malformed {
                     write!(
@@ -376,7 +376,7 @@ impl std::fmt::Display for Diagnostic {
                         "DocumentWithoutFrontmatter: {} has a frontmatter block that is not a YAML mapping, is not closed, or does not begin on the first line — not a document, not loaded",
                         path.display()
                     )
-                } else if let Some(id) = stated_id {
+                } else if let Some(id) = stated_ids.first() {
                     write!(
                         f,
                         "DocumentWithoutFrontmatter: {} states the id {id} but has no frontmatter block — not a document, not loaded",
@@ -569,15 +569,15 @@ impl Diagnostic {
             Self::DocumentWithoutFrontmatter {
                 path,
                 malformed,
-                stated_id,
+                stated_ids,
             } => {
                 let mut value = json!({
                     "kind": "DocumentWithoutFrontmatter",
                     "path": path.display().to_string(),
                     "malformed": malformed,
                 });
-                if let Some(id) = stated_id {
-                    value["stated_id"] = json!(id);
+                if !stated_ids.is_empty() {
+                    value["stated_ids"] = json!(stated_ids);
                 }
                 value
             }

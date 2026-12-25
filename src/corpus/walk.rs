@@ -306,7 +306,7 @@ fn collect_outcomes(mut outcomes: Vec<Outcome>) -> RepoLoad {
     }
 }
 
-/// Give each file without frontmatter the id that it states and no loaded
+/// Give each file without frontmatter the ids that it states and no loaded
 /// document holds. A table row holds only an id that the file states in a row:
 /// an overview that lists `FR-002` is not the document FR-002.
 #[implements("FR-024-AC-14")]
@@ -331,14 +331,15 @@ fn settle_stated_ids(outcomes: &mut [Outcome]) {
     for outcome in outcomes {
         if let Outcome::NotADocument {
             stated,
-            diag: Diagnostic::DocumentWithoutFrontmatter { stated_id, .. },
+            diag: Diagnostic::DocumentWithoutFrontmatter { stated_ids, .. },
             ..
         } = outcome
         {
-            *stated_id = stated
+            *stated_ids = stated
                 .iter()
-                .find(|id| !held(id))
-                .map(|id| id.artifact.clone());
+                .filter(|id| !held(id))
+                .map(|id| id.artifact.clone())
+                .collect();
         }
     }
 }
@@ -821,7 +822,7 @@ pub(crate) fn not_a_document(path: &Path, text: &str, status: FrontmatterStatus)
     Diagnostic::DocumentWithoutFrontmatter {
         path: path.to_path_buf(),
         malformed: status == FrontmatterStatus::Malformed || opens_frontmatter(text),
-        stated_id: None,
+        stated_ids: Vec::new(),
     }
 }
 

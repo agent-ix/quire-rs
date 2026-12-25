@@ -1187,12 +1187,27 @@ fn without_an_id_pattern_the_loaded_documents_say_which_kinds_count() {
     let standard = ("spec/ISO-9001.md", "# ISO-9001\n");
     let lost = ("spec/FR-002.md", "# FR-002\n");
     assert_eq!(unread(&[loaded, standard, lost]), ["spec/FR-002.md"]);
+    // The first id a file states need not be the one whose kind counts.
+    let hashing = ("spec/SHA-256-hashing.md", "# FR-002: Hashing\n");
+    let rows = (
+        "spec/ISO-9001.md",
+        "# ISO-9001\n\n| FR-002-AC-1 | It holds |\n",
+    );
+    assert_eq!(
+        unread(&[loaded, hashing, rows]),
+        ["spec/ISO-9001.md", "spec/SHA-256-hashing.md"]
+    );
     // Nothing was read: there is no kind to compare with, and no silence.
     assert_eq!(unread(&[lost]), ["spec/FR-002.md"]);
     assert_eq!(unread(&[standard]), ["spec/ISO-9001.md"]);
-    // Documents were read and none has a numbered id: the corpus uses no kind.
+    // Documents were read and none has a numbered id: only the name of a
+    // standard is left out.
     let named = ("spec/pump.md", "---\nid: SENSOR\n---\n# Pump\n");
-    assert_eq!(unread(&[named, standard, lost]), [""; 0]);
+    let page = ("spec/sensor.md", "# SENSOR-1\n");
+    assert_eq!(
+        unread(&[named, standard, lost, page]),
+        ["spec/FR-002.md", "spec/sensor.md"]
+    );
 }
 
 /// Validation finds the archetype in any letter case, so this is the one unread
