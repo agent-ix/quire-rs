@@ -1462,7 +1462,7 @@ mod tests {
             "def test_flaky():\n",
             "    pass\n",
             "\n",
-            "@pytest.mark.skipif(True, reason=\"cond\")\n",
+            "@pytest.mark.skipif(sys.platform, reason=\"cond\")\n",
             "def test_conditional():\n",
             "    pass\n",
             "\n",

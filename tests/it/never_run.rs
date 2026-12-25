@@ -247,7 +247,7 @@ fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String
     extract_file(path, language, source)
         .symbols
         .into_iter()
-        .filter(|symbol| symbol.kind.as_str() == "test-function")
+        .filter(|symbol| symbol.kind.as_str() == "test_function")
         .map(|symbol| (symbol.qualified_name, symbol.ignored, symbol.gated))
         .collect()
 }

@@ -318,6 +318,7 @@ pub(super) fn reconcile(
     // FR-050-AC-87: a test that never runs backs nothing.
     let backed: BTreeSet<&str> = verifies
         .iter()
+        .filter(|relation| !relation.ignored)
         .map(|relation| relation.trace_id.as_str())
         .collect();
     let row_backed: BTreeSet<&str> = row_verifies
