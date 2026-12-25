@@ -4,7 +4,7 @@ use std::fs;
 
 use ix_trace_rs::trace;
 use quire_rs::corpus::Spec;
-use quire_rs::{parse_document, update_block, update_section, QuireError};
+use quire_rs::{parse_document, reader_blocks, update_block, update_section, QuireError};
 
 fn corpus(files: &[(&str, &str)]) -> Spec {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -122,4 +122,14 @@ fn a_name_two_sections_answer_to_is_not_written() {
     }
     let out = update_section(&doc, "Other", "").expect("one section");
     assert_eq!(out, text);
+}
+
+#[trace("FR-007-AC-10")]
+#[test]
+fn a_quoted_comment_opener_hides_no_prose() {
+    let blocks = reader_blocks("write `<!--` to open\n\nLater words.\n");
+    assert!(
+        blocks.iter().any(|b| b.text.contains("Later words")),
+        "{blocks:?}"
+    );
 }

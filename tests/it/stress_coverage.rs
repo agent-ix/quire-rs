@@ -3,7 +3,7 @@
 use std::fs;
 
 use ix_trace_rs::trace;
-use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
+use quire_rs::coverage::{compute, CoverageReport};
 use quire_rs::symbols::{extract_tree, trace as sym_trace};
 use quire_rs::{Registry, Spec};
 use serde_json::json;
@@ -62,14 +62,14 @@ fn counts(report: &CoverageReport) -> (usize, usize) {
         .fold((0, 0), |(b, t), g| (b + g.backed, t + g.total))
 }
 
-fn statuses(report: &CoverageReport) -> Vec<(String, CoverageMatrixStatus)> {
+/// `(id, backed)` of every minted row, ordered.
+fn minted(report: &CoverageReport) -> Vec<(String, bool)> {
     let mut out: Vec<_> = report
-        .coverage_matrix
+        .minted_targets
         .iter()
-        .flat_map(|r| &r.criteria)
-        .map(|c| (c.id.clone(), c.status))
+        .map(|t| (t.id.clone(), t.backed))
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort();
     out
 }
 
@@ -79,35 +79,26 @@ fn an_empty_specification_counts_nothing() {
     for documents in [vec![], vec![("FR-001.md", fr("FR-001", &[]))]] {
         let report = report(&documents, "");
         assert_eq!(counts(&report), (0, 0));
-        assert!(report.unbacked_rows.is_empty());
-        assert!(statuses(&report).is_empty());
+        assert!(minted(&report).is_empty());
     }
 }
 
-#[trace("FR-050-AC-1")]
+// Coverage counts what is declared. Refusing a repeated id is validation's
+// job, so each repeat is one more row and one mark backs all of them.
+#[trace("FR-050-AC-6")]
 #[test]
-fn a_repeated_criterion_row_is_counted_once() {
-    let documents = [("FR-001.md", fr("FR-001", &["FR-001-AC-1", "FR-001-AC-1"]))];
-    let backed = report(&documents, &marked("FR-001-AC-1", "t"));
-    assert_eq!(counts(&backed), (1, 1), "{:?}", backed.groups);
-    let unbacked = report(&documents, "");
-    assert_eq!(counts(&unbacked), (0, 1), "{:?}", unbacked.groups);
-    assert_eq!(
-        unbacked.unbacked_rows.len(),
-        1,
-        "{:?}",
-        unbacked.unbacked_rows
-    );
-}
-
-#[trace("FR-050-AC-1")]
-#[test]
-fn a_repeated_document_id_is_counted_once() {
-    let text = fr("FR-001", &["FR-001-AC-1"]);
-    let documents = [("a.md", text.clone()), ("b.md", text)];
-    let report = report(&documents, &marked("FR-001-AC-1", "t"));
-    assert_eq!(counts(&report), (1, 1), "{:?}", report.groups);
-    assert_eq!(statuses(&report).len(), 1, "{:?}", report.coverage_matrix);
+fn every_repeated_row_and_document_is_counted() {
+    let row = fr("FR-001", &["FR-001-AC-1", "FR-001-AC-1"]);
+    let one = fr("FR-001", &["FR-001-AC-1"]);
+    for documents in [
+        vec![("FR-001.md", row)],
+        vec![("a.md", one.clone()), ("b.md", one)],
+    ] {
+        let backed = report(&documents, &marked("FR-001-AC-1", "t"));
+        assert_eq!(counts(&backed), (2, 2), "{:?}", backed.groups);
+        let unbacked = report(&documents, "");
+        assert_eq!(counts(&unbacked), (0, 2), "{:?}", unbacked.groups);
+    }
 }
 
 #[trace("FR-050-AC-1")]
@@ -120,7 +111,7 @@ fn line_endings_row_order_and_repeated_marks_change_no_count() {
     let crlf = report(&[("FR-001.md", reversed)], &source.replace('\n', "\r\n"));
     assert_eq!(counts(&lf), (1, 3));
     assert_eq!(counts(&crlf), (1, 3));
-    assert_eq!(statuses(&lf), statuses(&crlf));
+    assert_eq!(minted(&lf), minted(&crlf));
 }
 
 #[trace("FR-050-AC-1")]
@@ -136,18 +127,7 @@ fn a_huge_table_is_counted_in_full() {
         .collect();
     let report = report(&[("FR-001.md", fr("FR-001", &rows))], &source);
     assert_eq!(counts(&report), (2_500, 5_000));
-    assert_eq!(report.unbacked_rows.len(), 2_500);
-}
-
-#[trace("FR-051-AC-27", "FR-050-AC-1")]
-#[test]
-fn an_ignored_test_is_told_apart_from_a_running_one() {
-    let documents = [("FR-001.md", fr("FR-001", &["FR-001-AC-1"]))];
-    let ignored = format!("#[ignore]\n{}", marked("FR-001-AC-1", "t"));
-    assert_eq!(
-        statuses(&report(&documents, &ignored))[0].1,
-        CoverageMatrixStatus::TaggedByIgnoredTest
-    );
+    assert_eq!(minted(&report).len(), 5_000);
 }
 
 #[trace("FR-050-AC-1")]
@@ -162,4 +142,15 @@ fn a_half_written_source_file_is_reported() {
         backed == 0 || !report.diagnostics.is_empty(),
         "a cut file backs a criterion and says nothing: {report:?}"
     );
+}
+
+#[trace("FR-007-AC-10")]
+#[test]
+fn a_quoted_comment_opener_hides_no_stray_row() {
+    let found = |note: &str| {
+        let text = fr("FR-001", &["FR-001-AC-1"]) + &format!("\n{note}\n\n| FR-001-AC-2 | x |\n");
+        report(&[("FR-001.md", text)], "").diagnostics.len()
+    };
+    assert!(found("a note") > 0);
+    assert_eq!(found("write `<!--` to open"), found("a note"));
 }
