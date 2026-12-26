@@ -798,6 +798,7 @@ mod tests {
         assert_eq!(from[0], to[0]); // same edge slot
     }
 
+    #[trace("FR-026-AC-17")]
     #[test]
     fn edge_equality_compares_public_fields_and_ignores_slots() {
         let edge = Edge {
@@ -841,6 +842,7 @@ mod tests {
     }
 
     #[trace("FR-026-AC-8")]
+    #[trace("FR-026-AC-18")]
     #[test]
     fn duplicate_target_spellings_accumulate_foreign_authorities() {
         let docs = vec![loaded(
