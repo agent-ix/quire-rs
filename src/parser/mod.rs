@@ -338,7 +338,6 @@ mod tests {
         assert!(d.frontmatter.is_none());
     }
 
-    #[trace("FR-008-AC-3")]
     #[test]
     fn preamble_before_heading_is_preserved() {
         let body = "opening prose\n## Heading\nsection body\n";

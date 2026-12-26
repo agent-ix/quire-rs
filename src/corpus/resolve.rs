@@ -798,6 +798,61 @@ mod tests {
         assert_eq!(from[0], to[0]); // same edge slot
     }
 
+    #[test]
+    fn edge_equality_compares_public_fields_and_ignores_slots() {
+        let edge = Edge {
+            source: "FR-023".to_string(),
+            target: "StR-005".to_string(),
+            edge_type: "references".to_string(),
+            resolution: Resolution::Resolved,
+            authorities: vec!["org/repo".to_string()],
+            source_repo: Some("org/source".into()),
+            target_repo: Some("org/target".into()),
+            references: vec!["ix://org/repo/spec/StR-005".to_string()],
+            authored_relationship: false,
+            source_slot: 1,
+            target_slot: Some(2),
+        };
+        let mut other = edge.clone();
+        other.source_slot = 99;
+        other.target_slot = Some(100);
+        assert_eq!(edge, other);
+
+        macro_rules! differs {
+            ($field:ident, $value:expr) => {{
+                let mut changed = edge.clone();
+                changed.$field = $value;
+                assert_ne!(
+                    edge,
+                    changed,
+                    "{} participates in public edge equality",
+                    stringify!($field)
+                );
+            }};
+        }
+        differs!(source, "FR-024".to_string());
+        differs!(target, "StR-006".to_string());
+        differs!(edge_type, "implements".to_string());
+        differs!(resolution, Resolution::Dangling);
+        differs!(authorities, vec!["other/repo".to_string()]);
+        differs!(source_repo, Some("other/source".into()));
+        differs!(target_repo, Some("other/target".into()));
+        differs!(references, vec!["StR-005".to_string()]);
+    }
+
+    #[trace("FR-026-AC-8")]
+    #[test]
+    fn duplicate_target_spellings_accumulate_foreign_authorities() {
+        let docs = vec![loaded(
+            "FR-023",
+            "relationships:\n  - target: \"ix://first/repo/spec/StR-999\"\n    type: references\n",
+            "see [same target](ix://second/repo/spec/StR-999)\n",
+        )];
+        let out = run(&docs);
+        assert_eq!(out.edges.len(), 1);
+        assert_eq!(out.edges[0].authorities, ["first/repo", "second/repo"]);
+    }
+
     // Probed at 2x edge count, the resolver stays within a linear-growth
     // envelope; running the same classification under different Rayon pool
     // sizes yields an identical ordered edge set.
