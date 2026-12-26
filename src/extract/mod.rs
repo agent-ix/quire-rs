@@ -698,7 +698,7 @@ yield_pattern:
         assert_eq!(r.records[1]["diagrams"].as_array().unwrap().len(), 1);
     }
 
-    #[trace("FR-011-AC-21", "FR-016-AC-1", "FR-016-AC-2")]
+    #[trace("FR-016-AC-1", "FR-016-AC-2")]
     #[test]
     fn multi_yield_fallback_reports_only_noncanonical_position() {
         let d = parse_document(

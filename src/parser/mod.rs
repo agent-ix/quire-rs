@@ -341,11 +341,21 @@ mod tests {
     #[trace("FR-008-AC-3")]
     #[test]
     fn preamble_before_heading_is_preserved() {
-        let d = parse_document("opening prose\n\n## Heading\nsection body\n");
+        let body = "opening prose\n## Heading\nsection body\n";
+        let d = parse_document(body);
         assert_eq!(d.preamble.as_deref(), Some("opening prose"));
         assert_eq!(d.sections.len(), 1);
         assert_eq!(d.sections[0].heading, "Heading");
         assert_eq!(d.sections[0].content, "section body\n");
+        assert_eq!(
+            format!(
+                "{}\n## {}\n{}",
+                d.preamble.as_deref().expect("preamble"),
+                d.sections[0].heading,
+                d.sections[0].content
+            ),
+            body
+        );
     }
 
     #[trace("FR-005-AC-3")]

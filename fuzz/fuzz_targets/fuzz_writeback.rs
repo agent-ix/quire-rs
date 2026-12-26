@@ -79,11 +79,10 @@ fuzz_target!(|data: &[u8]| {
 
         // A heading that opens an HTML comment closed in its content loses the
         // end of that comment with the content. Replacing bytes inside a
-        // malformed --- block can also change whether it parses as frontmatter,
-        // moving the body boundary and making section outlines incomparable.
-        if !raw[heading_start..start].contains("<!--")
-            && extract_frontmatter(&written).status == read.status
-        {
+        // malformed --- block can also move the body boundary; only compare
+        // section outlines when both parses begin the body at the same byte.
+        let written_body_start = written.len() - extract_frontmatter(&written).body.len();
+        if !raw[heading_start..start].contains("<!--") && written_body_start == base {
             let mut expected = outline(&document);
             expected[at].3 = NEW.to_string();
             let reread = parse_document(&written);

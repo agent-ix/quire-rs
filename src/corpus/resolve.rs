@@ -865,6 +865,10 @@ mod tests {
             .filter(|e| e.source == "FR-023" && e.target == "StR-005")
             .collect();
         assert_eq!(to_str005.len(), 1, "identical triples should dedup");
+        assert!(
+            to_str005[0].authored_relationship,
+            "a body spelling must not erase authored relationship provenance"
+        );
 
         // Different type from each source => two distinct edges.
         let docs2 = vec![
@@ -978,18 +982,59 @@ mod tests {
     #[trace("FR-026-AC-9")]
     #[test]
     fn member_edge_span_covers_all_edges() {
-        let docs = vec![loaded(
-            "SOURCE-001",
-            "",
-            "[a](ix://o/r/A-1) [b](ix://o/r/B-1) [c](ix://o/r/C-1)\n",
-        )];
-        let out = run(&docs);
-        assert_eq!(out.edges.len(), 3);
-        assert_eq!(out.edge_spans, [0..3]);
+        let docs = vec![
+            loaded_at(
+                "spec/one/SOURCE-001.md",
+                "SOURCE-001",
+                "[a](./TARGET-001.md) [b](./TARGET-002.md)\n",
+            ),
+            loaded_at("spec/one/TARGET-001.md", "TARGET-001", "# one\n"),
+            loaded_at("spec/one/TARGET-002.md", "TARGET-002", "# two\n"),
+            loaded_at(
+                "spec/two/SOURCE-002.md",
+                "SOURCE-002",
+                "[c](./TARGET-003.md)\n",
+            ),
+            loaded_at("spec/two/TARGET-003.md", "TARGET-003", "# three\n"),
+            loaded_at("spec/empty/EMPTY-001.md", "EMPTY-001", "# no references\n"),
+        ];
+        let member_of = [0, 0, 0, 1, 1, 2];
+        let ids = vec![
+            docs[..3]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot))
+                .collect::<HashMap<_, _>>(),
+            docs[3..5]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot + 3))
+                .collect::<HashMap<_, _>>(),
+            docs[5..]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot + 5))
+                .collect::<HashMap<_, _>>(),
+        ];
+        let identities = BTreeMap::new();
+        let declared = [None, None, None];
+        let out = resolve(&Index {
+            documents: &docs,
+            member_of: &member_of,
+            member_count: 3,
+            ids: &ids,
+            identities: &identities,
+            identity_mode: false,
+            declared: &declared,
+            declared_references: &[],
+        });
 
-        let empty = run(&[loaded("EMPTY-001", "", "# no references\n")]);
-        assert!(empty.edges.is_empty());
-        assert_eq!(empty.edge_spans, [0..0]);
+        assert_eq!(out.edges.len(), 3);
+        assert!(out
+            .edges
+            .iter()
+            .all(|edge| edge.resolution == Resolution::Resolved));
+        assert_eq!(out.edge_spans, [0..2, 2..3, 3..3]);
     }
 
     // relative links in index.md are not harvested;
