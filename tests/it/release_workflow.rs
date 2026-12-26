@@ -229,7 +229,7 @@ fn tc_2234_make_evidence_records_fresh_suite_run_for_retention() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(target.contains("ix-trace-run"));
-    assert!(target.contains("--rev 8a0ec153a097036e257cdc8e0ba391bf4dea93d1"));
+    assert!(target.contains("--rev ccc13b3d4b9698dddfae4101997bfa8ce02574c1"));
     assert!(target.contains("scripts/check_release_evidence_checkout.py --repo-root ."));
     assert!(target.contains("git describe --tags --exact-match HEAD"));
     assert!(target.contains("git rev-parse \"refs/tags/$$tag^{commit}\""));
@@ -246,7 +246,7 @@ fn tc_2234_make_evidence_records_fresh_suite_run_for_retention() {
     assert!(target.contains("scripts/package_release_evidence.py"));
     assert!(target.contains("@agent-ix/quoin@0.30.1"));
     assert!(target.contains("$(RELEASE_QUOIN)"));
-    assert!(target.contains("--tool 'ix-trace-run 0.1.0+8a0ec153'"));
+    assert!(target.contains("--tool 'ix-trace-run 0.1.0+ccc13b3d'"));
 
     let workflow = workflow("tag-attestation.yml");
     let evidence_steps = workflow["jobs"]["release-evidence"]["steps"]
@@ -384,7 +384,7 @@ fn release_bundle_fixture(
     let run = serde_json::json!({
         "schemaVersion": 1,
         "suite": "SUITE-001",
-        "tool": "ix-trace-run 0.1.0+8a0ec153",
+        "tool": "ix-trace-run 0.1.0+ccc13b3d",
         "evidenceKind": "Unit",
         "timestamp": "2026-11-26T00:00:00.123456789Z",
         "entries": test_entries
@@ -396,7 +396,7 @@ fn release_bundle_fixture(
         "tagCreatedAt": 1795564800,
         "suite": "SUITE-001",
         "runPath": run_path,
-        "tool": "ix-trace-run 0.1.0+8a0ec153"
+        "tool": "ix-trace-run 0.1.0+ccc13b3d"
     });
     fs::write(bundle_root.join("suites.md"), suite_registry).expect("write bundle suite registry");
     fs::write(

@@ -8,6 +8,7 @@
   "input": {
     "refused_tools": [
       "ix-trace-run 0.1.0+3cd3285",
+      "ix-trace-run 0.1.0+8a0ec153",
       "ix-trace-run 0.1.0+unknown"
     ]
   },

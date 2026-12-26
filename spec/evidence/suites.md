@@ -32,7 +32,7 @@ validation provider snapshots used by the corpus integration tests.
 
 | ID | Name | Command | Tool | Evidence Kind |
 |----|------|---------|------|---------------|
-| SUITE-001 | Rust unit and integration tests | `make evidence` | ix-trace-run 0.1.0+8a0ec153 | Unit |
+| SUITE-001 | Rust unit and integration tests | `make evidence` | ix-trace-run 0.1.0+ccc13b3d | Unit |
 | SUITE-004 | Local real-tool tests | `make real-tool-test` | make | Integration |
 | SUITE-005 | FR-051 cross-language E-10 emitter fixtures | `make test-fr051-e10` | pinned ix-trace emitters + Quoin | Integration |
 
