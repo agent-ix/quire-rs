@@ -1093,6 +1093,8 @@ name = "quire-bench"
 version = "0.1.0"
 dependencies = [
  "ix-trace-rs",
+ "pyo3",
+ "quire-rs",
  "serde",
  "serde_json",
  "tempfile",
