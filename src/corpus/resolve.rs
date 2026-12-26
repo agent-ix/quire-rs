@@ -648,18 +648,34 @@ mod tests {
         vec![loaded("SOURCE-001", &frontmatter, "# source\n")]
     }
 
-    fn median_resolution_time(docs: &[LoadedDocument]) -> std::time::Duration {
-        // Warm the static regexes before timing, then use the median to reduce
-        // scheduler noise in this performance assertion.
+    fn median_resolution_times(
+        docs: &[LoadedDocument],
+        double_docs: &[LoadedDocument],
+    ) -> (std::time::Duration, std::time::Duration) {
+        // Warm both sizes, then alternate their order. Pairing measurements
+        // keeps a change in host load from affecting only the doubled input.
         let _ = run(docs);
+        let _ = run(double_docs);
+        let measure = |docs: &[LoadedDocument]| {
+            let start = Instant::now();
+            std::hint::black_box(run(docs));
+            start.elapsed()
+        };
         let mut samples: Vec<_> = (0..7)
-            .map(|_| {
-                let start = Instant::now();
-                std::hint::black_box(run(docs));
-                start.elapsed()
+            .map(|sample| {
+                if sample % 2 == 0 {
+                    (measure(docs), measure(double_docs))
+                } else {
+                    let double_time = measure(double_docs);
+                    let one_time = measure(docs);
+                    (one_time, double_time)
+                }
             })
             .collect();
-        samples.sort_unstable();
+        samples.sort_by(|(one_a, two_a), (one_b, two_b)| {
+            (two_a.as_secs_f64() / one_a.as_secs_f64())
+                .total_cmp(&(two_b.as_secs_f64() / one_b.as_secs_f64()))
+        });
         samples[samples.len() / 2]
     }
 
@@ -817,8 +833,7 @@ mod tests {
             prop_assert_eq!(one_thread_edges, classify(&four_threads));
 
             let double_docs = documents_with_dangling_edges(edge_count * 2);
-            let one_edge_time = median_resolution_time(&docs);
-            let two_edge_time = median_resolution_time(&double_docs);
+            let (one_edge_time, two_edge_time) = median_resolution_times(&docs, &double_docs);
             // A 2x input may cost at most 3x, with a fixed 2ms allowance for
             // timer granularity and shared-host scheduling noise.
             prop_assert!(
