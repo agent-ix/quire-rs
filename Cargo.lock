@@ -1092,6 +1092,7 @@ checksum = "a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0"
 name = "quire-bench"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "ix-trace-rs",
  "pyo3",
  "quire-rs",
