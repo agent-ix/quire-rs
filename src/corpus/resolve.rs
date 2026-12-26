@@ -1042,7 +1042,7 @@ mod tests {
             .edges
             .iter()
             .all(|edge| edge.resolution == Resolution::Resolved),);
-        assert_eq!(out.edge_spans, [0..2, 2..3, 3..3]);
+        assert_eq!(out.edge_spans, [0..2, 2..3, 0..0]);
     }
 
     // relative links in index.md are not harvested;
