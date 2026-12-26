@@ -103,7 +103,15 @@ pub fn parse_text_overlay(bytes: &[u8], is_json: bool) -> Result<TextOverlay, Ov
         }
         serde_yaml::from_slice(bytes).map_err(|_| OverlayError::Invalid)?
     };
-    if doc.schema_version != "clause-text-overlay-v1" || doc.set.trim().is_empty() {
+    let (authority, rest) = doc.set.split_once('/').ok_or(OverlayError::Invalid)?;
+    let (id, version) = rest.split_once('@').ok_or(OverlayError::Invalid)?;
+    if doc.schema_version != "clause-text-overlay-v1"
+        || [authority, id, version].iter().any(|part| {
+            part.trim().is_empty()
+                || part.contains(['/', '@'])
+                || part.chars().any(char::is_control)
+        })
+    {
         return Err(OverlayError::Invalid);
     }
     Ok(TextOverlay(doc))

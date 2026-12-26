@@ -114,6 +114,23 @@ fn invalid_documents_do_not_surface_parser_diagnostics() {
     }
 }
 
+#[trace("FR-102-AC-2", "FR-102-AC-7")]
+#[test]
+fn ambiguous_set_keys_cannot_attach_private_text_to_another_set() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("private.json");
+    for key in [
+        "example.invalid/widgets/model@1",
+        "example.invalid/widgets@model@1",
+        "example.invalid@other/widgets@1",
+    ] {
+        fs::write(&path, overlay(key, "A")).unwrap();
+        let error = load_text_overlay(&path).err().unwrap();
+        assert!(matches!(error, OverlayError::Invalid));
+        redacted(&error);
+    }
+}
+
 #[trace("FR-102-AC-6")]
 #[test]
 fn an_overlay_cannot_be_loaded_as_a_clause_set() {
