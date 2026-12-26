@@ -974,6 +974,24 @@ mod tests {
         assert_eq!(out.edges.len(), 2);
     }
 
+    // Member edge spans include every edge and remain empty when there are none.
+    #[trace("FR-026-AC-9")]
+    #[test]
+    fn member_edge_span_covers_all_edges() {
+        let docs = vec![loaded(
+            "SOURCE-001",
+            "",
+            "[a](ix://o/r/A-1) [b](ix://o/r/B-1) [c](ix://o/r/C-1)\n",
+        )];
+        let out = run(&docs);
+        assert_eq!(out.edges.len(), 3);
+        assert_eq!(out.edge_spans, [0..3]);
+
+        let empty = run(&[loaded("EMPTY-001", "", "# no references\n")]);
+        assert!(empty.edges.is_empty());
+        assert_eq!(empty.edge_spans, [0..0]);
+    }
+
     // relative links in index.md are not harvested;
     // the same link in an ordinary artifact is.
     #[trace("FR-026-AC-10")]
