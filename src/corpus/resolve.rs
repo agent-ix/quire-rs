@@ -1016,27 +1016,32 @@ mod tests {
                 .map(|(slot, doc)| (artifact_key(doc), slot + 5))
                 .collect::<HashMap<_, _>>(),
         ];
-        let identities = BTreeMap::new();
-        let declared = [None, None, None];
+        let identities = BTreeMap::from([
+            ("o/r1".to_string(), 0),
+            ("o/r2".to_string(), 1),
+            ("o/r3".to_string(), 2),
+        ]);
+        let declared = [
+            Some(std::sync::Arc::<str>::from("o/r1")),
+            Some(std::sync::Arc::<str>::from("o/r2")),
+            Some(std::sync::Arc::<str>::from("o/r3")),
+        ];
         let out = resolve(&Index {
             documents: &docs,
             member_of: &member_of,
             member_count: 3,
             ids: &ids,
             identities: &identities,
-            identity_mode: false,
+            identity_mode: true,
             declared: &declared,
             declared_references: &[],
         });
 
         assert_eq!(out.edges.len(), 3);
-        assert!(
-            out.edges
-                .iter()
-                .all(|edge| edge.resolution == Resolution::Resolved),
-            "{:#?}",
-            out.edges
-        );
+        assert!(out
+            .edges
+            .iter()
+            .all(|edge| edge.resolution == Resolution::Resolved),);
         assert_eq!(out.edge_spans, [0..2, 2..3, 3..3]);
     }
 
