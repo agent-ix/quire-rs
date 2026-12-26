@@ -160,7 +160,7 @@ fn nested_project_binders_only_attach_to_their_own_same_id_criterion() {
     let extraction = extract_tree(&root);
     let model = registry.traceability().cloned().unwrap_or_default();
     let graph = sym_trace::bind(&extraction, &model);
-    let report = compute_with_declared_ids(&spec, &registry, &graph, &root)
+    let (report, _) = compute_with_declared_ids(&spec, &registry, &graph, &root)
         .expect("fixture declares an obligations model");
 
     let outer = report
