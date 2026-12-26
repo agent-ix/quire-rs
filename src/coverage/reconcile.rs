@@ -1,7 +1,7 @@
 //! Reconcile declared targets and references with the bound symbol graph.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 
@@ -1361,6 +1361,7 @@ fn inspected_ids(
 /// itself (FR-050-AC-47): `test-case`, `suite` and `inspection` targets never
 /// become a criterion, only a module's declared `obligations:` sources decide
 /// what counts.
+#[implements("FR-050-AC-48")]
 #[allow(clippy::too_many_arguments)] // one derived input per matrix source; a bundle would only rename them
 fn coverage_matrix(
     spec: &Spec,
@@ -1387,12 +1388,14 @@ fn coverage_matrix(
             .push(claim.clone());
     }
 
-    // Binders per obligation id, deduped by (path, line, column) — the
-    // binding symbol's own declaration site, never its qualified name alone:
-    // FR-051-AC-21 makes a TypeScript registration's qualified name ignorant
-    // of its enclosing suite, so two identically-titled `it(...)` calls in
-    // different `describe` blocks are two distinct sites that must not
-    // collapse into one binder.
+    let project_roots: BTreeSet<PathBuf> = obligations
+        .iter()
+        .map(|obligation| project_root_of_document(&obligation.document))
+        .collect();
+
+    // Binders per obligation id, deduped by (path, line, column) and scoped
+    // to the project that owns the criterion document. A nested project's
+    // source is not evidence for an outer project's same-id criterion.
     let mut binders_by_id: BTreeMap<&str, BTreeMap<(&str, usize, usize), CoverageMatrixBinder>> =
         BTreeMap::new();
     for relation in verifies {
@@ -1428,11 +1431,21 @@ fn coverage_matrix(
                 .map(|entry| evidence.binders(entry.identity().into()))
                 .unwrap_or_default()
         });
+        let obligation_root = project_root_of_document(&obligation.document);
+        let belongs_to_project =
+            |path: &str| project_root_of_source(path, &project_roots) == Some(&obligation_root);
         let mut by_site: BTreeMap<(&str, usize, usize), CoverageMatrixBinder> = binders_by_id
             .get(obligation.id.as_str())
-            .cloned()
-            .unwrap_or_default();
-        for relation in qualification.binders(&obligation.document, &obligation.id) {
+            .into_iter()
+            .flat_map(|binders| binders.iter())
+            .filter(|(_, binder)| belongs_to_project(&binder.path))
+            .map(|(key, binder)| (*key, binder.clone()))
+            .collect();
+        for relation in qualification
+            .binders(&obligation.document, &obligation.id)
+            .into_iter()
+            .filter(|relation| belongs_to_project(&relation.path))
+        {
             by_site
                 .entry((relation.path.as_str(), relation.line, relation.column))
                 .or_insert_with(|| CoverageMatrixBinder {
@@ -1538,6 +1551,33 @@ fn coverage_matrix(
             criteria,
         })
         .collect()
+}
+
+/// The project root is the path before the final `spec` directory in a
+/// scope-relative obligation document path. Top-level documents belong to
+/// the empty root; `examples/project/spec/FR.md` belongs to `examples/project`.
+fn project_root_of_document(document: &str) -> PathBuf {
+    let mut path = PathBuf::new();
+    let mut project_root = PathBuf::new();
+    for component in Path::new(document).components() {
+        if component.as_os_str() == "spec" {
+            project_root.clone_from(&path);
+        }
+        path.push(component);
+    }
+    project_root
+}
+
+/// The deepest known project root that contains a scope-relative source path.
+fn project_root_of_source<'a>(
+    source: &str,
+    project_roots: &'a BTreeSet<PathBuf>,
+) -> Option<&'a PathBuf> {
+    let source = Path::new(source);
+    project_roots
+        .iter()
+        .filter(|root| source.starts_with(root))
+        .max_by_key(|root| root.components().count())
 }
 
 /// Whether the declaring row is retired, matching an own id when one is stated.

@@ -495,6 +495,34 @@ fn generic_path_matches_authored_facts_and_reports_exact_matched_endpoints() {
 }
 
 #[test]
+#[trace("FR-096-AC-16")]
+fn excluded_documents_have_no_flow_facts_and_do_not_change_denials() {
+    let registry = registry_with(
+        "  - name: uncovered-sink\n    subject: [sink]\n    match: [{path: [], field: agreement, any_of: [missing]}]\n    check: sink-agreement\n    rationale: Require a covered sink.\n",
+        "[]",
+        "['spec/samples/**']",
+    );
+    let (root, spec) = docs(&[
+        (
+            "samples/example.md",
+            &document("EXAMPLE", "sink", "agreement: missing\n", &[]),
+        ),
+        (
+            "real/sink.md",
+            &document("REAL", "sink", "agreement: missing\n", &[]),
+        ),
+    ]);
+
+    let flow = report(root.path(), &spec, &registry)
+        .flow
+        .expect("declared flow report");
+    assert_eq!(flow.facts["sink"].len(), 1);
+    assert_eq!(flow.facts["sink"][0].id, "REAL");
+    assert_eq!(flow.denials.len(), 1);
+    assert_eq!(flow.denials[0].subject.id, "REAL");
+}
+
+#[test]
 #[trace("FR-096-AC-4", "FR-096-AC-9")]
 fn any_path_and_absent_present_cover_empty_and_multi_hop_paths() {
     let registry = registry_with(

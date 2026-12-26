@@ -124,6 +124,67 @@ fn tc1930_tc1931_coverage_matrix_population_is_the_obligation_set() {
     let _ = fs::remove_dir_all(&root);
 }
 
+#[test]
+#[trace("FR-050-AC-48")]
+fn nested_project_binders_only_attach_to_their_own_same_id_criterion() {
+    let root = tmpdir("nested-project-binding");
+    let requirement = |title: &str| {
+        format!(
+            "---\nid: FR-001\ntype: FR\ntitle: {title}\n---\n\n\
+             ## Acceptance Criteria\n\n\
+             | ID | Criteria | Verification |\n|----|----------|--------------|\n\
+             | FR-001-AC-1 | The system shall do it. | Test |\n"
+        )
+    };
+    write(&root, "spec/FR-001.md", &requirement("Outer requirement"));
+    let nested = "docs/examples/regulated-baseline/project";
+    write(
+        &root,
+        &format!("{nested}/spec/FR-001.md"),
+        &requirement("Nested requirement"),
+    );
+    write(
+        &root,
+        "src/lib.rs",
+        "#[cfg(test)] mod tests { #[trace(\"FR-001-AC-1\")] #[test] fn outer() {} }\n",
+    );
+    write(
+        &root,
+        &format!("{nested}/src/lib.rs"),
+        "#[cfg(test)] mod tests { #[trace(\"FR-001-AC-1\")] #[test] fn nested() {} }\n",
+    );
+
+    let registry = Registry::load_module(&fixture_module("iso-obligations"))
+        .expect("load obligations fixture");
+    let spec = Spec::from_path(&root);
+    let extraction = extract_tree(&root);
+    let model = registry.traceability().cloned().unwrap_or_default();
+    let graph = sym_trace::bind(&extraction, &model);
+    let (report, _) = compute_with_declared_ids(&spec, &registry, &graph, &root)
+        .expect("fixture declares an obligations model");
+
+    let outer = report
+        .coverage_matrix
+        .iter()
+        .find(|requirement| requirement.document == "spec/FR-001.md")
+        .expect("outer requirement group");
+    assert_eq!(outer.criteria[0].binders.len(), 1);
+    assert_eq!(outer.criteria[0].binders[0].path, "src/lib.rs");
+
+    let nested = report
+        .coverage_matrix
+        .iter()
+        .find(|requirement| {
+            requirement.document == "docs/examples/regulated-baseline/project/spec/FR-001.md"
+        })
+        .expect("nested requirement group");
+    assert_eq!(nested.criteria[0].binders.len(), 1);
+    assert_eq!(
+        nested.criteria[0].binders[0].path,
+        "docs/examples/regulated-baseline/project/src/lib.rs"
+    );
+}
+
 #[trace("FR-050-AC-48")]
 // a criterion bound by two TypeScript registrations on the same
 // line carries two distinct binders, disambiguated by column; each binder
