@@ -1030,10 +1030,13 @@ mod tests {
         });
 
         assert_eq!(out.edges.len(), 3);
-        assert!(out
-            .edges
-            .iter()
-            .all(|edge| edge.resolution == Resolution::Resolved));
+        assert!(
+            out.edges
+                .iter()
+                .all(|edge| edge.resolution == Resolution::Resolved),
+            "{:#?}",
+            out.edges
+        );
         assert_eq!(out.edge_spans, [0..2, 2..3, 3..3]);
     }
 
