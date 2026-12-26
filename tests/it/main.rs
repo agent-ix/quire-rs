@@ -16,6 +16,7 @@ mod bundle_validate;
 mod c_cpp_marks;
 mod c_cpp_symbols;
 mod clause_members;
+mod clause_overlay;
 mod clause_publishable;
 mod combinatorial;
 mod core_record;
