@@ -27,7 +27,7 @@ def release_records():
     run = {
         "schemaVersion": 1,
         "suite": "SUITE-001",
-        "tool": "ix-trace-run 0.1.0+8a0ec153",
+        "tool": "ix-trace-run 0.1.0+ccc13b3d",
         "evidenceKind": "Unit",
         "timestamp": "2026-11-26T00:00:00.123456789Z",
         "entries": [{"symbol": f"test_{i}", "outcome": "pass"} for i in range(1, 7)],
