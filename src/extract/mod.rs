@@ -1383,5 +1383,12 @@ yield_pattern:
         let result = extract(&d, &dsl).expect("ok");
         assert_eq!(result.records.len(), 1);
         assert!(result.edges.is_empty());
+
+        let dsl = dsl_from(
+            "yield_pattern:\n  match:\n    source:\n      from: heading\n      level: 2\nemit_edges:\n  - type: references\n    target: FR-002\n",
+        );
+        let result = extract(&d, &dsl).expect("ok");
+        assert_eq!(result.edges.len(), 1);
+        assert_eq!(result.edges[0].target, "FR-002");
     }
 }
