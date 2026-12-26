@@ -338,6 +338,16 @@ mod tests {
         assert!(d.frontmatter.is_none());
     }
 
+    #[trace("FR-008-AC-3")]
+    #[test]
+    fn preamble_before_heading_is_preserved() {
+        let d = parse_document("opening prose\n\n## Heading\nsection body\n");
+        assert_eq!(d.preamble.as_deref(), Some("opening prose"));
+        assert_eq!(d.sections.len(), 1);
+        assert_eq!(d.sections[0].heading, "Heading");
+        assert_eq!(d.sections[0].content, "section body\n");
+    }
+
     #[trace("FR-005-AC-3")]
     #[test]
     fn canonical_ts_fixture_produces_expected_tree() {
