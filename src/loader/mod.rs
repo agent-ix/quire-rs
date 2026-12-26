@@ -1480,11 +1480,22 @@ fn empty_schema_and_validator() -> (Arc<Value>, Arc<jsonschema::Validator>) {
 pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
     declarations::drop_unresolvable_archetypes(&mut outcome);
     semantic_cross_module_checks(&mut outcome);
+    // `outcome.modules` is in search order and the first same-named module is
+    // the active copy. Preserve its semantic block too; a plain `collect`
+    // would silently replace it with the last shadowed copy.
     let semantic_modules: BTreeMap<String, crate::semantic::SemanticModule> = outcome
         .modules
         .iter()
-        .filter_map(|m| m.semantic.clone().map(|s| (m.name.clone(), s)))
-        .collect();
+        .filter_map(|module| {
+            module
+                .semantic
+                .as_ref()
+                .map(|semantic| (module.name.clone(), semantic.clone()))
+        })
+        .fold(BTreeMap::new(), |mut modules, (name, semantic)| {
+            modules.entry(name).or_insert(semantic);
+            modules
+        });
     let mut module_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut module_versions: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut module_collisions: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
@@ -3005,13 +3016,15 @@ mod tests {
         assert!(outcome.modules[0].archetypes.is_empty());
     }
 
+    #[trace("FR-013-AC-15")]
     #[test]
     fn module_collision_emits_diagnostic_but_loads_first_wins() {
         let p1 = tmpdir("col-a");
         let p2 = tmpdir("col-b");
-        write_minimal_module(&p1.join("dup"), "dup");
-        fs::create_dir_all(p2.join("dup")).unwrap();
-        write_minimal_module(&p2.join("dup"), "dup");
+        let first = p1.join("dup");
+        let shadowed = p2.join("dup");
+        write_module_with_semantic_package(&first, "dup", "agent-ix/active-copy");
+        write_module_with_semantic_package(&shadowed, "dup", "agent-ix/shadowed-copy");
         let outcome = load_modules(&[&p1, &p2]);
         let shape = flatten_into_registry(outcome);
         assert!(shape
@@ -3020,6 +3033,26 @@ mod tests {
             .any(|d| matches!(d, Diagnostic::DuplicateModuleName { .. })));
         // First-wins: the bare name "dup" still resolves.
         assert!(shape.archetypes.contains_key("foo"));
+        assert_eq!(
+            shape.semantic_modules["dup"].package, "agent-ix/active-copy",
+            "the semantic block follows the first module copy in search order"
+        );
+    }
+
+    fn write_module_with_semantic_package(root: &Path, name: &str, package: &str) {
+        fs::create_dir_all(root.join("schemas")).unwrap();
+        fs::write(
+            root.join("manifest.yaml"),
+            format!(
+                "name: {name}\nversion: 0.1.0\nsemantic:\n  contract_version: 1.0.0\n  package: {package}\n  exports: [foo]\n  targets: [json-schema, markdown]\n  mappings: [relationships]\nartifact_types:\n- name: foo\n  frontmatter_schema_ref: schemas/foo.schema.json\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("schemas/foo.schema.json"),
+            r#"{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}"#,
+        )
+        .unwrap();
     }
 
     #[test]

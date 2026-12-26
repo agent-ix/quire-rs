@@ -284,6 +284,7 @@ pub(crate) fn validate_flow_rules(
 
 /// Construct the serialized report for a full corpus, or `None` when no rules
 /// were declared so existing relation reports remain byte-identical.
+#[implements("FR-096-AC-16")]
 pub(crate) fn flow_report(
     corpus: &Spec,
     registry: &Registry,
@@ -352,6 +353,7 @@ pub(crate) fn flow_report(
         .collect();
     let mut facts = BTreeMap::new();
     let mut vocabularies = BTreeMap::new();
+    let excluded = ExcludeSet::compile_validated(&model.exclude);
     for archetype in archetypes {
         if let Some(fields) = field_reads.get(&archetype) {
             if let Some(compiled) = registry.archetype(&archetype) {
@@ -374,6 +376,12 @@ pub(crate) fn flow_report(
         let slots = corpus.corpus_type_slots(&archetype);
         let mut rows: Vec<(String, Option<String>, FlowFact)> = slots
             .into_iter()
+            .filter(|slot| {
+                let member = corpus.member_of(*slot);
+                roots.get(member).map_or(true, |root| {
+                    !excluded.excludes(root, &corpus.doc(*slot).path)
+                })
+            })
             .map(|slot| {
                 let doc = corpus.doc(slot);
                 let mut fields = BTreeMap::new();
@@ -419,7 +427,6 @@ pub(crate) fn flow_report(
     }
 
     let mut denials = Vec::new();
-    let excluded = ExcludeSet::compile_validated(&model.exclude);
     for rule in &rules {
         let level = registry
             .grammar_severity()
