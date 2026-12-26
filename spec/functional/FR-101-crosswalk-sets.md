@@ -12,12 +12,12 @@ relationships:
 ---
 # FR-101: Crosswalk sets: versioned mappings between two clause sets, held apart from both
 
-## Description
+> **RETIRED (PLAT-2752):** Standalone crosswalk sets were never implemented.
+> Quire refuses the `crosswalk_sets` manifest key. The inline crosswalks of
+> [FR-073](./FR-073-generic-clause-sets.md) remain supported. The proposal and its
+> criterion IDs are retained for history, and their verification is withdrawn.
 
-> **CR note (2026-12-23, PLAT-2752):** not built. The engine loads no crosswalk
-> set file and refuses the manifest key `crosswalk_sets`; only the crosswalks
-> written inside a clause set exist. The criteria below have no test until it is
-> built.
+## Description
 
 A **crosswalk set** is a module file that maps the clauses of one clause set to
 the clauses of another. It has its own key `authority/id@version`, its own
@@ -84,15 +84,15 @@ another clause without a person deciding so.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-101-AC-1 | A module whose manifest lists a synthetic `example.invalid` crosswalk set under `crosswalk_sets` loads, and the set round-trips through JSON and YAML with every field and row order unchanged. | Test |
-| FR-101-AC-2 | A `crosswalk_sets` value that is not a list of strings, a path escaping the module root, or a file without `rights` fails load with an error naming the key or the file. | Test |
-| FR-101-AC-3 | Loading rejects a row with an unknown `relationship`, an empty or whitespace-only `rationale`, a `strength` outside 1 to 10, a duplicate (`fromClause`, `toClause`) pair, and a set whose `from` equals `to`; each error names the set key and the row's clause ids. | Test |
-| FR-101-AC-4 | `resolve_crosswalk_set` against loaded sets that contain both sides returns both sides `available` and no findings; with a row naming a clause id absent from the `to` set it returns one `unknown-clause` finding naming that id and side. | Test |
-| FR-101-AC-5 | With the `to` set not loaded, or loaded at a different version, `resolve_crosswalk_set` returns that side `unavailable` and checks no row against it; the call does not fail. | Test |
-| FR-101-AC-6 | `crosswalk_index` over a module holding one inline crosswalk and one crosswalk set returns both entries; a lookup by the target clause finds each entry, and each entry carries its origin and its own relation value unchanged. | Test |
-| FR-101-AC-7 | `check_publishable` reports a crosswalk set with `rights.text: licensed`, marked as a crosswalk set, and does not report one with `text: original`; no field or `Debug` output contains the fixture's rationale sentinel. | Test |
-| FR-101-AC-8 | No public type or function of the clause engine accepts a crosswalk entry and returns a binding, discharge or compliance value; a scan of the crosswalk module's public API finds none. | Inspection |
-| FR-101-AC-9 | A module with no `crosswalk_sets` key loads as before, and every existing FR-073 inline-crosswalk test passes unchanged. | Test |
+| FR-101-AC-1 | (RETIRED) A module whose manifest lists a synthetic `example.invalid` crosswalk set under `crosswalk_sets` loads, and the set round-trips through JSON and YAML with every field and row order unchanged. | Withdrawn |
+| FR-101-AC-2 | (RETIRED) A `crosswalk_sets` value that is not a list of strings, a path escaping the module root, or a file without `rights` fails load with an error naming the key or the file. | Withdrawn |
+| FR-101-AC-3 | (RETIRED) Loading rejects a row with an unknown `relationship`, an empty or whitespace-only `rationale`, a `strength` outside 1 to 10, a duplicate (`fromClause`, `toClause`) pair, and a set whose `from` equals `to`; each error names the set key and the row's clause ids. | Withdrawn |
+| FR-101-AC-4 | (RETIRED) `resolve_crosswalk_set` against loaded sets that contain both sides returns both sides `available` and no findings; with a row naming a clause id absent from the `to` set it returns one `unknown-clause` finding naming that id and side. | Withdrawn |
+| FR-101-AC-5 | (RETIRED) With the `to` set not loaded, or loaded at a different version, `resolve_crosswalk_set` returns that side `unavailable` and checks no row against it; the call does not fail. | Withdrawn |
+| FR-101-AC-6 | (RETIRED) `crosswalk_index` over a module holding one inline crosswalk and one crosswalk set returns both entries; a lookup by the target clause finds each entry, and each entry carries its origin and its own relation value unchanged. | Withdrawn |
+| FR-101-AC-7 | (RETIRED) `check_publishable` reports a crosswalk set with `rights.text: licensed`, marked as a crosswalk set, and does not report one with `text: original`; no field or `Debug` output contains the fixture's rationale sentinel. | Withdrawn |
+| FR-101-AC-8 | (RETIRED) No public type or function of the clause engine accepts a crosswalk entry and returns a binding, discharge or compliance value; a scan of the crosswalk module's public API finds none. | Withdrawn |
+| FR-101-AC-9 | (RETIRED) A module with no `crosswalk_sets` key loads as before, and every existing FR-073 inline-crosswalk test passes unchanged. | Withdrawn |
 
 ## Constraints
 
