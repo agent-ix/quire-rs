@@ -698,6 +698,47 @@ yield_pattern:
         assert_eq!(r.records[1]["diagrams"].as_array().unwrap().len(), 1);
     }
 
+    #[trace("FR-011-AC-21", "FR-016-AC-1", "FR-016-AC-2")]
+    #[test]
+    fn multi_yield_fallback_reports_only_noncanonical_position() {
+        let d = parse_document(
+            "## Items\n### Legacy\n#### Alias\nlegacy\n### Canonical\n#### Name\ncanonical\n",
+        );
+        let dsl = dsl_from(
+            r#"
+yield_pattern:
+  iterate_over:
+    section_path: [Items]
+    kind: heading
+    depth: 1
+  per_match:
+    name:
+    - from: section_body
+      after_heading: Name
+    - from: section_body
+      after_heading: Alias
+"#,
+        );
+
+        let result = extract(&d, &dsl).expect("both units resolve");
+        assert_eq!(result.records.len(), 2);
+        assert_eq!(result.records[0]["name"], "legacy");
+        assert_eq!(result.records[1]["name"], "canonical");
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter_map(|diagnostic| match diagnostic {
+                    Diagnostic::FallbackLocatorUsed { key, position, .. } => {
+                        Some((key.as_str(), *position))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            [("name", 1)]
+        );
+    }
+
     #[trace("FR-011-AC-4")]
     #[test]
     fn required_miss_returns_missing_field() {
@@ -1329,5 +1370,18 @@ yield_pattern:
         let r = extract(&d, &dsl).expect("ok");
         let targets: Vec<_> = r.edges.iter().map(|e| e.target.as_str()).collect();
         assert_eq!(targets, ["FR-001", "FR-002"]);
+    }
+
+    #[trace("FR-011-AC-19")]
+    #[test]
+    fn empty_static_emit_edge_target_emits_no_edge() {
+        let d = parse_document("## Source\nbody\n");
+        let dsl = dsl_from(
+            "yield_pattern:\n  match:\n    source:\n      from: heading\n      level: 2\nemit_edges:\n  - type: references\n    target: \"\"\n",
+        );
+
+        let result = extract(&d, &dsl).expect("ok");
+        assert_eq!(result.records.len(), 1);
+        assert!(result.edges.is_empty());
     }
 }
