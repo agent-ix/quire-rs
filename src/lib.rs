@@ -62,9 +62,10 @@ pub use assurance::{
 };
 pub use ast::{QuireDocument, QuireSection};
 pub use clauses::{
-    check_publishable, diff_clause_sets, ApplicabilityExpr, BindingOutcome, Clause, ClauseBinding,
-    ClauseBindingReport, ClauseForce, ClauseRef, ClauseSet, ClauseSetDiff, ClauseSetError,
-    ClauseSetKey, Crosswalk, CrosswalkRelation, EvidenceNeeds, RestrictedClauseSet,
+    apply_text_overlay, check_publishable, diff_clause_sets, load_text_overlay, ApplicabilityExpr,
+    BindingOutcome, Clause, ClauseBinding, ClauseBindingReport, ClauseForce, ClauseRef, ClauseSet,
+    ClauseSetDiff, ClauseSetError, ClauseSetKey, Crosswalk, CrosswalkRelation, EvidenceNeeds,
+    OverlaidClause, OverlaidClauseSet, OverlayError, RestrictedClauseSet, TextOverlay,
 };
 pub use parser::{
     extract_frontmatter, parse_body, parse_document, parse_header, FrontmatterResult,

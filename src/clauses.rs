@@ -16,6 +16,11 @@ use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
 
 mod members;
+mod overlay;
+pub use overlay::{
+    apply_text_overlay, load_text_overlay, parse_text_overlay, OverlaidClause, OverlaidClauseSet,
+    OverlayError, TextOverlay,
+};
 
 const SCHEMA_VERSION: &str = "clause-set-v1";
 
