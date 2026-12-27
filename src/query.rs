@@ -944,7 +944,7 @@ mod tests {
 
     #[trace("FR-010-AC-13")]
     #[test]
-    fn malformed_bordered_row_is_reported_and_later_rows_are_not_lost() {
+    fn plat2192_malformed_bordered_row_is_reported_and_later_rows_are_not_lost() {
         let doc = parse_document(
             "## Obligations\n| ID | State |\n|---|---|\n| A | done |\nB | lost |\n| C | done |\n",
         );
@@ -958,7 +958,7 @@ mod tests {
 
     #[trace("FR-010-AC-13")]
     #[test]
-    fn list_with_wiki_link_ends_table_without_becoming_a_row() {
+    fn plat2192_list_with_wiki_link_ends_table_without_becoming_a_row() {
         let doc = parse_document(
             "## Obligations\n| ID | State |\n|---|---|\n| A | done |\n- [[note|alias]]\n| B | done |\n",
         );

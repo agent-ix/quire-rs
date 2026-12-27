@@ -372,7 +372,7 @@ mod tests {
 
     #[trace("FR-070-AC-17")]
     #[test]
-    fn malformed_table_row_and_following_record_are_outside_the_table() {
+    fn plat2192_malformed_table_row_and_following_record_are_outside_the_table() {
         let input = "## Properties\n| Name | Type |\n|---|---|\n| first | Text |\nsecond | Text |\n| third | Text |\n";
         let lines = lines(input);
         let blocks = blocks_in(&lines, 2, lines.len() + 1);
@@ -392,7 +392,7 @@ mod tests {
 
     #[trace("FR-070-AC-17")]
     #[test]
-    fn a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
+    fn plat2192_a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
         let input = "## Properties\n| Name | Type |\n|---|---|\n| first | Text |\n- [[note|alias]]\n| third | Text |\n";
         let lines = lines(input);
         let blocks = blocks_in(&lines, 2, lines.len() + 1);

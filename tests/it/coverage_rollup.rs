@@ -2745,7 +2745,7 @@ fn tc_zero_target_coverage_is_not_full_and_fails_strict() {
 
 #[trace("FR-050-AC-84")]
 #[test]
-fn malformed_obligation_table_row_and_following_record_fail_strict_coverage() {
+fn plat2192_malformed_obligation_table_row_and_following_record_fail_strict_coverage() {
     use quire_rs::evidence::{strict_decision, StrictCause, WaiverPolicy};
 
     let bundle = iso_bundle("2192-malformed-obligation-rows", &[], &[]);
