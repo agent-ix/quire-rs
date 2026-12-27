@@ -1,6 +1,6 @@
 ---
 id: SR-20280
-title: "Gap analysis of quire-rs: changes since the last certified baseline"
+title: "Gap analysis of quire-rs: changes since fd204b77"
 type: SpecReview
 analysis: gap-analysis
 date: 2026-12-22
