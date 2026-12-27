@@ -112,7 +112,7 @@ fn embedded_semantic_core_versions_are_closed_and_legacy_bytes_remain_available(
             &|_| None,
             "https://schemas.agent-ix.org/quire-rs/",
         )
-        .unwrap_or_else(|error| panic!("version {version} did not resolve: {error}"));
+        .unwrap_or_else(|error| panic!("version {version} did not resolve: {error:?}"));
         assert!(validator.is_valid(&json!({
             "name": "id",
             "type": {"target": {"kind": "KernelScalar", "value": "Integer"}},
