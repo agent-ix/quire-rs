@@ -2761,16 +2761,16 @@ fn plat2192_malformed_obligation_table_row_and_following_record_fail_strict_cove
     let report = report_for(&bundle, "iso-obligations").expect("coverage report");
     assert!(
         report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.reason == "obligation-row-states-nothing"
-                && diagnostic.message.contains("FR-001-AC-4")
+            diagnostic.reason == "id-outside-id-column"
+                && diagnostic.value.as_deref() == Some("FR-001-AC-4")
         }),
         "the malformed obligation row must be reported: {:?}",
         report.diagnostics
     );
     assert!(
         report.diagnostics.iter().any(|diagnostic| {
-            diagnostic.reason == "obligation-row-states-nothing"
-                && diagnostic.message.contains("FR-001-AC-5")
+            diagnostic.reason == "id-outside-id-column"
+                && diagnostic.value.as_deref() == Some("FR-001-AC-5")
         }),
         "the later obligation row must remain visible: {:?}",
         report.diagnostics
