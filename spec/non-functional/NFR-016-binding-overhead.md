@@ -43,5 +43,10 @@ The "optimal speed" mandate ([StR-005](../stakeholder/StR-005-native-python-bind
 
 ## Verification
 
-- `tests/python/test_fr023_gil.py` for the GIL release, on demand with `make ci-python`. No bench measures the per-crossing overhead yet (PLAT-2753).
+- `benches/py_overhead.rs` compares the installed wheel's warm Python call and
+  the direct Rust call in one process. Build and install the wheel from the same
+  checkout, then run `cargo bench --locked -p quire-bench --features python-overhead --bench py_overhead`.
+  Select the installed wheel and its interpreter with `PYTHONPATH` and
+  `PYO3_PYTHON` when they are outside the default search paths.
+- `tests/python/test_fr023_gil.py` for the GIL release, on demand with `make ci-python`.
 - The `abi3-smoke` job of `wheels.yml`, which the tag workflow calls.

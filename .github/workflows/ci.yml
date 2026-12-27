@@ -3,6 +3,10 @@ name: CI
 on:
   workflow_dispatch:
     inputs:
+      perf_only:
+        description: Run only the performance job
+        type: boolean
+        default: false
       seed_baseline:
         description: Save a new perf baseline instead of comparing against the stored one
         type: boolean
@@ -15,6 +19,7 @@ jobs:
   rust:
     name: Rust Checks
     runs-on: ubuntu-24.04
+    if: ${{ !inputs.perf_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,6 +134,7 @@ jobs:
   licenses:
     name: License Check
     runs-on: ubuntu-24.04
+    if: ${{ !inputs.perf_only }}
     steps:
       - uses: actions/checkout@v4
       - name: Checkout corpus
@@ -166,10 +172,10 @@ jobs:
     runs-on: ubuntu-24.04
     # Manual dispatch only (see `on:`): no pull request, push or schedule starts it.
     if: >-
-      github.event_name == 'pull_request' ||
+      !inputs.perf_only && (github.event_name == 'pull_request' ||
       github.event_name == 'push' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.event.schedule == '0 6 * * *')
+      (github.event_name == 'schedule' && github.event.schedule == '0 6 * * *'))
     steps:
       - uses: actions/checkout@v4
       # rustsec/audit-check runs `cargo install cargo-audit` without
@@ -197,8 +203,8 @@ jobs:
     runs-on: ubuntu-24.04
     # Manual dispatch only (see `on:`): no schedule starts it.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && github.event.schedule == '0 7 * * 1')
+      !inputs.perf_only && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.event.schedule == '0 7 * * 1'))
     steps:
       - uses: actions/checkout@v4
       - name: Checkout corpus
@@ -311,6 +317,17 @@ jobs:
         env:
           QUIRE_PERF_BAND: "0.50"
         run: cargo run --locked -p quire-bench --bin quire-perf-gate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check installed-wheel overhead (NFR-016)
+        env:
+          PYTHONPATH: ${{ runner.temp }}/quire-perf-site
+        run: |
+          python -m pip install maturin==1.13.3
+          maturin build --locked --release --jobs 4 --features python --out "$RUNNER_TEMP/quire-perf-wheel"
+          python -m pip install --no-deps --target "$PYTHONPATH" "$RUNNER_TEMP"/quire-perf-wheel/quire-*.whl
+          PYO3_PYTHON="$(command -v python)" cargo bench --locked -j 4 -p quire-bench --features python-overhead --bench py_overhead
       - name: Save the seeded criterion baseline
         if: ${{ inputs.seed_baseline }}
         uses: actions/cache/save@v4
@@ -322,9 +339,9 @@ jobs:
     name: Static Audits
     runs-on: ubuntu-24.04
     if: >-
-      github.event_name == 'pull_request' ||
+      !inputs.perf_only && (github.event_name == 'pull_request' ||
       github.event_name == 'push' ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch')
     steps:
       - uses: actions/checkout@v4
       - name: Run every static audit
