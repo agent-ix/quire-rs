@@ -4,6 +4,7 @@
 //! every optional key is skipped when absent, so `serde_json` output is the
 //! normalized `FieldDecl[]` the quoin golden fixtures record.
 
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -148,6 +149,7 @@ pub enum ConstraintKeyword {
     MaxLength,
     Pattern,
     EnumValues,
+    NotEnumValues,
     NonEmpty,
     Unique,
     Format,
@@ -203,6 +205,12 @@ pub enum Constraint {
     #[serde(rename = "EnumValuesConstraint")]
     EnumValues {
         #[serde(deserialize_with = "enum_values_keyword")]
+        keyword: ConstraintKeyword,
+        values: Vec<EnumConstraintValue>,
+    },
+    #[serde(rename = "NotEnumValuesConstraint")]
+    NotEnumValues {
+        #[serde(deserialize_with = "not_enum_values_keyword")]
         keyword: ConstraintKeyword,
         values: Vec<EnumConstraintValue>,
     },
@@ -295,6 +303,14 @@ where
     D: serde::Deserializer<'de>,
 {
     required_keyword(deserializer, ConstraintKeyword::EnumValues)
+}
+
+#[implements("FR-069-AC-8")]
+fn not_enum_values_keyword<'de, D>(deserializer: D) -> Result<ConstraintKeyword, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    required_keyword(deserializer, ConstraintKeyword::NotEnumValues)
 }
 
 fn non_empty_keyword<'de, D>(deserializer: D) -> Result<ConstraintKeyword, D::Error>

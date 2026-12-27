@@ -331,6 +331,7 @@ fn ir994_adjacent_declarations_round_trip_and_old_wire_is_refused() {
     assert!(serde_json::from_value::<FieldDecl>(old).is_err());
 }
 
+#[trace("FR-069-AC-8")]
 #[test]
 fn ir994_every_constraint_kind_refuses_every_other_inner_keyword() {
     use quire_rs::semantic::{compile_module_schema, embedded, Constraint};
@@ -342,7 +343,7 @@ fn ir994_every_constraint_kind_refuses_every_other_inner_keyword() {
         "$ref":format!("https://schemas.agent-ix.org/semantic-core/{version}/ConstraintDecl.json")
     }), &|_| None, "https://schemas.agent-ix.org/quire-rs/").unwrap();
     let fixture = adjacent_fixture();
-    let variants: BTreeMap<String, Value> = fixture["cases"]
+    let mut variants: BTreeMap<String, Value> = fixture["cases"]
         .as_array()
         .unwrap()
         .iter()
@@ -353,6 +354,16 @@ fn ir994_every_constraint_kind_refuses_every_other_inner_keyword() {
             )
         })
         .collect();
+    variants.insert(
+        "NotEnumValuesConstraint".to_owned(),
+        json!({
+            "kind": "NotEnumValuesConstraint",
+            "value": {
+                "keyword": "notEnumValues",
+                "values": [{"kind": "string", "value": "retired"}]
+            }
+        }),
+    );
     let owner: Value = serde_json::from_str(
         embedded::semantic_core_bundle()
             .iter()
