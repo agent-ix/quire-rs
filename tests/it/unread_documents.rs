@@ -1000,17 +1000,9 @@ fn a_document_that_a_sparse_checkout_leaves_out_is_named() {
         git(root, &["init", "-q"]);
         git(root, &["add", "."]);
         git(root, &["commit", "-q", "-m", "one"]);
-        git(
-            root,
-            &[
-                "sparse-checkout",
-                "set",
-                "--cone",
-                form,
-                "src",
-                "spec/functional",
-            ],
-        );
+        // Git 2.34 accepts the mode flags on init, but not on set.
+        git(root, &["sparse-checkout", "init", "--cone", form]);
+        git(root, &["sparse-checkout", "set", "src", "spec/functional"]);
         assert!(!root.join("spec/usecase").exists(), "{form}");
         let named = if form == "--sparse-index" {
             ("spec/usecase", "unreadable-directory")
