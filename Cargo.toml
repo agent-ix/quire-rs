@@ -27,7 +27,7 @@ undocumented_unsafe_blocks = "deny"
 [package]
 name = "quire-rs"
 publish = false
-version = "0.73.1"
+version = "0.74.0"
 edition = "2021"
 rust-version = "1.98.1"
 description = "High-performance Rust templating + parsing engine for the Filament/Quire ecosystem."
@@ -127,7 +127,7 @@ quire-code-extraction = { path = "crates/quire-code-extraction", optional = true
 # see src/semantic/embedded.rs for why this replaced a build.rs npm fetch.
 # filament-core-data is public, so this needs no registry auth, no npm, no
 # node, anywhere in this crate's build.
-agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "0a4747df98b0a293c34ec81a56e400b3d8209e8c" }
+agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", tag = "semantic-schema-v0.10.0" }
 
 [dev-dependencies]
 # FR-095: embed trace identities in test binaries so ix-trace-run can emit

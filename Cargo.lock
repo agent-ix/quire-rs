@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-core-data?rev=0a4747df98b0a293c34ec81a56e400b3d8209e8c#0a4747df98b0a293c34ec81a56e400b3d8209e8c"
+source = "git+https://github.com/agent-ix/filament-core-data?tag=semantic-schema-v0.10.0#f609cac7924e5b201f63e63a72457b9e15910289"
 
 [[package]]
 name = "ahash"
@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "quire-rs"
-version = "0.73.1"
+version = "0.74.0"
 dependencies = [
  "agent-ix-semantic-schema",
  "cap-std",
