@@ -363,3 +363,51 @@ pub fn lines_outside_fences(lines: &[&str], from: usize, to: usize) -> Vec<usize
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::{blocks_in, lines, rows_outside, Block};
+
+    #[trace("FR-070-AC-17")]
+    #[test]
+    fn plat2192_malformed_table_row_and_following_record_are_outside_the_table() {
+        let input = "## Properties\n| Name | Type |\n|---|---|\n| first | Text |\nsecond | Text |\n| third | Text |\n";
+        let lines = lines(input);
+        let blocks = blocks_in(&lines, 2, lines.len() + 1);
+        let table = blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Table(table) => Some(table),
+                _ => None,
+            })
+            .expect("the table header and separator are recognized");
+        assert_eq!(
+            table.rows,
+            [(4, vec!["first".to_string(), "Text".to_string()])]
+        );
+        assert_eq!(rows_outside(&lines, 2, lines.len() + 1, &blocks), [5, 6]);
+    }
+
+    #[trace("FR-070-AC-17")]
+    #[test]
+    fn plat2192_a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
+        let input = "## Properties\n| Name | Type |\n|---|---|\n| first | Text |\n- [[note|alias]]\n| third | Text |\n";
+        let lines = lines(input);
+        let blocks = blocks_in(&lines, 2, lines.len() + 1);
+        let table = blocks
+            .iter()
+            .find_map(|block| match block {
+                Block::Table(table) => Some(table),
+                _ => None,
+            })
+            .expect("the table header and separator are recognized");
+        assert_eq!(
+            table.rows,
+            [(4, vec!["first".to_string(), "Text".to_string()])]
+        );
+        let outside = rows_outside(&lines, 2, lines.len() + 1, &blocks);
+        assert_eq!(outside, [6]);
+    }
+}

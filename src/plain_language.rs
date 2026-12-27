@@ -227,10 +227,14 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
             flush_pending(&mut pending, &mut blocks);
             continue;
         }
+        let (list_item, content) = strip_list_marker(trimmed);
+        if list_item {
+            in_table = false;
+        }
         if !trimmed.contains('|') {
             in_table = false;
         }
-        if trimmed.contains('|') {
+        if trimmed.contains('|') && !list_item {
             let starts_table = !in_table
                 && lines.peek().is_some_and(|(_, next)| {
                     let (_, next) = strip_quote_prefix(next);
@@ -262,7 +266,6 @@ pub fn reader_blocks(markdown: &str) -> Vec<ReaderBlock> {
             }
         }
 
-        let (list_item, content) = strip_list_marker(trimmed);
         if quote_depth > 0 && is_alert_marker(content) {
             flush_pending(&mut pending, &mut blocks);
             active_alert = true;
@@ -882,6 +885,24 @@ mod tests {
         );
         assert!(first.iter().any(|block| block.text == "Solo"));
         assert!(!first.iter().any(|b| b.text.contains("---")));
+    }
+
+    #[trace("FR-074-AC-3")]
+    #[test]
+    fn a_list_with_wiki_links_under_a_table_is_not_a_row_of_it() {
+        let input = "| Name | Meaning |\n|---|---|\n| API | visible words |\n- [[note|alias]]\n";
+        let blocks = reader_blocks(input);
+        assert!(blocks.iter().any(|block| {
+            block.kind == ReaderBlockKind::ListItem && block.text == "note|alias"
+        }));
+        assert_eq!(
+            blocks
+                .iter()
+                .filter(|block| block.kind == ReaderBlockKind::TableCell)
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Name", "Meaning", "API", "visible words"]
+        );
     }
 
     #[trace("FR-074-AC-4")]

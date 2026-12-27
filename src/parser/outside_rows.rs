@@ -90,11 +90,8 @@ fn looks_like_row(text: &str, columns: Option<usize>, place: bool) -> bool {
     if !text.contains('|') || is_separator_row(text) || parse_heading(text).is_some() {
         return false;
     }
-    // A list item is a row only when the row stands whole after its bullet.
-    let item = ['-', '*', '+']
-        .iter()
-        .find_map(|&bullet| text.strip_prefix(bullet)?.strip_prefix(' '));
-    let text = match item.map(str::trim_start) {
+    // A list item is a row only when the row stands whole after its marker.
+    let text = match list_item_content(text) {
         Some(item) if item.starts_with('|') => item,
         Some(_) => return false,
         None => text,
@@ -106,6 +103,29 @@ fn looks_like_row(text: &str, columns: Option<usize>, place: bool) -> bool {
     }
     let bordered = text.starts_with('|') || bare.ends_with('|') && !bare.ends_with("\\|");
     bordered || cells.len() > 1 && (place || columns == Some(cells.len()))
+}
+
+/// The content after a valid bullet or ordered-list marker.
+fn list_item_content(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let bytes = text.as_bytes();
+    if matches!(bytes.first().copied(), Some(b'-' | b'*' | b'+'))
+        && matches!(bytes.get(1).copied(), Some(b' ' | b'\t'))
+    {
+        return Some(text[2..].trim_start());
+    }
+    let digits = bytes
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0
+        || digits > 9
+        || !matches!(bytes.get(digits).copied(), Some(b'.' | b')'))
+        || !matches!(bytes.get(digits + 1).copied(), Some(b' ' | b'\t'))
+    {
+        return None;
+    }
+    Some(text[digits + 2..].trim_start())
 }
 
 /// Each line as a page shows it: `None` in a fenced code block and in a
