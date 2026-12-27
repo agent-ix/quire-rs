@@ -5,6 +5,8 @@ All notable changes to `quire-rs` are documented here. Format follows
 numbers follow semver — pre-1.0, breaking changes may land in minor
 bumps; once 1.0 ships, semver is strict.
 
+## [Unreleased]
+
 ## [0.74.0] — 2026-12-27
 
 ### Table rows that no table holds (PLAT-3233)
