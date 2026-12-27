@@ -398,13 +398,11 @@ fn starts_table_block(line: &str) -> bool {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let ordered_list = digits > 0
         && digits <= 9
-        && text[digits..]
-            .strip_prefix(". ")
-            .or_else(|| text[digits..].strip_prefix(") "))
-            .is_some();
-    text.starts_with("- ")
-        || text.starts_with("* ")
-        || text.starts_with("+ ")
+        && matches!(text.as_bytes().get(digits).copied(), Some(b'.' | b')'))
+        && matches!(text.as_bytes().get(digits + 1).copied(), Some(b' ' | b'\t'));
+    let bullet_list = matches!(text.as_bytes().first().copied(), Some(b'-' | b'*' | b'+'))
+        && matches!(text.as_bytes().get(1).copied(), Some(b' ' | b'\t'));
+    bullet_list
         || ordered_list
         || text.starts_with(">")
         || text.starts_with('#')
@@ -969,6 +967,19 @@ mod tests {
     fn plat2192_list_with_wiki_link_ends_table_without_becoming_a_row() {
         let doc = parse_document(
             "## Obligations\n| ID | State |\n|---|---|\n| A | done |\n- [[note|alias]]\n| B | done |\n",
+        );
+        let table = tables_under(&doc, "Obligations").remove(0);
+        assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
+        let outside = outside_rows_under(&doc, "Obligations");
+        assert!(!outside.iter().any(|(line, _)| *line == 4));
+        assert_eq!(outside, [(5, "| B | done |")]);
+    }
+
+    #[trace("FR-010-AC-13")]
+    #[test]
+    fn plat2192_ordered_wiki_link_list_with_tab_ends_table() {
+        let doc = parse_document(
+            "## Obligations\n| ID | State |\n|---|---|\n| A | done |\n1.\t[[note|alias]]\n| B | done |\n",
         );
         let table = tables_under(&doc, "Obligations").remove(0);
         assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
