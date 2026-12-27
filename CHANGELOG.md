@@ -7,6 +7,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.74.0] — 2026-12-27
+
 ### Table rows that no table holds (PLAT-3233)
 
 - **Changed:** a line that looks like a table row but is in no table, for example below a blank line, is an error in every section whose table rows are read into a record (FR-010-AC-13). It was dropped in silence, so a record could pass without a failed step. Record sections, `Properties`, `Relationships`, operation parameters and declared model tables report `semantic.row-outside-table`; other `table_row` locators report reason `assert` (FR-032-AC-16). A document that passed can newly fail. Join the row to its table, or put an example in a code block.
