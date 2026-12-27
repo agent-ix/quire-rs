@@ -407,6 +407,7 @@ mod tests {
             table.rows,
             [(4, vec!["first".to_string(), "Text".to_string()])]
         );
-        assert!(rows_outside(&lines, 2, lines.len() + 1, &blocks).is_empty());
+        let outside = rows_outside(&lines, 2, lines.len() + 1, &blocks);
+        assert_eq!(outside, [6]);
     }
 }

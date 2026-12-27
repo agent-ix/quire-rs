@@ -395,9 +395,17 @@ fn located_tables(content: &str) -> Vec<LocatedTable> {
 /// Whether a line begins a Markdown block that cannot continue a table.
 fn starts_table_block(line: &str) -> bool {
     let text = line.trim_start();
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let ordered_list = digits > 0
+        && digits <= 9
+        && text[digits..]
+            .strip_prefix(". ")
+            .or_else(|| text[digits..].strip_prefix(") "))
+            .is_some();
     text.starts_with("- ")
         || text.starts_with("* ")
         || text.starts_with("+ ")
+        || ordered_list
         || text.starts_with(">")
         || text.starts_with('#')
         || text.starts_with("```")
@@ -964,7 +972,9 @@ mod tests {
         );
         let table = tables_under(&doc, "Obligations").remove(0);
         assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
-        assert!(outside_rows_under(&doc, "Obligations").is_empty());
+        let outside = outside_rows_under(&doc, "Obligations");
+        assert!(!outside.iter().any(|(line, _)| *line == 5));
+        assert_eq!(outside, [(6, "| B | done |")]);
     }
 
     #[test]
