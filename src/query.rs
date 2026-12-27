@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
         assert_eq!(
             outside_rows_under(&doc, "Obligations"),
-            [(5, "B | lost |"), (6, "| C | done |")]
+            [(4, "B | lost |"), (5, "| C | done |")]
         );
     }
 
@@ -973,8 +973,8 @@ mod tests {
         let table = tables_under(&doc, "Obligations").remove(0);
         assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
         let outside = outside_rows_under(&doc, "Obligations");
-        assert!(!outside.iter().any(|(line, _)| *line == 5));
-        assert_eq!(outside, [(6, "| B | done |")]);
+        assert!(!outside.iter().any(|(line, _)| *line == 4));
+        assert_eq!(outside, [(5, "| B | done |")]);
     }
 
     #[test]
