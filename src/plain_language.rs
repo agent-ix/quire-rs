@@ -893,7 +893,7 @@ mod tests {
         let input = "| Name | Meaning |\n|---|---|\n| API | visible words |\n- [[note|alias]]\n";
         let blocks = reader_blocks(input);
         assert!(blocks.iter().any(|block| {
-            block.kind == ReaderBlockKind::ListItem && block.text == "[[note|alias]]"
+            block.kind == ReaderBlockKind::ListItem && block.text == "note|alias"
         }));
         assert_eq!(
             blocks
