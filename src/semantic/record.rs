@@ -194,12 +194,11 @@ impl Documents<'_> {
             return match (name, semantic_core_schema_by_uri(url)) {
                 (Some("SemanticId.json"), Some(_)) => Typed::Scalar(Scalar::SemanticId),
                 (Some("TypeRef.json"), Some(_)) => Typed::TypeRef,
-                (_, Some(_)) => self.lookup(url).map_or(Typed::Unknown, |other| {
+                _ => self.lookup(url).map_or(Typed::Unknown, |other| {
                     other.pointer(fragment).map_or(Typed::Unknown, |target| {
                         self.classify(target, &other, depth + 1)
                     })
                 }),
-                (_, None) => Typed::Unknown,
             };
         }
         if let Some(branches) = node
