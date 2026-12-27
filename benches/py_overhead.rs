@@ -42,7 +42,7 @@ fn measure(c: &mut Criterion, py: Python<'_>) -> PyResult<()> {
     let python = median(CALLS, call_python);
     let rust = median(CALLS, call_rust);
     let overhead = python.saturating_sub(rust);
-    println!("Loaded {source} (CPython {})", py.version());
+    println!("Loaded {source} (CPython {})", py.version_str());
     println!("Warm parse: Python {python:?}, Rust {rust:?}, overhead {overhead:?} (< 50 µs)");
     assert!(
         overhead < Duration::from_micros(50),
