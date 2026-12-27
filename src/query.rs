@@ -350,6 +350,7 @@ impl LocatedTable {
 }
 
 /// Every pipe-delimited table in `content`, fenced ones included.
+#[implements("FR-010-AC-13")]
 fn located_tables(content: &str) -> Vec<LocatedTable> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
@@ -360,13 +361,18 @@ fn located_tables(content: &str) -> Vec<LocatedTable> {
             continue;
         }
         let headers = split_row_unescaped(lines[i]);
+        let bordered = lines[i].trim_start().starts_with('|');
         let mut rows: Vec<Vec<String>> = Vec::new();
         let mut row_lines: Vec<usize> = Vec::new();
         let mut row_widths: Vec<usize> = Vec::new();
         let mut j = i + 2;
         while j < lines.len() {
             let t = lines[j].trim();
-            if t.is_empty() || !t.contains('|') {
+            if t.is_empty()
+                || !t.contains('|')
+                || starts_table_block(lines[j])
+                || bordered && !t.starts_with('|')
+            {
                 break;
             }
             let (cells, width) = parse_cells(lines[j], headers.len());
@@ -384,6 +390,20 @@ fn located_tables(content: &str) -> Vec<LocatedTable> {
         i = j;
     }
     out
+}
+
+/// Whether a line begins a Markdown block that cannot continue a table.
+fn starts_table_block(line: &str) -> bool {
+    let text = line.trim_start();
+    text.starts_with("- ")
+        || text.starts_with("* ")
+        || text.starts_with("+ ")
+        || text.starts_with(">")
+        || text.starts_with('#')
+        || text.starts_with("```")
+        || text.starts_with("~~~")
+        || text.starts_with("<!--")
+        || text.starts_with("---")
 }
 
 /// For each line of `content`, whether it sits inside a fenced code block
@@ -920,6 +940,31 @@ mod tests {
         let content = "| a | b |\n| - | - |\n| 1 |\n| 1 | 2 | 3 |\n";
         let t = parse_table(content).unwrap();
         assert_eq!(t.rows, vec![vec!["1", ""], vec!["1", "2"]]);
+    }
+
+    #[trace("FR-010-AC-13")]
+    #[test]
+    fn malformed_bordered_row_is_reported_and_later_rows_are_not_lost() {
+        let doc = parse_document(
+            "## Obligations\n| ID | State |\n|---|---|\n| A | done |\nB | lost |\n| C | done |\n",
+        );
+        let table = tables_under(&doc, "Obligations").remove(0);
+        assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
+        assert_eq!(
+            outside_rows_under(&doc, "Obligations"),
+            [(5, "B | lost |"), (6, "| C | done |")]
+        );
+    }
+
+    #[trace("FR-010-AC-13")]
+    #[test]
+    fn list_with_wiki_link_ends_table_without_becoming_a_row() {
+        let doc = parse_document(
+            "## Obligations\n| ID | State |\n|---|---|\n| A | done |\n- [[note|alias]]\n| B | done |\n",
+        );
+        let table = tables_under(&doc, "Obligations").remove(0);
+        assert_eq!(table.table.rows, vec![vec!["A", "done"]]);
+        assert!(outside_rows_under(&doc, "Obligations").is_empty());
     }
 
     #[test]

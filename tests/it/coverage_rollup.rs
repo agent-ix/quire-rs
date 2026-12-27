@@ -2743,6 +2743,47 @@ fn tc_zero_target_coverage_is_not_full_and_fails_strict() {
     );
 }
 
+#[trace("FR-050-AC-84")]
+#[test]
+fn malformed_obligation_table_row_and_following_record_fail_strict_coverage() {
+    use quire_rs::evidence::{strict_decision, StrictCause, WaiverPolicy};
+
+    let bundle = iso_bundle("2192-malformed-obligation-rows", &[], &[]);
+    let path = bundle.scope.join("FR-001.md");
+    let mut document = fs::read_to_string(&path).expect("read requirement");
+    document.push_str(
+        "| FR-001-AC-3 | The system shall stop in time. | Inspection |\n\
+         FR-001-AC-4 | The system shall retain the record. | Inspection |\n\
+         | FR-001-AC-5 | The system shall report completion. | Inspection |\n",
+    );
+    fs::write(path, document).expect("write malformed requirement");
+
+    let report = report_for(&bundle, "iso-obligations").expect("coverage report");
+    assert!(
+        report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.reason == "obligation-row-states-nothing"
+                && diagnostic.message.contains("FR-001-AC-4")
+        }),
+        "the malformed obligation row must be reported: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        report.diagnostics.iter().any(|diagnostic| {
+            diagnostic.reason == "obligation-row-states-nothing"
+                && diagnostic.message.contains("FR-001-AC-5")
+        }),
+        "the later obligation row must remain visible: {:?}",
+        report.diagnostics
+    );
+    assert!(
+        strict_decision(&report, &[], WaiverPolicy::Reject)
+            .unwrap_err()
+            .inherited
+            .contains(&StrictCause::UnreadRows),
+        "strict coverage must reject obligation-only row loss"
+    );
+}
+
 #[trace("FR-050-AC-28", "FR-052-AC-18")]
 // the catch-all is split out of the headline, and (CR-095)
 // the span-grounding rate is reported per shape — the two facts a bare
