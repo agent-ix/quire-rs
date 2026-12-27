@@ -2719,13 +2719,13 @@
             "relations": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/RelationDecl.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/RelationDecl.json"
               }
             },
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -2839,13 +2839,13 @@
             "relations": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/RelationDecl.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/RelationDecl.json"
               }
             },
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -2964,13 +2964,13 @@
             "relations": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/RelationDecl.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/RelationDecl.json"
               }
             },
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3092,7 +3092,7 @@
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3211,7 +3211,7 @@
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3331,7 +3331,7 @@
             "emits": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3452,7 +3452,7 @@
             "persists": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3568,7 +3568,7 @@
             "persists": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }
@@ -3688,7 +3688,7 @@
             "persists": {
               "type": "array",
               "items": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               }
             }
           }

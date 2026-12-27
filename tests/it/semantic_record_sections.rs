@@ -580,6 +580,80 @@ fn object_array_semantic_id_columns_become_typed_record_relations() {
     }
 }
 
+#[trace("FR-069-AC-5")]
+#[trace("FR-081-AC-22")]
+#[test]
+fn record_reader_uses_only_exact_published_semantic_core_versions() {
+    let markdown = "---\nid: WF-1\nobject: Workflow\n---\n\n## Steps/Items\n| Name | Receiver~Primary |\n| --- | --- |\n| first | PR-1 |\n";
+    let request = |reference: &str| {
+        json!({
+            "markdown": markdown,
+            "module": { "contractVersion": "1.0.0", "package": "acme/work", "exports": [], "mappings": ["record-sections"] },
+            "path": "workflow.md",
+            "sourceIdentity": "ix://acme/work/WF-1",
+            "dataSchema": {
+                "$id": "https://example.test/Workflow.json",
+                "type": "object",
+                "properties": { "Steps/Items": { "type": "array", "items": { "type": "object", "properties": {
+                    "name": { "type": "string" },
+                    "receiver~primary": { "$ref": reference }
+                } } } }
+            },
+            "schemaDocuments": {},
+            "bundle": { "package": "acme/work", "artifacts": [
+                { "id": "WF-1", "object": "Workflow", "operations": [] },
+                { "id": "PR-1", "object": "Principal", "operations": [] }
+            ] },
+            "relationVocabulary": { "objectType": "Workflow", "edgeTypes": {}, "roles": {}, "allowedLinks": { "Workflow": { "receiver~primary": ["Principal"] } } },
+            "objectType": "Workflow"
+        })
+    };
+
+    for version in ["0.4.5", "0.4.6"] {
+        let uri = format!("https://schemas.agent-ix.org/semantic-core/{version}/SemanticId.json");
+        let extracted = serde_json::to_value(extract_semantic_json(&request(&uri)).unwrap())
+            .expect("record output serializes");
+        assert_eq!(
+            extracted["record"]["Steps/Items"][0]["receiver~primary"], "ix://acme/work/PR-1",
+            "the record reader recognizes the exact {version} SemanticId URI"
+        );
+        assert_eq!(
+            extracted["recordRelations"].as_array().map(Vec::len),
+            Some(1),
+            "the record reader emits a typed relation for {version}"
+        );
+    }
+
+    for uri in [
+        "https://schemas.agent-ix.org/semantic-core/0.4.7/SemanticId.json",
+        "https://schemas.agent-ix.org/semantic-core/0.4.5/NotEnumValuesConstraint.json",
+    ] {
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://schemas.agent-ix.org/quire-rs/UnshippedRecordRef.json",
+            "$ref": uri
+        });
+        let error = match compile_module_schema(
+            &schema,
+            &|_| None,
+            "https://schemas.agent-ix.org/quire-rs/",
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("an unknown version or missing document was accepted: {uri}"),
+        };
+        assert_eq!(error.code, "semantic.schema-ref-unshipped", "{uri}");
+
+        let extracted = serde_json::to_value(extract_semantic_json(&request(uri)).unwrap())
+            .expect("record output serializes");
+        assert!(
+            extracted["recordRelations"]
+                .as_array()
+                .is_none_or(Vec::is_empty),
+            "the record reader does not alias unshipped URI {uri}"
+        );
+    }
+}
+
 /// An indexed multi-repository validation keeps the source member's package
 /// for typed record relations even though the shared semantic index has no
 /// single package of its own.
