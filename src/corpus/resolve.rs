@@ -648,18 +648,34 @@ mod tests {
         vec![loaded("SOURCE-001", &frontmatter, "# source\n")]
     }
 
-    fn median_resolution_time(docs: &[LoadedDocument]) -> std::time::Duration {
-        // Warm the static regexes before timing, then use the median to reduce
-        // scheduler noise in this performance assertion.
+    fn median_resolution_times(
+        docs: &[LoadedDocument],
+        double_docs: &[LoadedDocument],
+    ) -> (std::time::Duration, std::time::Duration) {
+        // Warm both sizes, then alternate their order. Pairing measurements
+        // keeps a change in host load from affecting only the doubled input.
         let _ = run(docs);
+        let _ = run(double_docs);
+        let measure = |docs: &[LoadedDocument]| {
+            let start = Instant::now();
+            std::hint::black_box(run(docs));
+            start.elapsed()
+        };
         let mut samples: Vec<_> = (0..7)
-            .map(|_| {
-                let start = Instant::now();
-                std::hint::black_box(run(docs));
-                start.elapsed()
+            .map(|sample| {
+                if sample % 2 == 0 {
+                    (measure(docs), measure(double_docs))
+                } else {
+                    let double_time = measure(double_docs);
+                    let one_time = measure(docs);
+                    (one_time, double_time)
+                }
             })
             .collect();
-        samples.sort_unstable();
+        samples.sort_by(|(one_a, two_a), (one_b, two_b)| {
+            (two_a.as_secs_f64() / one_a.as_secs_f64())
+                .total_cmp(&(two_b.as_secs_f64() / one_b.as_secs_f64()))
+        });
         samples[samples.len() / 2]
     }
 
@@ -782,6 +798,63 @@ mod tests {
         assert_eq!(from[0], to[0]); // same edge slot
     }
 
+    #[trace("FR-026-AC-17")]
+    #[test]
+    fn edge_equality_compares_public_fields_and_ignores_slots() {
+        let edge = Edge {
+            source: "FR-023".to_string(),
+            target: "StR-005".to_string(),
+            edge_type: "references".to_string(),
+            resolution: Resolution::Resolved,
+            authorities: vec!["org/repo".to_string()],
+            source_repo: Some("org/source".into()),
+            target_repo: Some("org/target".into()),
+            references: vec!["ix://org/repo/spec/StR-005".to_string()],
+            authored_relationship: false,
+            source_slot: 1,
+            target_slot: Some(2),
+        };
+        let mut other = edge.clone();
+        other.source_slot = 99;
+        other.target_slot = Some(100);
+        assert_eq!(edge, other);
+
+        macro_rules! differs {
+            ($field:ident, $value:expr) => {{
+                let mut changed = edge.clone();
+                changed.$field = $value;
+                assert_ne!(
+                    edge,
+                    changed,
+                    "{} participates in public edge equality",
+                    stringify!($field)
+                );
+            }};
+        }
+        differs!(source, "FR-024".to_string());
+        differs!(target, "StR-006".to_string());
+        differs!(edge_type, "implements".to_string());
+        differs!(resolution, Resolution::Dangling);
+        differs!(authorities, vec!["other/repo".to_string()]);
+        differs!(source_repo, Some("other/source".into()));
+        differs!(target_repo, Some("other/target".into()));
+        differs!(references, vec!["StR-005".to_string()]);
+    }
+
+    #[trace("FR-026-AC-8")]
+    #[trace("FR-026-AC-18")]
+    #[test]
+    fn duplicate_target_spellings_accumulate_foreign_authorities() {
+        let docs = vec![loaded(
+            "FR-023",
+            "relationships:\n  - target: \"ix://first/repo/spec/StR-999\"\n    type: references\n",
+            "see [same target](ix://second/repo/spec/StR-999)\n",
+        )];
+        let out = run(&docs);
+        assert_eq!(out.edges.len(), 1);
+        assert_eq!(out.edges[0].authorities, ["first/repo", "second/repo"]);
+    }
+
     // Probed at 2x edge count, the resolver stays within a linear-growth
     // envelope; running the same classification under different Rayon pool
     // sizes yields an identical ordered edge set.
@@ -817,8 +890,7 @@ mod tests {
             prop_assert_eq!(one_thread_edges, classify(&four_threads));
 
             let double_docs = documents_with_dangling_edges(edge_count * 2);
-            let one_edge_time = median_resolution_time(&docs);
-            let two_edge_time = median_resolution_time(&double_docs);
+            let (one_edge_time, two_edge_time) = median_resolution_times(&docs, &double_docs);
             // A 2x input may cost at most 3x, with a fixed 2ms allowance for
             // timer granularity and shared-host scheduling noise.
             prop_assert!(
@@ -850,6 +922,10 @@ mod tests {
             .filter(|e| e.source == "FR-023" && e.target == "StR-005")
             .collect();
         assert_eq!(to_str005.len(), 1, "identical triples should dedup");
+        assert!(
+            to_str005[0].authored_relationship,
+            "a body spelling must not erase authored relationship provenance"
+        );
 
         // Different type from each source => two distinct edges.
         let docs2 = vec![
@@ -957,6 +1033,73 @@ mod tests {
             .unwrap();
         assert_eq!(miss.resolution, Resolution::Dangling);
         assert_eq!(out.edges.len(), 2);
+    }
+
+    // Member edge spans include every edge and remain empty when there are none.
+    #[trace("FR-026-AC-9")]
+    #[test]
+    fn member_edge_span_covers_all_edges() {
+        let docs = vec![
+            loaded_at(
+                "spec/one/SOURCE-001.md",
+                "SOURCE-001",
+                "[a](./TARGET-001.md) [b](./TARGET-002.md)\n",
+            ),
+            loaded_at("spec/one/TARGET-001.md", "TARGET-001", "# one\n"),
+            loaded_at("spec/one/TARGET-002.md", "TARGET-002", "# two\n"),
+            loaded_at(
+                "spec/two/SOURCE-002.md",
+                "SOURCE-002",
+                "[c](./TARGET-003.md)\n",
+            ),
+            loaded_at("spec/two/TARGET-003.md", "TARGET-003", "# three\n"),
+            loaded_at("spec/empty/EMPTY-001.md", "EMPTY-001", "# no references\n"),
+        ];
+        let member_of = [0, 0, 0, 1, 1, 2];
+        let ids = vec![
+            docs[..3]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot))
+                .collect::<HashMap<_, _>>(),
+            docs[3..5]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot + 3))
+                .collect::<HashMap<_, _>>(),
+            docs[5..]
+                .iter()
+                .enumerate()
+                .map(|(slot, doc)| (artifact_key(doc), slot + 5))
+                .collect::<HashMap<_, _>>(),
+        ];
+        let identities = BTreeMap::from([
+            ("o/r1".to_string(), 0),
+            ("o/r2".to_string(), 1),
+            ("o/r3".to_string(), 2),
+        ]);
+        let declared = [
+            Some(std::sync::Arc::<str>::from("o/r1")),
+            Some(std::sync::Arc::<str>::from("o/r2")),
+            Some(std::sync::Arc::<str>::from("o/r3")),
+        ];
+        let out = resolve(&Index {
+            documents: &docs,
+            member_of: &member_of,
+            member_count: 3,
+            ids: &ids,
+            identities: &identities,
+            identity_mode: true,
+            declared: &declared,
+            declared_references: &[],
+        });
+
+        assert_eq!(out.edges.len(), 3);
+        assert!(out
+            .edges
+            .iter()
+            .all(|edge| edge.resolution == Resolution::Resolved),);
+        assert_eq!(out.edge_spans, [0..2, 2..3, 0..0]);
     }
 
     // relative links in index.md are not harvested;
