@@ -1049,7 +1049,7 @@ fn declared_process_step_table_extracts_typed_row_receiver() {
     request["sourceIdentity"] = json!("ix://acme/work/WF-1");
     request["dataSchema"] = json!({ "$id":"https://example.test/Workflow.json", "type":"object", "properties": {
         "steps": { "type":"array", "items": { "type":"object", "properties": {
-            "receiver":{"$ref":"https://schemas.agent-ix.org/semantic-core/0.1.0/SemanticId.json"}
+            "receiver":{"$ref":"https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"}
         }}}
     }});
     request["schemaDocuments"] = json!({});

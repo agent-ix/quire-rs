@@ -1209,7 +1209,7 @@ fn followed_and_imported_references_load_beside_a_marker() {
         let properties = &mut entity["properties"]["records_sink"]["properties"];
         properties["sink_field"] = json!({"$ref": format!("{own}#/$defs/rowName")});
         properties["imported_field"] = json!({"$ref": IMPORTED});
-        properties["core"] = json!({"$ref": format!("{BASE}/semantic-core/0.0.1/FieldDecl.json")});
+        properties["core"] = json!({"$ref": format!("{BASE}/semantic-core/0.4.5/FieldDecl.json")});
     });
     assert_sink_field_is_checked(&root);
 }
@@ -1690,7 +1690,7 @@ fn fields_items(schema: &mut Value) -> &mut Value {
 }
 
 #[trace("FR-069-AC-5")]
-// `$ref` rules: any-version core ref resolves, unshipped, outside, cycle; self fragment ok.
+// `$ref` rules: only published semantic-core versions resolve; unshipped, outside, and cycles refuse.
 #[test]
 fn ref_rules() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1699,10 +1699,11 @@ fn ref_rules() {
             *fields_items(s) = json!({ "$ref": "https://schemas.agent-ix.org/semantic-core/0.2.0/FieldDecl.json" });
         })
     });
-    // The version segment of a semantic-core `$ref` is not consulted: it
-    // resolves to the embedded bundle's file of that name.
     let r = reasons(&load(&root));
-    assert!(r.is_empty(), "{r:?}");
+    assert!(
+        r.iter().any(|x| x.starts_with("semantic.schema-ref-unshipped")),
+        "an unknown semantic-core version must not alias a published filename: {r:?}"
+    );
 
     let root = module(&tmp, "unshipped", |_, root| {
         edit_entity(root, |s| {

@@ -18,7 +18,7 @@ use serde_json::{json, Map, Number, Value};
 use super::clauses::{declared_operation_names, SourceLocus};
 use super::context::SemanticContext;
 use super::contract::SemanticSeverity;
-use super::embedded::{semantic_core_bundle, SEMANTIC_CORE_BASE};
+use super::embedded::semantic_core_schema_by_uri;
 use super::model::{
     entry_errors, line_span, row_outside_table, MemberDecl, ModelDeclarations, ModelFeature,
     Section,
@@ -156,18 +156,12 @@ pub(crate) struct RecordSchema {
     properties: Vec<RecordProperty>,
 }
 
-/// The name a semantic-core `$ref` url ends in.
-fn core_name(url: &str) -> Option<&str> {
-    url.strip_prefix(SEMANTIC_CORE_BASE)?
-        .split_once('/')
-        .map(|(_, name)| name)
-}
-
 struct Documents<'a>(&'a BTreeMap<String, Value>);
 
 impl Documents<'_> {
     /// The document a `$ref` url names: a supplied module document, else the
     /// embedded semantic-core bundle.
+    #[implements("FR-069-AC-5")]
     fn lookup(&self, url: &str) -> Option<Value> {
         if let Some(document) = self.0.get(url) {
             return Some(document.clone());
@@ -175,14 +169,14 @@ impl Documents<'_> {
         if let Some(document) = super::embedded::located_relation_schema(url) {
             return Some(document);
         }
-        let name = core_name(url)?;
-        let (_, text) = semantic_core_bundle().iter().find(|(n, _)| *n == name)?;
+        let text = semantic_core_schema_by_uri(url)?;
         serde_json::from_str(text).ok()
     }
 
     /// Type `node` of the document `doc`. A `$ref` to a fragment of `doc`
     /// (`#/$defs/X`, or `doc`'s own `$id` with a fragment) is followed in
     /// place; any other is followed through the supplied documents.
+    #[implements("FR-069-AC-5")]
     fn classify(&self, node: &Value, doc: &Value, depth: u8) -> Typed {
         if depth > MAX_REF_DEPTH {
             return Typed::Unknown;
@@ -194,14 +188,18 @@ impl Documents<'_> {
                     self.classify(target, doc, depth + 1)
                 });
             }
-            return match core_name(url) {
-                Some("SemanticId.json") => Typed::Scalar(Scalar::SemanticId),
-                Some("TypeRef.json") => Typed::TypeRef,
-                _ => self.lookup(url).map_or(Typed::Unknown, |other| {
+            let name = url
+                .strip_prefix(super::embedded::SEMANTIC_CORE_BASE)
+                .and_then(|rest| rest.split_once('/').map(|(_, name)| name));
+            return match (name, semantic_core_schema_by_uri(url)) {
+                (Some("SemanticId.json"), Some(_)) => Typed::Scalar(Scalar::SemanticId),
+                (Some("TypeRef.json"), Some(_)) => Typed::TypeRef,
+                (_, Some(_)) => self.lookup(url).map_or(Typed::Unknown, |other| {
                     other.pointer(fragment).map_or(Typed::Unknown, |target| {
                         self.classify(target, &other, depth + 1)
                     })
                 }),
+                (_, None) => Typed::Unknown,
             };
         }
         if let Some(branches) = node

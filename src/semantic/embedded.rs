@@ -26,6 +26,8 @@
 //! four layers deep — none of which the actual wheel build needs when the
 //! source is a git dependency instead of a network fetch at build time).
 
+use ix_trace_rs::implements;
+
 /// The `semantic.contract_version` this engine understands.
 pub const CONTRACT_VERSION: &str = "1.0.0";
 /// Base of every semantic-core `$id`.
@@ -36,13 +38,13 @@ pub const MODULE_SCHEMA_BASE: &str = "https://schemas.agent-ix.org/";
 /// `@agent-ix/semantic-schema`'s `semantic/v2/module-manifest.schema.json`.
 pub const MODULE_MANIFEST_SCHEMA: &str = agent_ix_semantic_schema::MODULE_MANIFEST;
 
-/// The semantic-core version of the embedded bundle, read from the bundle's
-/// own `$id` (`https://schemas.agent-ix.org/semantic-core/<version>/<Name>.json`)
-/// on first use. The bundle is the only source of this version.
+/// The semantic-core version of the embedded bundle, read from its own `$id`
+/// (`https://schemas.agent-ix.org/semantic-core/<version>/<Name>.json`).
+#[implements("FR-069-AC-8")]
 pub fn embedded_semantic_core_version() -> &'static str {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
-        let (_, text) = agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS
+        let (_, text) = semantic_core_bundle()
             .first()
             .expect("the embedded semantic-core bundle is never empty");
         let doc: serde_json::Value =
@@ -58,9 +60,16 @@ pub fn embedded_semantic_core_version() -> &'static str {
     })
 }
 
-/// The embedded semantic-core bundle: the only one there is.
+/// The semantic-core bundle selected by this Quire build.
+#[implements("FR-069-AC-8")]
 pub fn semantic_core_bundle() -> &'static [(&'static str, &'static str)] {
-    agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS
+    agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS_0_4_6
+}
+
+/// Resolve only an exact published semantic-core URI from the pinned crate.
+#[implements("FR-069-AC-5")]
+pub fn semantic_core_schema_by_uri(identifier: &str) -> Option<&'static str> {
+    agent_ix_semantic_schema::semantic_core_by_uri(identifier)
 }
 
 /// A separately embedded relationship schema, selected by its full identity.

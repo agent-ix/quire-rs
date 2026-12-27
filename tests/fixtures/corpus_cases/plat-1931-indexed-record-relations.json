@@ -20,7 +20,7 @@
             "type": "object",
             "properties": {
               "receiver": {
-                "$ref": "https://schemas.agent-ix.org/semantic-core/0.1.0/SemanticId.json"
+                "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json"
               },
               "name": {
                 "type": "string"

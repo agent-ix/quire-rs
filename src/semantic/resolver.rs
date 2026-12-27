@@ -344,9 +344,6 @@ fn walk_documents(
     module_base: &str,
     imports: &[String],
 ) -> Result<(BTreeMap<String, Value>, Vec<ImportRef>), SemanticFailure> {
-    let bundle = embedded::semantic_core_bundle();
-    let semantic_core = embedded::embedded_semantic_core_version();
-    let core_base = format!("{}{}/", embedded::SEMANTIC_CORE_BASE, semantic_core);
     let mut documents: BTreeMap<String, Value> = BTreeMap::new();
     let mut stack: Vec<String> = Vec::new();
     let root_id = schema
@@ -357,10 +354,7 @@ fn walk_documents(
     let mut import_refs = Vec::new();
     let ctx = Walk {
         siblings,
-        bundle,
-        core_base: &core_base,
         module_base,
-        semantic_core,
         imports,
     };
     walk(
@@ -470,16 +464,18 @@ pub(crate) fn compile_with_settings(
 /// What `walk` needs besides the document it is on.
 struct Walk<'a> {
     siblings: &'a Siblings<'a>,
-    bundle: &'a [(&'a str, &'a str)],
-    core_base: &'a str,
     module_base: &'a str,
-    semantic_core: &'a str,
     imports: &'a [String],
 }
 
 /// Adds `doc` and every document it reaches to `documents`. Returns how many files
 /// the longest chain from `doc` on has.
-#[implements("FR-076-AC-27", "FR-069-AC-58", "FR-013-AC-25")]
+#[implements(
+    "FR-076-AC-27",
+    "FR-069-AC-5",
+    "FR-069-AC-58",
+    "FR-013-AC-25"
+)]
 fn walk(
     ctx: &Walk,
     doc: &Value,
@@ -491,10 +487,7 @@ fn walk(
 ) -> Result<usize, SemanticFailure> {
     let Walk {
         siblings,
-        bundle,
-        core_base,
         module_base,
-        semantic_core,
         imports,
     } = *ctx;
     if stack.iter().any(|s| s == id) {
@@ -541,34 +534,25 @@ fn walk(
         } else if let Some(child) = embedded::located_relation_schema(url) {
             let chain = walk(ctx, &child, url, documents, stack, import_refs, chains)?;
             longest = longest.max(chain);
-        } else if let Some(rest) = url.strip_prefix(embedded::SEMANTIC_CORE_BASE) {
-            // A semantic-core `$ref` resolves to the one embedded bundle by
-            // file name; the version segment of the URL is not consulted.
-            let name = rest.split_once('/').map_or("", |(_, name)| name);
-            let Some((_, text)) = bundle.iter().find(|(n, _)| *n == name) else {
+        } else if url.starts_with(embedded::SEMANTIC_CORE_BASE) {
+            let Some(text) = embedded::semantic_core_schema_by_uri(url) else {
                 return Err(SemanticFailure::error(
                     "semantic.schema-ref-unshipped",
                     "",
-                    format!("$ref {url} names no file in the embedded semantic-core {semantic_core} bundle"),
+                    format!("$ref {url} names no document in the embedded semantic-core bundles"),
                 ));
             };
-            let canonical = format!("{core_base}{name}");
             let child: Value = serde_json::from_str(text).expect("embedded schema is JSON");
             let chain = walk(
                 ctx,
                 &child,
-                &canonical,
+                url,
                 documents,
                 stack,
                 import_refs,
                 chains,
             )?;
             longest = longest.max(chain);
-            if url != canonical {
-                if let Some(doc) = documents.get(&canonical).cloned() {
-                    documents.insert(url.to_string(), doc);
-                }
-            }
         } else if let Some(name) = url.strip_prefix(module_base) {
             match siblings(name) {
                 Some(Ok(child)) => {

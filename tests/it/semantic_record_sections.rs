@@ -520,7 +520,7 @@ fn object_array_semantic_id_columns_become_typed_record_relations() {
         "type": "object",
         "properties": { "Steps/Items": { "type": "array", "items": { "type": "object", "properties": {
             "name": { "type": "string" },
-            "receiver~primary": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.1.0/SemanticId.json" }
+            "receiver~primary": { "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/SemanticId.json" }
         } } } }
     });
     let markdown = "---\nid: WF-1\nobject: Workflow\n---\n\n## Steps/Items\n| Name | Receiver~Primary |\n| --- | --- |\n| first | PR-1 |\n| second | PR-2 |\n";

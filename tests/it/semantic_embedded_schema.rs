@@ -55,6 +55,102 @@ fn embedded_semantic_core_bundle_is_complete() {
     }
 }
 
+#[trace("FR-069-AC-8")]
+#[test]
+fn embedded_semantic_core_versions_are_closed_and_legacy_bytes_remain_available() {
+    use quire_rs::semantic::embedded;
+
+    assert_eq!(embedded::embedded_semantic_core_version(), "0.4.6");
+    assert!(std::ptr::eq(
+        agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS,
+        agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS_0_4_5
+    ));
+
+    let field_045 = embedded::semantic_core_schema_by_uri(
+        "https://schemas.agent-ix.org/semantic-core/0.4.5/FieldDecl.json",
+    )
+    .expect("the exact legacy field schema remains embedded");
+    let field_046 = embedded::semantic_core_schema_by_uri(
+        "https://schemas.agent-ix.org/semantic-core/0.4.6/FieldDecl.json",
+    )
+    .expect("the selected field schema resolves by its exact versioned URI");
+    let legacy: Value = serde_json::from_str(field_045).unwrap();
+    let candidate: Value = serde_json::from_str(field_046).unwrap();
+    assert_eq!(
+        legacy["$id"],
+        "https://schemas.agent-ix.org/semantic-core/0.4.5/FieldDecl.json"
+    );
+    assert_eq!(
+        candidate["$id"],
+        "https://schemas.agent-ix.org/semantic-core/0.4.6/FieldDecl.json"
+    );
+    assert_ne!(field_045, field_046, "versioned schema bytes must be isolated");
+
+    assert!(embedded::semantic_core_schema_by_uri(
+        "https://schemas.agent-ix.org/semantic-core/0.4.7/FieldDecl.json"
+    )
+    .is_none());
+    assert!(embedded::semantic_core_schema_by_uri(
+        "https://schemas.agent-ix.org/semantic-core/0.4.5/NotEnumValuesConstraint.json"
+    )
+    .is_none());
+    assert!(embedded::semantic_core_schema_by_uri(
+        "https://schemas.agent-ix.org/semantic-core/0.4.6/NotEnumValuesConstraint.json"
+    )
+    .is_some());
+
+    for version in ["0.4.5", "0.4.6"] {
+        let schema = json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": format!("https://schemas.agent-ix.org/quire-rs/Test{version}.json"),
+            "$ref": format!(
+                "https://schemas.agent-ix.org/semantic-core/{version}/FieldDecl.json"
+            )
+        });
+        let validator = quire_rs::semantic::compile_module_schema(
+            &schema,
+            &|_| None,
+            "https://schemas.agent-ix.org/quire-rs/",
+        )
+        .unwrap_or_else(|error| panic!("version {version} did not resolve: {error}"));
+        assert!(validator.is_valid(&json!({
+            "name": "id",
+            "type": {"target": {"kind": "KernelScalar", "value": "Integer"}},
+            "constraints": []
+        })), "version {version} refused a valid field declaration");
+    }
+
+    let unknown_version = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.agent-ix.org/quire-rs/UnknownVersion.json",
+        "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.7/FieldDecl.json"
+    });
+    let error = match quire_rs::semantic::compile_module_schema(
+        &unknown_version,
+        &|_| None,
+        "https://schemas.agent-ix.org/quire-rs/",
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("an unknown semantic-core version aliased a shipped version"),
+    };
+    assert_eq!(error.code, "semantic.schema-ref-unshipped");
+
+    let unknown_document = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://schemas.agent-ix.org/quire-rs/UnknownDocument.json",
+        "$ref": "https://schemas.agent-ix.org/semantic-core/0.4.5/NotEnumValuesConstraint.json"
+    });
+    let error = match quire_rs::semantic::compile_module_schema(
+        &unknown_document,
+        &|_| None,
+        "https://schemas.agent-ix.org/quire-rs/",
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("an unshipped document aliased a same-named 0.4.6 document"),
+    };
+    assert_eq!(error.code, "semantic.schema-ref-unshipped");
+}
+
 #[trace("FR-031-AC-8")]
 // quire-rs's own loader never validates `object_types[].construct` against
 // the embedded schema — only `properties.semantic` is compiled out of it
