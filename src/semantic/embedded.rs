@@ -14,7 +14,7 @@
 //! and it was false.
 //!
 //! Sourced from `agent-ix-semantic-schema` — a plain Cargo `git` dependency
-//! on `filament-core-data` (public repo, the tag pinned in `Cargo.toml`), not
+//! on `filament-core-data` (public repo, the revision pinned in `Cargo.toml`), not
 //! a `build.rs` npm fetch. That crate embeds the exact same bytes
 //! `@agent-ix/semantic-core`/`@agent-ix/semantic-schema` publish to npm, via
 //! `include_str!` from filament-core-data's own tree — the canonical,
@@ -33,7 +33,7 @@ pub const SEMANTIC_CORE_BASE: &str = "https://schemas.agent-ix.org/semantic-core
 /// Base of every module-emitted `$id`.
 pub const MODULE_SCHEMA_BASE: &str = "https://schemas.agent-ix.org/";
 
-/// `@agent-ix/semantic-schema`'s `semantic/v1/module-manifest.schema.json`.
+/// `@agent-ix/semantic-schema`'s `semantic/v2/module-manifest.schema.json`.
 pub const MODULE_MANIFEST_SCHEMA: &str = agent_ix_semantic_schema::MODULE_MANIFEST;
 
 /// The semantic-core version of the embedded bundle, read from the bundle's

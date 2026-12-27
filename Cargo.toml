@@ -127,7 +127,7 @@ quire-code-extraction = { path = "crates/quire-code-extraction", optional = true
 # see src/semantic/embedded.rs for why this replaced a build.rs npm fetch.
 # filament-core-data is public, so this needs no registry auth, no npm, no
 # node, anywhere in this crate's build.
-agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "0c557b802b2eac3448c275d1c6f6fd903f6da75f" }
+agent-ix-semantic-schema = { git = "https://github.com/agent-ix/filament-core-data", rev = "9efd569c53974509427582965ac7bcc3d93044c7" }
 
 [dev-dependencies]
 # FR-095: embed trace identities in test binaries so ix-trace-run can emit
