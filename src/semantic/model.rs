@@ -19,6 +19,7 @@ use super::contract::SemanticSeverity;
 use super::decl::{is_identifier, Multiplicity, TypeRef, TypeRefTarget};
 use super::properties::{
     feature_columns, is_typed_prefix, map_multiplicity, map_type, strip_ticks, RowInput,
+    PROPERTIES_SECTION,
 };
 use super::record::RecordSchema;
 use super::relations::RelationVocabulary;
@@ -1092,6 +1093,16 @@ pub(crate) fn extract_model(raw: &str, ctx: &SemanticContext, refs: ModelRefs<'_
     out
 }
 
+/// Whether `table` is a typed field table with a link column (CR-002).
+fn has_link_column(table: &Table, ctx: &SemanticContext) -> bool {
+    is_typed_prefix(&table.headers)
+        && feature_columns(&table.headers, ctx).is_ok_and(|columns| {
+            columns
+                .iter()
+                .any(|column| column.feature() == ModelFeature::FieldLinks)
+        })
+}
+
 /// What FR-075 declaration references resolve against: the extracted
 /// artifact's own declaration, the bundle's state, and its declarations,
 /// built on the first reference cell read.
@@ -1513,6 +1524,7 @@ fn block_line(block: &Block) -> usize {
 #[implements("FR-075-AC-31")]
 #[implements("FR-075-AC-21")]
 #[implements("FR-075-AC-32")]
+#[implements("FR-075-AC-34")]
 #[implements("FR-081-AC-24")]
 fn table_features(
     lines: &[&str],
@@ -1586,6 +1598,14 @@ fn table_features(
                             Section::Heading(heading),
                         );
                         failed.push(spec.feature);
+                    } else if heading != PROPERTIES_SECTION && has_link_column(table, ctx) {
+                        // The links of such a table reach no field.
+                        refuse(
+                            out,
+                            ModelFeature::FieldLinks,
+                            Section::Heading(heading),
+                            table.line,
+                        );
                     }
                 }
             }

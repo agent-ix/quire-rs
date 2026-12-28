@@ -237,13 +237,18 @@ table that links each field to other artifacts by one verb.
   no allowed verb, or a repeated verb, under the token.
 - A link column stands in any order with the other feature columns, and a table
   can have several, one for each verb.
+- If a typed field table with a link column stands anywhere but in the one level
+  2 section `## Properties`, then the engine SHALL refuse it with
+  `semantic.feature-not-extractable` and `reason` `field-links`, because its
+  links would reach no field.
 - A link cell is empty or a comma-separated list. The engine SHALL resolve each
   item, with backticks stripped, as [FR-076](./FR-076-relationships-extraction.md)
   resolves a `Target`: an artifact `id` or an `ix://<org>/<repo>/<id>` identity,
   never a title, held to the `allowed_links` tokens of the verb.
 - The engine SHALL carry one `links` element `{ verb, targets }` for each link
   cell that holds an item, in column order, on the field's `fieldFeatures`
-  entry, with the resolved identities in cell order. An empty cell adds no
+  entry, with the resolved identities in cell order, each with its package in
+  the spelling the artifact inventory declares. An empty cell adds no
   element, and a field with no feature has no entry.
 - For an item whose target is in an imported artifact inventory with a source
   span, the engine SHALL emit one `resolvedReferences` entry, as FR-076 does.
@@ -271,7 +276,8 @@ table that links each field to other artifacts by one verb.
 An item of a link column is also an edge of the artifact, from the artifact to
 the target by the column's verb, for the declarations of
 [FR-058](./FR-058-upward-trace-completeness.md) and the steps of
-[FR-096](./FR-096-flow-rules.md). The corpus edge set of
+[FR-096](./FR-096-flow-rules.md). The edges are read from the same table as the
+declared fields: a table that extraction doesn't read states none. The corpus edge set of
 [FR-026](./FR-026-intra-spec-reference-resolution.md) and the path queries of
 [FR-103](./FR-103-versioned-path-queries.md) do not hold it.
 
@@ -713,7 +719,7 @@ General:
 | FR-075-AC-31 | With declared table locators for `Stages`, `Stage Capability Bindings`, and `Stage Outcomes`, stages retain their authored IDs, values, and source spans; their `order` values are unique and contiguous from 1 in row order; outcomes attach to the stage named by `Stage ID`, require a non-empty `Description` projected as `doc`, and preserve authored order; an outcome ID may repeat across different stages, but a repeated `(Stage ID, Outcome ID)` is `semantic.duplicate-model-entry` with reason `duplicate-stage-outcome-id`; capability and process references resolve to indexed SemanticIds; zero, malformed and gapped orders, missing local stages, unknown targets, wrong-kind targets, missing descriptions and same-stage duplicate outcome IDs produce stable diagnostics and make model unavailable. | Test |
 | FR-075-AC-32 | (PLAT-3233) A row below a blank line in a declared `Steps` table yields `semantic.row-outside-table` at the row and `availability.model` `unavailable`, and no record key `steps` is copied; the same line in a section that no locator declares yields none. | Test |
 | FR-075-AC-33 | (PLAT-3330) Under `mappings: [presence, field-links]` and a vocabulary whose type allows `carries: [label]`, a typed table with the columns `Carries` and `Presence` yields, for the row whose cell is `L-1, ix://<org>/<repo>/L-2`, a `fieldFeatures` entry with `links` `[{ verb: carries, targets: [<L-1>, <L-2>] }]` in cell order; a row with an empty cell and no `Presence` yields no entry; `fields` is the same as without the column; a header `Classified As` is read as `classified_as`; two link columns yield two elements in column order; the record validates against `semantic-v1.schema.json`. | Test |
-| FR-075-AC-34 | (PLAT-3330) The table of AC-33 without the token, a column whose verb the type does not allow, a column `Specializes`, and a repeated link column each yield `semantic.invalid-model-cell` at the header, no `fields` and no `model`; the table before the first `##` heading is refused with `semantic.feature-not-extractable` and `reason` `field-links`. | Test |
+| FR-075-AC-34 | (PLAT-3330) The table of AC-33 without the token, a column whose verb the type does not allow, a column `Specializes`, and a repeated link column each yield `semantic.invalid-model-cell` at the header, no `fields` and no `model`; the table before the first `##` heading, under `## 3. Properties` or under `### Properties` in another section is refused with `semantic.feature-not-extractable` and `reason` `field-links`. | Test |
 | FR-075-AC-35 | (PLAT-3330) A title, an unknown id, a target outside the verb's tokens, a repeated target and an empty item each yield the code and `reason` of CR-002 at the row, and `fields` and `model` are `unavailable`. | Test |
 | FR-075-AC-36 | (PLAT-3330) With no bundle index the items lower unchecked with one advisory per row; with no vocabulary or no package the links are left out with one advisory, `fields` stays `available` and `availability.model` is `unavailable` with that reason; with every link cell empty there is no advisory. | Test |
 

@@ -11,10 +11,12 @@ use super::clauses::SourceLocus;
 use super::context::SemanticContext;
 use super::contract::SemanticSeverity;
 use super::model::FieldLinkDecl;
-use super::properties::strip_ticks;
+use super::properties::{is_typed_prefix, strip_ticks, PROPERTIES_SECTION, TYPED_HEADER};
 use super::relations::{bundle_package, RelationVocabulary};
+use super::scan::{blocks_in, level2_sections, lines, Block};
 use super::target::{is_id_segment, resolve_target, OwnArtifact, OwnDeclaration, Target};
 use super::{ResolvedReference, SemanticDiagnostic};
+use crate::ix_ref::IxRef;
 
 /// The `semantic.mappings` token that declares link columns.
 pub const FIELD_LINKS_TOKEN: &str = "field-links";
@@ -61,6 +63,42 @@ pub(crate) fn link_verb(header: &str, ctx: &SemanticContext) -> Option<String> {
 pub(crate) fn cell_items(cell: &str) -> impl Iterator<Item = &str> {
     let listed = !cell.trim().is_empty();
     cell.split(',').filter(move |_| listed).map(strip_ticks)
+}
+
+/// Every item the link columns of `raw` state, with its column's verb, in row
+/// and column order. Read from the one table [`super::extract_fields`] reads:
+/// a table under another heading, or one of two, states nothing.
+#[implements("FR-058-AC-56", "FR-096-AC-30")]
+pub(crate) fn stated_links(raw: &str, vocabulary: &RelationVocabulary) -> Vec<(String, String)> {
+    let lines = lines(raw);
+    let sections = level2_sections(&lines, PROPERTIES_SECTION);
+    let [(start, end)] = sections[..] else {
+        return Vec::new();
+    };
+    let blocks = blocks_in(&lines, start + 1, end);
+    let mut tables = blocks.iter().filter_map(|block| match block {
+        Block::Table(table) if is_typed_prefix(&table.headers) => Some(table),
+        _ => None,
+    });
+    let (Some(table), None) = (tables.next(), tables.next()) else {
+        return Vec::new();
+    };
+    let columns: Vec<(usize, String)> = table
+        .headers
+        .iter()
+        .enumerate()
+        .skip(TYPED_HEADER.len())
+        .filter_map(|(index, header)| Some((index, allowed_verb(header, vocabulary)?)))
+        .collect();
+    let mut links = Vec::new();
+    for (_, cells) in &table.rows {
+        for (index, verb) in &columns {
+            let cell = cells.get(*index).map_or("", String::as_str);
+            let items = cell_items(cell).filter(|item| !item.is_empty());
+            links.extend(items.map(|item| (verb.clone(), item.to_string())));
+        }
+    }
+    links
 }
 
 /// Why link cells cannot be read at all.
@@ -151,6 +189,8 @@ impl<'a> LinkReader<'a> {
             let mut targets: Vec<String> = Vec::new();
             for item in cell_items(cell) {
                 match self.resolve(vocabulary, package, verb, item, span) {
+                    // Held in the declared spelling of the package, so one
+                    // target is one identity.
                     Ok((identity, checked)) if !targets.contains(&identity) => {
                         unchecked |= !checked;
                         targets.push(identity);
@@ -239,8 +279,8 @@ impl<'a> LinkReader<'a> {
             });
         }
         let unindexed_import = matches!(target, Target::Imported { indexed: false, .. });
+        let identity = self.declared_spelling(target.identity());
         if let Target::Imported {
-            identity,
             indexed: true,
             source_span: Some(target_span),
             ..
@@ -254,7 +294,21 @@ impl<'a> LinkReader<'a> {
         }
         // An imported package without an inventory is a stated, unchecked
         // identity and takes no advisory (FR-076).
-        Ok((target.identity().to_string(), checked || unindexed_import))
+        Ok((identity, checked || unindexed_import))
+    }
+
+    /// `identity` with its package spelled as the artifact inventory spells it:
+    /// packages compare ASCII case-insensitively (FR-076-AC-23).
+    fn declared_spelling(&self, identity: &str) -> String {
+        IxRef::parse(identity)
+            .and_then(|parsed| {
+                let artifacts = &self.ctx.bundle.imported_artifacts;
+                let declared = artifacts
+                    .iter()
+                    .find(|artifact| artifact.package.eq_ignore_ascii_case(parsed.package()))?;
+                Some(format!("ix://{}/{}", declared.package, parsed.path()))
+            })
+            .unwrap_or_else(|| identity.to_string())
     }
 
     fn unreadable(&mut self, why: Unreadable) {
@@ -299,7 +353,7 @@ impl<'a> LinkReader<'a> {
             ),
         )
         .with_reason(reason);
-        diagnostic.section = Some("Properties".to_string());
+        diagnostic.section = Some(PROPERTIES_SECTION.to_string());
         diagnostic.source_span = Some(span.clone());
         diagnostic
     }

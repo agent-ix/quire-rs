@@ -5,7 +5,7 @@ use ix_trace_rs::trace;
 use jsonschema::Validator;
 use quire_rs::semantic::python_entry::extract_semantic_json;
 use quire_rs::semantic::{compile_module_schema, SEMANTIC_V1_SCHEMA};
-use quire_rs::Registry;
+use quire_rs::{extract_filament_core, FilamentExtractionInput, Registry};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -56,6 +56,7 @@ fn request(markdown: &str, mappings: &[&str]) -> Value {
         "sourceIdentity": "ix://acme/shop/spec",
         "bundle": {
             "package": "acme/shop",
+            "corpusMembers": ["acme/shared"],
             "objects": [{ "id": "L-1", "names": ["First label"] }],
             "artifacts": [
                 { "id": "L-1", "object": "label", "operations": [] },
@@ -138,7 +139,7 @@ fn a_field_carries_the_links_of_its_cells() {
             "L-1, `ix://acme/shop/L-2` | | `U-1`",
             " | | ",
             " | required | ",
-            "ix://acme/shared/L-9 | | ",
+            "ix://ACME/shared/L-9 | | ",
         ],
     );
     let record = extract(&request(&md, &TOKENS));
@@ -201,6 +202,24 @@ fn a_column_that_states_no_allowed_verb_is_refused() {
         [("semantic.feature-not-extractable", "field-links", 8)]
     );
     assert_eq!(record["diagnostics"][0]["section"], "preamble");
+
+    // A field table under any other heading reaches no field. Without a link
+    // column it is no business of this feature.
+    for (heading, section, line) in [
+        ("## 3. Properties", "3. Properties", 10),
+        ("## Fields", "Fields", 10),
+        ("## Migration\n\n### Properties", "Migration", 12),
+    ] {
+        let elsewhere = |header: &str, cell: &str| {
+            let md = table(header, &[cell]).replace("## Properties", heading);
+            extract(&request(&md, &TOKENS))
+        };
+        let record = elsewhere("Carries", "L-1");
+        let refusal = ("semantic.feature-not-extractable", "field-links", line);
+        assert_eq!(found(&record), [refusal], "{heading}");
+        assert_eq!(record["diagnostics"][0]["section"], section);
+        assert_eq!(found(&elsewhere("Notes", "")), [], "{heading}");
+    }
 }
 
 #[trace("FR-075-AC-35")]
@@ -219,6 +238,8 @@ fn an_item_that_reaches_no_admitted_artifact_fails_the_row() {
         ("L-1,,L-2", empty),
         ("L-1,", empty),
         ("L-1, ix://acme/shop/L-1", twice),
+        ("L-1, ix://ACME/Shop/L-1", twice),
+        ("ix://acme/shared/L-9, ix://ACME/Shared/L-9", twice),
     ] {
         let record = extract(&request(&table("Carries", &["L-2", cell]), &TOKENS));
         assert_eq!(found(&record), [(code, reason, row_line(1))], "{cell}");
@@ -254,6 +275,12 @@ fn links_that_cannot_be_checked_leave_the_fields_available() {
         json!(["ix://acme/shop/L-1", "ix://acme/shop/L-2"])
     );
 
+    // The advisories say nothing beside a row that errs.
+    unindexed["markdown"] = json!(table("Carries", &["L-1", "L-1,,L-2"]));
+    let record = extract(&unindexed);
+    let refusal = ("semantic.invalid-model-cell", "empty-item", row_line(1));
+    assert_eq!(found(&record), [refusal]);
+
     let without = |markdown: &str, reason: &str| {
         let mut request = request(markdown, &TOKENS);
         let members = request.as_object_mut().unwrap();
@@ -278,9 +305,56 @@ fn links_that_cannot_be_checked_leave_the_fields_available() {
     }
 }
 
+#[trace("FR-075-AC-33")]
+#[test]
+fn the_filament_surface_reads_link_columns() {
+    let snapshot = |name: &str| {
+        json!({
+            "name": name,
+            "dataSchema": { "type": "object" },
+            "allowedLinks": { "carries": ["label"] },
+            "bodyExtraction": null,
+            "hasPlugin": false,
+            "moduleId": "m",
+            "semantic": {
+                "contractVersion": "1.0.0",
+                "package": "acme/module",
+                "exports": ["entity", "label"],
+                "imports": {},
+                "mappings": ["field-links"],
+            },
+        })
+    };
+    let input: FilamentExtractionInput = serde_json::from_value(json!({
+        "projectId": "p", "documentId": "d", "artifactId": "a", "relPath": "spec/E-1.md",
+        "repoName": "shop", "org": "acme",
+        "markdown": table("Carries", &["L-1"]),
+        "objectTypes": [snapshot("entity"), snapshot("label")],
+        "edgeTypes": { "carries": { "category": "traceability" } },
+        "semanticBundle": {
+            "package": "acme/shop",
+            "objects": [],
+            "artifacts": [{ "id": "L-1", "object": "label", "operations": [] }],
+        },
+    }))
+    .unwrap();
+    let result = extract_filament_core(input);
+    let node = result
+        .nodes
+        .iter()
+        .find(|node| node.object_type == "entity")
+        .unwrap_or_else(|| panic!("no entity: {:?}", result.diagnostics));
+    let data: Value = serde_json::from_str(&node.data_json).unwrap();
+    assert_eq!(
+        data["semantic"]["model"]["fieldFeatures"][0]["links"],
+        json!([{ "verb": "carries", "targets": ["ix://acme/shop/L-1"] }]),
+        "{data:#}"
+    );
+}
+
 const DECLARATIONS: &str = "  required_relations:\n  \
-    - {name: labelled, from: entity, edges: [carries], to: [label], direction: outgoing, check: no-label}\n  \
-    - {name: used, from: label, edges: [carries], to: [entity], direction: incoming, check: label-unused}\n  \
+    - {name: labelled, from: entity, edges: [carries, marks], to: [label], direction: outgoing, check: no-label}\n  \
+    - {name: used, from: label, edges: [carries, marks], to: [entity], direction: incoming, check: label-unused}\n  \
     flow_rules:\n  \
     - {name: no-high, subject: [entity], match: [{path: [{edge: carries, direction: outgoing, to: [label]}], \
     field: level, any_of: [high]}], check: high-label, rationale: x}\n";
@@ -302,7 +376,7 @@ fn registry(mappings: &str) -> (TempDir, Registry) {
              mappings: [{mappings}]\nedge_types:\n  \
              carries: {{description: x, category: traceability}}\n  \
              reads: {{description: x, category: traceability}}\nartifact_types:\n\
-             - {{name: entity, allowed_links: {{carries: [label]}}}}\n\
+             - {{name: entity, allowed_links: {{carries: [label], marks: [label]}}}}\n\
              - {{name: label, frontmatter_schema_ref: schemas/Label.json}}\n\
              traceability:\n{DECLARATIONS}"
         ),
@@ -344,9 +418,32 @@ fn a_link_column_satisfies_a_required_relation_from_either_end() {
     for cell in ["", "L-9"] {
         assert_eq!(check(&linked, "Carries", cell), [1, 1], "{cell}");
     }
-    // A verb the type does not allow, and a module without the mapping.
+    // A verb the type does not allow, one no registry declares, and a module
+    // without the mapping.
     assert_eq!(check(&linked, "Reads", "L-1"), [1, 1]);
+    assert_eq!(check(&linked, "Marks", "L-1"), [1, 1]);
     assert_eq!(check(&unlinked, "Carries", "L-1"), [1, 1]);
+
+    // An id is read as it is written.
+    let docs = [entity("Carries", "L-1_"), label("L-1_", "low")];
+    assert_eq!(checked(&linked, "no-label", &docs), [""; 0]);
+
+    // Only the table that extraction reads states edges.
+    let moved = |from: &str, to: &str| {
+        let (id, text) = entity("Carries", "L-1");
+        assert!(text.contains(from));
+        let docs = [(id, text.replace(from, to)), label("L-1", "low")];
+        checked(&linked, "no-label", &docs).len()
+    };
+    assert_eq!(moved("## Properties", "## Properties"), 0);
+    for (from, to) in [
+        ("## Properties", "## 3. Properties"),
+        ("## Properties", "## Migration\n\n### Properties"),
+        ("## Properties", "## Properties\n\nNone.\n\n## Properties"),
+        ("| Field |", "| Name |"),
+    ] {
+        assert_eq!(moved(from, to), 1, "{to}");
+    }
 
     // Through two repositories.
     let (a, b) = (

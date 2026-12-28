@@ -28,6 +28,9 @@ use super::scan::{
 use super::units::{resolve_token, Resolution, TokenKind, UnitToken};
 use super::{KindAvailability, ResolvedReference, SemanticDiagnostic};
 
+/// The one section the typed field table stands in, at level 2.
+pub(crate) const PROPERTIES_SECTION: &str = "Properties";
+
 /// The native name `Clock`, a `Type` cell beside the kernel scalar names.
 const NATIVE_CLOCK: &str = "Clock";
 /// The `SemanticId` a `Clock` cell lowers to: every native type is the
@@ -125,7 +128,7 @@ fn row_errors(diagnostics: &[SemanticDiagnostic]) -> String {
 #[implements("FR-070-AC-17")]
 pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
     let lines = lines(raw);
-    let sections = level2_sections(&lines, "Properties");
+    let sections = level2_sections(&lines, PROPERTIES_SECTION);
     let Some(&(start, end)) = sections.first() else {
         return FieldsOutcome {
             availability: KindAvailability::not_applicable(),

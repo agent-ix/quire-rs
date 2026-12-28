@@ -30,8 +30,8 @@ use super::resolve::{extract_target_id, is_single_reference, Edge, Resolution};
 use super::spec::{artifact_key, Spec};
 use super::walk::LoadedDocument;
 use crate::registry::Registry;
-use crate::semantic::field_links::{allowed_verb, cell_items, declares_field_links};
-use crate::semantic::properties::{is_typed_prefix, TYPED_HEADER};
+use crate::semantic::field_links::{declares_field_links, stated_links};
+use crate::semantic::properties::PROPERTIES_SECTION;
 use crate::semantic::{RelationVocabulary, RELATIONSHIPS_TOKEN};
 use crate::traceability::{
     Concerns, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation, SectionNames,
@@ -40,9 +40,6 @@ use crate::traceability::{
 
 /// The section whose rows state edges (FR-076).
 const RELATIONSHIPS_SECTION: &str = "Relationships";
-
-/// The section whose link columns state edges (FR-075 CR-002).
-const PROPERTIES_SECTION: &str = "Properties";
 
 /// Whether any declaration of `model` reads edges by verb.
 fn reads_edges(model: &TraceabilityModel) -> bool {
@@ -157,7 +154,6 @@ fn stated_edge(
 /// concern.
 #[implements("FR-058-AC-56", "FR-096-AC-30")]
 fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
-    let section = SectionNames::from(PROPERTIES_SECTION);
     // The vocabulary of each object type whose module declares the mapping.
     let mut vocabularies: BTreeMap<&str, Option<RelationVocabulary>> = BTreeMap::new();
     let mut edges = Vec::new();
@@ -175,29 +171,13 @@ fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
         let Some(vocabulary) = vocabulary.as_ref() else {
             continue;
         };
-        if !doc.raw().contains(PROPERTIES_SECTION) {
-            continue;
-        }
-        for (_, _, table) in plain_tables(doc.body(), &doc.path, &section).tables {
-            let ScannedTable::Table { headers, rows, .. } = table else {
-                continue;
-            };
-            if !is_typed_prefix(&headers) {
-                continue;
-            }
-            let columns: Vec<(&String, String)> = headers
-                .iter()
-                .skip(TYPED_HEADER.len())
-                .filter_map(|header| Some((header, allowed_verb(header, vocabulary)?)))
-                .collect();
-            for row in &rows {
-                for (header, verb) in &columns {
-                    let items = cell_items(row.cell_raw(header).unwrap_or_default());
-                    for item in items.map(trim_marks).filter(|item| !item.is_empty()) {
-                        edges.push(stated_edge(spec, slot, doc, verb, item));
-                    }
-                }
-            }
+        if doc.raw().contains(PROPERTIES_SECTION) {
+            let links = stated_links(doc.raw(), vocabulary);
+            edges.extend(
+                links
+                    .iter()
+                    .map(|(verb, item)| stated_edge(spec, slot, doc, verb, item)),
+            );
         }
     }
     edges

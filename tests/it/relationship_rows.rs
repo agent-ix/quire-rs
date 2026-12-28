@@ -193,7 +193,7 @@ fn breaking(frontmatter: &str, rows: &[(&str, &str)]) -> Vec<Doc<'static>> {
     ]
 }
 
-#[trace("FR-058-AC-55")]
+#[trace("FR-058-AC-55", "FR-058-AC-56")]
 #[test]
 fn each_hop_and_link_follows_a_row_as_a_frontmatter_edge() {
     let (_m, registry) = module(LINKS, "relationships");
@@ -225,6 +225,26 @@ fn each_hop_and_link_follows_a_row_as_a_frontmatter_edge() {
         let both = about(&breaking(&frontmatter, &stated), check, part);
         assert_eq!(as_rows, both, "one link in both forms");
         assert_eq!(about(&breaking("", &[]), check, part), [""; 0], "{check}");
+    }
+
+    // The same links in columns of the Properties table (FR-075 CR-002).
+    let (_c, columns) = module(LINKS, "relationships, field-links");
+    let mut in_columns = breaking("", &[]);
+    in_columns[0].1.push_str(
+        "\n## Properties\n\n\
+         | Field | Type | Multiplicity | Constraints | Needs | Owned By | Checked By |\n\
+         |---|---|---|---|---|---|---|\n\
+         | a | String | 1 | | P-2 | | |\n| b | String | 1 | | | U-1 | U-1 |\n",
+    );
+    for (check, part) in [
+        ("level-order", "'P-1'"),
+        ("too-large", "above max_size 4"),
+        ("out-of-order", "places 'P-1' at 1, not after 'P-2' at 2"),
+        ("other-part", "is about 'P-2' but links to 'U-1'"),
+    ] {
+        let mut stated = found(&columns, check, &in_columns);
+        stated.retain(|message| message.contains(part));
+        assert_eq!(stated.len(), 1, "{check}: {stated:?}");
     }
 
     let dangling = [("needs", "ix://o/a/P-9"), ("owned_by", "ix://o/a/U-9")];
