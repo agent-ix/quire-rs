@@ -5629,6 +5629,232 @@
           "/model"
         ]
       }
+    },
+    {
+      "name": "plat3330-field-link-resolves",
+      "issue_ref": "PLAT-3330",
+      "tags": [
+        "field-links",
+        "carries",
+        "resolves"
+      ],
+      "input": {
+        "markdown": "---\nid: E-1\ntitle: Order\nobject: entity\n---\n# E-1: Order\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints | Carries |\n|---|---|---|---|---|\n| id | UUID | 1 | identity | |\n| contact | String | 1 | | L-1 |\n",
+        "module": {
+          "contractVersion": "1.0.0",
+          "package": "agent-ix/spec-objects-fixture",
+          "exports": [
+            "entity"
+          ],
+          "imports": {},
+          "mappings": [
+            "field-links"
+          ]
+        },
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "bundle": {
+          "package": "agent-ix/shop",
+          "objects": [],
+          "artifacts": [
+            {
+              "id": "L-1",
+              "object": "label",
+              "operations": []
+            },
+            {
+              "id": "U-1",
+              "object": "unit",
+              "operations": []
+            }
+          ]
+        },
+        "relationVocabulary": {
+          "objectType": "entity",
+          "edgeTypes": {
+            "carries": {
+              "category": "traceability"
+            }
+          },
+          "allowedLinks": {
+            "entity": {
+              "carries": [
+                "label"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "availability": {
+          "fields": {
+            "state": "available"
+          },
+          "model": {
+            "state": "available"
+          }
+        },
+        "diagnosticCodes": [],
+        "values": {
+          "/model/fieldFeatures/0/links/0/targets/0": "ix://agent-ix/shop/L-1"
+        }
+      }
+    },
+    {
+      "name": "plat3330-field-link-refused",
+      "issue_ref": "PLAT-3330",
+      "tags": [
+        "field-links",
+        "carries",
+        "refusal"
+      ],
+      "input": {
+        "markdown": "---\nid: E-1\ntitle: Order\nobject: entity\n---\n# E-1: Order\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints | Carries |\n|---|---|---|---|---|\n| id | UUID | 1 | identity | |\n| contact | String | 1 | | U-1 |\n",
+        "module": {
+          "contractVersion": "1.0.0",
+          "package": "agent-ix/spec-objects-fixture",
+          "exports": [
+            "entity"
+          ],
+          "imports": {},
+          "mappings": [
+            "field-links"
+          ]
+        },
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "bundle": {
+          "package": "agent-ix/shop",
+          "objects": [],
+          "artifacts": [
+            {
+              "id": "L-1",
+              "object": "label",
+              "operations": []
+            },
+            {
+              "id": "U-1",
+              "object": "unit",
+              "operations": []
+            }
+          ]
+        },
+        "relationVocabulary": {
+          "objectType": "entity",
+          "edgeTypes": {
+            "carries": {
+              "category": "traceability"
+            }
+          },
+          "allowedLinks": {
+            "entity": {
+              "carries": [
+                "label"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "availability": {
+          "fields": {
+            "state": "unavailable"
+          },
+          "model": {
+            "state": "unavailable",
+            "reason": "entry-errors: lines 13"
+          }
+        },
+        "diagnostics": [
+          {
+            "code": "semantic.reference-kind-mismatch",
+            "reason": "target-not-allowed",
+            "line": 13,
+            "section": "Properties"
+          }
+        ],
+        "absentPaths": [
+          "/model",
+          "/fields"
+        ]
+      }
+    },
+    {
+      "name": "plat3330-field-link-control",
+      "issue_ref": "PLAT-3330",
+      "tags": [
+        "field-links",
+        "carries",
+        "control"
+      ],
+      "input": {
+        "markdown": "---\nid: E-1\ntitle: Order\nobject: entity\n---\n# E-1: Order\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints | Carries |\n|---|---|---|---|---|\n| id | UUID | 1 | identity | |\n| contact | String | 1 | |  |\n",
+        "module": {
+          "contractVersion": "1.0.0",
+          "package": "agent-ix/spec-objects-fixture",
+          "exports": [
+            "entity"
+          ],
+          "imports": {},
+          "mappings": [
+            "field-links"
+          ]
+        },
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "bundle": {
+          "package": "agent-ix/shop",
+          "objects": [],
+          "artifacts": [
+            {
+              "id": "L-1",
+              "object": "label",
+              "operations": []
+            },
+            {
+              "id": "U-1",
+              "object": "unit",
+              "operations": []
+            }
+          ]
+        },
+        "relationVocabulary": {
+          "objectType": "entity",
+          "edgeTypes": {
+            "carries": {
+              "category": "traceability"
+            }
+          },
+          "allowedLinks": {
+            "entity": {
+              "carries": [
+                "label"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "availability": {
+          "fields": {
+            "state": "available"
+          },
+          "model": {
+            "state": "available"
+          }
+        },
+        "diagnosticCodes": [],
+        "absent_diagnostic_reasons": [
+          "target-not-id",
+          "target-not-allowed",
+          "empty-item",
+          "repeated-reference",
+          "no-bundle-index"
+        ],
+        "absentPaths": [
+          "/model/fieldFeatures"
+        ]
+      }
     }
   ]
 }

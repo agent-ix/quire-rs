@@ -1436,6 +1436,272 @@
     ],
     "package": "agent-ix/spec-objects-fixture"
   },
+  "plat3330-field-link-control": {
+    "availability": {
+      "clauses": {
+        "lossy": false,
+        "state": "not_applicable"
+      },
+      "fields": {
+        "lossy": false,
+        "state": "available"
+      },
+      "model": {
+        "lossy": false,
+        "state": "available"
+      },
+      "operations": {
+        "lossy": false,
+        "state": "not_applicable"
+      }
+    },
+    "contractVersion": "1.0.0",
+    "diagnostics": [],
+    "fieldSources": [
+      {
+        "endColumn": 31,
+        "endLine": 12,
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "startColumn": 1,
+        "startLine": 12
+      },
+      {
+        "endColumn": 30,
+        "endLine": 13,
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "startColumn": 1,
+        "startLine": 13
+      }
+    ],
+    "fields": [
+      {
+        "identity": true,
+        "name": "id",
+        "type": {
+          "multiplicity": {
+            "lower": 1,
+            "ordered": false,
+            "unique": false,
+            "upper": 1
+          },
+          "target": {
+            "kind": "KernelScalar",
+            "value": "UUID"
+          }
+        }
+      },
+      {
+        "name": "contact",
+        "type": {
+          "multiplicity": {
+            "lower": 1,
+            "ordered": false,
+            "unique": false,
+            "upper": 1
+          },
+          "target": {
+            "kind": "KernelScalar",
+            "value": "String"
+          }
+        }
+      }
+    ],
+    "fieldsForm": "table",
+    "formatVersion": 1,
+    "model": {
+      "displayName": {
+        "sourceSpan": {
+          "endColumn": 13,
+          "endLine": 3,
+          "path": "spec/functional/E-1.md",
+          "sourceIdentity": "ix://agent-ix/shop/spec",
+          "startColumn": 1,
+          "startLine": 3
+        },
+        "value": "Order"
+      },
+      "identity": {
+        "sourceSpan": {
+          "endColumn": 8,
+          "endLine": 2,
+          "path": "spec/functional/E-1.md",
+          "sourceIdentity": "ix://agent-ix/shop/spec",
+          "startColumn": 1,
+          "startLine": 2
+        },
+        "value": "E-1"
+      }
+    },
+    "package": "agent-ix/spec-objects-fixture"
+  },
+  "plat3330-field-link-refused": {
+    "availability": {
+      "clauses": {
+        "lossy": false,
+        "state": "not_applicable"
+      },
+      "fields": {
+        "lossy": false,
+        "reason": "row-errors: lines 13",
+        "state": "unavailable"
+      },
+      "model": {
+        "lossy": false,
+        "reason": "entry-errors: lines 13",
+        "state": "unavailable"
+      },
+      "operations": {
+        "lossy": false,
+        "state": "not_applicable"
+      }
+    },
+    "contractVersion": "1.0.0",
+    "diagnostics": [
+      {
+        "code": "semantic.reference-kind-mismatch",
+        "column": 1,
+        "line": 13,
+        "message": "artifact spec/functional/E-1.md declares field-links in Properties at line 13: `carries` of field contact: U-1 (object type unit) satisfies no allowed_links token of the verb",
+        "reason": "target-not-allowed",
+        "section": "Properties",
+        "severity": "error",
+        "sourceSpan": {
+          "endColumn": 33,
+          "endLine": 13,
+          "path": "spec/functional/E-1.md",
+          "sourceIdentity": "ix://agent-ix/shop/spec",
+          "startColumn": 1,
+          "startLine": 13
+        }
+      }
+    ],
+    "fieldsForm": "table",
+    "formatVersion": 1,
+    "package": "agent-ix/spec-objects-fixture"
+  },
+  "plat3330-field-link-resolves": {
+    "availability": {
+      "clauses": {
+        "lossy": false,
+        "state": "not_applicable"
+      },
+      "fields": {
+        "lossy": false,
+        "state": "available"
+      },
+      "model": {
+        "lossy": false,
+        "state": "available"
+      },
+      "operations": {
+        "lossy": false,
+        "state": "not_applicable"
+      }
+    },
+    "contractVersion": "1.0.0",
+    "diagnostics": [],
+    "fieldSources": [
+      {
+        "endColumn": 31,
+        "endLine": 12,
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "startColumn": 1,
+        "startLine": 12
+      },
+      {
+        "endColumn": 33,
+        "endLine": 13,
+        "path": "spec/functional/E-1.md",
+        "sourceIdentity": "ix://agent-ix/shop/spec",
+        "startColumn": 1,
+        "startLine": 13
+      }
+    ],
+    "fields": [
+      {
+        "identity": true,
+        "name": "id",
+        "type": {
+          "multiplicity": {
+            "lower": 1,
+            "ordered": false,
+            "unique": false,
+            "upper": 1
+          },
+          "target": {
+            "kind": "KernelScalar",
+            "value": "UUID"
+          }
+        }
+      },
+      {
+        "name": "contact",
+        "type": {
+          "multiplicity": {
+            "lower": 1,
+            "ordered": false,
+            "unique": false,
+            "upper": 1
+          },
+          "target": {
+            "kind": "KernelScalar",
+            "value": "String"
+          }
+        }
+      }
+    ],
+    "fieldsForm": "table",
+    "formatVersion": 1,
+    "model": {
+      "displayName": {
+        "sourceSpan": {
+          "endColumn": 13,
+          "endLine": 3,
+          "path": "spec/functional/E-1.md",
+          "sourceIdentity": "ix://agent-ix/shop/spec",
+          "startColumn": 1,
+          "startLine": 3
+        },
+        "value": "Order"
+      },
+      "fieldFeatures": [
+        {
+          "field": "contact",
+          "links": [
+            {
+              "targets": [
+                "ix://agent-ix/shop/L-1"
+              ],
+              "verb": "carries"
+            }
+          ],
+          "sourceSpan": {
+            "endColumn": 33,
+            "endLine": 13,
+            "path": "spec/functional/E-1.md",
+            "sourceIdentity": "ix://agent-ix/shop/spec",
+            "startColumn": 1,
+            "startLine": 13
+          }
+        }
+      ],
+      "identity": {
+        "sourceSpan": {
+          "endColumn": 8,
+          "endLine": 2,
+          "path": "spec/functional/E-1.md",
+          "sourceIdentity": "ix://agent-ix/shop/spec",
+          "startColumn": 1,
+          "startLine": 2
+        },
+        "value": "E-1"
+      }
+    },
+    "package": "agent-ix/spec-objects-fixture"
+  },
   "plat35-step-consumes-control": {
     "availability": {
       "clauses": {

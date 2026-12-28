@@ -16,6 +16,7 @@ pub mod context;
 pub mod contract;
 pub mod decl;
 pub mod embedded;
+pub(crate) mod field_links;
 pub(crate) mod frontmatter_owned;
 pub mod model;
 pub mod properties;
@@ -46,12 +47,13 @@ pub use decl::{
     Constraint, ConstraintKeyword, DecimalPolicy, EnumConstraintValue, FieldDecl, Multiplicity,
     NumericConstraintValue, TypeRef, TypeRefTarget,
 };
+pub use field_links::FIELD_LINKS_TOKEN;
 pub use model::{
     AbstractDecl, DimensionDecl, DimensionTermDecl, EnumValueDecl, FeatureKind, FeatureOrderDecl,
-    FieldFeatureDecl, IdentityDecl, MemberDecl, ModelDeclarations, OperationFrameDecl,
-    PopulationDecl, PopulationExtent, PopulationMemberDecl, Presence, StageCapabilityBindingDecl,
-    StepDecl, StepKind, SupertypeDecl, TermDecl, TransitionDecl, UnitDecl, UnknownFeatureKind,
-    UnknownStepKind, ValueStageDecl, ValueStageOutcomeDecl,
+    FieldFeatureDecl, FieldLinkDecl, IdentityDecl, MemberDecl, ModelDeclarations,
+    OperationFrameDecl, PopulationDecl, PopulationExtent, PopulationMemberDecl, Presence,
+    StageCapabilityBindingDecl, StepDecl, StepKind, SupertypeDecl, TermDecl, TransitionDecl,
+    UnitDecl, UnknownFeatureKind, UnknownStepKind, ValueStageDecl, ValueStageOutcomeDecl,
 };
 pub use properties::{extract_fields, FieldsForm, FieldsOutcome};
 pub use record::{record_key_owners, KeyOwner, RecordSource, RECORD_SECTIONS_TOKEN};

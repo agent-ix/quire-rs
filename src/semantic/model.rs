@@ -43,6 +43,7 @@ pub(crate) enum ModelFeature {
     Subsetting,
     Redefinition,
     EffectFrames,
+    FieldLinks,
     Population,
     Values,
     States,
@@ -75,6 +76,7 @@ impl ModelFeature {
             Self::Subsetting => "subsetting",
             Self::Redefinition => "redefinition",
             Self::EffectFrames => "effect-frames",
+            Self::FieldLinks => super::field_links::FIELD_LINKS_TOKEN,
             Self::Population => "population",
             Self::Values => "values",
             Self::States => "states",
@@ -106,7 +108,8 @@ impl ModelFeature {
             | Self::Presence
             | Self::Subsetting
             | Self::Redefinition
-            | Self::EffectFrames => true,
+            | Self::EffectFrames
+            | Self::FieldLinks => true,
             Self::Population
             | Self::Values
             | Self::States
@@ -140,6 +143,7 @@ impl ModelFeature {
             | Self::Subsetting
             | Self::Redefinition
             | Self::EffectFrames
+            | Self::FieldLinks
             | Self::Population
             | Self::Values
             | Self::States
@@ -668,7 +672,8 @@ pub struct AbstractDecl {
     pub source_span: SourceLocus,
 }
 
-/// The `Presence`/`Subsets`/`Redefines` cells of one Properties row.
+/// The `Presence`/`Subsets`/`Redefines` cells and the link cells of one
+/// Properties row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FieldFeatureDecl {
@@ -679,7 +684,19 @@ pub struct FieldFeatureDecl {
     pub subsets: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redefines: Option<String>,
+    /// What the field links to, in column order (FR-075 CR-002).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<FieldLinkDecl>>,
     pub source_span: SourceLocus,
+}
+
+/// The artifacts one field links to by one verb (FR-075 CR-002).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldLinkDecl {
+    pub verb: String,
+    /// `SemanticId`s, in cell order.
+    pub targets: Vec<String>,
 }
 
 /// The contract and frame lines of one operation.
@@ -1523,7 +1540,7 @@ fn table_features(
             } else if is_typed_prefix(&table.headers) {
                 // A typed Properties table with feature columns outside
                 // `## Properties` declares features no extractor reads.
-                for column in feature_columns(&table.headers).unwrap_or_default() {
+                for column in feature_columns(&table.headers, ctx).unwrap_or_default() {
                     refuse(out, column.feature(), Section::Preamble, table.line);
                 }
             }

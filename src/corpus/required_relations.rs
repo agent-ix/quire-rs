@@ -708,7 +708,7 @@ fn check_acyclic(
 
     // Adjacency over the declared verb only, resolved edges only — a dangling
     // edge leaves the corpus and cannot close a cycle inside it. Frontmatter
-    // edges and `## Relationships` rows over the verb are one graph, so a
+    // edges and the edges stated in bodies over the verb are one graph, so a
     // hierarchy authored in either form, or in both, is checked. Nodes are
     // labelled by id, qualified by repository once a corpus has several
     // members, and the cycle search reads the corpus-wide edge set so a cycle
