@@ -1443,7 +1443,7 @@ fn coverage_matrix(
             .collect();
         for relation in qualification
             .binders(&obligation.document, &obligation.id)
-            .into_iter()
+            .iter()
             .filter(|relation| belongs_to_project(&relation.path))
         {
             by_site
