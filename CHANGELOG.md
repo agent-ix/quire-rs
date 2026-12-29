@@ -7,12 +7,18 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.75.0] — 2026-12-28
+
 ### Links of one field (PLAT-3330)
 
 - A module that names `field-links` in `semantic.mappings` can link one field of an artifact to other artifacts: a column of the typed `Properties` table whose header is a verb of the type's `allowed_links`, for example `Carries` for `carries`, holds the ids the field links to. The record has them under `model.fieldFeatures[].links` (FR-075-AC-33 to AC-36).
 - Declarations that name verbs, flow rules included, read each item as an edge from the document that holds the field (FR-058-AC-56, FR-096-AC-30). Path queries do not.
 - `FieldFeatureDecl` has the new field `links`, and `FieldsOutcome` the new fields `links_unavailable` and `resolved_references`. A struct literal must add them.
 - An engine before this version ignores the token and refuses the column. So upgrade the engine before the documents that use it.
+
+### Tests of another repository's criteria (NFR-140)
+
+- 0.74.0 left a test out of the coverage matrix when its trace id named a criterion of another repository in the scope, so the criterion read as untagged. The matrix lists such a test again.
 
 ## [0.74.0] — 2026-12-27
 

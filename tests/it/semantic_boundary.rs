@@ -61,7 +61,6 @@ fn no_clause_parser_or_template_dependency() {
         "lalrpop",
         "chumsky",
         "nom",
-        "winnow",
         "logos",
         "peg",
         "combine",
@@ -71,6 +70,13 @@ fn no_clause_parser_or_template_dependency() {
             "denylisted crate {dep}"
         );
     }
+    // `toml` reads Cargo manifests with `winnow`. Nothing else may depend on it.
+    let dependents: Vec<&str> = lock
+        .split("[[package]]")
+        .filter(|package| package.contains("\n \"winnow"))
+        .filter_map(|package| package.split('"').nth(1))
+        .collect();
+    assert_eq!(dependents, ["toml_edit"], "dependents of winnow");
     for (name, source) in semantic_sources() {
         for line in code_lines(&source) {
             for sym in [

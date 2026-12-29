@@ -1392,6 +1392,32 @@ fn coverage_matrix(
         .iter()
         .map(|obligation| project_root_of_document(&obligation.document))
         .collect();
+    // For qualified ids (NFR-140): the projects of one member that state a
+    // criterion with this id, and whether their `spec` folder does. A document
+    // outside every `spec` folder counts to the project around it.
+    let spec_roots: BTreeSet<PathBuf> = obligations
+        .iter()
+        .filter(|obligation| in_spec_folder(&obligation.document))
+        .map(|obligation| project_root_of_document(&obligation.document))
+        .collect();
+    let owner = |document: &str| {
+        if in_spec_folder(document) {
+            return project_root_of_document(document);
+        }
+        project_root_of_source(document, &spec_roots)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut holders: BTreeMap<(&str, &str), BTreeMap<PathBuf, bool>> = BTreeMap::new();
+    for obligation in obligations {
+        if let Some(member) = qualification.member_of(&obligation.document) {
+            *holders
+                .entry((member, obligation.id.as_str()))
+                .or_default()
+                .entry(owner(&obligation.document))
+                .or_default() |= in_spec_folder(&obligation.document);
+        }
+    }
 
     // Binders per obligation id, deduped by (path, line, column) and scoped
     // to the project that owns the criterion document. A nested project's
@@ -1441,10 +1467,30 @@ fn coverage_matrix(
             .filter(|(_, binder)| belongs_to_project(&binder.path))
             .map(|(key, binder)| (*key, binder.clone()))
             .collect();
+        let holders = qualification
+            .member_of(&obligation.document)
+            .and_then(|member| holders.get(&(member, obligation.id.as_str())));
+        // A qualified id in a project that states it means the criterion of
+        // that project. From anywhere else it means the one of the project
+        // around all others of the member that state it, and with no such
+        // project it binds nothing. Within a project the `spec` folder comes
+        // first.
+        let owner = owner(&obligation.document);
+        let named = |path: &str| {
+            belongs_to_project(path)
+                || holders.is_some_and(|holders| {
+                    let first = in_spec_folder(&obligation.document) || !holders[&owner];
+                    first
+                        && match project_root_of_source(path, &project_roots) {
+                            Some(own) if holders.contains_key(own) => own == &owner,
+                            _ => holders.keys().all(|root| root.starts_with(&owner)),
+                        }
+                })
+        };
         for relation in qualification
             .binders(&obligation.document, &obligation.id)
-            .into_iter()
-            .filter(|relation| belongs_to_project(&relation.path))
+            .iter()
+            .filter(|relation| named(&relation.path))
         {
             by_site
                 .entry((relation.path.as_str(), relation.line, relation.column))
@@ -1578,6 +1624,13 @@ fn project_root_of_source<'a>(
         .iter()
         .filter(|root| source.starts_with(root))
         .max_by_key(|root| root.components().count())
+}
+
+/// Whether a document stands in a `spec` folder.
+fn in_spec_folder(document: &str) -> bool {
+    Path::new(document)
+        .parent()
+        .is_some_and(|folder| folder.iter().any(|part| part == "spec"))
 }
 
 /// Whether the declaring row is retired, matching an own id when one is stated.
