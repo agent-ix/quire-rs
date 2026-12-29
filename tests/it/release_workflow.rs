@@ -1481,7 +1481,8 @@ fn the_perf_job_saves_a_baseline_only_when_dispatched_to() {
         .expect("perf steps")
         .iter()
         .filter_map(|step| step["run"].as_str())
-        .filter(|run| run.contains("cargo bench"))
+        // The bench of the Python binding is not part of the stored baseline.
+        .filter(|run| run.contains("cargo bench") && !run.contains("--bench py_overhead"))
         .collect();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert!(

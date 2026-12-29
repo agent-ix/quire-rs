@@ -381,7 +381,7 @@ mod tests {
             ("\u{a0}\n| s2 | b | failed |", "| s2 | b | failed |"),
             ("\n- | s2 | b | failed |", "- | s2 | b | failed |"),
             ("\nIt`s\n| s2 | b | failed |\nit`s", "| s2 | b | failed |"),
-            ("\n1. s2 | b | failed", "1. s2 | b | failed"),
+            ("\n1. | s2 | b | failed |", "1. | s2 | b | failed |"),
         ] {
             assert_eq!(outside(after), [row], "{after}");
         }
@@ -435,6 +435,7 @@ mod tests {
             "\n> | Kind | Before | After |\n> |---|---|---|\n> | all | 3 | 5 |",
             "- run a | b",
             "\n- run a | b | c",
+            "\n1. s2 | b | failed",
         ] {
             assert_eq!(outside(after), Vec::<String>::new(), "{after}");
         }

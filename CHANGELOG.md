@@ -16,6 +16,10 @@ bumps; once 1.0 ships, semver is strict.
 - `FieldFeatureDecl` has the new field `links`, and `FieldsOutcome` the new fields `links_unavailable` and `resolved_references`. A struct literal must add them.
 - An engine before this version ignores the token and refuses the column. So upgrade the engine before the documents that use it.
 
+### Tests of another repository's criteria (NFR-140)
+
+- 0.74.0 left a test out of the coverage matrix when its trace id named a criterion of another repository in the scope, so the criterion read as untagged. The matrix lists such a test again.
+
 ## [0.74.0] — 2026-12-27
 
 ### Table rows that no table holds (PLAT-3233)

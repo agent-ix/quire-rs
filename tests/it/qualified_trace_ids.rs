@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::trace;
 use quire_rs::corpus::{CorpusMember, Spec};
 use quire_rs::coverage::{compute, CoverageReport};
 use quire_rs::symbols::{extract_tree, trace as sym_trace};
@@ -105,7 +106,7 @@ fn member(root: &Path, dir: &str, identity: &str) -> CorpusMember {
 fn report(root: &Path, module: &str, members: Vec<CorpusMember>) -> CoverageReport {
     let registry = Registry::load_module(&fixture_module(module)).expect("load module");
     let spec = Spec::from_members(members).expect("corpus");
-    let extraction = extract_tree(&root.join("fsl/src"));
+    let extraction = extract_tree(root);
     let model = registry.traceability().cloned().expect("model");
     let graph = sym_trace::bind(&extraction, &model);
     compute(&spec, &registry, &graph, root).expect("model declared")
@@ -171,6 +172,152 @@ fn the_long_form_binds_the_same_row_as_the_short_form() {
         binders(&report, "fspec", "FR-001-AC-2"),
         vec!["tests::long_form"]
     );
+}
+
+fn tagged(name: &str, id: &str) -> String {
+    format!("#[cfg(test)]\nmod tests {{\n    #[trace(\"{id}\")]\n    #[test]\n    fn {name}() {{}}\n}}\n")
+}
+
+/// `world` with more projects in fspec: each with its criteria, and a test of
+/// its own with its tag; and more FSL tests.
+fn with_projects(projects: &[(&str, &[&str])], tests: &[(&str, &str, &str)]) -> CoverageReport {
+    let root = world();
+    for (project, criteria) in projects {
+        write(
+            root.path(),
+            &format!("fspec/{project}/FR-001.md"),
+            &requirement(criteria),
+        );
+    }
+    for (file, name, id) in tests {
+        write(root.path(), file, &tagged(name, id));
+    }
+    let whole = CorpusMember {
+        identity: Some(FSPEC.to_string()),
+        load: quire_rs::corpus::walk::load_repo(&root.path().join("fspec")),
+    };
+    report(
+        root.path(),
+        "iso-obligations-qualified",
+        vec![member(root.path(), "fsl", FSL), whole],
+    )
+}
+
+// a project nested in the named member keeps its own criteria: the tag of
+// another member means the project around it, unless only the nested one
+// states the id, and a tag in the nested project means that project.
+#[trace("FR-050-AC-48")]
+#[test]
+fn a_qualified_tag_does_not_reach_a_project_nested_in_the_member() {
+    let report = with_projects(
+        &[("examples/pump/spec", &["FR-001-AC-1", "FR-001-AC-4"])],
+        &[
+            ("fsl/src/other.rs", "nested_only", "FSpec-FR-001-AC-4"),
+            (
+                "fspec/examples/pump/src/lib.rs",
+                "pump",
+                "FSpec-FR-001-AC-1",
+            ),
+        ],
+    );
+    let nested = "fspec/examples/pump";
+    assert_eq!(
+        binders(&report, "fspec/spec", "FR-001-AC-1"),
+        vec!["tests::short_form"]
+    );
+    assert_eq!(binders(&report, nested, "FR-001-AC-1"), vec!["tests::pump"]);
+    assert_eq!(
+        binders(&report, nested, "FR-001-AC-4"),
+        vec!["tests::nested_only"]
+    );
+}
+
+// projects beside each other state one id, and nothing says which one a tag
+// from outside means.
+#[trace("FR-050-AC-48")]
+#[test]
+fn a_qualified_tag_binds_none_of_several_projects_beside_each_other() {
+    for other in ["examples/valve/spec", "valve/spec"] {
+        let report = with_projects(
+            &[
+                ("examples/pump/spec", &["FR-001-AC-4"]),
+                (other, &["FR-001-AC-4"]),
+            ],
+            &[
+                ("fsl/src/other.rs", "outside", "FSpec-FR-001-AC-4"),
+                // In no project at all.
+                ("tools/src/lib.rs", "tool", "FSpec-FR-001-AC-4"),
+                (
+                    "fspec/examples/pump/src/lib.rs",
+                    "pump",
+                    "FSpec-FR-001-AC-4",
+                ),
+            ],
+        );
+        assert_eq!(
+            binders(&report, "fspec/examples/pump", "FR-001-AC-4"),
+            vec!["tests::pump"],
+            "{other}"
+        );
+        let other = format!("fspec/{other}");
+        assert!(
+            binders(&report, &other, "FR-001-AC-4").is_empty(),
+            "{other}"
+        );
+    }
+}
+
+// a document outside every `spec` folder counts to the project around it, and
+// takes no test from that project's `spec` folder.
+#[trace("FR-050-AC-48")]
+#[test]
+fn a_qualified_tag_prefers_the_spec_folder_of_the_member() {
+    let report = with_projects(
+        &[
+            ("notes", &["FR-001-AC-1", "FR-001-AC-5"]),
+            ("examples/pump/spec", &["FR-001-AC-5"]),
+        ],
+        &[("fsl/src/other.rs", "loose", "FSpec-FR-001-AC-5")],
+    );
+    assert_eq!(
+        binders(&report, "fspec/spec", "FR-001-AC-1"),
+        vec!["tests::short_form"]
+    );
+    assert!(binders(&report, "fspec/notes", "FR-001-AC-1").is_empty());
+    assert_eq!(
+        binders(&report, "fspec/notes", "FR-001-AC-5"),
+        vec!["tests::loose"]
+    );
+    assert!(binders(&report, "fspec/examples", "FR-001-AC-5").is_empty());
+}
+
+// the same with one member that is the whole scope, as a repository checks
+// itself.
+#[trace("FR-050-AC-48")]
+#[test]
+fn a_qualified_tag_of_the_own_member_stays_in_its_project() {
+    for own in ["spec", "docs"] {
+        let root = TempDir::new().expect("tempdir");
+        for folder in [own, "examples/pump/spec"] {
+            write(
+                root.path(),
+                &format!("{folder}/FR-001.md"),
+                &requirement(&["FR-001-AC-1"]),
+            );
+        }
+        write(
+            root.path(),
+            "src/lib.rs",
+            &tagged("own", "FSpec-FR-001-AC-1"),
+        );
+        let whole = CorpusMember {
+            identity: Some(FSPEC.to_string()),
+            load: quire_rs::corpus::walk::load_repo(root.path()),
+        };
+        let report = report(root.path(), "iso-obligations-qualified", vec![whole]);
+        assert_eq!(binders(&report, own, "FR-001-AC-1"), vec!["tests::own"]);
+        assert!(binders(&report, "examples", "FR-001-AC-1").is_empty());
+    }
 }
 
 // the binder's ignored state is carried like any other binder's.
