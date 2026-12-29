@@ -1374,15 +1374,22 @@ fn check_go_syntax(
     Ok(())
 }
 
-#[implements("FR-051-AC-61", "FR-051-AC-91")]
+#[implements("FR-051-AC-61", "FR-051-AC-91", "FR-051-AC-116")]
 fn check_marker(marker: &TraceMarkerForm) -> Result<(), String> {
     check_named("trace_tags.markers", &marker.name)?;
     check_attached_syntax("trace_tags.markers", marker)?;
     check_go_syntax("trace_tags.markers", marker, TraceMarkerSyntax::GoCall)?;
     check_not_formalizes_language("trace_tags.markers", marker)?;
+    if marker.syntax == Some(TraceMarkerSyntax::RustAttribute)
+        && marker.language != SourceLanguage::Rust
+    {
+        return Err(format!(
+            "trace_tags.markers form '{}' requires rust for rust_attribute",
+            marker.name
+        ));
+    }
     if let Some(
-        syntax @ (TraceMarkerSyntax::RustAttribute
-        | TraceMarkerSyntax::PythonDecorator
+        syntax @ (TraceMarkerSyntax::PythonDecorator
         | TraceMarkerSyntax::TypescriptDecorator
         | TraceMarkerSyntax::TypescriptWrapper),
     ) = marker.syntax
