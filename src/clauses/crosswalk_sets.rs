@@ -271,6 +271,15 @@ pub enum CrosswalkOrigin {
     CrosswalkSet(ClauseSetKey),
 }
 
+impl CrosswalkOrigin {
+    /// The key of the set that states the crosswalk, whichever kind it is.
+    pub fn key(&self) -> &ClauseSetKey {
+        match self {
+            Self::ClauseSet(key) | Self::CrosswalkSet(key) => key,
+        }
+    }
+}
+
 /// The relation of an entry, in the words of its origin. Neither vocabulary is
 /// converted into the other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

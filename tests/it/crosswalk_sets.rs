@@ -375,6 +375,11 @@ fn the_index_finds_inline_crosswalks_and_set_rows_from_either_end() {
         "informative"
     );
     assert_eq!(row.source_relation, Some(CrosswalkRelation::Partial));
+    assert_eq!(
+        row.origin.key().to_string(),
+        "example.invalid/widgets-to-gears@1"
+    );
+    assert_eq!(inline.origin.key(), &inline.from.set);
     assert_eq!(inline.source_relation, None);
 
     let at_source: Vec<_> = index.at(&clause("widgets", "1", "W-2")).collect();
