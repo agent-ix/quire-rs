@@ -380,9 +380,9 @@ pub(crate) fn flow_report(
             .into_iter()
             .filter(|slot| {
                 let member = corpus.member_of(*slot);
-                roots.get(member).is_none_or(|root| {
-                    !excluded.excludes(root, &corpus.doc(*slot).path)
-                })
+                roots
+                    .get(member)
+                    .is_none_or(|root| !excluded.excludes(root, &corpus.doc(*slot).path))
             })
             .map(|slot| {
                 let doc = corpus.doc(slot);
