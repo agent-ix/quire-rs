@@ -4308,6 +4308,17 @@ fn nested() {}
 #[doc = "Trace: FR-901-AC-8"]
 fn inactive() {}
 
+#[test]
+
+#[doc = "Trace: FR-901-AC-12"]
+fn separated() {}
+
+#[test]
+fn intervening_item() {}
+
+#[doc = "Trace: FR-901-AC-13"]
+fn across_intervening_item() {}
+
 #[doc = "Trace: FR-901-AC-9"]
 fn called_helper() {}
 
@@ -4351,6 +4362,7 @@ fn enclosing() {
             claims,
             [
                 ("inactive", "FR-901-AC-8", "rust-doc-trace", true),
+                ("separated", "FR-901-AC-12", "rust-doc-trace", false),
                 ("tests::attached", "FR-901-AC-1", "rust-doc-trace", false),
                 ("tests::attached", "TC-901", "rust-doc-trace", false),
             ]
