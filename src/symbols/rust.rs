@@ -140,6 +140,7 @@ use super::{
     annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol, Run,
     SymbolKind,
 };
+use crate::traceability::TraceMarkerSyntax;
 
 /// The last path segments of the attributes that make a function a test
 /// (FR-051-AC-3, AC-27).
@@ -588,7 +589,7 @@ fn container_symbol(
 /// resolvable `name` field, which the grammar guarantees it always does for
 /// these two kinds — kept as a guard rather than a panic, matching this
 /// crate's no-panic-in-production-code convention.
-#[implements("FR-051-AC-32")]
+#[implements("FR-051-AC-32", "FR-051-AC-116")]
 fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<RawSymbol> {
     let node = place.node();
     let name = field_text(node, "name", source)?;
@@ -617,7 +618,7 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     let leading_line = leading_span(place, is_annotation_node);
     Some(RawSymbol {
         attributes: declaration_attributes(place, source),
-        position: None,
+        position: is_native_module_test(place, source).then_some(TraceMarkerSyntax::RustAttribute),
         qualified_name,
         kind,
         line: node.start_position().row + 1,
@@ -629,6 +630,33 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
         body_calls: Vec::new(),
         run,
     })
+}
+
+/// Rust's built-in harness only discovers free test functions reached through modules.
+#[implements("FR-051-AC-116")]
+fn is_native_module_test(place: Place<'_, '_>, source: &str) -> bool {
+    let node = place.node();
+    if node.kind() != "function_item"
+        || !for_each_leading_attribute(place, source, |path, attribute| {
+            path == "test" && attribute.child_count() == 1
+        })
+    {
+        return false;
+    }
+    let mut parent = node.parent();
+    while let Some(scope) = parent {
+        match scope.kind() {
+            "source_file" => return true,
+            "declaration_list" => {
+                let Some(module) = scope.parent().filter(|node| node.kind() == "mod_item") else {
+                    return false;
+                };
+                parent = module.parent();
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Read only sibling attribute syntax associated with this declaration.

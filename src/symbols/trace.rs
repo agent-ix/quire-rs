@@ -2691,7 +2691,15 @@ fn marker_candidates<'a>(
         SourceLanguage::Rust
             if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::RustAttribute) =>
         {
-            symbol.attributes.iter().map(of(Place::Whole)).collect()
+            if symbol.position != marker.syntax {
+                return Vec::new();
+            }
+            symbol
+                .attributes
+                .iter()
+                .filter(|node| !is_rust_cfg_attr(&node.text))
+                .map(of(Place::Whole))
+                .collect()
         }
         SourceLanguage::Rust | SourceLanguage::Python | SourceLanguage::Typescript => {
             let nodes = symbol.attributes.iter().chain(&symbol.body_calls);
@@ -2739,6 +2747,23 @@ fn marker_candidates<'a>(
             place: Place::Text,
         }],
     }
+}
+
+/// Rust's parser has already identified the outer attribute and masked its comments.
+/// A conditional wrapper may contain a marker, but never supplies one itself.
+#[implements("FR-051-AC-116")]
+fn is_rust_cfg_attr(text: &str) -> bool {
+    let Some((path, _)) = text
+        .strip_prefix('#')
+        .and_then(|text| text.trim_start().strip_prefix('['))
+        .and_then(|text| text.split_once('('))
+    else {
+        return false;
+    };
+    matches!(
+        path.rsplit(':').next().map(str::trim),
+        Some("cfg_attr" | "r#cfg_attr")
+    )
 }
 
 /// `text` with each comma that closes a list blanked, lines and byte offsets
@@ -4236,6 +4261,15 @@ pattern: '#\[doc\s*=\s*"Trace:\s*([A-Z0-9,-]+)"\]'
             doc,
             TraceMarkerForm {
                 syntax: Some(crate::traceability::TraceMarkerSyntax::RustAttribute),
+                name: "conditional-rust-doc-trace".to_owned(),
+                language: SourceLanguage::Rust,
+                pattern: r#"#\[\s*cfg_attr\(any\(\),\s*doc\s*=\s*"Trace:\s*([A-Z0-9,-]+)"\)\]"#
+                    .to_owned(),
+                template: None,
+                entry_paths: None,
+            },
+            TraceMarkerForm {
+                syntax: Some(crate::traceability::TraceMarkerSyntax::RustAttribute),
                 name: "partial-rust-doc-trace".to_owned(),
                 language: SourceLanguage::Rust,
                 pattern: r"Trace:\s*([A-Z0-9-]+)".to_owned(),
@@ -4246,13 +4280,15 @@ pattern: '#\[doc\s*=\s*"Trace:\s*([A-Z0-9,-]+)"\]'
         assert_eq!(model.validate(), vec![]);
 
         let extraction = rs(r##"
-#[doc = "Trace: FR-901-AC-1,TC-901"]
-#[test]
-fn attached() {
-    let _ = r#"#[doc = "Trace: FR-901-AC-2"]"#;
-    #[doc = "Trace: FR-901-AC-3"]
-    fn local_helper() {}
-    local_helper();
+mod tests {
+    #[doc = "Trace: FR-901-AC-1,TC-901"]
+    #[test]
+    fn attached() {
+        let _ = r#"#[doc = "Trace: FR-901-AC-2"]"#;
+        #[doc = "Trace: FR-901-AC-3"]
+        fn local_helper() {}
+        local_helper();
+    }
 }
 
 // #[doc = "Trace: FR-901-AC-4"]
@@ -4271,9 +4307,34 @@ fn nested() {}
 #[test]
 #[doc = "Trace: FR-901-AC-8"]
 fn inactive() {}
+
+#[doc = "Trace: FR-901-AC-9"]
+fn called_helper() {}
+
+fuzz_target!(|_: &[u8]| { called_helper(); });
+
+fn enclosing() {
+    #[test]
+    #[doc = "Trace: FR-901-AC-10"]
+    fn inner() {}
+
+    mod local {
+        #[test]
+        #[doc = "Trace: FR-901-AC-11"]
+        fn inner() {}
+    }
+}
 "##);
+        assert!(extraction.diagnostics.is_empty());
+        assert!(extraction.symbols.iter().any(|symbol| {
+            symbol.kind == SymbolKind::FuzzTarget
+                && symbol
+                    .attributes
+                    .iter()
+                    .any(|attribute| attribute.text.contains("FR-901-AC-9"))
+        }));
         let graph = bind(&extraction, &model);
-        let claims: Vec<_> = graph
+        let mut claims: Vec<_> = graph
             .verifies
             .iter()
             .map(|claim| {
@@ -4285,12 +4346,13 @@ fn inactive() {}
                 )
             })
             .collect();
+        claims.sort_unstable();
         assert_eq!(
             claims,
             [
-                ("attached", "FR-901-AC-1", "rust-doc-trace", false),
-                ("attached", "TC-901", "rust-doc-trace", false),
                 ("inactive", "FR-901-AC-8", "rust-doc-trace", true),
+                ("tests::attached", "FR-901-AC-1", "rust-doc-trace", false),
+                ("tests::attached", "TC-901", "rust-doc-trace", false),
             ]
         );
     }
