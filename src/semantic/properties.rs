@@ -16,16 +16,20 @@ use super::decl::{
     is_identifier, Constraint, ConstraintKeyword, DecimalPolicy, FieldDecl, Multiplicity,
     NumericConstraintValue, TypeRef, TypeRefTarget, KERNEL_SCALARS, UNIT_TARGETS,
 };
+use super::field_links::{link_verb, LinkReader, LinksRead};
 use super::model::{
-    line_span, not_extractable, row_outside_table, FieldFeatureDecl, ModelFeature, Presence,
-    Section,
+    line_span, not_extractable, row_outside_table, FieldFeatureDecl, FieldLinkDecl, ModelFeature,
+    Presence, Section,
 };
 use super::resolver::compile_module_schema;
 use super::scan::{
     blocks_in, comma_list, level2_sections, lines, rows_outside, Block, Fence, Table,
 };
 use super::units::{resolve_token, Resolution, TokenKind, UnitToken};
-use super::{KindAvailability, SemanticDiagnostic};
+use super::{KindAvailability, ResolvedReference, SemanticDiagnostic};
+
+/// The one section the typed field table stands in, at level 2.
+pub(crate) const PROPERTIES_SECTION: &str = "Properties";
 
 /// The native name `Clock`, a `Type` cell beside the kernel scalar names.
 const NATIVE_CLOCK: &str = "Clock";
@@ -54,11 +58,16 @@ pub struct FieldsOutcome {
     /// 1-based line of the first Properties block (table header, fence
     /// opening, or list start), for legacy-form reports.
     pub block_line: Option<usize>,
-    /// FR-075 `Presence`/`Subsets`/`Redefines` entries, in row order; empty
+    /// FR-075 `Presence`/`Subsets`/`Redefines` and link entries, in row order; empty
     /// unless `fields` is available.
     pub field_features: Vec<FieldFeatureDecl>,
     /// Whether the typed table carries any FR-075 feature column.
     pub model_declared: bool,
+    /// Why the link columns could not be read, when a link cell holds an item
+    /// (FR-075 CR-002); the fields stay available.
+    pub links_unavailable: Option<&'static str>,
+    /// The imported declarations link cells name, with both source loci.
+    pub resolved_references: Vec<ResolvedReference>,
     /// Source locus of each `fields` element (its table row or fence line), at
     /// the same index (PLAT-175); empty unless `fields` is available.
     pub field_sources: Vec<SourceLocus>,
@@ -74,6 +83,8 @@ impl FieldsOutcome {
             block_line: None,
             field_features: Vec::new(),
             model_declared: false,
+            links_unavailable: None,
+            resolved_references: Vec::new(),
             field_sources: Vec::new(),
             diagnostics,
         }
@@ -117,7 +128,7 @@ fn row_errors(diagnostics: &[SemanticDiagnostic]) -> String {
 #[implements("FR-070-AC-17")]
 pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
     let lines = lines(raw);
-    let sections = level2_sections(&lines, "Properties");
+    let sections = level2_sections(&lines, PROPERTIES_SECTION);
     let Some(&(start, end)) = sections.first() else {
         return FieldsOutcome {
             availability: KindAvailability::not_applicable(),
@@ -126,6 +137,8 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
             block_line: None,
             field_features: Vec::new(),
             model_declared: false,
+            links_unavailable: None,
+            resolved_references: Vec::new(),
             field_sources: Vec::new(),
             diagnostics: Vec::new(),
         };
@@ -192,11 +205,12 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
         ));
         return FieldsOutcome::unavailable("no-block", diagnostics);
     };
-    let block_line = Some(match block {
+    let table_line = match block {
         Block::Table(t) => t.line,
         Block::Fence(f) => f.open_line,
         Block::List { line } => *line,
-    });
+    };
+    let block_line = Some(table_line);
     if !typed {
         let (form, line) = match block {
             Block::Table(t) => ("free-column-table", t.line),
@@ -221,6 +235,7 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
         return out;
     }
     let mut row_features: Vec<(usize, FieldFeatureCells)> = Vec::new();
+    let mut links = LinksRead::default();
     let mut model_declared = false;
     let (rows, form): (Vec<RowInput>, FieldsForm) = match block {
         Block::Table(t) => {
@@ -231,14 +246,14 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
                 out.model_declared = true;
                 out
             };
-            let columns = match feature_columns(&t.headers) {
+            let columns = match feature_columns(&t.headers, ctx) {
                 Ok(columns) => columns,
                 Err(header) => {
                     let mut d = err(
                         "semantic.invalid-model-cell",
                         t.line,
                         format!(
-                            "Properties column {header:?} after the typed header is not Presence, Subsets, or Redefines, or repeats one"
+                            "Properties column {header:?} after the typed header is not Presence, Subsets, Redefines, or a link column the module declares, or repeats one"
                         ),
                     );
                     d.section = Some("Properties".to_string());
@@ -274,17 +289,18 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
     let mut field_lines: Vec<usize> = Vec::new();
     let mut lossy = false;
     let lines_ref = &lines;
-    let field_features: Vec<FieldFeatureDecl> = rows
-        .iter()
-        .zip(row_features.iter())
-        .filter_map(|(row, (line, cells))| {
-            cells.map(
-                &row.name,
-                line_span(ctx, lines_ref, *line),
-                &mut diagnostics,
-            )
-        })
-        .collect();
+    let mut field_features: Vec<FieldFeatureDecl> = Vec::new();
+    if model_declared {
+        let header = line_span(ctx, lines_ref, table_line);
+        let mut reader = LinkReader::new(raw, ctx, header);
+        for (row, (line, cells)) in rows.iter().zip(&row_features) {
+            let span = line_span(ctx, lines_ref, *line);
+            let linked = reader.row(&row.name, &cells.links, &span);
+            field_features.extend(cells.map(&row.name, linked, span, &mut diagnostics));
+        }
+        links = reader.read;
+        diagnostics.append(&mut links.errors);
+    }
     for row in rows {
         if let Some((field, row_lossy)) = map_row(&row, ctx, &mut diagnostics) {
             lossy |= row_lossy;
@@ -306,10 +322,13 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
             block_line,
             field_features: Vec::new(),
             model_declared,
+            links_unavailable: None,
+            resolved_references: Vec::new(),
             field_sources: Vec::new(),
             diagnostics,
         };
     }
+    diagnostics.append(&mut links.advisories);
     FieldsOutcome {
         availability: KindAvailability::available(lossy),
         fields: Some(fields),
@@ -317,34 +336,39 @@ pub fn extract_fields(raw: &str, ctx: &SemanticContext) -> FieldsOutcome {
         block_line,
         field_features,
         model_declared,
+        links_unavailable: links.unavailable,
+        resolved_references: links.resolved_references,
         field_sources,
         diagnostics,
     }
 }
 
 /// A column FR-075 appends to the typed header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FeatureColumn {
     Presence,
     Subsets,
     Redefines,
+    /// A link column, with its verb (CR-002).
+    Link(String),
 }
 
 impl FeatureColumn {
-    fn parse(header: &str) -> Option<Self> {
+    fn parse(header: &str, ctx: &SemanticContext) -> Option<Self> {
         match header {
             "Presence" => Some(Self::Presence),
             "Subsets" => Some(Self::Subsets),
             "Redefines" => Some(Self::Redefines),
-            _ => None,
+            _ => link_verb(header, ctx).map(Self::Link),
         }
     }
 
-    pub(crate) fn feature(self) -> ModelFeature {
+    pub(crate) fn feature(&self) -> ModelFeature {
         match self {
             Self::Presence => ModelFeature::Presence,
             Self::Subsets => ModelFeature::Subsetting,
             Self::Redefines => ModelFeature::Redefinition,
+            Self::Link(_) => ModelFeature::FieldLinks,
         }
     }
 }
@@ -361,11 +385,14 @@ pub(crate) fn is_typed_prefix(headers: &[String]) -> bool {
 
 /// The feature columns after the typed header; `Err` names the first
 /// column that is not a feature column or repeats one (FR-075).
-pub(crate) fn feature_columns(headers: &[String]) -> Result<Vec<FeatureColumn>, String> {
+pub(crate) fn feature_columns(
+    headers: &[String],
+    ctx: &SemanticContext,
+) -> Result<Vec<FeatureColumn>, String> {
     let mut columns: Vec<FeatureColumn> = Vec::new();
     for header in headers.iter().skip(TYPED_HEADER.len()) {
         let text = strip_ticks(header);
-        match FeatureColumn::parse(text) {
+        match FeatureColumn::parse(text, ctx) {
             Some(column) if !columns.contains(&column) => columns.push(column),
             _ => return Err(text.to_string()),
         }
@@ -379,33 +406,36 @@ struct FieldFeatureCells {
     presence: String,
     subsets: String,
     redefines: String,
+    /// The verb and the cell of each link column, in column order.
+    links: Vec<(String, String)>,
 }
 
 impl FieldFeatureCells {
     fn read(columns: &[FeatureColumn], cells: &[String]) -> Self {
         let mut out = Self::default();
         for (i, column) in columns.iter().enumerate() {
-            let text = strip_ticks(
-                cells
-                    .get(TYPED_HEADER.len() + i)
-                    .map(String::as_str)
-                    .unwrap_or(""),
-            )
-            .to_string();
+            let cell = cells
+                .get(TYPED_HEADER.len() + i)
+                .map(String::as_str)
+                .unwrap_or("");
+            let text = strip_ticks(cell).to_string();
             match column {
                 FeatureColumn::Presence => out.presence = text,
                 FeatureColumn::Subsets => out.subsets = text,
                 FeatureColumn::Redefines => out.redefines = text,
+                // Backticks are stripped per item.
+                FeatureColumn::Link(verb) => out.links.push((verb.clone(), cell.to_string())),
             }
         }
         out
     }
 
-    /// The declaration for `field` at `span`; `None` when the row declares
-    /// no feature or a cell errs.
+    /// The declaration for `field` at `span` with its `links`; `None` when
+    /// the row declares no feature or a cell errs.
     fn map(
         &self,
         field: &str,
+        links: Vec<FieldLinkDecl>,
         span: SourceLocus,
         diagnostics: &mut Vec<SemanticDiagnostic>,
     ) -> Option<FieldFeatureDecl> {
@@ -441,7 +471,7 @@ impl FieldFeatureCells {
             ));
         }
         if diagnostics.len() > before
-            || (presence.is_none() && subsets.is_empty() && redefines.is_none())
+            || (presence.is_none() && subsets.is_empty() && redefines.is_none() && links.is_empty())
         {
             return None;
         }
@@ -450,6 +480,7 @@ impl FieldFeatureCells {
             presence,
             subsets: (!subsets.is_empty()).then_some(subsets),
             redefines,
+            links: (!links.is_empty()).then_some(links),
             source_span: span,
         })
     }

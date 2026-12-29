@@ -12,6 +12,8 @@ evidence:
     ref: tests/it/semantic_systems.rs
   - kind: test_case
     ref: tests/it/semantic_features.rs
+  - kind: test_case
+    ref: tests/it/field_links.rs
 relationships:
   - target: "ix://agent-ix/quire-rs/spec/usecase/US-019"
     type: "implements"
@@ -36,7 +38,7 @@ relationships:
 When the engine extracts an object artifact whose module carries a
 `semantic` block, the engine SHALL extract every model feature the artifact
 declares (generalization, abstract types, presence, subsetting,
-redefinition, effect frames, populations, the
+redefinition, effect frames, the links of one field, populations, the
   object-type sections, the systems-model tables, enterprise value-stream
   stages and bindings, the feature order, and the
 dimension and unit tables) into typed declarations with source spans, under the
@@ -61,7 +63,7 @@ clause id and never parses them
 - The module `semantic.mappings` list, recorded on `SemanticModule` at load
   ([FR-069](./FR-069-semantic-module-contract-at-load.md)). The feature
   tokens are `generalization`, `abstract-types`, `presence`, `subsetting`,
-  `redefinition`, and `effect-frames`.
+  `redefinition`, `effect-frames`, and `field-links` ([CR-002](#cr-002-plat-3330-links-of-one-field)).
 - The object type's typed `body_extraction` DSL. A `table_row` locator in
   `yield_pattern.match` or `yield_pattern.per_match` (a fallback chain
   included) declares a model table when its match key is that table's
@@ -142,7 +144,7 @@ only the reference locus.
 | `displayName` | frontmatter `title` | `{ value, sourceSpan }` |
 | `supertypes` | frontmatter `relationships` entry with `type: specializes` | `{ target, sourceSpan }`, `target` verbatim |
 | `abstract` | frontmatter `abstract: <bool>` | `{ value, sourceSpan }` |
-| `fieldFeatures` | `## Properties` typed table columns `Presence`, `Subsets`, `Redefines` | `{ field, presence?, subsets?, redefines?, sourceSpan }` |
+| `fieldFeatures` | `## Properties` typed table columns `Presence`, `Subsets`, `Redefines`, and the link columns of [CR-002](#cr-002-plat-3330-links-of-one-field) | `{ field, presence?, subsets?, redefines?, links?, sourceSpan }`, `links` a list of `{ verb, targets }` in column order, `targets` a `SemanticId[]` in cell order |
 | `operationFrames` | `Modifies:`, `Creates:`, `Deletes:` lines under an operation, with its `Pre:` and `Post:` ids | `{ operation, pre, post, modifies, creates, deletes, sourceSpan }` |
 | `population` | table `Type` (required) and frontmatter `extent: closed\|open` | `{ extent, extentSpan, members: [{ type, sourceSpan }] }` |
 | `values` | table `Value \| Description` (`Value` required) | `{ value, doc?, sourceSpan }` |
@@ -214,6 +216,70 @@ the artifact; its capability and process references resolve against the
 explicit bundle index. Outcomes attach to their stage by `Stage ID`, require a
 non-empty Description, and use authored IDs that are unique within a stage.
 An outcome ID may be reused by a different stage.
+
+### CR-002: PLAT-3330 links of one field
+
+A `## Relationships` row and a frontmatter relationship link a whole artifact.
+Neither can say which *field* of the artifact a link concerns, for example that
+one field of an entity holds a class of data that its other fields do not. This
+change adds the feature `field-links`: a column of the typed `## Properties`
+table that links each field to other artifacts by one verb.
+
+- When `semantic.mappings` names `field-links`, the engine SHALL read a column
+  after the typed header as a *link column* when its header, in lower case and
+  with each space replaced by `_`, is a verb of the object type's
+  `allowed_links` that the `edge_types` registry declares. `specializes` is
+  never a link column. The engine names no verb of its own: the header
+  `Carries` is a link column only in a type whose module allows `carries`.
+- When `semantic.mappings` does not name `field-links`, a column that is not
+  `Presence`, `Subsets` or `Redefines` SHALL keep its refusal
+  (`semantic.invalid-model-cell` at the header), and so SHALL a header that is
+  no allowed verb, or a repeated verb, under the token.
+- A link column stands in any order with the other feature columns, and a table
+  can have several, one for each verb.
+- If a typed field table with a link column stands anywhere but in the one level
+  2 section `## Properties`, then the engine SHALL refuse it with
+  `semantic.feature-not-extractable` and `reason` `field-links`, because its
+  links would reach no field.
+- A link cell is empty or a comma-separated list. The engine SHALL resolve each
+  item, with backticks stripped, as [FR-076](./FR-076-relationships-extraction.md)
+  resolves a `Target`: an artifact `id` or an `ix://<org>/<repo>/<id>` identity,
+  never a title, held to the `allowed_links` tokens of the verb.
+- The engine SHALL carry one `links` element `{ verb, targets }` for each link
+  cell that holds an item, in column order, on the field's `fieldFeatures`
+  entry, with the resolved identities in cell order, each with its package in
+  the spelling the artifact inventory declares. An empty cell adds no
+  element, and a field with no feature has no entry.
+- For an item whose target is in an imported artifact inventory with a source
+  span, the engine SHALL emit one `resolvedReferences` entry, as FR-076 does.
+- A failing item makes `fields` and `model` `unavailable`, as every other
+  feature cell does, with one diagnostic per item at the row:
+
+  | Check | Code | `reason` |
+  |---|---|---|
+  | The cell holds an empty item | `semantic.invalid-model-cell` | `empty-item` |
+  | The item is a title, an unknown id, or an identity of a package that is neither the bundle's nor imported | `semantic.unknown-reference` | `target-not-id` |
+  | The target satisfies no `allowed_links` token of the verb | `semantic.reference-kind-mismatch` | `target-not-allowed` |
+  | The cell names one target twice | `semantic.duplicate-model-entry` | `repeated-reference` |
+
+- When the context has no bundle index, the engine SHALL lower an item
+  unchecked and emit one advisory `semantic.unresolved-target` with `reason`
+  `no-bundle-index` at each such row, unless a row errs.
+- When a link cell holds an item and the context has no relation vocabulary or
+  no bundle package, the engine SHALL emit one advisory
+  `semantic.unresolved-target` at the table header with `reason`
+  `no-relation-vocabulary` or `no-bundle-package`, and report
+  `availability.model` `unavailable` with that reason. `fields` stays
+  available. Without a vocabulary the engine cannot tell which headers are
+  verbs, so it reads every other header that has the form of a verb as one.
+
+An item of a link column is also an edge of the artifact, from the artifact to
+the target by the column's verb, for the declarations of
+[FR-058](./FR-058-upward-trace-completeness.md) and the steps of
+[FR-096](./FR-096-flow-rules.md). The edges are read from the same table as the
+declared fields: a table that extraction doesn't read states none. The corpus edge set of
+[FR-026](./FR-026-intra-spec-reference-resolution.md) and the path queries of
+[FR-103](./FR-103-versioned-path-queries.md) do not hold it.
 
 ## Behavior
 
@@ -652,6 +718,10 @@ General:
 | FR-075-AC-30 | Under `mappings: [effect-frames]`, an operation with `Pre: x > 1 and y(a, b)` and a `Modifies:` line yields an `operationFrames` entry whose `pre` is empty (the expression is not comma-split into ids), while the same operation with `Pre: a, b` over declared clauses yields `pre` `[a, b]`. | Test |
 | FR-075-AC-31 | With declared table locators for `Stages`, `Stage Capability Bindings`, and `Stage Outcomes`, stages retain their authored IDs, values, and source spans; their `order` values are unique and contiguous from 1 in row order; outcomes attach to the stage named by `Stage ID`, require a non-empty `Description` projected as `doc`, and preserve authored order; an outcome ID may repeat across different stages, but a repeated `(Stage ID, Outcome ID)` is `semantic.duplicate-model-entry` with reason `duplicate-stage-outcome-id`; capability and process references resolve to indexed SemanticIds; zero, malformed and gapped orders, missing local stages, unknown targets, wrong-kind targets, missing descriptions and same-stage duplicate outcome IDs produce stable diagnostics and make model unavailable. | Test |
 | FR-075-AC-32 | (PLAT-3233) A row below a blank line in a declared `Steps` table yields `semantic.row-outside-table` at the row and `availability.model` `unavailable`, and no record key `steps` is copied; the same line in a section that no locator declares yields none. | Test |
+| FR-075-AC-33 | (PLAT-3330) Under `mappings: [presence, field-links]` and a vocabulary whose type allows `carries: [label]`, a typed table with the columns `Carries` and `Presence` yields, for the row whose cell is `L-1, ix://<org>/<repo>/L-2`, a `fieldFeatures` entry with `links` `[{ verb: carries, targets: [<L-1>, <L-2>] }]` in cell order; a row with an empty cell and no `Presence` yields no entry; `fields` is the same as without the column; a header `Classified As` is read as `classified_as`; two link columns yield two elements in column order; the record validates against `semantic-v1.schema.json`. | Test |
+| FR-075-AC-34 | (PLAT-3330) The table of AC-33 without the token, a column whose verb the type does not allow, a column `Specializes`, and a repeated link column each yield `semantic.invalid-model-cell` at the header, no `fields` and no `model`; the table before the first `##` heading, under `## 3. Properties` or under `### Properties` in another section is refused with `semantic.feature-not-extractable` and `reason` `field-links`. | Test |
+| FR-075-AC-35 | (PLAT-3330) A title, an unknown id, a target outside the verb's tokens, a repeated target and an empty item each yield the code and `reason` of CR-002 at the row, and `fields` and `model` are `unavailable`. | Test |
+| FR-075-AC-36 | (PLAT-3330) With no bundle index the items lower unchecked with one advisory per row; with no vocabulary or no package the links are left out with one advisory, `fields` stays `available` and `availability.model` is `unavailable` with that reason; with every link cell empty there is no advisory. | Test |
 
 ## Dependencies
 

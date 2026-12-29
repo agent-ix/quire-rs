@@ -21,7 +21,7 @@ use crate::loader::compile::{
 };
 use crate::parser::FrontmatterStatus;
 use crate::semantic::resolver::compile_with_settings;
-use crate::semantic::{EdgeVerb, RelationVocabulary, RELATIONSHIPS_TOKEN};
+use crate::semantic::{EdgeVerb, RelationVocabulary, FIELD_LINKS_TOKEN, RELATIONSHIPS_TOKEN};
 use crate::validate_document::property_field_reference_findings;
 use crate::vocab::AllowedLinks;
 
@@ -1270,7 +1270,7 @@ fn attach_semantic(
         snapshot
             .mappings
             .iter()
-            .any(|mapping| mapping == RELATIONSHIPS_TOKEN)
+            .any(|mapping| mapping == RELATIONSHIPS_TOKEN || mapping == FIELD_LINKS_TOKEN)
     });
     let ctx = match edge_types {
         Some(edge_types) => ctx.with_relation_vocabulary(relation_vocabulary(

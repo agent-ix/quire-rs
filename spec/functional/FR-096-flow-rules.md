@@ -346,6 +346,7 @@ other work. The CLI flag, its human rendering and exit codes belong to `quire-cl
 | FR-096-AC-27 | A missing, cyclic, or remote `$ref` encountered while resolving a flow-rule enum is not fetched or treated as an unconstrained field: module load fails closed with a diagnostic identifying the schema reference location and the flow rule and field. | Test |
 | FR-096-AC-28 | A field with an inline enum, including an inline array-item enum, continues to accept every declared `any_of` value and reject an out-of-enum value at module load; its `vocabularies` members and order remain unchanged. | Test |
 | FR-096-AC-29 | A module with an unexecutable flow rule `bad` (a `subject` naming an undeclared archetype) and a valid rule `ok`, selected beside a module declaring `required_relations`, loads the relations and `ok`, records one failure naming `bad`, and evaluates `ok`; `validate_bundle` reports `trace:declared-model-dropped` naming the rule (FR-058-AC-38, FR-058-AC-41). | Test |
+| FR-096-AC-30 | (PLAT-3330) A step follows an item of a link column of the typed `## Properties` table ([FR-075](./FR-075-model-feature-extraction.md), CR-002) as it follows a frontmatter edge of that verb, from either end: a rule over `carries` denies a subject whose only `carries` edge is such an item, and does not deny it once the item is removed. | Test |
 
 ## Constraints
 

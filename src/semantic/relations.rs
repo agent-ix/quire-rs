@@ -229,6 +229,15 @@ impl RelationVocabulary {
         self.own_allowed_links()?.get(verb).map(Vec::as_slice)
     }
 
+    /// Whether a Properties column may state `verb` (FR-075 CR-002): a
+    /// registered verb the extracting object type allows, generalization
+    /// excepted, which has one form of its own.
+    pub(crate) fn is_field_link(&self, verb: &str) -> bool {
+        verb != SPECIALIZES
+            && self.edge_types.contains_key(verb)
+            && self.allowed_targets(verb).is_some()
+    }
+
     /// The extracting object type's `allowed_links`.
     fn own_allowed_links(&self) -> Option<&AllowedLinks> {
         self.allowed_links.get(self.object_type.as_deref()?)

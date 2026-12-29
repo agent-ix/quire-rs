@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::declared_tables::ExcludeSet;
-use super::resolve::Resolution;
+use super::resolve::{Edge, Resolution};
 use super::spec::{artifact_key, Spec};
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::walk::LoadedDocument;
@@ -180,10 +180,12 @@ type FlowEdgeReads = BTreeMap<String, BTreeSet<(String, String, Vec<String>)>>;
 type ConditionPathReads<'a> = Vec<(Vec<String>, Vec<(Vec<String>, &'a FlowStep)>)>;
 
 impl FlowEdges {
-    pub(crate) fn build(spec: &Spec, registry: &Registry) -> Self {
+    /// The resolved edges of `spec` and `field_links`, the edges stated in the
+    /// link columns of its documents.
+    pub(crate) fn build(spec: &Spec, registry: &Registry, field_links: &[Edge]) -> Self {
         let mut neighbors: BTreeMap<(usize, String, bool), BTreeSet<usize>> = BTreeMap::new();
         let inverse = registry.inverse_index();
-        for edge in spec.corpus_edges() {
+        for edge in spec.corpus_edges().iter().chain(field_links) {
             let Some(target) = edge.target_slot else {
                 continue;
             };

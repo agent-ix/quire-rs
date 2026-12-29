@@ -10,7 +10,8 @@
 //!   document of the target's member is read as an edge to that document, with
 //!   the criterion id kept on the reading (CR-417);
 //! * a `## Relationships` row is read as an edge beside the frontmatter ones
-//!   (FR-058-AC-54, AC-55).
+//!   (FR-058-AC-54, AC-55), and so is an item of a link column of the typed
+//!   `## Properties` table (FR-058-AC-56).
 //!
 //! Nothing here is engine knowledge: the verbs come from the relation, the
 //! counterparts from the inverse index, and the criterion ids from the trace
@@ -29,7 +30,9 @@ use super::resolve::{extract_target_id, is_single_reference, Edge, Resolution};
 use super::spec::{artifact_key, Spec};
 use super::walk::LoadedDocument;
 use crate::registry::Registry;
-use crate::semantic::RELATIONSHIPS_TOKEN;
+use crate::semantic::field_links::{declares_field_links, stated_links};
+use crate::semantic::properties::PROPERTIES_SECTION;
+use crate::semantic::{RelationVocabulary, RELATIONSHIPS_TOKEN};
 use crate::traceability::{
     Concerns, EdgeCondition, EdgeSide, RelationDirection, RequiredRelation, SectionNames,
     TraceTarget, TraceabilityModel,
@@ -48,11 +51,15 @@ fn reads_edges(model: &TraceabilityModel) -> bool {
         && model.link_agreement.is_empty())
 }
 
+/// The `object` type `doc` states.
+fn object_type(doc: &LoadedDocument) -> Option<&str> {
+    doc.frontmatter()?.get("object")?.as_str()
+}
+
 /// Whether the rows of `doc`'s `## Relationships` table state its links: its
 /// object type belongs to a semantic module that declares the mapping.
 fn states_rows(doc: &LoadedDocument, registry: &Registry) -> bool {
-    doc.frontmatter()
-        .and_then(|frontmatter| frontmatter.get("object")?.as_str())
+    object_type(doc)
         .and_then(|object| registry.archetype(object))
         .and_then(|archetype| registry.semantic_module(&archetype.module))
         .is_some_and(|module| module.mappings.iter().any(|m| m == RELATIONSHIPS_TOKEN))
@@ -88,49 +95,96 @@ fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
         if !doc.raw().contains(RELATIONSHIPS_SECTION) || !states_rows(doc, registry) {
             continue;
         }
-        let member = spec.member_of(slot);
         for row in relationship_rows(doc, &section) {
             let cell = |column| trim_marks(row.cell_raw(column).unwrap_or_default());
             let (verb, reference) = (cell("Verb"), cell("Target"));
             if verb.is_empty() || reference.is_empty() {
                 continue;
             }
-            // Anything but one reference is dangling under its whole text.
-            let single = is_single_reference(reference);
-            let target_slot = single
-                .then(|| spec.reference_slot(member, reference))
-                .flatten();
-            let target = if single {
-                extract_target_id(reference)
-            } else {
-                reference
-            };
-            edges.push(Edge {
-                source: artifact_key(doc),
-                target: target.to_string(),
-                edge_type: verb.to_string(),
-                resolution: if target_slot.is_some() {
-                    Resolution::Resolved
-                } else {
-                    Resolution::Dangling
-                },
-                authorities: Vec::new(),
-                source_repo: spec.member_identity(member).map(str::to_string),
-                target_repo: target_slot
-                    .and_then(|target| spec.member_identity(spec.member_of(target)))
-                    .map(str::to_string),
-                references: vec![reference.to_string()],
-                authored_relationship: true,
-                source_slot: slot,
-                target_slot,
-            });
+            edges.push(stated_edge(spec, slot, doc, verb, reference));
         }
     }
     edges
 }
 
-/// The edges a declaration reads: the corpus edge set and the edges stated as
-/// rows.
+/// The edge `doc` states in its body by `verb` toward `reference`, looked up as
+/// a frontmatter target is.
+fn stated_edge(
+    spec: &Spec,
+    slot: usize,
+    doc: &LoadedDocument,
+    verb: &str,
+    reference: &str,
+) -> Edge {
+    let member = spec.member_of(slot);
+    // Anything but one reference is dangling under its whole text.
+    let single = is_single_reference(reference);
+    let target_slot = single
+        .then(|| spec.reference_slot(member, reference))
+        .flatten();
+    let target = if single {
+        extract_target_id(reference)
+    } else {
+        reference
+    };
+    Edge {
+        source: artifact_key(doc),
+        target: target.to_string(),
+        edge_type: verb.to_string(),
+        resolution: if target_slot.is_some() {
+            Resolution::Resolved
+        } else {
+            Resolution::Dangling
+        },
+        authorities: Vec::new(),
+        source_repo: spec.member_identity(member).map(str::to_string),
+        target_repo: target_slot
+            .and_then(|target| spec.member_identity(spec.member_of(target)))
+            .map(str::to_string),
+        references: vec![reference.to_string()],
+        authored_relationship: true,
+        source_slot: slot,
+        target_slot,
+    }
+}
+
+/// The edges the corpus states in the link columns of typed `## Properties`
+/// tables (FR-075 CR-002): one for each item of a cell, from the document that
+/// holds the field. Whether a cell is well formed is document validation's
+/// concern.
+#[implements("FR-058-AC-56", "FR-096-AC-30")]
+fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
+    // The vocabulary of each object type whose module declares the mapping.
+    let mut vocabularies: BTreeMap<&str, Option<RelationVocabulary>> = BTreeMap::new();
+    let mut edges = Vec::new();
+    for slot in (0..spec.member_count()).flat_map(|member| spec.member_slots(member)) {
+        let doc = spec.doc(slot);
+        let Some(object) = object_type(doc) else {
+            continue;
+        };
+        let vocabulary = vocabularies.entry(object).or_insert_with(|| {
+            let archetype = registry.archetype(object)?;
+            let module = registry.semantic_module(&archetype.module)?;
+            declares_field_links(&module.mappings)
+                .then(|| RelationVocabulary::from_registry(registry, archetype))
+        });
+        let Some(vocabulary) = vocabulary.as_ref() else {
+            continue;
+        };
+        if doc.raw().contains(PROPERTIES_SECTION) {
+            let links = stated_links(doc.raw(), vocabulary);
+            edges.extend(
+                links
+                    .iter()
+                    .map(|(verb, item)| stated_edge(spec, slot, doc, verb, item)),
+            );
+        }
+    }
+    edges
+}
+
+/// The edges a declaration reads: the corpus edge set and the edges stated in
+/// the body, as rows or in link columns.
 #[derive(Clone, Copy)]
 struct Authored<'a> {
     spec: &'a Spec,
@@ -530,7 +584,8 @@ impl RelationEdges {
 /// rather than per relation per member view.
 #[derive(Debug, Default)]
 pub(crate) struct RelationContext {
-    /// The edges stated as `## Relationships` rows (FR-058).
+    /// The edges stated in document bodies: `## Relationships` rows and link
+    /// columns (FR-058).
     rows: Vec<Edge>,
     criteria: CriterionIndex,
     edges: BTreeMap<String, RelationEdges>,
@@ -569,11 +624,21 @@ impl RelationContext {
     /// Read every declared relation's edges. `roots` is each member's
     /// repository root, in member order.
     pub(crate) fn build(spec: &Spec, registry: &Registry, roots: &[&Path]) -> Self {
-        let rows = if registry.traceability().is_some_and(reads_edges) {
+        let model = registry.traceability();
+        let relates = model.is_some_and(reads_edges);
+        let flows = model.is_some_and(|model| !model.flow_rules.is_empty());
+        let links = if relates || flows {
+            field_link_edges(spec, registry)
+        } else {
+            Vec::new()
+        };
+        let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &links);
+        let mut rows = if relates {
             row_edges(spec, registry)
         } else {
             Vec::new()
         };
+        rows.extend(links);
         let authored = Authored { spec, rows: &rows };
         let criteria = CriterionIndex::build(authored, registry, roots);
         let edges = registry
@@ -637,7 +702,7 @@ impl RelationContext {
         Self {
             criteria,
             edges,
-            flow_edges: super::flow_rules::FlowEdges::build(spec, registry),
+            flow_edges,
             hops,
             limit_links,
             order_links,
@@ -667,7 +732,7 @@ impl RelationContext {
         self.agreement_links.get(name)
     }
 
-    /// The edges stated as `## Relationships` rows, across the whole corpus.
+    /// The edges stated in document bodies, across the whole corpus.
     pub(crate) fn rows(&self) -> &[Edge] {
         &self.rows
     }

@@ -271,6 +271,14 @@ fn declaration_reference_cases() {
     );
 }
 
+#[trace("FR-075-AC-33", "FR-075-AC-35")]
+// PLAT-3330 cases of a link column: the resolved identity, a refusal and a
+// control.
+#[test]
+fn field_link_cases() {
+    assert_filed_cases("PLAT-3330", &["carries"]);
+}
+
 #[trace("FR-076-AC-21")]
 // PLAT-55 cases per typed relation key: the lowered identity, a refusal and a
 // control.
