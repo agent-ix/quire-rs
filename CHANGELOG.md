@@ -7,6 +7,8 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+## [0.75.0] — 2026-12-28
+
 ### Links of one field (PLAT-3330)
 
 - A module that names `field-links` in `semantic.mappings` can link one field of an artifact to other artifacts: a column of the typed `Properties` table whose header is a verb of the type's `allowed_links`, for example `Carries` for `carries`, holds the ids the field links to. The record has them under `model.fieldFeatures[].links` (FR-075-AC-33 to AC-36).
