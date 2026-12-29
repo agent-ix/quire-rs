@@ -59,6 +59,10 @@ pub struct ModuleImportRef {
     pub reference: crate::semantic::resolver::ImportRef,
 }
 
+/// What a load failure names in place of an archetype for a set file.
+const CLAUSE_SET_LABEL: &str = "<clause-set>";
+const CROSSWALK_SET_LABEL: &str = "<crosswalk-set>";
+
 /// Module-level entry produced by [`load_modules`].
 #[derive(Debug)]
 pub struct LoadedModule {
@@ -72,6 +76,8 @@ pub struct LoadedModule {
     pub import_refs: Vec<ModuleImportRef>,
     /// Validated, immutable clause sets contributed by this module.
     pub clause_sets: Vec<Arc<crate::clauses::ClauseSet>>,
+    /// Validated, immutable crosswalk sets contributed by this module (FR-101).
+    pub crosswalk_sets: Vec<Arc<crate::clauses::CrosswalkSet>>,
     /// Advisory lint rules declared by the module (FR-036).
     pub lint_rules: Vec<crate::lint::LintRule>,
     /// Edge-type registry contributed by this module (FR-040).
@@ -520,6 +526,7 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
                     plain_language_profiles: Default::default(),
                     // This path returns before any clause-set file is resolved.
                     clause_sets: Vec::new(),
+                    crosswalk_sets: Vec::new(),
                     lint_rules: manifest.lint_rules.clone(),
                     edge_types: manifest.edge_types.clone(),
                     roles: manifest.roles.clone(),
@@ -709,13 +716,22 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
         archetypes.clear();
     }
 
-    if !manifest.clause_sets.is_empty() {
-        failures.push(failure(
-            &module_name,
-            "<clause-set>",
-            inline_root.clone(),
-            "inline module loading cannot resolve clause_sets file references".into(),
-        ));
+    for (key, label, named) in [
+        ("clause_sets", CLAUSE_SET_LABEL, &manifest.clause_sets),
+        (
+            "crosswalk_sets",
+            CROSSWALK_SET_LABEL,
+            &manifest.crosswalk_sets,
+        ),
+    ] {
+        if !named.is_empty() {
+            failures.push(failure(
+                &module_name,
+                label,
+                inline_root.clone(),
+                format!("inline module loading cannot resolve {key} file references"),
+            ));
+        }
     }
     modules.push(LoadedModule {
         name: module_name,
@@ -725,6 +741,7 @@ pub fn load_inline_module(manifest_yaml: &[u8], schemas: &BTreeMap<String, Strin
         semantic: inline_semantic,
         import_refs,
         clause_sets: Vec::new(),
+        crosswalk_sets: Vec::new(),
         lint_rules: manifest.lint_rules.clone(),
         edge_types: manifest.edge_types.clone(),
         roles: manifest.roles.clone(),
@@ -948,6 +965,7 @@ fn load_one_module(
                     plain_language_profiles: Default::default(),
                     // This path returns before any clause-set file is resolved.
                     clause_sets: Vec::new(),
+                    crosswalk_sets: Vec::new(),
                     lint_rules: manifest.lint_rules.clone(),
                     edge_types: manifest.edge_types.clone(),
                     roles: manifest.roles.clone(),
@@ -1005,7 +1023,19 @@ fn load_one_module(
             Ok(set) => clause_sets.push(Arc::new(set)),
             Err(error) => failures.push(failure(
                 &module_name,
-                "<clause-set>",
+                CLAUSE_SET_LABEL,
+                module_root.join(relative),
+                error.to_string(),
+            )),
+        }
+    }
+    let mut crosswalk_sets = Vec::new();
+    for relative in &manifest.crosswalk_sets {
+        match crate::clauses::load_crosswalk_set(module_root, relative) {
+            Ok(set) => crosswalk_sets.push(Arc::new(set)),
+            Err(error) => failures.push(failure(
+                &module_name,
+                CROSSWALK_SET_LABEL,
                 module_root.join(relative),
                 error.to_string(),
             )),
@@ -1021,6 +1051,7 @@ fn load_one_module(
             semantic,
             import_refs,
             clause_sets,
+            crosswalk_sets,
             lint_rules: manifest.lint_rules.clone(),
             edge_types: manifest.edge_types.clone(),
             roles: manifest.roles.clone(),
@@ -1579,6 +1610,32 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         }
     }
 
+    // ── FR-101: crosswalk sets by key, first-wins like clause sets. ──
+    let mut crosswalk_sets: BTreeMap<_, (Arc<crate::clauses::CrosswalkSet>, String)> =
+        BTreeMap::new();
+    for module in &outcome.modules {
+        for set in &module.crosswalk_sets {
+            match crosswalk_sets.entry(set.key()) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert((Arc::clone(set), module.name.clone()));
+                }
+                std::collections::btree_map::Entry::Occupied(first) => {
+                    let (existing, first_module) = first.get();
+                    if existing != set {
+                        outcome.diagnostics.push(Diagnostic::DuplicateCrosswalkSet {
+                            key: first.key().to_string(),
+                            modules: vec![first_module.clone(), module.name.clone()],
+                        });
+                    }
+                }
+            }
+        }
+    }
+    let crosswalk_sets = crosswalk_sets
+        .into_iter()
+        .map(|(key, (set, _))| (key, set))
+        .collect();
+
     // ── FR-040: merge the edge_types + roles registries (first-wins,
     // mirroring archetype merge). A name re-declared with a *differing*
     // body emits a Duplicate{EdgeType,Role} diagnostic; identical
@@ -1749,6 +1806,7 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         evidence_kinds,
         by_module_and_name,
         clause_sets,
+        crosswalk_sets,
         module_paths,
         module_versions,
         lint_rules,
@@ -2210,6 +2268,12 @@ pub fn flatten_into_registry_strict(outcome: LoadOutcome) -> Result<RegistryShap
                     name: key.clone(),
                 });
             }
+            Diagnostic::DuplicateCrosswalkSet { key, .. } => {
+                return Err(QuireError::EdgeVocabularyViolation {
+                    kind: "DuplicateCrosswalkSet".to_string(),
+                    name: key.clone(),
+                });
+            }
             // FR-040-AC-3: load_strict escalates edge-vocabulary
             // diagnostics (conflicts + unknown verb/role) to errors.
             Diagnostic::DuplicateEdgeType { name, .. } => {
@@ -2291,6 +2355,8 @@ pub struct RegistryShape {
     pub by_module_and_name: BTreeMap<(String, String), Arc<CompiledArchetype>>,
     /// Active clause sets keyed by authority/id/version.
     pub clause_sets: BTreeMap<crate::clauses::ClauseSetKey, Arc<crate::clauses::ClauseSet>>,
+    /// Active crosswalk sets keyed by authority/id/version (FR-101).
+    pub crosswalk_sets: BTreeMap<crate::clauses::ClauseSetKey, Arc<crate::clauses::CrosswalkSet>>,
     pub module_paths: BTreeMap<String, PathBuf>,
     pub module_versions: BTreeMap<String, Option<String>>,
     /// Advisory lint rules aggregated across modules in load order

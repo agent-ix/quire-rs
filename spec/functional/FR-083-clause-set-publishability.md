@@ -34,7 +34,8 @@ The engine exposes one pure function:
 pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet>
 ```
 
-`RestrictedClauseSet` carries `authority`, `id`, `version` and `text_clauses`
+`RestrictedClauseSet` carries `kind` (a clause set, or a crosswalk set of
+[FR-101](./FR-101-crosswalk-sets.md)), `authority`, `id`, `version` and `text_clauses`
 (the count of clauses that carry text, zero when none). The
 `authority/id@version` triple names the set. It never carries clause text. The
 function reads only the already loaded module and returns restricted sets

@@ -26,8 +26,8 @@ reserves `accepted` and `rated_by` for a person's signed acceptance.
 Under IU-001, neither feature below claims a verification, trace,
 discharge, or approval result itself.
 
-FR-101 was rated on its proposed behaviour and has since been retired. The
-FR-102 rating below is based on the described behaviour.
+Both ratings below are based on the described behaviour. FR-101 was rated before it
+was built, was withdrawn on 2026-12-26 and is now built. The rating is unchanged.
 
 ## Feature-specific reasons
 

@@ -39,6 +39,11 @@ pub enum Diagnostic {
         key: String,
         modules: Vec<String>,
     },
+    /// The same for a crosswalk-set key (FR-101).
+    DuplicateCrosswalkSet {
+        key: String,
+        modules: Vec<String>,
+    },
     ManifestMissingName {
         path: PathBuf,
         derived_name: String,
@@ -287,6 +292,11 @@ impl std::fmt::Display for Diagnostic {
                 "DuplicateClauseSet: '{}' contributed by modules {:?}; first-wins",
                 key, modules
             ),
+            Self::DuplicateCrosswalkSet { key, modules } => write!(
+                f,
+                "DuplicateCrosswalkSet: '{}' contributed by modules {:?}; first-wins",
+                key, modules
+            ),
             Self::ManifestMissingName { path, derived_name } => write!(
                 f,
                 "ManifestMissingName at {}: using parent-dir name '{}'",
@@ -485,6 +495,11 @@ impl Diagnostic {
             }),
             Self::DuplicateClauseSet { key, modules } => json!({
                 "kind": "DuplicateClauseSet",
+                "key": key,
+                "modules": modules,
+            }),
+            Self::DuplicateCrosswalkSet { key, modules } => json!({
+                "kind": "DuplicateCrosswalkSet",
                 "key": key,
                 "modules": modules,
             }),

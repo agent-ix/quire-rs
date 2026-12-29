@@ -7,6 +7,13 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Crosswalk sets
+
+- A module can list crosswalk sets under `crosswalk_sets`: files that map the clauses of one clause set to those of another, with a key, rights and provenance of their own (FR-101). The requirement was withdrawn on December 26 and is restored. An engine before this version refuses a manifest with this key.
+- `resolve_crosswalk_set` says whether both clause sets are loaded and names the clauses they lack. `crosswalk_index` looks up inline crosswalks and crosswalk-set rows from either end. Neither says that one clause closes another.
+- `check_publishable` also reports a crosswalk set with `rights.text: licensed`. `RestrictedClauseSet` has the new field `kind`, and `LoadedModule` and `Manifest` the new field `crosswalk_sets`. A struct literal must add them.
+- `ClauseSetKey` displays as `authority/id@version`, and `ClauseRef` is ordered.
+
 ## [0.75.0] — 2026-12-28
 
 ### Links of one field (PLAT-3330)
