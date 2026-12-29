@@ -291,6 +291,9 @@ pub struct CrosswalkEntry {
     pub from: ClauseRef,
     pub to: ClauseRef,
     pub relation: CrosswalkEntryRelation,
+    /// [`CrosswalkRow::source_relation`] of a crosswalk-set row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_relation: Option<CrosswalkRelation>,
     /// Absent when the origin gives none, or when its text is `licensed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rationale: Option<String>,
@@ -351,6 +354,7 @@ pub fn crosswalk_index(modules: &[LoadedModule]) -> CrosswalkIndex {
                     },
                     to: crosswalk.target.clone(),
                     relation: CrosswalkEntryRelation::Inline(crosswalk.relation.clone()),
+                    source_relation: None,
                     rationale: crosswalk.rationale.clone().filter(|_| !licensed),
                 });
             }
@@ -369,6 +373,7 @@ pub fn crosswalk_index(modules: &[LoadedModule]) -> CrosswalkIndex {
                         clause: row.to_clause.clone(),
                     },
                     relation: CrosswalkEntryRelation::Set(row.relationship),
+                    source_relation: row.source_relation.clone(),
                     rationale: (!licensed).then(|| row.rationale.clone()),
                 });
             }

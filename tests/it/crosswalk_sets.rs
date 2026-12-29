@@ -374,6 +374,8 @@ fn the_index_finds_inline_crosswalks_and_set_rows_from_either_end() {
         serde_json::to_value(&inline.relation).unwrap(),
         "informative"
     );
+    assert_eq!(row.source_relation, Some(CrosswalkRelation::Partial));
+    assert_eq!(inline.source_relation, None);
 
     let at_source: Vec<_> = index.at(&clause("widgets", "1", "W-2")).collect();
     assert_eq!(at_source, [(CrosswalkSide::From, row)]);

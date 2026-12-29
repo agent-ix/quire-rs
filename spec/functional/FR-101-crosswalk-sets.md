@@ -74,7 +74,7 @@ side, each clause id that a row names and the set does not contain
 `crosswalk_index` gathers every inline crosswalk and every crosswalk-set row of
 the given modules into one index that can be looked up from either end, each
 entry tagged with its origin (inline in a named clause set, or a named crosswalk
-set), its direction and its own vocabulary. An entry whose origin has
+set), its direction and its own vocabulary, with a row's `sourceRelation`. An entry whose origin has
 `rights.text: licensed` carries no rationale.
 
 `LoadedModule::crosswalk_sets` and `Registry::crosswalk_sets` give the loaded sets.
@@ -105,7 +105,7 @@ another clause without a person deciding so.
 | FR-101-AC-3 | Loading rejects a row with an unknown `relationship`, an empty or whitespace-only `rationale`, a `strength` outside 1 to 10, a duplicate (`fromClause`, `toClause`) pair, a set whose `from` equals `to`, and rows in a set with `rights.text: none`; each error names the set key and the row's clause ids. | Test |
 | FR-101-AC-4 | `resolve_crosswalk_set` against loaded sets that contain both sides returns both sides `available` and no findings; with rows naming a clause id absent from the `to` set it returns one entry in `unknown_clauses`, naming that id and side. | Test |
 | FR-101-AC-5 | With the `to` set not loaded, or loaded at a different version, `resolve_crosswalk_set` returns that side `unavailable` and checks no row against it; the call does not fail. | Test |
-| FR-101-AC-6 | `crosswalk_index` over a module holding one inline crosswalk and one crosswalk set returns both entries; a lookup by the target clause finds each entry, and each entry carries its origin and its own relation value unchanged. | Test |
+| FR-101-AC-6 | `crosswalk_index` over a module holding one inline crosswalk and one crosswalk set returns both entries; a lookup by the target clause finds each entry, and each entry carries its origin and its own relation value unchanged, and a row its `sourceRelation`. | Test |
 | FR-101-AC-7 | `check_publishable` reports a crosswalk set with `rights.text: licensed`, marked as a crosswalk set, with its number of rows, and does not report one with `text: original`; no field or `Debug` output of the report, or of the index over that set, contains the fixture's rationale sentinel. | Test |
 | FR-101-AC-8 | No public type or function of the clause engine accepts a crosswalk entry and returns a binding, discharge or compliance value; a scan of the crosswalk module's public API finds none. | Inspection |
 | FR-101-AC-9 | A module with no `crosswalk_sets` key loads as before, and every existing FR-073 inline-crosswalk test passes unchanged. | Test |
