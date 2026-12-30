@@ -1,4 +1,4 @@
-//! FR-050-AC-88/89, FR-051-AC-113: a test that never runs backs nothing, a
+//! FR-050-AC-88 to 91, FR-051-AC-113: a test that never runs backs nothing, a
 //! gated test is reported as gated, and unread criteria are named.
 
 use std::fs;
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
+use quire_rs::evidence::{strict_decision, StrictCause, WaiverPolicy};
 use quire_rs::symbols::{extract_file, extract_tree, trace};
 use quire_rs::traceability::SourceLanguage;
 use quire_rs::{Registry, Spec};
@@ -262,6 +263,83 @@ fn unread_criteria_are_named_and_refused() {
     assert!(no_rows.unread_documents.is_empty());
     let control = criteria(&[("lib.rs", &test_fn("t", ""))], "control");
     assert!(control.unread_documents.is_empty());
+}
+
+/// A table with its header and no row: the requirement is in no count.
+#[trace("FR-050-AC-90")]
+#[test]
+fn a_requirement_without_a_criterion_is_named_and_refused() {
+    let header_only = TABLE.replace("| FR-001-AC-1 | The system shall do it. | Test |\n", "");
+    let empty = format!("## Acceptance Criteria\n\n{header_only}");
+    let named = report("no-row", &empty, &[]);
+    let [unread] = named.unread_documents.as_slice() else {
+        panic!("one document: {:?}", named.unread_documents);
+    };
+    assert_eq!(unread.path, "FR-001.md");
+    assert_eq!(unread.reason.as_str(), "criteria-not-read");
+    assert_eq!(
+        unread.message,
+        "it states no criterion: the table under 'Acceptance Criteria' has no row"
+    );
+    assert!(named.require_all_read().is_err());
+
+    // One table of the section with a row is enough.
+    for body in [
+        format!("{empty}\nAnd also:\n\n{TABLE}"),
+        format!("## Acceptance Criteria\n\n{TABLE}\nAnd also:\n\n{header_only}"),
+    ] {
+        let read = report("one-row", &body, &[]);
+        assert!(read.unread_documents.is_empty(), "{body}");
+    }
+}
+
+/// Two requirements that say the opposite under one number: the one test
+/// would back both.
+#[trace("FR-050-AC-91", "FR-050-AC-84")]
+#[test]
+fn one_number_for_two_requirements_is_reported_and_fails_strict() {
+    let fr = |id: &str, criterion: &str| {
+        let table = TABLE.replace("FR-001-AC-1", criterion);
+        let header = HEADER.replace("FR-001", id);
+        format!("{header}## Acceptance Criteria\n\n{table}")
+    };
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let mark = test_fn("t", "").replace("FR-001-AC-1", "FR-002-AC-1");
+    let named = |documents: &[(&str, String)]| {
+        let root = tmpdir(&format!("numbers-{}", documents.len()));
+        let (scope, source) = (root.join("spec"), root.join("code"));
+        for (path, text) in documents {
+            write(&scope.join(path), text);
+        }
+        write(&source.join("lib.rs"), &mark);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&source), model);
+        let spec = Spec::from_path(&scope);
+        let report = compute(&spec, &registry, &graph, &scope).expect("compute");
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|found| found.reason == "repeated-document-id")
+            .map(|found| (found.path.clone().unwrap(), found.message.clone()))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|r| r.inherited.contains(&StrictCause::RepeatedDocumentIds));
+        assert_eq!(refused, !found.is_empty());
+        found
+    };
+    let one = ("a.md", fr("FR-002", "FR-002-AC-1"));
+    let other = ("b.md", fr("FR-002", "FR-002-AC-1"));
+    let third = ("c.md", fr("FR-002", "FR-002-AC-2"));
+    let expected = |path: &str| (path.into(), format!("{path}: FR-002 is the id of a.md too"));
+    // Whatever the order in which they are given.
+    assert_eq!(
+        named(&[third, other, one.clone()]),
+        [expected("b.md"), expected("c.md")]
+    );
+    let next = ("b.md", fr("FR-003", "FR-003-AC-1"));
+    assert_eq!(named(&[one, next]), []);
 }
 
 const OPTIONAL_SECTION_MODULE: &str = r"name: optional-constraints

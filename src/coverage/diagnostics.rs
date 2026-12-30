@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
-use crate::corpus::declared_tables::{relative_path, ExcludeSet};
+use crate::corpus::declared_tables::{relative_path, CriteriaSources, ExcludeSet};
 use crate::corpus::Spec;
 use crate::metric::Metric;
 use crate::registry::Registry;
@@ -93,6 +93,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             format!("frontmatter key `{value}`"),
             locus,
             "keep one of the entries, and join their values when both are meant",
+        ),
+        "repeated-document-id" => FindingGuidance::remedy(
+            format!("id `{value}`"),
+            locus,
+            "give each requirement its own id, or remove the copy",
         ),
         "repeated-row-id" => FindingGuidance::remedy(
             format!("id `{value}`"),
@@ -230,6 +235,42 @@ pub(super) fn repeated_key_diagnostics(
                 })
         })
         .collect()
+}
+
+/// One diagnostic for each requirement document whose id an earlier one has. A
+/// mark names one id, so one test backs the criteria of both.
+#[implements("FR-050-AC-91")]
+pub(super) fn repeated_document_diagnostics(
+    spec: &Spec,
+    model: &TraceabilityModel,
+    root: &Path,
+) -> Vec<CoverageDiagnostic> {
+    let sources = CriteriaSources::of(model);
+    let mut holders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for doc in spec.documents() {
+        if !doc.id.is_empty() && !sources.sections_of(root, doc).is_empty() {
+            let paths = holders.entry(&doc.id).or_default();
+            paths.push(relative_path(root, &doc.path));
+        }
+    }
+    let mut out = Vec::new();
+    for (id, mut paths) in holders {
+        paths.sort();
+        let mut paths = paths.into_iter();
+        let Some(first) = paths.next() else {
+            continue;
+        };
+        out.extend(paths.map(|path| CoverageDiagnostic {
+            declaration: "frontmatter".to_string(),
+            reason: "repeated-document-id".to_string(),
+            message: format!("{path}: {id} is the id of {first} too"),
+            path: Some(path),
+            line: None,
+            value: Some(id.to_string()),
+            guidance: None,
+        }));
+    }
+    out
 }
 
 /// One diagnostic for each id that a trace target mints on more than one line

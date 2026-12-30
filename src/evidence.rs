@@ -785,6 +785,9 @@ pub enum StrictCause {
     RepeatedFrontmatterKeys,
     /// At least one document gives one id on two lines, so it is counted twice.
     RepeatedRowIds,
+    /// At least two requirement documents have one id, so a mark for the one
+    /// backs the criteria of the other.
+    RepeatedDocumentIds,
     /// At least one live reference row is unbacked.
     UnbackedRows,
     /// At least one complete status contradicts its backing.
@@ -901,6 +904,10 @@ fn left_out(report: &CoverageReport) -> impl Iterator<Item = StrictCause> + '_ {
         (
             StrictCause::RepeatedRowIds,
             has(|found| found.reason == "repeated-row-id"),
+        ),
+        (
+            StrictCause::RepeatedDocumentIds,
+            has(|found| found.reason == "repeated-document-id"),
         ),
     ]
     .into_iter()

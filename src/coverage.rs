@@ -40,7 +40,8 @@ mod row_binding;
 
 use declarations::criteria_counts;
 use diagnostics::{
-    catch_all_documents, hollow_denominators, repeated_key_diagnostics, repeated_row_diagnostics,
+    catch_all_documents, hollow_denominators, repeated_document_diagnostics,
+    repeated_key_diagnostics, repeated_row_diagnostics,
 };
 use reconcile::reconcile;
 
@@ -671,6 +672,7 @@ pub const COVERAGE_DIAGNOSTIC_REASONS: &[&str] = &[
     "parent-children-all-match",
     "parent-target-has-no-children",
     "range-in-trace-tag",
+    "repeated-document-id",
     "repeated-frontmatter-key",
     "repeated-row-id",
     "section-holds-no-table",
@@ -1152,6 +1154,9 @@ fn compute_inner(
     report
         .diagnostics
         .extend(repeated_row_diagnostics(&report.minted_targets));
+    report
+        .diagnostics
+        .extend(repeated_document_diagnostics(spec, model, root));
     for diagnostic in &mut report.diagnostics {
         diagnostic.guidance = Some(diagnostics::guidance_for(diagnostic));
     }

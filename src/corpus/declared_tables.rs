@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::spec::Spec;
 use super::unread::{UnreadInput, UnreadReason};
+use super::walk::LoadedDocument;
 use crate::ast::{QuireDocument, QuireSection};
 use crate::parser::outside_rows::{rows_outside_tables, TableLines};
 use crate::query::LocatedTable;
@@ -558,20 +559,16 @@ impl DeclaredScope<'_> {
     }
 }
 
-/// The documents that hold rows under a heading that looks like a misspelled
-/// criteria section: no `obligations:` source of their archetype declares it,
-/// and it differs from a declared name by at most two character edits.
-#[implements("FR-050-AC-89")]
-pub(crate) fn misspelled_criteria(
-    spec: &Spec,
-    root: &Path,
-    model: &TraceabilityModel,
-) -> Vec<UnreadInput> {
-    let model_exclude = ExcludeSet::compile_validated(&model.exclude);
-    let sources: Vec<_> = model
-        .obligations
-        .iter()
-        .filter_map(|source| {
+/// Where the `obligations:` sources of a model read criteria.
+pub(crate) struct CriteriaSources<'m> {
+    /// Each archetype with the declared sections and what is excluded.
+    sources: Vec<(&'m str, &'m SectionNames, ExcludeSet)>,
+    exclude: ExcludeSet,
+}
+
+impl<'m> CriteriaSources<'m> {
+    pub(crate) fn of(model: &'m TraceabilityModel) -> Self {
+        let sources = model.obligations.iter().filter_map(|source| {
             let target = source.target.as_ref().and_then(|name| {
                 let mut targets = model.trace_targets.iter();
                 targets.find(|target| &target.name == name)
@@ -586,28 +583,87 @@ pub(crate) fn misspelled_criteria(
             };
             let exclude = ExcludeSet::compile_validated(exclude);
             Some((archetype.as_str(), sections, exclude))
-        })
-        .collect();
-    let mut unread = Vec::new();
-    for doc in spec.documents() {
-        let own: Vec<_> = sources
+        });
+        Self {
+            sources: sources.collect(),
+            exclude: ExcludeSet::compile_validated(&model.exclude),
+        }
+    }
+
+    /// The declared sections that hold the criteria of `doc`; none for a
+    /// document that states no requirement.
+    pub(crate) fn sections_of(&self, root: &Path, doc: &LoadedDocument) -> Vec<&'m SectionNames> {
+        if self.exclude.excludes(root, &doc.path) {
+            return Vec::new();
+        }
+        self.sources
             .iter()
             .filter(|(archetype, _, exclude)| {
-                doc.concept_type() == Some(*archetype)
-                    && !exclude.excludes(root, &doc.path)
-                    && !model_exclude.excludes(root, &doc.path)
+                doc.concept_type() == Some(*archetype) && !exclude.excludes(root, &doc.path)
+            })
+            .map(|(_, sections, _)| *sections)
+            .collect()
+    }
+}
+
+/// The requirement documents whose criteria tables are there and have no row.
+/// Nothing is counted for such a requirement, so no count can show it.
+#[implements("FR-050-AC-90")]
+pub(crate) fn empty_criteria(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+) -> Vec<UnreadInput> {
+    let sources = CriteriaSources::of(model);
+    let mut empty = Vec::new();
+    for doc in spec.documents() {
+        let tables: Vec<_> = sources
+            .sections_of(root, doc)
+            .into_iter()
+            .flat_map(|sections| tables_of_sections(doc.body(), &doc.path, sections))
+            .filter_map(|(_, heading, table)| match table {
+                ScannedTable::Table { rows, .. } => Some((heading, rows.len())),
+                ScannedTable::NoTable => None,
             })
             .collect();
+        let Some((heading, _)) = tables.first() else {
+            continue;
+        };
+        if tables.iter().all(|(_, rows)| *rows == 0) {
+            empty.push(UnreadInput {
+                path: relative_path(root, &doc.path),
+                repo: None,
+                reason: UnreadReason::CriteriaNotRead,
+                message: format!("it states no criterion: the table under '{heading}' has no row"),
+            });
+        }
+    }
+    empty
+}
+
+/// The documents that hold rows under a heading that looks like a misspelled
+/// criteria section: no `obligations:` source of their archetype declares it,
+/// and it differs from a declared name by at most two character edits.
+#[implements("FR-050-AC-89")]
+pub(crate) fn misspelled_criteria(
+    spec: &Spec,
+    root: &Path,
+    model: &TraceabilityModel,
+) -> Vec<UnreadInput> {
+    let sources = CriteriaSources::of(model);
+    let mut unread = Vec::new();
+    for doc in spec.documents() {
+        let own = sources.sections_of(root, doc);
         if own.is_empty() {
             continue;
         }
         let found = document_headings(doc.body()).into_iter().find(|heading| {
-            if own.iter().any(|(_, sections, _)| sections.matches(heading)) {
+            if own.iter().any(|sections| sections.matches(heading)) {
                 return false;
             }
             let near = own
                 .iter()
-                .flat_map(|(_, sections, _)| sections.names())
+                .flat_map(|sections| sections.names())
                 .any(|name| !name.contains('*') && edits_within(heading, name, 2));
             near && tables_of_sections(
                 doc.body(),
