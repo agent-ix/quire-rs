@@ -339,7 +339,7 @@ fn eval_section_body_pattern(
 /// joined with newlines — the text a `section_body_pattern` rule matches
 /// against so a token anywhere under the heading (including subsections)
 /// satisfies the rule.
-fn section_subtree_text(s: &QuireSection) -> String {
+pub(crate) fn section_subtree_text(s: &QuireSection) -> String {
     let mut out = String::from(&s.content);
     for child in &s.children {
         out.push('\n');

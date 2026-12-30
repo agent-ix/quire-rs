@@ -393,6 +393,45 @@ fn a_misspelled_optional_section_is_named_and_an_absent_one_is_not() {
     assert_eq!(unread(&format!("{good}\n## Constraint\n\n{dropped}")), 1);
 }
 
+/// An optional section can hold plain sentences: they were "not read".
+#[trace("FR-050-AC-93")]
+#[test]
+fn plain_sentences_in_an_optional_section_are_not_unread_criteria() {
+    let root = tmpdir("prose");
+    write(&root.join("module/manifest.yaml"), OPTIONAL_SECTION_MODULE);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    let good = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let answer = |body: &str| {
+        write(&scope.join("FR-001.md"), body);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&root.join("module")), model);
+        let report = compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute");
+        let is_said = (report.diagnostics.iter()).any(|d| d.reason == "section-holds-no-table");
+        (report.unread_documents.len(), is_said)
+    };
+    for text in [
+        "The answer comes in one second.",
+        "- The answer comes in one second.\n- It is UTF-8.",
+        "1. The answer comes in 1 second.",
+    ] {
+        let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
+        assert_eq!(found, (0, true), "{text}");
+    }
+    for text in [
+        "- CON-1: it stops.",
+        "It is fast.\n\n1. **FR-001-CON-1** it stops.",
+        "CON-1 it stops.",
+        "It stops, which is FR-001-CON-1.",
+        "### More\n\n* `CON-1` it stops.",
+    ] {
+        let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
+        assert_eq!(found, (1, true), "{text}");
+    }
+    let prose = format!("{HEADER}## Acceptance Criteria\n\nIt stops.\n");
+    assert_eq!(answer(&prose).0, 1, "a required section");
+}
+
 fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {
     extract_file(path, language, source)
         .symbols

@@ -407,6 +407,9 @@ impl ScanDiagnostic {
 pub(crate) struct ScanContext {
     diagnostics: Vec<(String, ScanDiagnostic)>,
     census: MintingCensus,
+    /// The declaration and the document of each optional section that holds
+    /// plain text and no criterion.
+    prose: BTreeSet<(String, String)>,
 }
 
 /// What the minting scans were offered and what they could read
@@ -441,8 +444,9 @@ impl ScanContext {
 
     /// The documents whose criteria no minting scan could read: those a
     /// target that an `obligations:` source reads selected, whose required
-    /// section, table or id column is missing.
-    #[implements("FR-050-AC-89")]
+    /// section, table or id column is missing. An optional section of plain
+    /// text states no criterion that could be read.
+    #[implements("FR-050-AC-89", "FR-050-AC-93")]
     pub(crate) fn unread_criteria(&self, model: &TraceabilityModel) -> Vec<UnreadInput> {
         let states_criteria = |name: &str| {
             let mut sources = model.obligations.iter();
@@ -456,7 +460,9 @@ impl ScanContext {
             else {
                 continue;
             };
-            if states_criteria(declaration) {
+            let is_prose = matches!(diagnostic, ScanDiagnostic::SectionHoldsNoTable { .. })
+                && (self.prose).contains(&(declaration.clone(), document.clone()));
+            if states_criteria(declaration) && !is_prose {
                 unread.entry(document).or_insert_with(|| UnreadInput {
                     path: document.clone(),
                     repo: None,
@@ -785,6 +791,10 @@ pub(crate) fn scan(
                 .iter()
                 .any(|(_, _, t)| matches!(t, ScannedTable::Table { .. }))
         {
+            if !scope.target_required && !numbers_a_criterion(doc.body(), &doc.id, sections) {
+                let document = relative_path(root, &doc.path);
+                ctx.prose.insert((scope.name.to_string(), document));
+            }
             ctx.note(
                 scope.name,
                 ScanDiagnostic::SectionHoldsNoTable {
@@ -1665,6 +1675,29 @@ fn document_headings(doc: &QuireDocument) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether a line of the declared sections begins with an id such as `CON-1`,
+/// or one names an id below that of the document, as in `see FR-002-CON-1`.
+fn numbers_a_criterion(doc: &QuireDocument, id: &str, sections: &SectionNames) -> bool {
+    let below = format!("{id}-");
+    let is_id = |word: &str| {
+        let ends = word.chars().next().zip(word.chars().last());
+        ends.is_some_and(|(first, last)| first.is_ascii_uppercase() && last.is_ascii_digit())
+            && word.contains('-')
+    };
+    let is_sign = |sign: char| !sign.is_alphabetic();
+    (crate::query::sections(doc, None).into_iter())
+        .filter(|section| sections.matches(section.heading.trim()))
+        .any(|section| {
+            let text = crate::lint::section_subtree_text(section);
+            let mut lines = text.lines().map(|line| line.trim_start_matches(is_sign));
+            (!id.is_empty() && text.contains(&below))
+                || lines.any(|line| {
+                    let word = line.split(|sign: char| !sign.is_alphanumeric() && sign != '-');
+                    word.into_iter().next().is_some_and(is_id)
+                })
+        })
 }
 
 /// Normalize a reference cell before ids are extracted, per the declaration's
