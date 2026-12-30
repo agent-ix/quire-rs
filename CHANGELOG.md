@@ -7,6 +7,15 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### Exemptions, records kept apart, and names in tables (PLAT-3337, PLAT-3340, PLAT-3344, PLAT-3346)
+
+- A `required_relations` entry can declare `unless: {field, values}`: a document whose frontmatter field holds one of the values is exempt, and one that states nothing is still obliged (FR-058-AC-57 to AC-61).
+- A `link_agreement` entry can declare `rule: different`: a record and the records it links to must not name the same subject. Its `link` can be a list of two steps, the second followed from each record that the first reaches (FR-109-AC-8 to AC-11). An entry without these keys gives the same findings as before.
+- A module can declare `traceability.row_names`: a name in a table cell, or the one line of a section, must be a row of a table in the same document (FR-110).
+- A module can declare `traceability.single_owner`: a value that the linked records of one document list must be listed under no other document (FR-111).
+- `TraceabilityModel` has the new fields `row_names` and `single_owner`, `RequiredRelation` has `unless`, `LinkAgreement` has `rule`, and `DeclarationKind` has the variants `RowNames` and `SingleOwner`. `LinkAgreement::link` is now a `Vec<RecordLink>`. A struct literal or an exhaustive match must add them.
+- An engine before this version refuses a manifest that uses any of these keys. So upgrade the engine before the modules that use them.
+
 ## [0.75.0] — 2026-12-28
 
 ### Links of one field (PLAT-3330)

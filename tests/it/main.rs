@@ -126,6 +126,7 @@ mod required_relations_to_where;
 mod required_relations_when_any;
 mod required_relations_where;
 mod robustness;
+mod row_names;
 mod row_order;
 mod section_bodies;
 mod section_tables;
@@ -144,6 +145,7 @@ mod semantic_systems;
 #[cfg(feature = "shell-symbols")]
 mod shell_symbols;
 #[cfg(feature = "rust-symbols")]
+mod single_owner;
 mod skeptic_reading;
 #[cfg(any(
     feature = "rust-symbols",

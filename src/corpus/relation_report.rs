@@ -21,8 +21,8 @@ use serde::Serialize;
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
 use super::required_relations::{
-    excluded_by_to_require, is_satisfied, obliged, passes_to_require, rejected_by_to_where,
-    to_where_selects,
+    excluded_by_to_require, holds_selected, is_satisfied, obliged, passes_to_require,
+    rejected_by_to_where,
 };
 use super::spec::Spec;
 use super::unread::{require_all_read, InputsUnread, UnreadInput};
@@ -818,7 +818,7 @@ impl Context<'_> {
             relation
                 .to_selector
                 .as_ref()
-                .is_none_or(|selector| to_where_selects(corpus.doc(slot), selector))
+                .is_none_or(|selector| holds_selected(corpus.doc(slot), selector))
                 && passes_to_require(corpus, Some(slot), relation, on)
         };
 

@@ -48,7 +48,8 @@ fn reads_edges(model: &TraceabilityModel) -> bool {
         && model.field_consistency.is_empty()
         && model.field_limits.is_empty()
         && model.row_order.is_empty()
-        && model.link_agreement.is_empty())
+        && model.link_agreement.is_empty()
+        && model.single_owner.is_empty())
 }
 
 /// The `object` type `doc` states.
@@ -599,6 +600,8 @@ pub(crate) struct RelationContext {
     order_links: BTreeMap<String, RelationEdges>,
     /// The links of each `link_agreement` entry (FR-109).
     agreement_links: BTreeMap<String, AgreementLinks>,
+    /// The `link` of each `single_owner` entry (FR-111).
+    owner_links: BTreeMap<String, RelationEdges>,
     /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
@@ -616,7 +619,8 @@ pub(crate) struct FieldHops {
 #[derive(Debug)]
 pub(crate) struct AgreementLinks {
     pub(crate) subject: RelationEdges,
-    pub(crate) link: RelationEdges,
+    /// One for each step of `link`.
+    pub(crate) link: Vec<RelationEdges>,
     pub(crate) reaches: Option<RelationEdges>,
 }
 
@@ -675,7 +679,7 @@ impl RelationContext {
             .unwrap_or_default();
         let linked =
             |edges: &[String]| RelationEdges::over_verbs(authored, registry, &criteria, edges);
-        let (limit_links, order_links, agreement_links) = registry
+        let (limit_links, order_links, agreement_links, owner_links) = registry
             .traceability()
             .map(|model| {
                 let limits = model.field_limits.iter().filter_map(|rule| {
@@ -688,7 +692,7 @@ impl RelationContext {
                 let agreements = model.link_agreement.iter().map(|rule| {
                     let links = AgreementLinks {
                         subject: linked(&rule.subject.edges),
-                        link: linked(&rule.link.edges),
+                        link: rule.link.iter().map(|step| linked(&step.edges)).collect(),
                         reaches: match &rule.concerns {
                             Concerns::Reaches(link) => Some(linked(&link.edges)),
                             Concerns::Lists(_) => None,
@@ -696,7 +700,16 @@ impl RelationContext {
                     };
                     (rule.name.clone(), links)
                 });
-                (limits.collect(), orders.collect(), agreements.collect())
+                let owners = model
+                    .single_owner
+                    .iter()
+                    .map(|rule| (rule.name.clone(), linked(&rule.link.edges)));
+                (
+                    limits.collect(),
+                    orders.collect(),
+                    agreements.collect(),
+                    owners.collect(),
+                )
             })
             .unwrap_or_default();
         Self {
@@ -707,6 +720,7 @@ impl RelationContext {
             limit_links,
             order_links,
             agreement_links,
+            owner_links,
             rows,
             evaluation_date: registry.evaluation_date(),
         }
@@ -730,6 +744,11 @@ impl RelationContext {
     /// The links of the `link_agreement` entry `name`.
     pub(crate) fn agreement_links(&self, name: &str) -> Option<&AgreementLinks> {
         self.agreement_links.get(name)
+    }
+
+    /// The edges of the `link` of the `single_owner` entry `name`.
+    pub(crate) fn owner_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.owner_links.get(name)
     }
 
     /// The edges stated in document bodies, across the whole corpus.

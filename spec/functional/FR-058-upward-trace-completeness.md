@@ -50,6 +50,7 @@ module's declared `traceability.required_relations`, each entry naming:
 | `check` | The `<check>` half of the `trace:<check>` severity key ([FR-057](./FR-057-corpus-check-severity.md)) |
 | `exclude` | Scope-relative globs exempt from this relation |
 | `where` | Optional. Narrows the obligation to `from` documents whose frontmatter `field` holds one of the declared `values` |
+| `unless` | Optional. Exempts the `from` documents whose frontmatter `field` holds one of the declared `values` |
 | `when_any` | Optional. Narrows the obligation to `from` documents that have an edge matching at least one declared condition: `verb`, `direction`, and `other` kinds |
 | `to_where` | Optional. Narrows which documents at the other end satisfy the relation to those whose frontmatter `field` holds one of the declared `values` |
 | `to_require` | Optional. Endpoint tests every counterpart must pass to satisfy the relation: `none_of` a value, or `in_effect` on the evaluation date ([FR-105](./FR-105-linked-record-conditions.md)) |
@@ -86,7 +87,8 @@ the same link in frontmatter. A declaration that read frontmatter alone would re
 having no link, or find nothing to check. So every declaration that names verbs SHALL read both forms as
 one set of edges: `required_relations` with its `when_any`, `acyclic_edges`, the hops of
 [FR-091](./FR-091-ordered-field-consistency.md) and the links of [FR-107](./FR-107-field-limits.md),
-[FR-108](./FR-108-row-order.md) and [FR-109](./FR-109-link-agreement.md). The
+[FR-108](./FR-108-row-order.md), [FR-109](./FR-109-link-agreement.md) and
+[FR-111](./FR-111-single-owner.md). The
 [FR-084](./FR-084-two-way-relation-coverage-report.md) report and the FR-068 assurance availability read
 the same set.
 
@@ -168,6 +170,36 @@ dead-vocabulary rule below is unchanged, and still tests `from` alone.
 the declaration, and the selector: the field, and the value the document holds as authored. A
 reader sees that an NFR is reported *because* it is classified `security`, rather than being
 handed a bare "has no edge" for a document that looks unrelated to the rule.
+
+### Exempting by a field value
+
+`where` obliges only the documents that hold a value, so a document that states nothing escapes. Some
+obligations hold for a whole kind except one stated case: every device needs a passed trial, but a
+device that is still planned does not. An optional `unless` on a relation says so:
+
+```yaml
+required_relations:
+  - name: device-has-trial
+    from: device
+    unless: { field: lifecycle, values: [planned] }
+    edges: [tries]
+    to: [trial]
+    direction: incoming
+    check: untried-device
+```
+
+`unless` has the shape of `where` and is validated and compared by the same rules. A `from` document is
+**exempt**, and yields no finding of the relation, when its `field` is a string equal to one of
+`values`. Any other document stays obliged, one whose `field` is absent, null, empty or not a string
+included.
+
+`unless` narrows only the obliged side, as `where` does. The order of selection is `from` kind, then
+`where`, then `unless`, then `when_any`, then `exclude`, and one relation may declare them all. The
+FR-084 report and the FR-068 assurance projection leave out the same documents as the finding. A
+`field` or a `values` entry that nothing has reports under `trace:undeclared-relation-vocabulary` by the
+rule for `where` above. A finding from a relation with `unless` names the `unless` field and values and
+the document's own value (`absent` when it has none), so a misspelt value is seen beside the finding it
+causes. A malformed `unless` drops its relation alone, naming the relation and `unless`.
 
 ### Selecting record keys to carry (PLAT-1441)
 
@@ -284,7 +316,7 @@ finding of any kind. The engine holds no verb, direction or kind of its own: the
 three.
 
 `when_any` composes with `where` and `exclude` by intersection. The order of selection is `from`
-kind, then `where`, then `when_any`, then `exclude`. It narrows only the obliged side, as `where`
+kind, then `where`, then `unless`, then `when_any`, then `exclude`. It narrows only the obliged side, as `where`
 does; `edges`, `to` and `direction` govern the satisfying edge alone, so an edge that puts a
 document in scope is not thereby counted as satisfying the relation. A relation without `when_any`
 selects exactly the documents it selected before. A relation naming an `other` kind that no module
@@ -521,6 +553,11 @@ case that needs no help.
 | FR-058-AC-54 | A document whose only link is a `## Relationships` row satisfies a `required_relations` entry over the row's verb, under `outgoing` for the row's document and under `incoming` for its target, in one repository and through two; without the row, or with its target not loaded, it is reported. The FR-084 row is `covered` and the FR-068 availability `Available` exactly when there is no finding. A row over the verb of a `when_any` condition puts its document in scope. | Test |
 | FR-058-AC-55 | A hop or link of `field_consistency`, `field_limits`, `row_order` and `link_agreement` authored as a row is followed as one in frontmatter is, a row whose target is not loaded is reported where a dangling edge is, and a link stated in both forms yields one finding. The same table in a document of a module without the `relationships` mapping states no edge. | Test |
 | FR-058-AC-56 | (PLAT-3330) An item of a link column of the typed `## Properties` table ([FR-075](./FR-075-model-feature-extraction.md), CR-002) is followed as a `## Relationships` row is: it satisfies a `required_relations` entry over its verb from either end, and an item whose target is not loaded satisfies nothing. The same table in a document of a module without the `field-links` mapping, a column whose verb the type does not allow, and a table under a heading other than `## Properties` state no edge. | Test |
+| FR-058-AC-57 | A relation with `unless: {field: F, values: [V]}` does not report a `from` document whose `F` is `V` after trimming and ASCII case folding, with or without the edge; it reports one without the edge whose `F` is absent, null, empty, a list holding `V`, a non-string or another string. | Test |
+| FR-058-AC-58 | `unless` composes with `where`, `when_any` and `exclude`: a document that `where` selects and `unless` exempts is not reported. The FR-084 report has no row and the FR-068 projection no subject for an exempt document. | Test |
+| FR-058-AC-59 | A relation whose `unless` field is neither a property of the `from` archetype's frontmatter schema nor carried by any `from` document, or whose `unless` value is outside the field's schema `enum` and held by no `from` document, reports `trace:undeclared-relation-vocabulary` naming the relation, `unless` and the entry. | Test |
+| FR-058-AC-60 | Module load rejects an `unless` that is null, is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `unless`, and drops that relation only. | Test |
+| FR-058-AC-61 | A finding from a relation with `unless` names the `unless` field, its values and the document's value as authored, or `absent`; a finding from a relation without it is unchanged. | Test |
 
 ## Constraints
 
@@ -528,7 +565,7 @@ case that needs no help.
 |----|-----------|------|------------|
 | FR-058-CON-1 | Every field of `TraceabilityModel` SHALL survive both `is_empty` and the cross-module merge. Neither is an exhaustive `match`, so a field added to the struct and to nothing else compiles and is silently dropped — which is exactly what happened while building this FR, twice in one change. | Design | Test |
 | FR-058-CON-2 | The engine SHALL contain no archetype name, verb, or direction belonging to any particular traceability chain. A second chain is a manifest entry, never a second check. | Design | Inspection |
-| FR-058-CON-3 | The engine SHALL contain no frontmatter field name and no field value for `where`. The manifest declares both, and the engine holds no enumeration of permitted values: any vocabulary it checks `values` against comes from the `from` archetype's frontmatter schema. | Design | Inspection |
+| FR-058-CON-3 | The engine SHALL contain no frontmatter field name and no field value for `where` or `unless`. The manifest declares both, and the engine holds no enumeration of permitted values: any vocabulary it checks `values` against comes from the `from` archetype's frontmatter schema. | Design | Inspection |
 | FR-058-CON-4 | The engine SHALL contain no verb, direction or archetype name for `when_any`; the manifest declares all three. | Design | Inspection |
 
 ## Dependencies

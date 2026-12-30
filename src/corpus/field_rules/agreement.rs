@@ -1,20 +1,32 @@
 //! Link agreement (FR-109): the records a record links to concern the record it
-//! concerns itself.
+//! concerns itself, or must not.
 //!
-//! A selected document is either compared with every record it links to, or
-//! reported: a subject that is missing or ambiguous, and a linked record that
-//! names none, are findings and never a pass.
+//! Under `same` a selected document is either compared with every record it
+//! links to, or reported: a subject that is missing or ambiguous, and a linked
+//! record that names none, are findings and never a pass. Under `different`
+//! only a shared subject, and what cannot be read, is a finding.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ix_trace_rs::implements;
 
-use super::row_order::{reference_of, unread_message};
+use super::names::column_cells;
+use super::row_order::reference_of;
 use super::{Found, Linked, Run};
-use crate::corpus::declared_tables::{plain_tables, trim_marks, ScannedTable};
-use crate::corpus::relation_edges::AgreementLinks;
+use crate::corpus::relation_edges::{AgreementLinks, RelationEdges};
 use crate::corpus::spec::artifact_key;
-use crate::traceability::{Concerns, ItemTable, LinkAgreement};
+use crate::traceability::{AgreementRule, Concerns, ItemTable, LinkAgreement, RecordLink};
+
+/// Where the steps of a link lead.
+#[derive(Default)]
+struct Followed {
+    /// The records at the end, each with the records it was reached through;
+    /// none for a link of one step.
+    slots: BTreeMap<usize, BTreeSet<usize>>,
+    /// The dangling edges on the way: the record each starts at when it is not
+    /// the first, its verbs and its target as authored.
+    dangling: BTreeSet<(Option<usize>, String, String)>,
+}
 
 impl Run<'_> {
     pub(super) fn check_agreement_is_live(&mut self, rule: &LinkAgreement) {
@@ -23,7 +35,8 @@ impl Run<'_> {
             Concerns::Lists(_) => &[],
         };
         let kinds = rule.from.iter().chain(&rule.subject.to);
-        let mut problems = self.undeclared(kinds.chain(&rule.link.to).chain(reached));
+        let steps = rule.link.iter().flat_map(|step| &step.to);
+        let mut problems = self.undeclared(kinds.chain(steps).chain(reached));
         if let Some(selector) = &rule.selector {
             problems.extend(self.dead_selector(&rule.from, selector));
         }
@@ -35,7 +48,10 @@ impl Run<'_> {
         "FR-109-AC-2",
         "FR-109-AC-3",
         "FR-109-AC-4",
-        "FR-109-AC-7"
+        "FR-109-AC-7",
+        "FR-109-AC-8",
+        "FR-109-AC-9",
+        "FR-109-AC-10"
     )]
     pub(super) fn link_agreement(&mut self, rule: &LinkAgreement) {
         let context = self.context;
@@ -63,8 +79,8 @@ impl Run<'_> {
         }
     }
 
-    /// Every reason the document at `slot` does not agree, each with the
-    /// record it is about.
+    /// Every reason the document at `slot` breaks `rule`, each with the record
+    /// it is about.
     fn disagreements(
         &self,
         rule: &LinkAgreement,
@@ -73,71 +89,135 @@ impl Run<'_> {
         read: &mut BTreeMap<usize, Linked>,
     ) -> Vec<(String, String)> {
         let kinds = rule.subject.to.join("/");
-        let subjects = self.linked(&rule.subject, &links.subject, slot);
-        let linked = self.linked(&rule.link, &links.link, slot);
+        let subject_step = std::slice::from_ref(&rule.subject);
+        let subjects = self.follow(subject_step, std::slice::from_ref(&links.subject), slot);
+        let linked = self.follow(&rule.link, &links.link, slot);
         let mut out = Vec::new();
-        for (link, found) in [(&rule.subject, &subjects), (&rule.link, &linked)] {
-            let verbs = link.edges.join("/");
-            if found.slots.is_empty() && found.dangling.is_empty() {
-                let message = format!("has no {verbs} link to a {}", link.to.join("/"));
+        for (steps, found) in [(subject_step, &subjects), (&rule.link, &linked)] {
+            // Under `different` only what is stated can break the rule.
+            if rule.rule == AgreementRule::Same
+                && found.slots.is_empty()
+                && found.dangling.is_empty()
+            {
+                let verbs: Vec<String> = steps.iter().map(|step| step.edges.join("/")).collect();
+                let to = steps
+                    .last()
+                    .map(|step| step.to.join("/"))
+                    .unwrap_or_default();
+                let message = format!("has no {} link to a {to}", verbs.join(", then "));
                 out.push((String::new(), message));
             }
-            for target in &found.dangling {
-                let message = format!("has a {verbs} link to '{target}', which is not loaded");
+            for (via, verbs, target) in &found.dangling {
+                let link = format!("has a {verbs} link to '{target}', which is not loaded");
+                let message = match via {
+                    Some(via) => format!("links to '{}', which {link}", self.named(*via, slot)),
+                    None => link,
+                };
                 out.push((target.clone(), message));
             }
         }
 
-        let mut candidates = subjects.slots.iter();
-        let subject = match (candidates.next(), candidates.next()) {
-            (Some(&only), None) => Some(only),
-            (Some(_), Some(_)) => {
-                out.push((
-                    String::new(),
-                    format!(
-                        "links to more than one {kinds} ({}), so which one its linked records must \
-                         concern is ambiguous",
-                        self.names(&subjects.slots, slot)
-                    ),
-                ));
-                None
-            }
-            (None, _) => None,
-        };
+        let own: BTreeSet<usize> = subjects.slots.keys().copied().collect();
+        if rule.rule == AgreementRule::Same && own.len() > 1 {
+            out.push((
+                String::new(),
+                format!(
+                    "links to more than one {kinds} ({}), so which one its linked records must \
+                     concern is ambiguous",
+                    self.names(&own, slot)
+                ),
+            ));
+        }
 
-        for &other in &linked.slots {
+        for (&other, vias) in &linked.slots {
+            // Two steps can lead back to the record itself, which always names
+            // what it names.
+            if rule.rule == AgreementRule::Different && other == slot {
+                continue;
+            }
             let name = self.named(other, slot);
+            let through = if vias.is_empty() {
+                String::new()
+            } else {
+                format!(" through {}", self.names(vias, slot))
+            };
             let concerned = read
                 .entry(other)
                 .or_insert_with(|| self.concerned(rule, links, other));
             for target in &concerned.dangling {
                 out.push((
                     name.clone(),
-                    format!("links to '{name}', which names '{target}', which is not loaded"),
+                    format!(
+                        "links to '{name}'{through}, which names '{target}', which is not loaded"
+                    ),
                 ));
             }
             for unread in &concerned.unread {
-                out.push((name.clone(), format!("links to '{name}', which {unread}")));
+                let message = format!("links to '{name}'{through}, which {unread}");
+                out.push((name.clone(), message));
             }
-            if concerned.slots.is_empty() {
-                if concerned.dangling.is_empty() {
-                    let message = format!("links to '{name}', which names no {kinds}");
-                    out.push((name, message));
+            match rule.rule {
+                AgreementRule::Same if concerned.slots.is_empty() => {
+                    if concerned.dangling.is_empty() {
+                        let message = format!("links to '{name}'{through}, which names no {kinds}");
+                        out.push((name, message));
+                    }
                 }
-            } else if let Some(subject) = subject.filter(|s| !concerned.slots.contains(s)) {
-                let message = format!(
-                    "is about '{}' but links to '{name}', which is about {}",
-                    self.named(subject, slot),
-                    self.names(&concerned.slots, slot)
-                );
-                out.push((name, message));
+                AgreementRule::Same => {
+                    let Some(subject) = own.first().filter(|_| own.len() == 1) else {
+                        continue;
+                    };
+                    if !concerned.slots.contains(subject) {
+                        let message = format!(
+                            "is about '{}' but links to '{name}'{through}, which is about {}",
+                            self.named(*subject, slot),
+                            self.names(&concerned.slots, slot)
+                        );
+                        out.push((name, message));
+                    }
+                }
+                AgreementRule::Different => {
+                    let shared: BTreeSet<usize> =
+                        own.intersection(&concerned.slots).copied().collect();
+                    if !shared.is_empty() {
+                        let message = format!(
+                            "names {}, and so does '{name}', which it links to{through}",
+                            self.names(&shared, slot)
+                        );
+                        out.push((name, message));
+                    }
+                }
             }
         }
         out
     }
 
+    /// Follow `steps`, whose edges are `edges`, from the document at `slot`.
+    fn follow(&self, steps: &[RecordLink], edges: &[RelationEdges], slot: usize) -> Followed {
+        let mut out = Followed::default();
+        let mut starts = BTreeMap::from([(slot, None)]);
+        for (step, edges) in steps.iter().zip(edges) {
+            out.slots.clear();
+            for (start, via) in std::mem::take(&mut starts) {
+                let found = self.linked(step, edges, start);
+                for &target in &found.slots {
+                    out.slots.entry(target).or_default().extend(via);
+                }
+                let verbs = step.edges.join("/");
+                out.dangling.extend(
+                    found
+                        .dangling
+                        .into_iter()
+                        .map(|target| (via, verbs.clone(), target)),
+                );
+            }
+            starts = out.slots.keys().map(|&slot| (slot, Some(slot))).collect();
+        }
+        out
+    }
+
     /// The names of `slots`, quoted, in name order.
-    fn names(&self, slots: &BTreeSet<usize>, relative_to: usize) -> String {
+    pub(super) fn names(&self, slots: &BTreeSet<usize>, relative_to: usize) -> String {
         slots
             .iter()
             .map(|&slot| format!("'{}'", self.named(slot, relative_to)))
@@ -160,41 +240,19 @@ impl Run<'_> {
     /// with the cells that name no loaded document kept apart.
     #[implements("FR-109-AC-5")]
     fn listed_items(&self, table: &ItemTable, kinds: &[String], slot: usize) -> Linked {
-        let doc = self.spec.doc(slot);
-        let column = table.item_column.trim();
+        let found = column_cells(self.spec.doc(slot), &table.section, &table.item_column);
         let mut out = Linked::default();
-        let found = plain_tables(doc.body(), &doc.path, &table.section);
-        out.unread.extend(found.unread.iter().map(unread_message));
-        for (_, heading, scanned) in found.tables {
-            let ScannedTable::Table { headers, rows, .. } = scanned else {
-                continue;
-            };
-            let matching = headers.iter().filter(|h| h.eq_ignore_ascii_case(column));
-            match matching.count() {
-                0 => continue,
-                1 => {}
-                _ => {
-                    out.unread.insert(format!(
-                        "has a table under '{heading}' with more than one `{column}` column, \
-                         which is not read"
-                    ));
-                    continue;
+        out.unread
+            .extend(found.unread.into_iter().map(|(_, unread)| unread));
+        for (_, cell) in &found.names {
+            let reference = reference_of(cell);
+            match reference.and_then(|reference| self.resolve_cell(slot, reference)) {
+                Some(item) if self.is_kind(item, kinds) => {
+                    out.slots.insert(item);
                 }
-            }
-            for row in &rows {
-                let cell = row.cell_raw(column).unwrap_or_default();
-                if trim_marks(cell).is_empty() {
-                    continue;
-                }
-                let reference = reference_of(cell);
-                match reference.and_then(|reference| self.resolve_cell(slot, reference)) {
-                    Some(item) if self.is_kind(item, kinds) => {
-                        out.slots.insert(item);
-                    }
-                    Some(_) => {}
-                    None => {
-                        out.dangling.insert(reference.unwrap_or(cell).to_string());
-                    }
+                Some(_) => {}
+                None => {
+                    out.dangling.insert(reference.unwrap_or(cell).to_string());
                 }
             }
         }

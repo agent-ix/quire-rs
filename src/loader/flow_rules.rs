@@ -742,6 +742,8 @@ fn reserved_trace_checks(model: &TraceabilityModel) -> BTreeSet<String> {
         .chain(model.field_limits.iter().map(|entry| &entry.check))
         .chain(model.row_order.iter().map(|entry| &entry.check))
         .chain(model.link_agreement.iter().map(|entry| &entry.check))
+        .chain(model.row_names.iter().map(|entry| &entry.check))
+        .chain(model.single_owner.iter().map(|entry| &entry.check))
     {
         checks.insert(check.clone());
     }

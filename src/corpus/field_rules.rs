@@ -1,7 +1,8 @@
-//! Carried fields and field-value rules (FR-090, FR-091, FR-107, FR-108, FR-109).
+//! Carried fields and field-value rules (FR-090, FR-091, FR-107 to FR-111).
 //!
-//! Seven declarations, all module data; the limits, row orders and link agreements
-//! are evaluated in [`limits`], [`row_order`] and [`agreement`]. This file holds no archetype, field,
+//! Nine declarations, all module data; the limits, row orders, link agreements and
+//! rules over listed names are evaluated in [`limits`], [`row_order`],
+//! [`agreement`] and [`names`]. This file holds no archetype, field,
 //! verb, rank or value: each is read from the declaring module's manifest, and
 //! the rank order of a value is the position in an `enum` of a frontmatter
 //! schema (as FR-059 reads a vocabulary). It reports; it never assigns, fills
@@ -9,6 +10,7 @@
 
 mod agreement;
 mod limits;
+mod names;
 mod row_order;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,9 +111,10 @@ struct Run<'a> {
     found: Vec<Found>,
 }
 
-/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109
+/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109, FR-110, FR-111
 /// Check the declared carried fields, field consistency, required fields,
-/// vocabulary rules, field limits, row orders and link agreements.
+/// vocabulary rules, field limits, row orders, link agreements, row names and
+/// single owners.
 ///
 /// A no-op when the module declares none of them (FR-091-AC-6), so a module
 /// that has not adopted them sees byte-identical output. Every finding is
@@ -133,6 +136,8 @@ pub(crate) fn validate_field_rules(
         && model.field_limits.is_empty()
         && model.row_order.is_empty()
         && model.link_agreement.is_empty()
+        && model.row_names.is_empty()
+        && model.single_owner.is_empty()
     {
         return;
     }
@@ -174,6 +179,16 @@ pub(crate) fn validate_field_rules(
     for rule in &model.link_agreement {
         run.check_agreement_is_live(rule);
         run.link_agreement(rule);
+    }
+    for rule in &model.row_names {
+        let problems = run.undeclared(&rule.from);
+        run.report_problems("row_names", &rule.name, problems);
+        run.row_names(rule);
+    }
+    for rule in &model.single_owner {
+        let problems = run.undeclared(rule.from.iter().chain(&rule.link.to));
+        run.report_problems("single_owner", &rule.name, problems);
+        run.single_owner(rule);
     }
 
     run.found.sort();

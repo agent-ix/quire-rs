@@ -24,13 +24,14 @@ mod endpoint_tests;
 mod field_limits;
 mod field_rules;
 mod flow_rules;
+mod names;
 mod prune;
 
 pub(crate) use endpoint_tests::{first_exclusion, parse_instant, Instant};
 pub use endpoint_tests::{DateError, EndpointCheck, EndpointTest, EvaluationDate, Exclusion};
 pub use field_limits::{
-    AddedAmount, Concerns, DurationUnit, FieldLimit, FieldPath, ItemTable, Limit, LinkAgreement,
-    RecordLink, RowOrder,
+    AddedAmount, AgreementRule, Concerns, DurationUnit, FieldLimit, FieldPath, ItemTable, Limit,
+    LinkAgreement, RecordLink, RowOrder,
 };
 pub use field_rules::{
     CarriedField, ConsistencyRule, FieldConsistency, HopDirection, OrderFrom, RequiredField,
@@ -40,6 +41,7 @@ pub use flow_rules::{
     FlowAddRemediation, FlowCondition, FlowConditionTest, FlowRemediation, FlowRemoveRemediation,
     FlowRule, FlowSetRemediation, FlowStep,
 };
+pub use names::{NamePlace, RowNames, SingleOwner};
 pub use prune::{
     DeclarationFailure, DeclarationKind, DroppedDeclarationRef, DroppedDeclarations,
     RequiredRelationDropCause,
@@ -519,9 +521,15 @@ pub struct TraceabilityModel {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_order: Vec<RowOrder>,
     /// Linked records that must concern the subject of the record linking to
-    /// them (FR-109).
+    /// them, or must not (FR-109).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub link_agreement: Vec<LinkAgreement>,
+    /// Names that must be rows of a table in the same document (FR-110).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_names: Vec<RowNames>,
+    /// Values that the linked records of one document only may list (FR-111).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub single_owner: Vec<SingleOwner>,
     /// Generic rules evaluated over authored fields and resolved relations (FR-096).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_rules: Vec<FlowRule>,
@@ -547,7 +555,7 @@ pub struct TraceabilityModel {
 
 /// The keys a `traceability:` section may hold. A key outside this set is a
 /// manifest written for a newer engine.
-pub(crate) const SECTION_KEYS: [&str; 25] = [
+pub(crate) const SECTION_KEYS: [&str; 27] = [
     "exclude",
     "source_exclude",
     "trace_targets",
@@ -569,6 +577,8 @@ pub(crate) const SECTION_KEYS: [&str; 25] = [
     "field_limits",
     "row_order",
     "link_agreement",
+    "row_names",
+    "single_owner",
     "flow_rules",
     "path_policies",
     "path_families",
@@ -677,6 +687,11 @@ pub struct RequiredRelation {
     /// deserialized, so a malformed one never reaches the check.
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
     pub selector: Option<WhereSelector>,
+    /// Optional `unless: {field, values}` exempting the `from` documents whose
+    /// top-level frontmatter `field` holds one of `values` (FR-058-AC-57..59).
+    /// A document without the field stays obliged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unless: Option<WhereSelector>,
     /// Optional `to_where: {field, values}` narrowing which documents at the
     /// far end of an edge satisfy the relation to those whose top-level
     /// frontmatter `field` holds one of `values` (FR-058-AC-49..50).
@@ -719,6 +734,9 @@ struct RawRequiredRelation {
     /// `where: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, rename = "where", deserialize_with = "deserialize_present")]
     selector: Option<serde_json::Value>,
+    /// `unless: null` stays `Some(Null)` so it is rejected, not read as absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    unless: Option<serde_json::Value>,
     /// `to_where: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, rename = "to_where", deserialize_with = "deserialize_present")]
     to_selector: Option<serde_json::Value>,
@@ -741,6 +759,11 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             .selector
             .as_ref()
             .map(|value| WhereSelector::parse("required_relations", &raw.name, value))
+            .transpose()?;
+        let unless = raw
+            .unless
+            .as_ref()
+            .map(|value| WhereSelector::parse_key("required_relations", &raw.name, "unless", value))
             .transpose()?;
         let to_selector = raw
             .to_selector
@@ -776,6 +799,7 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             check: raw.check,
             exclude: raw.exclude,
             selector,
+            unless,
             to_selector,
             to_require,
             when_any,
@@ -941,7 +965,7 @@ where
     serde_json::Value::deserialize(d).map(Some)
 }
 
-/// A validated `where` selector (FR-058).
+/// A validated `where`, `unless` or `to_where` selector (FR-058).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WhereSelector {
     field: String,
@@ -974,7 +998,7 @@ impl WhereSelector {
         Self::parse_key(section, relation, "where", raw)
     }
 
-    /// [`Self::parse`] for a selector authored under `key` (`where` or `to_where`).
+    /// [`Self::parse`] for a selector authored under `key` (`where`, `unless` or `to_where`).
     fn parse_key(
         section: &str,
         relation: &str,
@@ -2029,6 +2053,8 @@ impl TraceabilityModel {
             && self.field_limits.is_empty()
             && self.row_order.is_empty()
             && self.link_agreement.is_empty()
+            && self.row_names.is_empty()
+            && self.single_owner.is_empty()
             && self.flow_rules.is_empty()
             && self.path_policies.is_empty()
             && self.path_families.is_empty()
