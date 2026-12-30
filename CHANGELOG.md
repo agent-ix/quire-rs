@@ -27,8 +27,14 @@ bumps; once 1.0 ships, semver is strict.
 - A finding of a check that compares records names one that states no `id` by its uuid or its path, not as `''`.
 - A `row_order` or `lists` cell with two links and no space between them, `[A](#a),[B](#b)`, is reported as naming no loaded document. It was read as its first link.
 - `TraceabilityModel` has the new fields `row_names` and `single_owner`, `RequiredRelation` has `unless` and `every`, `LinkAgreement` has `rule`, and `DeclarationKind` has the variants `RowNames` and `SingleOwner`. `LinkAgreement::link` is now a `Vec<RecordLink>`. A struct literal or an exhaustive match must add them.
-- Two proposed records, FRR-005 and FRR-006, rate the process risk of FR-105 to FR-111. No person has reviewed them.
+- Two proposed records, FRR-005 and FRR-006, rate the process risk of FR-105 to FR-112. No person has reviewed them.
 - An engine before this version refuses a manifest that uses any of these keys. So upgrade the engine before the modules that use them.
+
+### Flow rules that read the label of a field, and records that describe one (PLAT-3330)
+
+- A flow rule's `path` can have three steps. So a rule can follow a connection to the record it carries, and from there to the label of one of the record's fields (FR-096-AC-6, FR-096-AC-33).
+- A module can declare `traceability.described_fields`: a record that describes a field of another record must link to the same records of the declared archetypes as the field's link column (FR-112).
+- `TraceabilityModel` has the new field `described_fields`, and `DeclarationKind` the variant `DescribedField`. An engine before this version refuses a manifest with this key or with a path of three steps.
 
 ### Crosswalk sets
 

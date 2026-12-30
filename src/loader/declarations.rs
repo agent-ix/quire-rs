@@ -303,6 +303,13 @@ fn cross_module_conflicts(modules: &[LoadedModule]) -> Vec<Drop> {
         |model| &model.single_owner,
         |rule| rule.name.as_str(),
     );
+    differing_bodies(
+        modules,
+        &mut drops,
+        DeclarationKind::DescribedField,
+        |model| &model.described_fields,
+        |rule| rule.name.as_str(),
+    );
     for (name, entries) in carried {
         if entries.iter().any(|(_, key)| *key != entries[0].1) {
             let declaring = entries.iter().map(|(index, _)| *index).collect();

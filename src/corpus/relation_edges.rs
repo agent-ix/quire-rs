@@ -49,7 +49,8 @@ fn reads_edges(model: &TraceabilityModel) -> bool {
         && model.field_limits.is_empty()
         && model.row_order.is_empty()
         && model.link_agreement.is_empty()
-        && model.single_owner.is_empty())
+        && model.single_owner.is_empty()
+        && model.described_fields.is_empty())
 }
 
 /// The `object` type `doc` states.
@@ -151,10 +152,10 @@ fn stated_edge(
 
 /// The edges the corpus states in the link columns of typed `## Properties`
 /// tables (FR-075 CR-002): one for each item of a cell, from the document that
-/// holds the field. Whether a cell is well formed is document validation's
-/// concern.
+/// holds the field, with the name of the field. Whether a cell is well formed is
+/// document validation's concern.
 #[implements("FR-058-AC-56", "FR-096-AC-30")]
-fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
+fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<(String, Edge)> {
     // The vocabulary of each object type whose module declares the mapping.
     let mut vocabularies: BTreeMap<&str, Option<RelationVocabulary>> = BTreeMap::new();
     let mut edges = Vec::new();
@@ -174,11 +175,10 @@ fn field_link_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
         };
         if doc.raw().contains(PROPERTIES_SECTION) {
             let links = stated_links(doc.raw(), vocabulary);
-            edges.extend(
-                links
-                    .iter()
-                    .map(|(verb, item)| stated_edge(spec, slot, doc, verb, item)),
-            );
+            edges.extend(links.into_iter().map(|link| {
+                let edge = stated_edge(spec, slot, doc, &link.verb, &link.item);
+                (link.field, edge)
+            }));
         }
     }
     edges
@@ -602,6 +602,11 @@ pub(crate) struct RelationContext {
     agreement_links: BTreeMap<String, AgreementLinks>,
     /// The `link` of each `single_owner` entry (FR-111).
     owner_links: BTreeMap<String, RelationEdges>,
+    /// The links of each `described_fields` entry (FR-112).
+    description_links: BTreeMap<String, DescriptionLinks>,
+    /// What the fields of each document link to, by its slot: the name of a
+    /// field with one edge of a link column.
+    field_links: BTreeMap<usize, Vec<(String, Edge)>>,
     /// The findings of each `single_owner` entry over the whole corpus, which
     /// are the same in every view. The validation of a corpus fills them in.
     pub(crate) owner_findings: BTreeMap<String, OwnerFindings>,
@@ -629,6 +634,16 @@ pub(crate) struct AgreementLinks {
     pub(crate) reaches: Option<RelationEdges>,
 }
 
+/// The edges a `described_fields` entry reads.
+#[derive(Debug)]
+pub(crate) struct DescriptionLinks {
+    /// One for each step of `link`.
+    pub(crate) link: Vec<RelationEdges>,
+    /// The edges that the describing records state of themselves, without
+    /// those of their own fields.
+    pub(crate) own: RelationEdges,
+}
+
 /// The target and the message of each finding of a `single_owner` entry, by the
 /// slot of the owner that reports it.
 pub(crate) type OwnerFindings = BTreeMap<usize, Vec<(String, String)>>;
@@ -641,9 +656,19 @@ impl RelationContext {
         let relates = model.is_some_and(reads_edges);
         let flows = model.is_some_and(|model| !model.flow_rules.is_empty());
         let mut rows = Vec::new();
+        // How many of `rows` a document states of itself, not of its fields.
+        let mut stated = 0;
+        let mut field_links: BTreeMap<usize, Vec<(String, Edge)>> = BTreeMap::new();
         if relates || flows {
             rows.extend(row_edges(spec, registry));
-            rows.extend(field_link_edges(spec, registry));
+            stated = rows.len();
+            for (field, edge) in field_link_edges(spec, registry) {
+                if model.is_some_and(|model| !model.described_fields.is_empty()) {
+                    let links = field_links.entry(edge.source_slot).or_default();
+                    links.push((field, edge.clone()));
+                }
+                rows.push(edge);
+            }
         }
         let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &rows);
         let authored = Authored { spec, rows: &rows };
@@ -682,6 +707,21 @@ impl RelationContext {
             .unwrap_or_default();
         let linked =
             |edges: &[String]| RelationEdges::over_verbs(authored, registry, &criteria, edges);
+        let of_itself = Authored {
+            spec,
+            rows: &rows[..stated],
+        };
+        let description_links = model
+            .into_iter()
+            .flat_map(|model| &model.described_fields)
+            .map(|rule| {
+                let links = DescriptionLinks {
+                    link: rule.link.iter().map(|step| linked(&step.edges)).collect(),
+                    own: RelationEdges::over_verbs(of_itself, registry, &criteria, &rule.edges),
+                };
+                (rule.name.clone(), links)
+            })
+            .collect();
         let (limit_links, order_links, agreement_links, owner_links) = registry
             .traceability()
             .map(|model| {
@@ -724,6 +764,8 @@ impl RelationContext {
             order_links,
             agreement_links,
             owner_links,
+            description_links,
+            field_links,
             owner_findings: BTreeMap::new(),
             roots: roots.iter().map(|root| root.to_path_buf()).collect(),
             rows,
@@ -754,6 +796,24 @@ impl RelationContext {
     /// The edges of the `link` of the `single_owner` entry `name`.
     pub(crate) fn owner_link(&self, name: &str) -> Option<&RelationEdges> {
         self.owner_links.get(name)
+    }
+
+    /// The links of the `described_fields` entry `name`.
+    pub(crate) fn description_links(&self, name: &str) -> Option<&DescriptionLinks> {
+        self.description_links.get(name)
+    }
+
+    /// The link-column edges of the field `field` of the document at `slot`.
+    pub(crate) fn links_of_field<'a>(
+        &'a self,
+        slot: usize,
+        field: &'a str,
+    ) -> impl Iterator<Item = &'a Edge> {
+        let links = self.field_links.get(&slot).map_or(&[][..], Vec::as_slice);
+        links
+            .iter()
+            .filter(move |(name, _)| name == field)
+            .map(|(_, edge)| edge)
     }
 
     /// The repository root of `member`; a member without one has the first.

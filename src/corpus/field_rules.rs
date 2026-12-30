@@ -1,14 +1,15 @@
-//! Carried fields and field-value rules (FR-090, FR-091, FR-107 to FR-111).
+//! Carried fields and field-value rules (FR-090, FR-091, FR-107 to FR-112).
 //!
-//! Nine declarations, all module data; the limits, row orders, link agreements and
-//! rules over listed names are evaluated in [`limits`], [`row_order`],
-//! [`agreement`] and [`names`]. This file holds no archetype, field,
+//! Ten declarations, all module data; the limits, row orders, link agreements,
+//! rules over listed names and described fields are evaluated in [`limits`],
+//! [`row_order`], [`agreement`], [`names`] and [`described`]. This file holds no archetype, field,
 //! verb, rank or value: each is read from the declaring module's manifest, and
 //! the rank order of a value is the position in an `enum` of a frontmatter
 //! schema (as FR-059 reads a vocabulary). It reports; it never assigns, fills
 //! in, suggests or writes a value.
 
 mod agreement;
+mod described;
 mod limits;
 mod names;
 mod row_order;
@@ -112,10 +113,10 @@ struct Run<'a> {
     found: Vec<Found>,
 }
 
-/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109, FR-110, FR-111
+/// Implements: FR-090, FR-091, FR-107, FR-108, FR-109, FR-110, FR-111, FR-112
 /// Check the declared carried fields, field consistency, required fields,
-/// vocabulary rules, field limits, row orders, link agreements, row names and
-/// single owners.
+/// vocabulary rules, field limits, row orders, link agreements, row names,
+/// single owners and described fields.
 ///
 /// A no-op when the module declares none of them (FR-091-AC-6), so a module
 /// that has not adopted them sees byte-identical output. Every finding is
@@ -139,6 +140,7 @@ pub(crate) fn validate_field_rules(
         && model.link_agreement.is_empty()
         && model.row_names.is_empty()
         && model.single_owner.is_empty()
+        && model.described_fields.is_empty()
     {
         return;
     }
@@ -182,6 +184,10 @@ pub(crate) fn validate_field_rules(
         let problems = run.undeclared(rule.from.iter().chain(&rule.link.to));
         run.report_problems("single_owner", &rule.name, problems);
         run.single_owner(rule);
+    }
+    for rule in &model.described_fields {
+        run.check_description_is_live(rule);
+        run.described_field(rule);
     }
 
     run.found.sort();

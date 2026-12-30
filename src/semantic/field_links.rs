@@ -65,11 +65,21 @@ pub(crate) fn cell_items(cell: &str) -> impl Iterator<Item = &str> {
     cell.split(',').filter(move |_| listed).map(strip_ticks)
 }
 
-/// Every item the link columns of `raw` state, with its column's verb, in row
-/// and column order. Read from the one table [`super::extract_fields`] reads:
-/// a table under another heading, or one of two, states nothing.
+/// One item of a link column.
+pub(crate) struct StatedLink {
+    /// The name in the row's `Field` cell.
+    pub(crate) field: String,
+    /// The verb of the column.
+    pub(crate) verb: String,
+    /// The item as authored.
+    pub(crate) item: String,
+}
+
+/// Every item the link columns of `raw` state, in row and column order. Read
+/// from the one table [`super::extract_fields`] reads: a table under another
+/// heading, or one of two, states nothing.
 #[implements("FR-058-AC-56", "FR-096-AC-30")]
-pub(crate) fn stated_links(raw: &str, vocabulary: &RelationVocabulary) -> Vec<(String, String)> {
+pub(crate) fn stated_links(raw: &str, vocabulary: &RelationVocabulary) -> Vec<StatedLink> {
     let lines = lines(raw);
     let sections = level2_sections(&lines, PROPERTIES_SECTION);
     let [(start, end)] = sections[..] else {
@@ -95,7 +105,11 @@ pub(crate) fn stated_links(raw: &str, vocabulary: &RelationVocabulary) -> Vec<(S
         for (index, verb) in &columns {
             let cell = cells.get(*index).map_or("", String::as_str);
             let items = cell_items(cell).filter(|item| !item.is_empty());
-            links.extend(items.map(|item| (verb.clone(), item.to_string())));
+            links.extend(items.map(|item| StatedLink {
+                field: strip_ticks(cells.first().map_or("", String::as_str)).to_string(),
+                verb: verb.clone(),
+                item: item.to_string(),
+            }));
         }
     }
     links

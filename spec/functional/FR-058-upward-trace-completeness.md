@@ -88,8 +88,8 @@ the same link in frontmatter. A declaration that read frontmatter alone would re
 having no link, or find nothing to check. So every declaration that names verbs SHALL read both forms as
 one set of edges: `required_relations` with its `when_any`, `acyclic_edges`, the hops of
 [FR-091](./FR-091-ordered-field-consistency.md) and the links of [FR-107](./FR-107-field-limits.md),
-[FR-108](./FR-108-row-order.md), [FR-109](./FR-109-link-agreement.md) and
-[FR-111](./FR-111-single-owner.md). The
+[FR-108](./FR-108-row-order.md), [FR-109](./FR-109-link-agreement.md),
+[FR-111](./FR-111-single-owner.md) and [FR-112](./FR-112-described-fields.md). The
 [FR-084](./FR-084-two-way-relation-coverage-report.md) report and the FR-068 assurance availability read
 the same set.
 

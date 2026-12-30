@@ -424,7 +424,9 @@ fn is_same(rule: &AgreementRule) -> bool {
 
 /// One link, or a sequence of them. Read by hand so that a key the engine does
 /// not know is named, which an untagged enum would hide.
-fn deserialize_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<RecordLink>, D::Error> {
+pub(super) fn deserialize_steps<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<RecordLink>, D::Error> {
     struct Steps;
 
     impl<'de> serde::de::Visitor<'de> for Steps {
@@ -454,7 +456,10 @@ fn deserialize_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Recor
 }
 
 /// One step serializes as the link it is, several as a list.
-fn serialize_steps<S: serde::Serializer>(steps: &[RecordLink], s: S) -> Result<S::Ok, S::Error> {
+pub(super) fn serialize_steps<S: serde::Serializer>(
+    steps: &[RecordLink],
+    s: S,
+) -> Result<S::Ok, S::Error> {
     match steps {
         [one] => one.serialize(s),
         many => s.collect_seq(many),
