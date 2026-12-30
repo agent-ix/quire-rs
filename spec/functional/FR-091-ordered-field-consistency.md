@@ -73,7 +73,8 @@ Every hop is read as [FR-058](./FR-058-upward-trace-completeness.md) relation ma
 declared counterpart label from the opposite end is read as the listed verb (CR-416, quire-rs#668), a pair authored both ways
 counts once, and the edge set itself is unchanged. A dangling edge, or an edge whose far end is outside the hop's archetypes, joins
 nothing and the pair is not compared. A far end held in another corpus member resolves as [FR-085](./FR-085-cross-repository-edge-resolution.md)
-resolves it; one in a member that is not loaded is dangling and not compared. Several routes between the same two documents
+resolves it; one in a member that is not loaded is dangling and not compared. The model-level `exclude` is matched against the path
+of a `from` document below the root of its own member. Several routes between the same two documents
 yield one pair and one finding.
 
 ### `required_fields`
@@ -156,6 +157,7 @@ documents are read.
 | FR-091-AC-17 | With the `vocabulary` entry above, a `part` stating `class-9` or `Class-1` yields one `trace:undeclared-class-value` finding naming the part, the field and the value; one stating a value in `carried_vocabulary` yields none; one stating nothing yields none. | Test |
 | FR-091-AC-18 | A `vocabulary` entry whose `carried` name has no `carried_vocabulary` entry reports `trace:undeclared-relation-vocabulary` naming the entry and produces no value finding; the same finding set results whichever module loads first. | Test |
 | FR-091-AC-19 | A `required_fields` entry with a `where` reports `trace:undeclared-relation-vocabulary` naming the entry when the `where` `field` is neither a property of the `from` archetypes' frontmatter schemas nor carried by any `from` document, or when a `values` entry is outside that field's schema `enum` and held by no `from` document, both compared after trimming and ASCII case folding; a `where` that is live by either route yields no such finding. | Test |
+| FR-091-AC-20 | With a model-level `exclude` that matches the archive of a member, a requirement there that reaches a part of another member is not compared, and the value of that part outside the `enum` is not reported for it; the same requirement outside the archive is compared. | Test |
 
 ## Constraints
 

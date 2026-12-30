@@ -50,9 +50,11 @@ module's declared `traceability.required_relations`, each entry naming:
 | `check` | The `<check>` half of the `trace:<check>` severity key ([FR-057](./FR-057-corpus-check-severity.md)) |
 | `exclude` | Scope-relative globs exempt from this relation |
 | `where` | Optional. Narrows the obligation to `from` documents whose frontmatter `field` holds one of the declared `values` |
+| `unless` | Optional. Exempts the `from` documents whose frontmatter `field` holds one of the declared `values` |
 | `when_any` | Optional. Narrows the obligation to `from` documents that have an edge matching at least one declared condition: `verb`, `direction`, and `other` kinds |
 | `to_where` | Optional. Narrows which documents at the other end satisfy the relation to those whose frontmatter `field` holds one of the declared `values` |
 | `to_require` | Optional. Endpoint tests every counterpart must pass to satisfy the relation: `none_of` a value, or `in_effect` on the evaluation date ([FR-105](./FR-105-linked-record-conditions.md)) |
+| `every` | Optional, `true` or `false` (the default). `true`: each linked document of a `to` kind must pass `to_where` and `to_require`, not only one |
 | `record_keys` | Optional. A non-empty list of record key names the two-way report ([FR-084](./FR-084-two-way-relation-coverage-report.md)) carries from each document's composed record; absent means no record is carried |
 
 A rule that must combine several far-end conditions is not a `required_relations` entry; it is a `flow_rules`
@@ -86,7 +88,8 @@ the same link in frontmatter. A declaration that read frontmatter alone would re
 having no link, or find nothing to check. So every declaration that names verbs SHALL read both forms as
 one set of edges: `required_relations` with its `when_any`, `acyclic_edges`, the hops of
 [FR-091](./FR-091-ordered-field-consistency.md) and the links of [FR-107](./FR-107-field-limits.md),
-[FR-108](./FR-108-row-order.md) and [FR-109](./FR-109-link-agreement.md). The
+[FR-108](./FR-108-row-order.md), [FR-109](./FR-109-link-agreement.md) and
+[FR-111](./FR-111-single-owner.md). The
 [FR-084](./FR-084-two-way-relation-coverage-report.md) report and the FR-068 assurance availability read
 the same set.
 
@@ -107,8 +110,8 @@ set (PLAT-3330).
   of text has cut off from its table is read under that table's columns.
 - One link stated in both forms is one edge.
 
-The corpus edge set of [FR-026](./FR-026-intra-spec-reference-resolution.md) and the facts of
-`flow_rules` ([FR-096](./FR-096-flow-rules.md)) are unchanged and hold no row.
+`flow_rules` ([FR-096](./FR-096-flow-rules.md)) read the same rows and link columns. The corpus edge set
+of [FR-026](./FR-026-intra-spec-reference-resolution.md) is unchanged and holds no row.
 
 ### Narrowing the obligation by a field value
 
@@ -168,6 +171,38 @@ dead-vocabulary rule below is unchanged, and still tests `from` alone.
 the declaration, and the selector: the field, and the value the document holds as authored. A
 reader sees that an NFR is reported *because* it is classified `security`, rather than being
 handed a bare "has no edge" for a document that looks unrelated to the rule.
+
+### Exempting by a field value
+
+`where` obliges only the documents that hold a value, so a document that states nothing escapes. Some
+obligations hold for a whole kind except one stated case: every device needs a passed trial, but a
+device that is still planned does not. An optional `unless` on a relation says so:
+
+```yaml
+required_relations:
+  - name: device-has-trial
+    from: device
+    unless: { field: lifecycle, values: [planned] }
+    edges: [tries]
+    to: [trial]
+    direction: incoming
+    check: untried-device
+```
+
+`unless` has the shape of `where` and is validated and compared by the same rules. A `from` document is
+**exempt**, and yields no finding of the relation, when its `field` is a string equal to one of
+`values`. Any other document stays obliged, one whose `field` is absent, null, empty or not a string
+included.
+
+`unless` narrows only the obliged side, as `where` does. The order of selection is `from` kind, then
+`where`, then `unless`, then `when_any`, then `exclude`, and one relation may declare them all. The
+FR-084 report and the FR-068 assurance projection leave out the same documents as the finding. A
+`field` or a `values` entry that nothing has reports under `trace:undeclared-relation-vocabulary` by the
+rule for `where` above. A finding from a relation with `unless` names the `unless` field and values and
+the document's own value (`absent` when it has none), so a misspelt value is seen beside the finding it
+causes. A malformed `unless` drops its relation alone, naming the relation and `unless`. So does one that,
+for the same `field` as `where`, holds each of the values of `where`: every selected document would be
+exempt, and the relation would oblige none.
 
 ### Selecting record keys to carry (PLAT-1441)
 
@@ -284,7 +319,7 @@ finding of any kind. The engine holds no verb, direction or kind of its own: the
 three.
 
 `when_any` composes with `where` and `exclude` by intersection. The order of selection is `from`
-kind, then `where`, then `when_any`, then `exclude`. It narrows only the obliged side, as `where`
+kind, then `where`, then `unless`, then `when_any`, then `exclude`. It narrows only the obliged side, as `where`
 does; `edges`, `to` and `direction` govern the satisfying edge alone, so an edge that puts a
 document in scope is not thereby counted as satisfying the relation. A relation without `when_any`
 selects exactly the documents it selected before. A relation naming an `other` kind that no module
@@ -317,6 +352,57 @@ unchanged, and a relation without `to_where` is unchanged. A malformed `to_where
 load naming the relation and `to_where`, and drops that relation only.
 
 A finding from a relation with `to_where` names the `to_where` field and values and each counterpart of an accepted kind that it rejected, with the counterpart's value as authored (`absent` when it has none), so an unmet estimate phase is not read as a missing edge. The FR-084 report row and the FR-068 assurance projection use the same selection as the finding. With `to: []` a dangling edge never satisfies a relation that has `to_where`, so the report does not list it as a link.
+
+### Asking it of every linked record
+
+A relation is satisfied by one edge, so a document that links to one record that passes `to_where` and to
+one that does not is not reported. Some rules hold for each link: a trial may name several devices, and
+each must be one that is in use. `every: true` asks that:
+
+```yaml
+required_relations:
+  - name: trial-names-devices-in-use
+    from: trial
+    when_any:                    # optional: only a trial that names a device
+      - { verb: tries, direction: outgoing, other: [device] }
+    edges: [tries]
+    to: [device]
+    to_where: { field: lifecycle, values: [installed, on_loan] }
+    every: true
+    direction: outgoing
+    check: trial-of-idle-device
+```
+
+Under `every: true` the records that **count** are the loaded documents at the other end of an edge of the
+relation whose archetype is in `to`; with `to: []` each loaded document counts. The relation is satisfied
+when at least one record counts and each that counts passes `to_where` and every `to_require` test.
+
+- **A record that counts and fails** is one finding on the `from` document. It names that document, the
+  record, the verb, the field, and the value the record holds as authored (`absent` when it has none), or
+  the reason `to_require` gives. A record linked by several edges is one finding. When there is such a
+  finding, the document is not also reported as having no edge.
+- **A document for which no record counts** is reported once, as without `every`, when the relation
+  obliges it. A relation for documents that name a record at all has a `when_any` condition for the edge,
+  as above. A relation without one asks for at least one record too. A condition reads the verb as
+  authored, so where the record may state the declared inverse label instead, `when_any` holds a second
+  condition for it.
+- **A record of another archetype** does not count, so it needs no `field`, and the edge to it yields no
+  `trace:target-kind-mismatch` from this relation. A trial that names a device and a site is held to the
+  device alone. A relation without `every` over the same verb still reports the mismatch.
+- **A record that is not loaded** does not count, because its archetype is not known. The reference is
+  reported where a dangling reference is.
+
+One relation thus says what otherwise takes two: a relation with `to: []`, so that a link to another
+archetype is no mismatch, and a second one read from the device back to the trials that name it.
+
+`every` changes neither the obliged documents nor the edges that are read. The
+[FR-084](./FR-084-two-way-relation-coverage-report.md) row is `covered`, and the FR-068 availability
+`Available`, exactly when the relation has no finding for the document. The row lists each record that
+passes in `linked`, each that fails in `to_rejected`, and no `kind_mismatch`.
+
+`every: false` is the same as no `every`. Module load drops the relation, naming it and `every`, when the
+value is not `true` or `false`, and when `every: true` stands with neither `to_where` nor `to_require`:
+each record would pass, so the key would ask nothing.
 
 ### Severity
 
@@ -521,6 +607,18 @@ case that needs no help.
 | FR-058-AC-54 | A document whose only link is a `## Relationships` row satisfies a `required_relations` entry over the row's verb, under `outgoing` for the row's document and under `incoming` for its target, in one repository and through two; without the row, or with its target not loaded, it is reported. The FR-084 row is `covered` and the FR-068 availability `Available` exactly when there is no finding. A row over the verb of a `when_any` condition puts its document in scope. | Test |
 | FR-058-AC-55 | A hop or link of `field_consistency`, `field_limits`, `row_order` and `link_agreement` authored as a row is followed as one in frontmatter is, a row whose target is not loaded is reported where a dangling edge is, and a link stated in both forms yields one finding. The same table in a document of a module without the `relationships` mapping states no edge. | Test |
 | FR-058-AC-56 | (PLAT-3330) An item of a link column of the typed `## Properties` table ([FR-075](./FR-075-model-feature-extraction.md), CR-002) is followed as a `## Relationships` row is: it satisfies a `required_relations` entry over its verb from either end, and an item whose target is not loaded satisfies nothing. The same table in a document of a module without the `field-links` mapping, a column whose verb the type does not allow, and a table under a heading other than `## Properties` state no edge. | Test |
+| FR-058-AC-57 | A relation with `unless: {field: F, values: [V]}` does not report a `from` document whose `F` is `V` after trimming and ASCII case folding, with or without the edge; it reports one without the edge whose `F` is absent, null, empty, a list holding `V`, a non-string or another string. | Test |
+| FR-058-AC-58 | `unless` composes with `where`, `when_any` and `exclude`: a document that `where` selects and `unless` exempts is not reported. The FR-084 report has no row and the FR-068 projection no subject for an exempt document. | Test |
+| FR-058-AC-59 | A relation whose `unless` field is neither a property of the `from` archetype's frontmatter schema nor carried by any `from` document, or whose `unless` value is outside the field's schema `enum` and held by no `from` document, reports `trace:undeclared-relation-vocabulary` naming the relation, `unless` and the entry. | Test |
+| FR-058-AC-60 | Module load rejects an `unless` that is null, is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `unless`, and drops that relation only. | Test |
+| FR-058-AC-61 | A finding from a relation with `unless` names the `unless` field, its values and the document's value as authored, or `absent`; a finding from a relation without it is unchanged. | Test |
+| FR-058-AC-62 | Module load drops a relation, naming it and `unless`, when `where` and `unless` name one field and each value of `where` equals one of `unless` after trimming and ASCII case folding; a relation whose `unless` leaves a value of `where`, or names another field, is kept. | Test |
+| FR-058-AC-63 | With `every: true`, a trial that names two devices, one whose `to_where` field holds a listed value and one whose field does not, yields exactly one finding, naming the trial, the second device, the field and its value as authored; two that fail yield one finding each, and one without the field is named with `absent`; a trial whose devices all pass yields none. Without `every`, or with `every: false`, the first trial yields none. | Test |
+| FR-058-AC-64 | With `every: true`, a trial that names a passing device and a record of an archetype outside `to` that has no such field yields no `trace:<check>` finding and no `trace:target-kind-mismatch`; the same relation without `every` yields the mismatch. | Test |
+| FR-058-AC-65 | With `every: true`, a trial that names no device, one that names only records outside `to`, and one that names only a device that is not loaded each yield one finding, that of a missing edge; with a `when_any` condition for the edge none of them does, and a second condition for the inverse label puts a trial that only a device names in scope. A trial that names a passing device and one that is not loaded yields none. | Test |
+| FR-058-AC-66 | With `every: true`, a device linked by two verbs, or by frontmatter and by a row, yields one finding; the records are the same under `incoming`, under `either` and through the declared inverse label; a record that a `to_require` test excludes yields a finding with the field and the reason; a record of another loaded member is named by its repository; a finding keeps the text of `where` and `unless`. | Test |
+| FR-058-AC-67 | Module load drops a relation, naming it and `every`, when `every` is null, a string, a number or a list, and when `every: true` stands with neither `to_where` nor `to_require`; the other relations load. `every: true` with either one loads. | Test |
+| FR-058-AC-68 | For a relation with `every: true`, the FR-084 row of a document with a passing and a failing record is `uncovered`, lists the first in `linked`, the second in `to_rejected` and a record outside `to` nowhere, and the FR-068 availability is `Missing`; for a document whose records all pass they are `covered` and `Available`. | Test |
 
 ## Constraints
 
@@ -528,7 +626,7 @@ case that needs no help.
 |----|-----------|------|------------|
 | FR-058-CON-1 | Every field of `TraceabilityModel` SHALL survive both `is_empty` and the cross-module merge. Neither is an exhaustive `match`, so a field added to the struct and to nothing else compiles and is silently dropped — which is exactly what happened while building this FR, twice in one change. | Design | Test |
 | FR-058-CON-2 | The engine SHALL contain no archetype name, verb, or direction belonging to any particular traceability chain. A second chain is a manifest entry, never a second check. | Design | Inspection |
-| FR-058-CON-3 | The engine SHALL contain no frontmatter field name and no field value for `where`. The manifest declares both, and the engine holds no enumeration of permitted values: any vocabulary it checks `values` against comes from the `from` archetype's frontmatter schema. | Design | Inspection |
+| FR-058-CON-3 | The engine SHALL contain no frontmatter field name and no field value for `where`, `unless` or `to_where`. The manifest declares both, and the engine holds no enumeration of permitted values: any vocabulary it checks `values` against comes from the `from` archetype's frontmatter schema. | Design | Inspection |
 | FR-058-CON-4 | The engine SHALL contain no verb, direction or archetype name for `when_any`; the manifest declares all three. | Design | Inspection |
 
 ## Dependencies

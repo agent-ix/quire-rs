@@ -10,7 +10,7 @@
 //!   document of the target's member is read as an edge to that document, with
 //!   the criterion id kept on the reading (CR-417);
 //! * a `## Relationships` row is read as an edge beside the frontmatter ones
-//!   (FR-058-AC-54, AC-55), and so is an item of a link column of the typed
+//!   (FR-058-AC-54, AC-55, FR-096-AC-31), and so is an item of a link column of the typed
 //!   `## Properties` table (FR-058-AC-56).
 //!
 //! Nothing here is engine knowledge: the verbs come from the relation, the
@@ -19,7 +19,7 @@
 //! its `Dangling` classification are not touched.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 
@@ -48,7 +48,8 @@ fn reads_edges(model: &TraceabilityModel) -> bool {
         && model.field_consistency.is_empty()
         && model.field_limits.is_empty()
         && model.row_order.is_empty()
-        && model.link_agreement.is_empty())
+        && model.link_agreement.is_empty()
+        && model.single_owner.is_empty())
 }
 
 /// The `object` type `doc` states.
@@ -84,7 +85,7 @@ fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<Scanne
 /// The edges the corpus states as `## Relationships` rows. Each target is
 /// looked up as a frontmatter target is; whether the row is well formed is
 /// document validation's concern.
-#[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55")]
+#[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55", "FR-096-AC-31")]
 fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
     let section = SectionNames::from(RELATIONSHIPS_SECTION);
     let mut edges = Vec::new();
@@ -599,6 +600,13 @@ pub(crate) struct RelationContext {
     order_links: BTreeMap<String, RelationEdges>,
     /// The links of each `link_agreement` entry (FR-109).
     agreement_links: BTreeMap<String, AgreementLinks>,
+    /// The `link` of each `single_owner` entry (FR-111).
+    owner_links: BTreeMap<String, RelationEdges>,
+    /// The findings of each `single_owner` entry over the whole corpus, which
+    /// are the same in every view. The validation of a corpus fills them in.
+    pub(crate) owner_findings: BTreeMap<String, OwnerFindings>,
+    /// Each member's repository root, in member order.
+    roots: Vec<PathBuf>,
     /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
@@ -616,9 +624,14 @@ pub(crate) struct FieldHops {
 #[derive(Debug)]
 pub(crate) struct AgreementLinks {
     pub(crate) subject: RelationEdges,
-    pub(crate) link: RelationEdges,
+    /// One for each step of `link`.
+    pub(crate) link: Vec<RelationEdges>,
     pub(crate) reaches: Option<RelationEdges>,
 }
+
+/// The target and the message of each finding of a `single_owner` entry, by the
+/// slot of the owner that reports it.
+pub(crate) type OwnerFindings = BTreeMap<usize, Vec<(String, String)>>;
 
 impl RelationContext {
     /// Read every declared relation's edges. `roots` is each member's
@@ -627,18 +640,12 @@ impl RelationContext {
         let model = registry.traceability();
         let relates = model.is_some_and(reads_edges);
         let flows = model.is_some_and(|model| !model.flow_rules.is_empty());
-        let links = if relates || flows {
-            field_link_edges(spec, registry)
-        } else {
-            Vec::new()
-        };
-        let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &links);
-        let mut rows = if relates {
-            row_edges(spec, registry)
-        } else {
-            Vec::new()
-        };
-        rows.extend(links);
+        let mut rows = Vec::new();
+        if relates || flows {
+            rows.extend(row_edges(spec, registry));
+            rows.extend(field_link_edges(spec, registry));
+        }
+        let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &rows);
         let authored = Authored { spec, rows: &rows };
         let criteria = CriterionIndex::build(authored, registry, roots);
         let edges = registry
@@ -675,7 +682,7 @@ impl RelationContext {
             .unwrap_or_default();
         let linked =
             |edges: &[String]| RelationEdges::over_verbs(authored, registry, &criteria, edges);
-        let (limit_links, order_links, agreement_links) = registry
+        let (limit_links, order_links, agreement_links, owner_links) = registry
             .traceability()
             .map(|model| {
                 let limits = model.field_limits.iter().filter_map(|rule| {
@@ -688,7 +695,7 @@ impl RelationContext {
                 let agreements = model.link_agreement.iter().map(|rule| {
                     let links = AgreementLinks {
                         subject: linked(&rule.subject.edges),
-                        link: linked(&rule.link.edges),
+                        link: rule.link.iter().map(|step| linked(&step.edges)).collect(),
                         reaches: match &rule.concerns {
                             Concerns::Reaches(link) => Some(linked(&link.edges)),
                             Concerns::Lists(_) => None,
@@ -696,7 +703,16 @@ impl RelationContext {
                     };
                     (rule.name.clone(), links)
                 });
-                (limits.collect(), orders.collect(), agreements.collect())
+                let owners = model
+                    .single_owner
+                    .iter()
+                    .map(|rule| (rule.name.clone(), linked(&rule.link.edges)));
+                (
+                    limits.collect(),
+                    orders.collect(),
+                    agreements.collect(),
+                    owners.collect(),
+                )
             })
             .unwrap_or_default();
         Self {
@@ -707,6 +723,9 @@ impl RelationContext {
             limit_links,
             order_links,
             agreement_links,
+            owner_links,
+            owner_findings: BTreeMap::new(),
+            roots: roots.iter().map(|root| root.to_path_buf()).collect(),
             rows,
             evaluation_date: registry.evaluation_date(),
         }
@@ -730,6 +749,17 @@ impl RelationContext {
     /// The links of the `link_agreement` entry `name`.
     pub(crate) fn agreement_links(&self, name: &str) -> Option<&AgreementLinks> {
         self.agreement_links.get(name)
+    }
+
+    /// The edges of the `link` of the `single_owner` entry `name`.
+    pub(crate) fn owner_link(&self, name: &str) -> Option<&RelationEdges> {
+        self.owner_links.get(name)
+    }
+
+    /// The repository root of `member`; a member without one has the first.
+    pub(crate) fn root_of(&self, member: usize) -> Option<&Path> {
+        let root = self.roots.get(member).or_else(|| self.roots.first());
+        root.map(PathBuf::as_path)
     }
 
     /// The edges stated in document bodies, across the whole corpus.

@@ -56,7 +56,7 @@ must come before it. Both the listed records and the records they reach are docu
 - An item cell holds a document id, an `ix://` address, or a Markdown link to an address, an id or a
   relative `.md` path, with or without code or emphasis marks. A link's target decides, not its text. A link
   to a place in the same document (`#…`) is read as its text. A cell is one such reference and nothing
-  else: two ids, two addresses, a web address, a path or a bare `.md` file name names no loaded document.
+  else: two ids, two addresses, two links, a web address, a path or a bare `.md` file name names no loaded document.
 - A column header is read without code, emphasis or link marks.
 - A line of the section that looks like a table row but belongs to no table (after a blank line or a line
   of text, or without a header) is reported, not read, and so is a row with text in more cells than its

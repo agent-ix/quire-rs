@@ -98,8 +98,11 @@ document is the source) or `incoming` (it is the target), and `to` is a non-empt
 archetypes. An optional `require` list of endpoint tests keeps only the reached documents that pass
 them ([FR-105](./FR-105-linked-record-conditions.md)). A step follows the resolved edges of the verb from the current document to documents of
 one of the `to` archetypes. Edge resolution is that of FR-058, including declared inverses
-(FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md));
-an edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
+(FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md)).
+A link stated as a `## Relationships` row or in a link column is followed as one in frontmatter is, by the
+rules of [FR-058](./FR-058-upward-trace-completeness.md) (Edges authored as rows), and a link stated in
+several forms is one edge.
+An edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
 step starts from the documents the first step reached, and the end of the path is the set of
 documents the last step reached, each once. A path of zero steps ends at the subject itself, so a
 condition on a subject's own field is `path: []`.
@@ -223,7 +226,9 @@ remediations:
   first-step endpoint and points to the subject, so the author edits each **first-step document**,
   deleting its `edge` entries that target the subject; the subject itself is not edited. The
   remediation `description` states the edge and which document is edited. An edge starting at a
-  second step is neither the subject's nor an endpoint's edge to the subject and is never removed.
+  second step is neither the subject's nor an endpoint's edge to the subject and is never removed. An
+`edge` entry is each form that states the link: a frontmatter relationship, a `## Relationships` row, and
+an item of a link column.
 
 A rule may name only a remediation whose model change would clear **that rule's** denial; naming a
 fix that cannot is refused at load. A remediation **matches** a rule when:
@@ -341,12 +346,14 @@ other work. The CLI flag, its human rendering and exit codes belong to `quire-cl
 | FR-096-AC-22 | The engine source names no archetype, verb, field or value of a data-flow, privacy or security model. | Inspection |
 | FR-096-AC-23 | `flow_rules` is the only engine kind this requirement adds; `remediations` is a vocabulary read by it, and no check, relation or report outside this FR and FR-084's flow section reads either. | Inspection |
 | FR-096-AC-24 | A condition whose `field` is declared by no end archetype's frontmatter schema (for example `regulated_categores` for `regulated_categories`) fails module load naming the rule and the field; the correct spelling loads, and `field: id` loads. A remediation whose `field` is not declared by its archetype's schema fails load likewise. | Test |
-| FR-096-AC-25 | A rule whose `check` equals a `trace:` check the engine reports (for example `dangling-trace-reference`) or one named by a `required_relations` entry fails module load naming the rule and the check; two flow rules sharing one new `check` load, and one `--severity` entry for that key governs both. | Test |
+| FR-096-AC-25 | A rule whose `check` equals a `trace:` check the engine reports (for example `dangling-trace-reference`) or one named by a `required_relations` entry or by any other trace declaration with a `check` fails module load naming the rule and the check; two flow rules sharing one new `check` load, and one `--severity` entry for that key governs both. | Test |
 | FR-096-AC-26 | For a condition field whose schema property refers locally to a schema with an `enum`, every declared enum value is accepted in `any_of` and an out-of-enum value is refused at module load naming the rule, field, and value; the same behavior holds when the local `$ref` is on the field's array `items`. | Test |
 | FR-096-AC-27 | A missing, cyclic, or remote `$ref` encountered while resolving a flow-rule enum is not fetched or treated as an unconstrained field: module load fails closed with a diagnostic identifying the schema reference location and the flow rule and field. | Test |
 | FR-096-AC-28 | A field with an inline enum, including an inline array-item enum, continues to accept every declared `any_of` value and reject an out-of-enum value at module load; its `vocabularies` members and order remain unchanged. | Test |
 | FR-096-AC-29 | A module with an unexecutable flow rule `bad` (a `subject` naming an undeclared archetype) and a valid rule `ok`, selected beside a module declaring `required_relations`, loads the relations and `ok`, records one failure naming `bad`, and evaluates `ok`; `validate_bundle` reports `trace:declared-model-dropped` naming the rule (FR-058-AC-38, FR-058-AC-41). | Test |
 | FR-096-AC-30 | (PLAT-3330) A step follows an item of a link column of the typed `## Properties` table ([FR-075](./FR-075-model-feature-extraction.md), CR-002) as it follows a frontmatter edge of that verb, from either end: a rule over `carries` denies a subject whose only `carries` edge is such an item, and does not deny it once the item is removed. | Test |
+| FR-096-AC-31 | A step follows a `## Relationships` row of its verb as it follows a frontmatter edge, at the first and at the second step of a path, from either end, through the declared inverse label, and to a record of another loaded member; a `require` test on the step reads the record the row names. A rule denies a subject whose links are rows with the text of the denial for the same links in frontmatter, and once when a link is in both. A row with no loaded target, one to an archetype outside `to`, and one in a document of a module without the `relationships` mapping contribute nothing, so `absent` holds and `present` does not. | Test |
+| FR-096-AC-32 | The flow report over links stated as rows has the `facts` edges and the `denials` it has over the same links in frontmatter, and its denials are those of validation. A module that declares `flow_rules` and no other declaration that names verbs reads the rows. | Test |
 
 ## Constraints
 

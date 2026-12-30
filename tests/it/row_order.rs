@@ -179,7 +179,14 @@ fn a_row_the_check_cannot_use_is_reported() {
         );
     }
     sole(&run(&table(&[("1", "")]), docs()), &["names no Part"]);
-    for unknown in ["Nope", "A, X", "ix://acme/other/A9", "[A](./gone.md)"] {
+    for unknown in [
+        "Nope",
+        "A, X",
+        "ix://acme/other/A9",
+        "[A](./gone.md)",
+        "[A](#a), [X](#x)",
+        "[A](#a),[X](#x)",
+    ] {
         sole(
             &run(&table(&[("1", unknown)]), docs()),
             &["names no loaded document"],

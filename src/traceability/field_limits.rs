@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use serde::de::value::MapAccessDeserializer;
 use serde::{Deserialize, Serialize};
 
 use super::field_rules::{
@@ -324,13 +325,13 @@ pub struct RowOrder {
     pub check: String,
 }
 
-/// A table whose rows name records (FR-109).
+/// A table whose rows name records (FR-109) or values (FR-110, FR-111).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemTable {
     /// Heading or headings the table sits under.
     pub section: SectionNames,
-    /// Column naming the listed record.
+    /// Column holding the names.
     #[serde(default)]
     pub item_column: String,
 }
@@ -344,7 +345,19 @@ pub enum Concerns {
     Lists(ItemTable),
 }
 
-/// Linked records that must concern the record's own subject (FR-109).
+/// What a [`LinkAgreement`] asks of the records two linked records name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgreementRule {
+    /// Every linked record names the subject of the checked record.
+    #[default]
+    Same,
+    /// No linked record names a subject of the checked record.
+    Different,
+}
+
+/// Linked records that must concern the record's own subject, or must not
+/// (FR-109).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "RawLinkAgreement", into = "RawLinkAgreement")]
 pub struct LinkAgreement {
@@ -354,12 +367,16 @@ pub struct LinkAgreement {
     pub from: Vec<String>,
     /// Optional FR-058 `where` selector narrowing the checked documents.
     pub selector: Option<WhereSelector>,
-    /// From the checked record to the one record it concerns.
+    /// From the checked record to the one record it concerns; under
+    /// [`AgreementRule::Different`] it may concern several.
     pub subject: RecordLink,
-    /// From the checked record to the records that must concern it too.
-    pub link: RecordLink,
+    /// The one or two steps from the checked record to the records compared
+    /// with it.
+    pub link: Vec<RecordLink>,
     /// What each linked record concerns.
     pub concerns: Concerns,
+    /// Whether the linked records must name the subject, or must not.
+    pub rule: AgreementRule,
     /// The `<check>` half of the `trace:<check>` severity key.
     pub check: String,
 }
@@ -385,13 +402,63 @@ struct RawLinkAgreement {
     )]
     selector: Option<serde_json::Value>,
     subject: RecordLink,
-    link: RecordLink,
+    #[serde(
+        deserialize_with = "deserialize_steps",
+        serialize_with = "serialize_steps"
+    )]
+    link: Vec<RecordLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reaches: Option<RecordLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lists: Option<ItemTable>,
+    #[serde(default, skip_serializing_if = "is_same")]
+    rule: AgreementRule,
     #[serde(default)]
     check: String,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // the signature serde calls
+fn is_same(rule: &AgreementRule) -> bool {
+    *rule == AgreementRule::Same
+}
+
+/// One link, or a sequence of them. Read by hand so that a key the engine does
+/// not know is named, which an untagged enum would hide.
+fn deserialize_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<RecordLink>, D::Error> {
+    struct Steps;
+
+    impl<'de> serde::de::Visitor<'de> for Steps {
+        type Value = Vec<RecordLink>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a link, or a sequence of one or two of them")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            RecordLink::deserialize(MapAccessDeserializer::new(map)).map(|link| vec![link])
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut steps = Vec::new();
+            while let Some(link) = seq.next_element()? {
+                steps.push(link);
+            }
+            Ok(steps)
+        }
+    }
+
+    d.deserialize_any(Steps)
+}
+
+/// One step serializes as the link it is, several as a list.
+fn serialize_steps<S: serde::Serializer>(steps: &[RecordLink], s: S) -> Result<S::Ok, S::Error> {
+    match steps {
+        [one] => one.serialize(s),
+        many => s.collect_seq(many),
+    }
 }
 
 impl TryFrom<RawLinkAgreement> for LinkAgreement {
@@ -421,6 +488,7 @@ impl TryFrom<RawLinkAgreement> for LinkAgreement {
             subject: raw.subject,
             link: raw.link,
             concerns,
+            rule: raw.rule,
             check: raw.check,
         })
     }
@@ -442,14 +510,29 @@ impl From<LinkAgreement> for RawLinkAgreement {
             link: rule.link,
             reaches,
             lists,
+            rule: rule.rule,
             check: rule.check,
         }
     }
 }
 
-fn check_link(section: &str, entry: &str, key: &str, link: &RecordLink) -> Result<(), String> {
+pub(super) fn check_link(
+    section: &str,
+    entry: &str,
+    key: &str,
+    link: &RecordLink,
+) -> Result<(), String> {
     check_names(section, entry, &format!("{key}` `edges"), &link.edges)?;
     check_names(section, entry, &format!("{key}` `to"), &link.to)
+}
+
+pub(super) fn check_item_table(
+    section: &str,
+    entry: &str,
+    table: &ItemTable,
+) -> Result<(), String> {
+    check_sections(section, entry, &table.section)?;
+    check_field(section, entry, "item_column", &table.item_column)
 }
 
 /// Shape-validate one `field_limits` entry (FR-107).
@@ -497,21 +580,27 @@ pub(super) fn check_link_agreement(rule: &LinkAgreement) -> Result<(), String> {
     check_entry_name(section, entry)?;
     check_names(section, entry, "from", &rule.from)?;
     check_link(section, entry, "subject", &rule.subject)?;
-    check_link(section, entry, "link", &rule.link)?;
+    if !(1..=2).contains(&rule.link.len()) {
+        return Err(format!(
+            "traceability: link_agreement entry '{entry}' has a `link` of {} steps; it must have \
+             one or two",
+            rule.link.len()
+        ));
+    }
+    for step in &rule.link {
+        check_link(section, entry, "link", step)?;
+    }
     match &rule.concerns {
         Concerns::Reaches(link) => {
             check_link(section, entry, "reaches", link)?;
             if !link.to.iter().any(|kind| rule.subject.to.contains(kind)) {
                 return Err(format!(
                     "traceability: link_agreement entry '{entry}' has a `reaches` that shares no \
-                     `to` archetype with `subject`, so no linked record could agree"
+                     `to` archetype with `subject`, so no linked record could name one"
                 ));
             }
         }
-        Concerns::Lists(table) => {
-            check_sections(section, entry, &table.section)?;
-            check_field(section, entry, "item_column", &table.item_column)?;
-        }
+        Concerns::Lists(table) => check_item_table(section, entry, table)?,
     }
     check_token(section, entry, &rule.check)
 }

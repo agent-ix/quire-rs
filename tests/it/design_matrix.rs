@@ -477,6 +477,37 @@ fn a_dangling_edge_is_listed_and_leaves_the_block_uncovered() {
     assert_eq!(block["dangling"][0]["reference"], "ix://o/b/spec/LAN-404");
 }
 
+#[trace("FR-092-AC-22")]
+#[test]
+fn a_block_names_the_elements_that_fail_when_every_one_must_pass() {
+    let lit = |id: &str, state: &str| {
+        let link = [("kindles", "GLY-001")];
+        let state = format!("state: {state}\n");
+        doc(id, "Lantern", &state, &link, "Test Cases", &[])
+    };
+    let every = format!("{LIT}    to_where: {{field: state, values: [lit]}}\n    every: true\n");
+    let (_m, registry) = temp_module(&manifest(
+        &every,
+        "  design_relations: [glyph-has-lantern]\n",
+    ));
+    let block = |docs: &[String]| {
+        let dir = repo(docs);
+        let matrix = json_of(&matrix_of(&dir, &registry));
+        entry(&matrix, "spec/GLY-001.md")["design"][0].clone()
+    };
+    let glyph = glyph("GLY-001", &[], &["chk-a"]);
+
+    let mixed = block(&[glyph.clone(), lit("LAN-001", "lit"), lit("LAN-002", "out")]);
+    assert_eq!(mixed["state"], "uncovered");
+    assert_eq!(mixed["elements"].as_array().map(Vec::len), Some(1));
+    assert_eq!(mixed["elements"][0]["id"], "LAN-001");
+    assert_eq!(mixed["to_rejected"][0]["id"], "LAN-002");
+
+    let clean = block(&[glyph, lit("LAN-001", "lit")]);
+    assert_eq!(clean["state"], "covered");
+    assert!(clean.get("to_rejected").is_none(), "{clean}");
+}
+
 #[trace("FR-092-AC-17")]
 #[test]
 fn an_open_relation_with_only_a_dangling_edge_is_covered_with_no_element() {

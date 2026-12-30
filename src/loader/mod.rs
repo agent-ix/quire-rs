@@ -2042,7 +2042,7 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
                 merged.vocabulary.push(rule.clone());
             }
         }
-        // FR-107/FR-108/FR-109: entries of one name with different bodies were dropped
+        // FR-107 to FR-111: entries of one name with different bodies were dropped
         // as a conflict, so what is left under a name is identical.
         for rule in &m.field_limits {
             if !merged.field_limits.iter().any(|r| r.name == rule.name) {
@@ -2057,6 +2057,16 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
         for rule in &m.link_agreement {
             if !merged.link_agreement.iter().any(|r| r.name == rule.name) {
                 merged.link_agreement.push(rule.clone());
+            }
+        }
+        for rule in &m.row_names {
+            if !merged.row_names.iter().any(|r| r.name == rule.name) {
+                merged.row_names.push(rule.clone());
+            }
+        }
+        for rule in &m.single_owner {
+            if !merged.single_owner.iter().any(|r| r.name == rule.name) {
+                merged.single_owner.push(rule.clone());
             }
         }
         // FR-096: flow declarations and their remediation vocabulary merge

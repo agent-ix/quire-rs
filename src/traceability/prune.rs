@@ -13,6 +13,7 @@ use super::field_rules::{
     check_carried_field, check_field_consistency, check_required_field, check_vocabulary_rule,
 };
 use super::flow_rules::{check_flow_rule, check_remediation};
+use super::names::{check_row_names, check_single_owner};
 use super::{
     bound_target_error, check_capturing_pattern, check_excludes, check_field,
     check_kind_declaration, check_named, check_not_formalizes_language, check_sections,
@@ -69,6 +70,10 @@ pub enum DeclarationKind {
     RowOrder,
     /// One `link_agreement` entry.
     LinkAgreement,
+    /// One `row_names` entry.
+    RowNames,
+    /// One `single_owner` entry.
+    SingleOwner,
     /// One `flow_rules` entry.
     FlowRule,
     /// One traceability table assertion.
@@ -120,6 +125,8 @@ impl DeclarationKind {
             Self::FieldLimit => "field_limit",
             Self::RowOrder => "row_order",
             Self::LinkAgreement => "link_agreement",
+            Self::RowNames => "row_names",
+            Self::SingleOwner => "single_owner",
             Self::FlowRule => "flow_rule",
             Self::TableAssertion => "table_assertion",
             Self::Remediation => "remediation",
@@ -154,6 +161,8 @@ impl DeclarationKind {
             Self::FieldLimit => "field_limits",
             Self::RowOrder => "row_order",
             Self::LinkAgreement => "link_agreement",
+            Self::RowNames => "row_names",
+            Self::SingleOwner => "single_owner",
             Self::FlowRule => "flow_rules",
             Self::TableAssertion => "table_assertions",
             Self::Remediation => "remediations",
@@ -566,6 +575,22 @@ impl TraceabilityModel {
             check_link_agreement,
             &mut out,
         );
+        self.row_names = screen(
+            DeclarationKind::RowNames,
+            std::mem::take(&mut self.row_names),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_row_names,
+            &mut out,
+        );
+        self.single_owner = screen(
+            DeclarationKind::SingleOwner,
+            std::mem::take(&mut self.single_owner),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_single_owner,
+            &mut out,
+        );
         self.flow_rules = screen(
             DeclarationKind::FlowRule,
             std::mem::take(&mut self.flow_rules),
@@ -757,6 +782,8 @@ impl TraceabilityModel {
             K::FieldLimit => self.field_limits.retain(|d| d.name != item),
             K::RowOrder => self.row_order.retain(|d| d.name != item),
             K::LinkAgreement => self.link_agreement.retain(|d| d.name != item),
+            K::RowNames => self.row_names.retain(|d| d.name != item),
+            K::SingleOwner => self.single_owner.retain(|d| d.name != item),
             K::FlowRule => self.flow_rules.retain(|d| d.name != item),
             K::TableAssertion => self.table_assertions.retain(|d| d.name() != item),
             K::Remediation => self.remediations.retain(|d| d.name != item),
@@ -1224,6 +1251,7 @@ fn check_obligation(
 
 /// FR-058: every rule rejects a declaration whose runtime effect would be
 /// silent and wrong rather than absent.
+#[implements("FR-058-AC-62", "FR-058-AC-67")]
 fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
     check_named("required_relations", &relation.name)?;
     check_field("required_relations", &relation.name, "from", &relation.from)?;
@@ -1235,6 +1263,24 @@ fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
                 relation.name
             )
         })?;
+    }
+    // Each document that `where` selects would be exempt, so nothing is obliged.
+    if let (Some(selector), Some(unless)) = (&relation.selector, &relation.unless) {
+        if selector.field == unless.field && selector.folded.is_subset(&unless.folded) {
+            return Err(format!(
+                "traceability: required_relations entry '{}' has an `unless` that exempts every \
+                 value its `where` selects for field '{}', so it obliges no document",
+                relation.name, unless.field
+            ));
+        }
+    }
+    // Each counterpart of an accepted kind passes, so `every` asks nothing more.
+    if relation.every && relation.to_selector.is_none() && relation.to_require.is_empty() {
+        return Err(format!(
+            "traceability: required_relations entry '{}' has an `every` with neither `to_where` \
+             nor `to_require`, so there is nothing each linked record must pass",
+            relation.name
+        ));
     }
     // No accepted verb means no edge can satisfy the relation, so EVERY `from`
     // document would be reported.
