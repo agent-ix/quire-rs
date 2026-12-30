@@ -838,9 +838,10 @@ fn has_other_markdown_ending(path: &Path) -> bool {
     has_allowed_extension(path, &others)
 }
 
-/// Name each file that would be a document with an id under another ending. A
-/// file that cannot be read, or that states no id in its frontmatter, is left
-/// out: it says nothing about being one.
+/// Name each file that would be a document with an id under another ending: one
+/// whose frontmatter states an id, or whose name begins with one such as
+/// `FR-002`, also when a letter in it is no UTF-8. Any other file is left out:
+/// it says nothing about being one.
 #[implements("FR-024-AC-23")]
 fn documents_of_another_ending<'f>(
     files: &'f BTreeSet<PathBuf>,
@@ -848,9 +849,11 @@ fn documents_of_another_ending<'f>(
 ) -> impl Iterator<Item = Diagnostic> + 'f {
     let read = opts.extensions.join(", .");
     files.iter().filter_map(move |path| {
-        let header = crate::parser::parse_header(&read_text(path).ok()?)?;
-        let id = header.id.trim();
-        (!id.is_empty()).then(|| Diagnostic::DocumentUnreadable {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let header = crate::parser::parse_header(&String::from_utf8_lossy(&bytes));
+        let stated = header.map(|header| header.id.trim().to_string());
+        let id = (stated.filter(|id| !id.is_empty())).or_else(|| id_of_name(path))?;
+        Some(Diagnostic::DocumentUnreadable {
             path: path.clone(),
             reason: format!(
                 "it states the id {id} and was not read, because only names that end with \
@@ -858,6 +861,17 @@ fn documents_of_another_ending<'f>(
             ),
         })
     })
+}
+
+/// The id that a file name begins with, such as `FR-002` in `FR-002-brake`.
+fn id_of_name(path: &Path) -> Option<String> {
+    let name = path.file_stem()?.to_str()?;
+    let (letters, rest) = name.split_once('-')?;
+    let digits = rest.split(|sign: char| !sign.is_ascii_digit()).next()?;
+    let is_id = letters.starts_with(|sign: char| sign.is_ascii_uppercase())
+        && letters.chars().all(|sign| sign.is_ascii_alphabetic())
+        && !digits.is_empty();
+    is_id.then(|| format!("{letters}-{digits}"))
 }
 
 fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {

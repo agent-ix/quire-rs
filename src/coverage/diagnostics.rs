@@ -317,35 +317,41 @@ pub(super) fn shared_criterion_diagnostics(
     let documents: BTreeMap<String, &str> = (spec.documents().iter())
         .map(|doc| (relative_path(root, &doc.path), doc.id.as_str()))
         .collect();
-    // The first line of an id in each document, by path.
-    let mut lines: BTreeMap<(&str, &str), BTreeMap<&str, usize>> = BTreeMap::new();
+    // Each row of an id by path and line, with its target.
+    let mut rows: BTreeMap<&str, BTreeMap<(&str, usize), &str>> = BTreeMap::new();
     for record in minted {
         if criteria.contains(record.target.as_str()) {
-            let of_id = lines.entry((&record.id, &record.target)).or_default();
-            let line = of_id.entry(&record.document).or_insert(record.line);
-            *line = record.line.min(*line);
+            (rows.entry(&record.id).or_default())
+                .insert((&record.document, record.line), &record.target);
         }
     }
     let mut out = Vec::new();
-    for ((id, target), places) in lines {
-        let mut places = places.into_iter();
-        let Some((first, first_line)) = places.next() else {
+    for (id, rows) in rows {
+        let mut rows = rows.into_iter();
+        let Some(((first, first_line), of_first)) = rows.next() else {
             continue;
         };
         let holder = documents.get(first);
-        out.extend(
-            places
-                .filter(|(path, _)| documents.get(*path) != holder)
-                .map(|(path, line)| CoverageDiagnostic {
-                    declaration: target.to_string(),
-                    reason: "repeated-row-id".to_string(),
-                    message: format!("{path}: {id} is a row of {first}:{first_line} too"),
-                    path: Some(path.to_string()),
-                    line: Some(line),
-                    value: Some(id.to_string()),
-                    guidance: None,
-                }),
-        );
+        // One place for each other document, and for each other kind of table in
+        // the first one. A second row of one table has its own diagnostic.
+        let mut said = BTreeSet::new();
+        for ((path, line), target) in rows {
+            let is_other = documents.get(path) != holder;
+            let is_other_kind = path == first && target != of_first;
+            if !(is_other || is_other_kind) || !said.insert((path, is_other_kind.then_some(target)))
+            {
+                continue;
+            }
+            out.push(CoverageDiagnostic {
+                declaration: target.to_string(),
+                reason: "repeated-row-id".to_string(),
+                message: format!("{path}: {id} is a row of {first}:{first_line} too"),
+                path: Some(path.to_string()),
+                line: Some(line),
+                value: Some(id.to_string()),
+                guidance: None,
+            });
+        }
     }
     out
 }

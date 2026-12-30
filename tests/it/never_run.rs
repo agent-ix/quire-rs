@@ -414,6 +414,10 @@ fn plain_sentences_in_an_optional_section_are_not_unread_criteria() {
         "The answer comes in one second.",
         "- The answer comes in one second.\n- It is UTF-8.",
         "1. The answer comes in 1 second.",
+        "SHA-256 is the only digest.\n\n`UTF-8` text only.",
+        "- The producer supports one engine; FR-059 and\n  FR-060 remain open, see\n  PLAT-2396.",
+        "The limits of FR-001-AC-1 and (FR-174), in part, hold here at 5:30.",
+        "Step 1: stop. Step 2: wait.",
     ] {
         let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
         assert_eq!(found, (0, true), "{text}");
@@ -424,12 +428,103 @@ fn plain_sentences_in_an_optional_section_are_not_unread_criteria() {
         "CON-1 it stops.",
         "It stops, which is FR-001-CON-1.",
         "### More\n\n* `CON-1` it stops.",
+        "Constraint CON-1: it stops.",
+        "- CON-1a: it stops.",
+        "C1. It stops.",
+        "- con 1: it stops.",
+        "- R-7: it stops.",
+        "Constraint 1 is that it stops.",
     ] {
         let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
         assert_eq!(found, (1, true), "{text}");
     }
     let prose = format!("{HEADER}## Acceptance Criteria\n\nIt stops.\n");
     assert_eq!(answer(&prose).0, 1, "a required section");
+}
+
+/// The FR of [`OPTIONAL_SECTION_MODULE`] has to state criteria below this
+/// heading, and an NFR may.
+const TWO_KINDS: [(&str, &str); 2] = [
+    (
+        "artifact_types:\n",
+        "artifact_types:\n- name: NFR\n  grammar_ref: iso-spec-core\n",
+    ),
+    (
+        "  obligations:\n",
+        "  - name: nfr-criterion\n    archetype: NFR\n    section: Acceptance Criteria\n    \
+         id_column: ID\n    required: false\n  obligations:\n  - name: nfr-criterion\n    \
+         target: nfr-criterion\n    statement_column: Criteria\n    \
+         method_column: Verification\n",
+    ),
+];
+
+fn report_of_two_kinds(name: &str, documents: &[(&str, String)]) -> CoverageReport {
+    let root = tmpdir(name);
+    let module = TWO_KINDS
+        .iter()
+        .fold(OPTIONAL_SECTION_MODULE.to_string(), |module, (from, to)| {
+            module.replacen(from, to, 1)
+        });
+    write(&root.join("module/manifest.yaml"), &module);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    for (path, text) in documents {
+        write(&scope.join(path), text);
+    }
+    let model = registry.traceability().expect("model");
+    let graph = trace::bind(&extract_tree(&root.join("module")), model);
+    compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute")
+}
+
+#[trace("FR-050-AC-93")]
+#[test]
+fn sentences_below_a_heading_that_promises_criteria_are_unread() {
+    let nfr = HEADER.replace("FR", "NFR");
+    for text in [
+        "It stops.",
+        "- It stops.\n- It waits.",
+        "Criterion: it stops.",
+    ] {
+        let nfr = format!("{nfr}## Acceptance Criteria\n\n{text}\n");
+        let report = report_of_two_kinds("promise", &[("NFR-001.md", nfr)]);
+        let unread: Vec<_> = (report.unread_documents.iter())
+            .map(|unread| unread.path.as_str())
+            .collect();
+        assert_eq!(unread, ["NFR-001.md"], "{text}");
+    }
+}
+
+/// The same number in a table of another kind was in no finding.
+#[trace("FR-050-AC-92")]
+#[test]
+fn one_criterion_id_in_two_kinds_of_tables_is_reported() {
+    let table = format!("## Acceptance Criteria\n\n{TABLE}");
+    let fr = format!("{HEADER}{table}");
+    let of = |name: &str, documents: &[(&str, String)]| {
+        let report = report_of_two_kinds(name, documents);
+        (report.diagnostics.iter())
+            .filter(|found| found.reason == "repeated-row-id")
+            .map(|found| (found.path.clone().unwrap_or_default(), found.line))
+            .collect::<Vec<_>>()
+    };
+    let again = |text: &str| Some(text.lines().count());
+    let constraints = TABLE.replace("do it", "never do it");
+
+    let other = format!("{}{table}", HEADER.replace("FR", "NFR"));
+    let documents = [("a.md", fr.clone()), ("b.md", other.clone())];
+    assert_eq!(of("nfr", &documents), [("b.md".into(), again(&other))]);
+
+    let below = HEADER.replace("FR-001", "FR-002") + "## Constraints\n\n" + &constraints;
+    let documents = [("a.md", fr.clone()), ("b.md", below.clone())];
+    let found = of("other", &documents);
+    assert_eq!(found, [("b.md".into(), again(&below))]);
+
+    let twice = format!("{fr}\n## Constraints\n\n{constraints}");
+    let found = of("same", &[("a.md", twice.clone())]);
+    assert_eq!(found, [("a.md".into(), again(&twice))]);
+
+    let own = format!("{fr}\n## Constraints\n\n{}", TABLE.replace("AC-1", "CON-1"));
+    assert_eq!(of("clean", &[("a.md", own)]), []);
 }
 
 fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {

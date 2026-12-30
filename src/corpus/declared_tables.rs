@@ -445,12 +445,24 @@ impl ScanContext {
     /// The documents whose criteria no minting scan could read: those a
     /// target that an `obligations:` source reads selected, whose required
     /// section, table or id column is missing. An optional section of plain
-    /// text states no criterion that could be read.
+    /// text states no criterion that could be read, unless its heading is one
+    /// below which another kind of document has to state them.
     #[implements("FR-050-AC-89", "FR-050-AC-93")]
     pub(crate) fn unread_criteria(&self, model: &TraceabilityModel) -> Vec<UnreadInput> {
         let states_criteria = |name: &str| {
             let mut sources = model.obligations.iter();
             sources.any(|source| source.target.as_deref() == Some(name))
+        };
+        // A heading below which another kind of document has to state criteria
+        // promises them here too.
+        let names_criteria = |heading: &str| {
+            let mut targets = model.trace_targets.iter();
+            targets.any(|target| {
+                target.required
+                    && states_criteria(&target.name)
+                    && (target.section.as_ref())
+                        .is_some_and(|sections| sections.matches(heading.trim()))
+            })
         };
         let mut unread = BTreeMap::new();
         for (declaration, diagnostic) in &self.diagnostics {
@@ -460,8 +472,13 @@ impl ScanContext {
             else {
                 continue;
             };
-            let is_prose = matches!(diagnostic, ScanDiagnostic::SectionHoldsNoTable { .. })
-                && (self.prose).contains(&(declaration.clone(), document.clone()));
+            let is_prose = match diagnostic {
+                ScanDiagnostic::SectionHoldsNoTable { matched, .. } => {
+                    (self.prose).contains(&(declaration.clone(), document.clone()))
+                        && !matched.iter().any(|heading| names_criteria(heading))
+                }
+                _ => false,
+            };
             if states_criteria(declaration) && !is_prose {
                 unread.entry(document).or_insert_with(|| UnreadInput {
                     path: document.clone(),
@@ -1677,27 +1694,53 @@ fn document_headings(doc: &QuireDocument) -> Vec<String> {
     out
 }
 
-/// Whether a line of the declared sections begins with an id such as `CON-1`,
-/// or one names an id below that of the document, as in `see FR-002-CON-1`.
+/// Whether plain text of the declared sections gives a criterion its number. A
+/// line does when it begins with an id before a colon (`CON-1:`, `Constraint
+/// C1:`), or with one whose letters stand for the section (`C1.` or `**CON-1**`
+/// below `Constraints`). So does an id of the document with such letters
+/// anywhere. A line that begins with `SHA-256` or with the id of another
+/// requirement does not.
+#[implements("FR-050-AC-93")]
 fn numbers_a_criterion(doc: &QuireDocument, id: &str, sections: &SectionNames) -> bool {
+    static LABEL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?x)^[\W\d_]*(?:[A-Za-z]+\ )??
+              (?:[A-Za-z]+-\d+-)?(?P<letters>[A-Za-z]+)(?P<gap>[-\ ]?)\d+[a-z]?
+              (?P<end>[*_`]*:(?:[\s*_`]|$)|[^\w-]|$)",
+        )
+        .expect("a valid pattern")
+    });
     let below = format!("{id}-");
-    let is_id = |word: &str| {
-        let ends = word.chars().next().zip(word.chars().last());
-        ends.is_some_and(|(first, last)| first.is_ascii_uppercase() && last.is_ascii_digit())
-            && word.contains('-')
-    };
-    let is_sign = |sign: char| !sign.is_alphabetic();
+    let matched = |section: &&QuireSection| sections.matches(section.heading.trim());
     (crate::query::sections(doc, None).into_iter())
-        .filter(|section| sections.matches(section.heading.trim()))
+        .filter(matched)
         .any(|section| {
             let text = crate::lint::section_subtree_text(section);
-            let mut lines = text.lines().map(|line| line.trim_start_matches(is_sign));
-            (!id.is_empty() && text.contains(&below))
-                || lines.any(|line| {
-                    let word = line.split(|sign: char| !sign.is_alphanumeric() && sign != '-');
-                    word.into_iter().next().is_some_and(is_id)
+            let heading = section.heading.trim();
+            let mut own = text.split(&below).skip(1).map(|rest| {
+                let word = rest.split(|sign: char| !sign.is_alphabetic());
+                word.into_iter().next().unwrap_or_default()
+            });
+            (!id.is_empty() && own.any(|letters| stands_for(letters, heading)))
+                || text.lines().any(|line| {
+                    LABEL.captures(line).is_some_and(|label| {
+                        // `Step 1:` numbers a step, and `AC 1:` a criterion.
+                        let is_word = &label["gap"] == " " && label["letters"].len() > 3;
+                        (label["end"].contains(':') && !is_word)
+                            || stands_for(&label["letters"], heading)
+                    })
                 })
         })
+}
+
+/// Whether `letters` begin `heading` or are the first letters of its words:
+/// `CON` and `C` for `Constraints`, `AC` for `Acceptance Criteria`.
+fn stands_for(letters: &str, heading: &str) -> bool {
+    let (letters, heading) = (letters.to_lowercase(), heading.to_lowercase());
+    let initials: String = (heading.split_whitespace())
+        .filter_map(|word| word.chars().next())
+        .collect();
+    !letters.is_empty() && (heading.starts_with(&letters) || initials.starts_with(&letters))
 }
 
 /// Normalize a reference cell before ids are extracted, per the declaration's
