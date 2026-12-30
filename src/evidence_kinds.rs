@@ -432,8 +432,7 @@ fn section_says_something(text: &str) -> bool {
         let is_mark = part[at] == Line::Mark
             || (!fenced[at] && parse_heading(unquoted).is_some())
             || (!one_line && is_bare_number(line))
-            || line.starts_with("```")
-            || line.starts_with("~~~");
+            || (fenced[at] && (line.starts_with("```") || line.starts_with("~~~")));
         !is_mark
             && match part[at] {
                 Line::Row => split_row_unescaped(&without_pipes_in_markers(line))
@@ -631,6 +630,7 @@ mod tests {
             json!("2026-01-12"),
             json!("Passed | 80 %\n---"),
             json!("TODO-12"),
+            json!("```passed```"),
             json!("- #4711"),
         ] {
             assert!(holds_value(&value, TextOf::Section), "{value}");
