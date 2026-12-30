@@ -68,8 +68,8 @@ pub use clauses::{
     ClauseSetKey, Crosswalk, CrosswalkAvailability, CrosswalkEntry, CrosswalkEntryRelation,
     CrosswalkIndex, CrosswalkOrigin, CrosswalkProvenance, CrosswalkRelation, CrosswalkRelationship,
     CrosswalkResolution, CrosswalkRow, CrosswalkSet, CrosswalkSide, EvidenceNeeds, OverlaidClause,
-    OverlaidClauseSet, OverlayError, RestrictedClauseSet, RestrictedSetKind, TextOverlay,
-    UnknownCrosswalkClause,
+    OverlaidClauseSet, OverlayError, RestrictedClauseSet, RestrictedSetKind, SourceDigests,
+    SourceWordsDiff, TextOverlay, UnknownCrosswalkClause, WordsDiff,
 };
 pub use parser::{
     extract_frontmatter, parse_body, parse_document, parse_header, FrontmatterResult,

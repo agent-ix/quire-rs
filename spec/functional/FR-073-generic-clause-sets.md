@@ -110,6 +110,22 @@ catalog name; a changed entry reports its before and after `kind`,
 top-level `outputCatalog` member with `added`, `removed` and `changed` arrays,
 and its schema SHALL declare that member.
 
+### Digests of the source
+
+A pack often may not hold the words of a rule, and it holds nothing of the
+explanation that a source publishes beside a rule. A new edition can change
+either while the pack says the same as before. A clause may therefore carry
+`sourceDigests` with `rule`, `explanation` or both: `sha256:` and the lower-case
+SHA-256 of the UTF-8 text, with each run of white space as one space and none at
+the ends. A part that the source does not have carries the digest of the empty
+text, so that a first explanation is a change. Quire SHALL refuse a digest in
+another form, because the same words would then look changed.
+
+Clause diff SHALL report in `sourceWords`, for the rules and for the explanations
+apart, the clauses of both versions whose digests differ, and the number of those
+without a digest in one of the versions, so that silence is never read as "no
+change". A clause that differs in its digests alone SHALL NOT be in `changed`.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -133,6 +149,8 @@ and its schema SHALL declare that member.
 | FR-073-AC-17 | A clause set that carries every member the schema declares loads. | Test |
 | FR-073-AC-18 | A clause-set file that cannot be read whole (a YAML tag that is not a core schema tag, a key that is no scalar, a lone surrogate, bytes that are not UTF-8, nesting past the reader's limit, a second document), or that has the key `$serde_json::private::RawValue`, fails load with an error naming the file, wherever in the file it stands, and the set is not in the loaded module. | Test |
 | FR-073-AC-19 | (PLAT-3586) A clause set gives the dimensions that at least one clause asks for in its applicability, at any depth of `all`, `any` and `not`. A declared dimension that no clause asks for is not among them. | Test |
+| FR-073-AC-20 | (PLAT-3522) A clause with `sourceDigests` keeps them through load and serialization, one without them serializes no such member, and a digest in another form than `sha256:` and 64 lower-case hexadecimal digits is refused with an error that names the clause. | Test |
+| FR-073-AC-21 | (PLAT-3522) Diff of two versions names under `sourceWords.explanation.changed` a clause whose explanation has another digest and under `sourceWords.rule.changed` one whose rule has, counts under `notCompared` each clause of both versions without a digest in one of them, and keeps a clause that differs in digests alone out of `changed`. The document conforms to `clause-diff-v1`. | Test |
 
 ## Dependencies
 
