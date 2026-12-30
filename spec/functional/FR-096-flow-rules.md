@@ -101,8 +101,8 @@ one of the `to` archetypes. Edge resolution is that of FR-058, including declare
 (FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md)).
 A link stated as a `## Relationships` row or in a link column is followed as one in frontmatter is, by the
 rules of [FR-058](./FR-058-upward-trace-completeness.md) (Edges authored as rows), and a link stated in
-several forms is one edge;
-an edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
+several forms is one edge.
+An edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
 step starts from the documents the first step reached, and the end of the path is the set of
 documents the last step reached, each once. A path of zero steps ends at the subject itself, so a
 condition on a subject's own field is `path: []`.

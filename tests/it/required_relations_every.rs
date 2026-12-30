@@ -165,6 +165,12 @@ fn a_document_that_names_no_such_record_is_held_to_the_obligation_alone() {
     assert_eq!(tried(&every, &["D-1", "D-9"]), [""; 0]);
     assert_eq!(tried(&named, &["D-1", "D-3"]).len(), 1);
 
+    // The same of a relation open to every archetype.
+    let ends = "from: trial, to: [], direction: outgoing";
+    let (_o, open) = load(&relation(ends, &[IN_USE, "every: true"]));
+    assert_eq!(tried(&open, &["D-1", "D-9"]), [""; 0]);
+    assert_eq!(tried(&open, &["D-9"]).len(), 1);
+
     // A link the device alone states, under the inverse label.
     let mut docs = vec![trial(&[])];
     docs.push(doc("D-3", "device", "", &[("tried_by", "T-1")]));
