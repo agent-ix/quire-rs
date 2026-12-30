@@ -29,6 +29,7 @@ mod coverage_baseline;
 mod coverage_matrix;
 mod coverage_rollup;
 mod cross_repo;
+mod crosswalk_sets;
 mod csharp_symbols;
 mod declaration_drop;
 mod declared_reference_fields;

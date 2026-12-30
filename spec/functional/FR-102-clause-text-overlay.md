@@ -44,7 +44,7 @@ evaluation, diff or publishability entry point. `ClauseSet::evaluate`,
 `diff_clause_sets` and `check_publishable` take no overlay.
 
 An overlay is never part of a module: the manifest has no key for it, and a
-`clause_sets` entry whose file is an overlay fails load.
+`clause_sets` or `crosswalk_sets` entry whose file is an overlay fails load.
 
 ## Rationale
 

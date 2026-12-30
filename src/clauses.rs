@@ -10,13 +10,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ix_trace_rs::implements;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::loader::module_files::{open_module_file, ModuleFileError};
 use crate::loader::LoadedModule;
 
+mod crosswalk_sets;
 mod members;
 mod overlay;
+pub(crate) use crosswalk_sets::load_crosswalk_set;
+pub use crosswalk_sets::{
+    crosswalk_index, resolve_crosswalk_set, CrosswalkAvailability, CrosswalkEntry,
+    CrosswalkEntryRelation, CrosswalkIndex, CrosswalkOrigin, CrosswalkProvenance,
+    CrosswalkRelationship, CrosswalkResolution, CrosswalkRow, CrosswalkSet, CrosswalkSide,
+    UnknownCrosswalkClause,
+};
 pub use overlay::{
     apply_text_overlay, load_text_overlay, parse_text_overlay, OverlaidClause, OverlaidClauseSet,
     OverlayError, TextOverlay,
@@ -30,6 +39,12 @@ pub struct ClauseSetKey {
     pub authority: String,
     pub id: String,
     pub version: String,
+}
+
+impl std::fmt::Display for ClauseSetKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}@{}", self.authority, self.id, self.version)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +81,22 @@ pub struct ClauseSetRights {
     pub text: TextRights,
     #[serde(default)]
     pub clearance_ref: Option<String>,
+}
+
+impl ClauseSetRights {
+    /// Cleared content names its clearance.
+    fn validate(&self) -> Result<(), String> {
+        let cleared = self.structure == StructureRights::ExplicitlyCleared
+            || self.text == TextRights::ExplicitlyCleared;
+        let named = self
+            .clearance_ref
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty());
+        if cleared && !named {
+            return Err("explicitly-cleared content requires clearance_ref".into());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +209,7 @@ pub enum CrosswalkRelation {
     Informative,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClauseRef {
     pub set: ClauseSetKey,
@@ -242,20 +273,7 @@ impl ClauseSet {
                 return Err(ClauseSetError::Invalid(format!("{name} must not be empty")));
             }
         }
-        if (matches!(self.rights.structure, StructureRights::ExplicitlyCleared)
-            || matches!(self.rights.text, TextRights::ExplicitlyCleared))
-            && self
-                .rights
-                .clearance_ref
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .is_none()
-        {
-            return Err(ClauseSetError::Invalid(
-                "explicitly-cleared content requires clearance_ref".into(),
-            ));
-        }
+        self.rights.validate().map_err(ClauseSetError::Invalid)?;
         if self.rights.text == TextRights::None
             && self.clauses.iter().any(|clause| clause.text.is_some())
         {
@@ -656,6 +674,17 @@ pub enum ClauseSetError {
 }
 
 pub(crate) fn load_clause_set(root: &Path, relative: &str) -> Result<ClauseSet, ClauseSetError> {
+    let set: ClauseSet = read_set_file(root, relative, &members::CLAUSE_SET)?;
+    set.validate()?;
+    Ok(set)
+}
+
+/// Read a set file of a module, JSON or YAML, whose members are those of `form`.
+fn read_set_file<T: DeserializeOwned>(
+    root: &Path,
+    relative: &str,
+    form: &'static members::Form,
+) -> Result<T, ClauseSetError> {
     let path = root.join(relative);
     let file = open_module_file(root, relative).map_err(|error| match error {
         ModuleFileError::Leaves { .. } => ClauseSetError::Invalid(error.to_string()),
@@ -671,14 +700,13 @@ pub(crate) fn load_clause_set(root: &Path, relative: &str) -> Result<ClauseSet, 
         path: path.display().to_string(),
         reason,
     };
-    members::check(&bytes, is_json).map_err(refused)?;
-    let set: ClauseSet = if is_json {
-        serde_json::from_slice(&bytes).map_err(|error| refused(error.to_string()))?
+    members::check(form, &bytes, is_json).map_err(refused)?;
+    if is_json {
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     } else {
-        serde_yaml::from_slice(&bytes).map_err(|error| refused(error.to_string()))?
-    };
-    set.validate()?;
-    Ok(set)
+        serde_yaml::from_slice(&bytes).map_err(|error| error.to_string())
+    }
+    .map_err(|error| refused(members::typed_refusal(form, &bytes, is_json, error)))
 }
 
 fn validate_expr(
@@ -909,34 +937,62 @@ fn combine(
     }
 }
 
-/// A clause set whose text may be used locally but not published.
+/// What a [`RestrictedClauseSet`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum RestrictedSetKind {
+    ClauseSet,
+    CrosswalkSet,
+}
+
+/// A clause set or a crosswalk set whose text may be used locally but not
+/// published.
 ///
 /// Names the set by `authority/id@version` and never carries clause text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestrictedClauseSet {
+    pub kind: RestrictedSetKind,
     pub authority: String,
     pub id: String,
     pub version: String,
-    /// Number of clauses in the set that carry text.
+    /// Number of clauses that carry text, or of rows of a crosswalk set, each
+    /// of which carries a rationale.
     pub text_clauses: usize,
 }
 
-/// Report the module's licence-restricted clause sets, ordered by authority,
-/// id, then version. An empty vector means the module is publishable.
+/// Report the module's licence-restricted clause sets, then its restricted
+/// crosswalk sets, each ordered by authority, id, then version. An empty vector
+/// means the module is publishable.
+#[implements("FR-101-AC-7")]
 pub fn check_publishable(module: &LoadedModule) -> Vec<RestrictedClauseSet> {
     let mut restricted: Vec<RestrictedClauseSet> = module
         .clause_sets
         .iter()
         .filter(|set| set.rights.text == TextRights::Licensed)
         .map(|set| RestrictedClauseSet {
+            kind: RestrictedSetKind::ClauseSet,
             authority: set.authority.clone(),
             id: set.id.clone(),
             version: set.version.clone(),
             text_clauses: set.clauses.iter().filter(|c| c.text.is_some()).count(),
         })
+        .chain(
+            module
+                .crosswalk_sets
+                .iter()
+                .filter(|set| set.rights.text == TextRights::Licensed)
+                .map(|set| RestrictedClauseSet {
+                    kind: RestrictedSetKind::CrosswalkSet,
+                    authority: set.authority.clone(),
+                    id: set.id.clone(),
+                    version: set.version.clone(),
+                    text_clauses: set.rows.len(),
+                }),
+        )
         .collect();
-    restricted
-        .sort_by(|a, b| (&a.authority, &a.id, &a.version).cmp(&(&b.authority, &b.id, &b.version)));
+    restricted.sort_by(|a, b| {
+        (a.kind, &a.authority, &a.id, &a.version).cmp(&(b.kind, &b.authority, &b.id, &b.version))
+    });
     restricted
 }
 
