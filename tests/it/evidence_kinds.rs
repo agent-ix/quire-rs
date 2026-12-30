@@ -307,6 +307,9 @@ fn a_link_without_a_real_target_shows_nothing() {
         "TBD",
         "``",
         "-",
+        "[Ada]()",
+        "[Ada](TBD)",
+        "<>",
     ] {
         let record = course_result("", "", &row(target));
         assert!(shown(&registry, &record).is_empty(), "row {target}");
@@ -389,6 +392,30 @@ fn a_field_is_read_as_extraction_reads_it() {
         reason.contains("provides.completed-training.completed") && reason.contains("`column`"),
         "{reason}"
     );
+}
+
+#[trace("FR-106-AC-7", "FR-106-AC-8")]
+#[test]
+fn output_in_a_code_block_and_a_listed_mark_fill_their_places() {
+    let section = "{from: section_body, after_heading: Outcome, required: true}";
+    let code = "{from: code_block, under_section: Outcome, required: false}";
+    let any = TRAINING
+        .replace("{field: outcome, is: [passed, completed]}", "outcome")
+        .replace(section, code);
+    let with = |body: &str| registry(&[("a", KINDS), ("b", body)]);
+    let output = course_result("", "```\n# pass 12\n# fail 0\n```", "");
+    assert_eq!(shown(&with(&any), &output), ["completed"]);
+
+    let marked = with(&TRAINING.replace("[passed, completed]", "['-']"));
+    let record = course_result("", "-", "");
+    assert_eq!(shown(&marked, &record), ["completed"]);
+
+    // One member of a fallback chain that can give a value is enough.
+    let chain = "[{from: frontmatter_field, path: [outcome], required: false}, \
+                 {from: table_row, under_section: Outcome, required: false}]";
+    let chained = with(&TRAINING.replace(section, chain));
+    let record = course_result("outcome: passed\n", "", "");
+    assert_eq!(shown(&chained, &record), ["completed"]);
 }
 
 #[trace("FR-106-AC-8")]

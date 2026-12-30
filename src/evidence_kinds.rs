@@ -203,16 +203,20 @@ fn check_place(
     }
 }
 
-/// Whether a primitive of `locator` gives table rows and not the cells of one
+/// Whether `locator` can only give table rows, and never the cells of one
 /// column.
 fn reads_whole_rows(locator: &Locator) -> bool {
-    let chain = match locator {
+    chain(locator)
+        .iter()
+        .all(|one| matches!(one, LocatorPrimitive::TableRow { column: None, .. }))
+}
+
+/// The primitives of `locator`, in the order in which they are tried.
+fn chain(locator: &Locator) -> &[LocatorPrimitive] {
+    match locator {
         Locator::Primitive(one) => std::slice::from_ref(one),
         Locator::Fallback(chain) => chain.as_slice(),
-    };
-    chain
-        .iter()
-        .any(|one| matches!(one, LocatorPrimitive::TableRow { column: None, .. }))
+    }
 }
 
 /// Every use of an evidence kind, or of a fact of one, that `kinds` does not
@@ -295,7 +299,11 @@ pub fn shown_facts(
         FactPlace::Field { name, is } => {
             keys.and_then(|keys| keys.get(name)).is_some_and(|locator| {
                 located(doc, locator).iter().any(|value| {
-                    holds_value(value) && (is.is_empty() || is.iter().any(|one| says(value, one)))
+                    if is.is_empty() {
+                        holds_value(value, reads_code(locator))
+                    } else {
+                        is.iter().any(|one| says(value, one))
+                    }
                 })
             })
         }
@@ -353,19 +361,29 @@ fn without_comments(doc: &QuireDocument) -> Cow<'_, QuireDocument> {
 }
 
 /// Whether `value` holds anything: text that [`holds_text`], a number, a
-/// boolean, or a list or mapping with such a value.
-fn holds_value(value: &Value) -> bool {
+/// boolean, or a list or mapping with such a value. Of `code`, any text is
+/// something.
+fn holds_value(value: &Value, code: bool) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(_) | Value::Number(_) => true,
+        Value::String(text) if code => !text.trim().is_empty(),
         Value::String(text) => holds_text(text),
-        Value::Array(items) => items.iter().any(holds_value),
-        Value::Object(map) => map.values().any(holds_value),
+        Value::Array(items) => items.iter().any(|item| holds_value(item, code)),
+        Value::Object(map) => map.values().any(|item| holds_value(item, code)),
     }
 }
 
+/// Whether `locator` gives the source of a code block, where a `#` line is a
+/// comment or output and no heading.
+fn reads_code(locator: &Locator) -> bool {
+    chain(locator)
+        .iter()
+        .all(|one| matches!(one, LocatorPrimitive::CodeBlock { .. }))
+}
+
 /// Whether a line of `text` says something: not a heading, the header of a
-/// table, a rule, a fence, or a placeholder of a required field (FR-032-AC-7),
+/// table, a rule, a fence, the bare marker of a list item or a placeholder,
 /// each read without list, quote, code and emphasis marks.
 fn holds_text(text: &str) -> bool {
     let fenced = fenced_lines(text);
@@ -374,24 +392,55 @@ fn holds_text(text: &str) -> bool {
         .map(|table| table.header_line)
         .filter(|&line| !fenced[line])
         .collect();
+    let one_line = !text.trim().contains('\n');
     text.split('\n').enumerate().any(|(at, line)| {
         let line = line.trim();
         let is_mark = heads.contains(&at)
             || (!fenced[at] && parse_heading(line).is_some())
+            || (!one_line && is_bare_number(line))
             || line.starts_with("```")
             || line.starts_with("~~~");
         !is_mark && line.split('|').any(says_something)
     })
 }
 
+/// Whether `line` is the number of an ordered list item without its text.
+fn is_bare_number(line: &str) -> bool {
+    line.strip_suffix(['.', ')'])
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether one cell or line of text holds more than marks and a placeholder.
 fn says_something(text: &str) -> bool {
-    let text = text.trim_start_matches(['>', ' ']);
-    let text = trim_marks(strip_list_marker(text).1);
-    !is_placeholder(text)
+    let text = text.trim().trim_start_matches(['>', ' ']);
+    let text = strip_list_marker(text).1.trim_start();
+    let text = ["[ ]", "[x]", "[X]"]
+        .iter()
+        .find_map(|check| text.strip_prefix(check))
+        .unwrap_or(text);
+    let text = trim_marks(text);
+    !is_unfilled(text)
         && text
             .chars()
-            .any(|c| !c.is_whitespace() && !"`*_-+=:#>~".contains(c))
+            .any(|c| !c.is_whitespace() && !"`*_-\u{2013}\u{2014}=:#>~.\u{2026}".contains(c))
+}
+
+/// Whether `text` is a placeholder of a required field (FR-032-AC-7), but for
+/// `todo` and `tbd` at the start of another word or sentence: `Todorova` is a
+/// name, and `Todo conforme` says in Spanish that all is well.
+fn is_unfilled(text: &str) -> bool {
+    let word: String = text.chars().take_while(|c| c.is_alphanumeric()).collect();
+    if !["todo", "tbd"].contains(&word.to_lowercase().as_str()) {
+        return is_placeholder(text) && !starts_with_a_sentinel(text);
+    }
+    let rest = text[word.len()..].trim_start();
+    rest.is_empty() || rest.starts_with(':') || word.chars().all(char::is_uppercase)
+}
+
+/// Whether `text` starts with the letters `todo` or `tbd`.
+fn starts_with_a_sentinel(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.starts_with("todo") || text.starts_with("tbd")
 }
 
 fn says(value: &Value, expected: &str) -> bool {
@@ -410,7 +459,14 @@ fn says(value: &Value, expected: &str) -> bool {
 /// Whether `target` names something. Whether that exists is a question about
 /// the whole corpus, which one record cannot answer.
 fn names_a_target(target: &str) -> bool {
-    !target.contains("{{") && holds_text(target)
+    // Of a Markdown link, the address names the target.
+    let address = target
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .and_then(|rest| rest.split_once("]("))
+        .map_or(target, |(_, address)| address);
+    let address = address.trim().trim_matches(['<', '>']);
+    !address.contains("{{") && holds_text(address)
 }
 
 /// The verbs of the links that a record states: its frontmatter
@@ -463,8 +519,13 @@ mod tests {
             json!("```\n```"),
             json!("> placeholder"),
             json!("---"),
+            json!("- [ ] {{ risk }}\n- [ ] TBD\n- [ ]"),
+            json!("1.\n2)"),
+            json!("todo: ask Ada"),
+            json!("TODO ask Ada"),
+            json!("\u{2014}"),
         ] {
-            assert!(!holds_value(&blank), "{blank}");
+            assert!(!holds_value(&blank, false), "{blank}");
         }
         for value in [
             json!("a"),
@@ -477,8 +538,15 @@ mod tests {
             json!("- {{ risk }}\n- Overheating"),
             json!("none"),
             json!("Ada {{ surname }}"),
+            json!("Todor Petrov"),
+            json!("Todo conforme."),
+            json!("Todos los puntos pasaron"),
+            json!("- [x] Overheating"),
+            json!("12."),
+            json!("+"),
+            json!("2026-01-12"),
         ] {
-            assert!(holds_value(&value), "{value}");
+            assert!(holds_value(&value, false), "{value}");
         }
     }
 
