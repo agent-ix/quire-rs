@@ -105,6 +105,7 @@ wheel, and wasm surfaces call it without re-implementing logic.
 | FR-032-AC-14 | (PLAT-2901) Each repeated frontmatter key ([FR-006](./FR-006-frontmatter-with-fallback.md), `repeated_keys`) is one error with reason `frontmatter` and the line of the repetition; the message names the key and the first line. The rest of the document is validated as without it. | Test |
 | FR-032-AC-15 | (PLAT-2902) A required `section_body` section whose text is all under a deeper heading is substantive and passes; one that holds only deeper headings fails with reason `empty`; one that holds only deeper headings and placeholder text fails with reason `placeholder`. | Test |
 | FR-032-AC-16 | (PLAT-3233) A row cut off from the table of a `table_row` locator, required or optional, of a `key_product` source and of an `iterate_over` table is one error with reason `assert` at the row's line, naming the row, in the type-only, the registry and the object-composed path. The same rows in one table, and a row in a section that no locator reads, yield none. | Test |
+| FR-032-AC-17 | (PLAT-3545) An id that a `table_row` trace target of the document's archetype gives on more than one line of the document is one warning with reason `assert` for each further line, naming the id and the line that had it first, in the registry-backed entry points. It is the `repeated-row-id` of FR-050-AC-87 at the document level. | Test |
 
 ## Dependencies
 
