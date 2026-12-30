@@ -132,6 +132,7 @@ and its schema SHALL declare that member.
 | FR-073-AC-16 | A clause-set file, JSON or YAML, that gives a key twice in one mapping fails load with an error naming the file, the key and, inside a clause, the clause id. | Test |
 | FR-073-AC-17 | A clause set that carries every member the schema declares loads. | Test |
 | FR-073-AC-18 | A clause-set file that cannot be read whole (a YAML tag that is not a core schema tag, a key that is no scalar, a lone surrogate, bytes that are not UTF-8, nesting past the reader's limit, a second document), or that has the key `$serde_json::private::RawValue`, fails load with an error naming the file, wherever in the file it stands, and the set is not in the loaded module. | Test |
+| FR-073-AC-19 | (PLAT-3586) A clause set gives the dimensions that at least one clause asks for in its applicability, at any depth of `all`, `any` and `not`. A declared dimension that no clause asks for is not among them. | Test |
 
 ## Dependencies
 

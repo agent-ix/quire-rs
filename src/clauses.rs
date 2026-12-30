@@ -389,6 +389,30 @@ impl ClauseSet {
         Ok(())
     }
 
+    /// The dimensions that the applicability of at least one clause asks for. The
+    /// value of any other one decides nothing in [`Self::evaluate`].
+    #[implements("FR-073-AC-19")]
+    #[must_use]
+    pub fn asked_dimensions(&self) -> BTreeSet<&str> {
+        let mut asked = BTreeSet::new();
+        let rules = self.clauses.iter().map(|clause| &clause.applicability);
+        let mut open: Vec<_> = rules.flatten().collect();
+        while let Some(rule) = open.pop() {
+            match rule {
+                ApplicabilityExpr::All { terms } | ApplicabilityExpr::Any { terms } => {
+                    open.extend(terms);
+                }
+                ApplicabilityExpr::Not { term } => open.push(term),
+                ApplicabilityExpr::Eq { dimension, .. }
+                | ApplicabilityExpr::In { dimension, .. }
+                | ApplicabilityExpr::AtLeast { dimension, .. } => {
+                    asked.insert(dimension.as_str());
+                }
+            }
+        }
+        asked
+    }
+
     #[implements("FR-073-AC-3", "FR-073-AC-13")]
     pub fn evaluate(&self, context: &BTreeMap<String, String>) -> ClauseBindingReport {
         let clauses = self
@@ -1134,6 +1158,39 @@ mod tests {
         assert_eq!(high.clauses[0].outcome, BindingOutcome::Binding);
         let incomparable = set.evaluate(&BTreeMap::from([("impact".into(), "special".into())]));
         assert_eq!(incomparable.clauses[0].outcome, BindingOutcome::Unresolved);
+    }
+
+    #[test]
+    #[trace("FR-073-AC-19")]
+    fn the_dimensions_that_a_clause_asks_for_are_found_at_every_depth() {
+        let eq = |dimension: &str| ApplicabilityExpr::Eq {
+            dimension: dimension.into(),
+            value: "x".into(),
+        };
+        let one_of = ApplicabilityExpr::In {
+            dimension: "region".into(),
+            values: vec!["x".into()],
+        };
+        let not = ApplicabilityExpr::Not {
+            term: Box::new(ApplicabilityExpr::Any {
+                terms: vec![eq("kind"), one_of],
+            }),
+        };
+        let mut fixture = set("1.0.0");
+        assert_eq!(fixture.asked_dimensions(), BTreeSet::from(["impact"]));
+        let mut second = fixture.clauses[0].clone();
+        second.applicability = Some(ApplicabilityExpr::All {
+            terms: vec![eq("size"), not],
+        });
+        fixture.clauses.push(second);
+        assert_eq!(
+            fixture.asked_dimensions(),
+            BTreeSet::from(["impact", "kind", "region", "size"])
+        );
+        for clause in &mut fixture.clauses {
+            clause.applicability = None;
+        }
+        assert_eq!(fixture.asked_dimensions(), BTreeSet::new());
     }
 
     #[test]

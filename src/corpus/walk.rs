@@ -531,6 +531,8 @@ struct Found {
     /// Directories whose documents are unknown for a reason that the walk does
     /// not see.
     unlisted: Vec<Diagnostic>,
+    /// Markdown files whose ending keeps them out of the corpus.
+    other_endings: BTreeSet<PathBuf>,
 }
 
 impl Found {
@@ -578,6 +580,8 @@ impl Found {
                 });
             } else if has_allowed_extension(path, &opts.extensions) {
                 self.files.insert(path.to_path_buf());
+            } else if has_other_markdown_ending(path) {
+                self.other_endings.insert(path.to_path_buf());
             }
         }
     }
@@ -788,6 +792,7 @@ pub(crate) fn discover_files_observed(root: &Path, opts: &WalkOptions) -> Discov
     found.add_tracked(root, opts);
     let mut skipped = skipped_entries(root, opts, &found.files, &found.directories, found.unopened);
     skipped.extend(found.unlisted);
+    skipped.extend(documents_of_another_ending(&found.other_endings, opts));
     Discovery {
         files: found.files.into_iter().collect(),
         errors: found.errors,
@@ -825,6 +830,34 @@ pub(crate) fn not_a_document(path: &Path, text: &str, status: FrontmatterStatus)
         blank: text.trim_start_matches('\u{feff}').trim().is_empty(),
         stated_ids: Vec::new(),
     }
+}
+
+/// Whether the name ends in one of the other endings that Markdown has.
+fn has_other_markdown_ending(path: &Path) -> bool {
+    let others = ["markdown", "mdown", "mdwn", "mkdn", "mkd"].map(str::to_string);
+    has_allowed_extension(path, &others)
+}
+
+/// Name each file that would be a document with an id under another ending. A
+/// file that cannot be read, or that states no id in its frontmatter, is left
+/// out: it says nothing about being one.
+#[implements("FR-024-AC-23")]
+fn documents_of_another_ending<'f>(
+    files: &'f BTreeSet<PathBuf>,
+    opts: &WalkOptions,
+) -> impl Iterator<Item = Diagnostic> + 'f {
+    let read = opts.extensions.join(", .");
+    files.iter().filter_map(move |path| {
+        let header = crate::parser::parse_header(&read_text(path).ok()?)?;
+        let id = header.id.trim();
+        (!id.is_empty()).then(|| Diagnostic::DocumentUnreadable {
+            path: path.clone(),
+            reason: format!(
+                "it states the id {id} and was not read, because only names that end with \
+                 .{read} are"
+            ),
+        })
+    })
 }
 
 fn has_allowed_extension(path: &Path, extensions: &[String]) -> bool {
