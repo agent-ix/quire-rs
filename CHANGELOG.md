@@ -9,9 +9,9 @@ bumps; once 1.0 ships, semver is strict.
 
 ### Facts of a record (FR-106)
 
-- **Changed:** `shown_facts` counts fewer records. A comment, headings without text, a table without rows, a list or checklist of placeholders, and a placeholder of a required field such as `TBD` no longer show a fact, nor does a link whose target is blank, a placeholder or holds a `{{ … }}` marker. A link row in a comment or a fenced code block does not count, and one in a second table under `## Relationships` now does.
+- **Changed:** `shown_facts` counts fewer records. A comment, headings without text, a table without rows, a list or checklist of placeholders, marks alone such as `-`, and a placeholder of a required field such as `TBD` no longer show a fact, nor does a link whose target is blank, a placeholder or holds a `{{ … }}` marker. A whole table row shows a fact when one of its cells does. A link row in a comment or a fenced code block does not count, and one in a second table under `## Relationships` now does.
 - **Changed:** a field without `multiple: true` shows a fact by the value that `extract` gives, not by a later one.
-- `is` compares a boolean or a number by its text, so `is: ['true']` works. A type with `is` on a `table_row` without a `column` is refused, when that is all the field can give, because no record could meet it.
+- `is` compares a boolean or a number by its text, so `is: ['true']` works.
 - A blank or padded name of an evidence kind or a fact fails its manifest.
 
 ### Crosswalk sets

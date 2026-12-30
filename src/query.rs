@@ -10,6 +10,7 @@
 //! per call site via [`std::sync::OnceLock`].
 
 use crate::parser::walk::comment_opener;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use ix_trace_rs::implements;
@@ -353,43 +354,49 @@ impl LocatedTable {
 #[implements("FR-010-AC-13")]
 pub(crate) fn located_tables(content: &str) -> Vec<LocatedTable> {
     let lines: Vec<&str> = content.split('\n').collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 1 < lines.len() {
-        if !(lines[i].contains('|') && is_separator_row(lines[i + 1])) {
-            i += 1;
+    table_spans(&lines)
+        .into_iter()
+        .map(|span| {
+            let headers = split_row_unescaped(lines[span.start]);
+            let row_lines: Vec<usize> = (span.start + 2..span.end).collect();
+            let (rows, row_widths) = row_lines
+                .iter()
+                .map(|&line| parse_cells(lines[line], headers.len()))
+                .unzip();
+            LocatedTable {
+                table: TableResult { headers, rows },
+                header_line: span.start,
+                row_lines,
+                row_widths,
+            }
+        })
+        .collect()
+}
+
+/// The lines of each table in `lines`: its header, its separator and its rows.
+pub(crate) fn table_spans(lines: &[&str]) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    while start + 1 < lines.len() {
+        if !(lines[start].contains('|') && is_separator_row(lines[start + 1])) {
+            start += 1;
             continue;
         }
-        let headers = split_row_unescaped(lines[i]);
-        let bordered = lines[i].trim_start().starts_with('|');
-        let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut row_lines: Vec<usize> = Vec::new();
-        let mut row_widths: Vec<usize> = Vec::new();
-        let mut j = i + 2;
-        while j < lines.len() {
-            let t = lines[j].trim();
-            if t.is_empty()
-                || !t.contains('|')
-                || starts_table_block(lines[j])
-                || bordered && !t.starts_with('|')
-            {
-                break;
-            }
-            let (cells, width) = parse_cells(lines[j], headers.len());
-            rows.push(cells);
-            row_lines.push(j);
-            row_widths.push(width);
-            j += 1;
-        }
-        out.push(LocatedTable {
-            table: TableResult { headers, rows },
-            header_line: i,
-            row_lines,
-            row_widths,
-        });
-        i = j;
+        let bordered = lines[start].trim_start().starts_with('|');
+        let rows = lines[start + 2..]
+            .iter()
+            .take_while(|line| {
+                let text = line.trim();
+                text.contains('|')
+                    && !starts_table_block(line)
+                    && (!bordered || text.starts_with('|'))
+            })
+            .count();
+        let end = start + 2 + rows;
+        spans.push(start..end);
+        start = end;
     }
-    out
+    spans
 }
 
 /// Whether a line begins a Markdown block that cannot continue a table.

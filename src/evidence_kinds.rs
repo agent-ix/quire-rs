@@ -33,7 +33,7 @@ use crate::loader::compile::CompiledArchetype;
 use crate::parser::parse_document;
 use crate::parser::walk::{parse_heading, FenceTracker, LineKind};
 use crate::plain_language::{strip_html_comments, strip_list_marker};
-use crate::query::{fenced_lines, located_tables};
+use crate::query::{fenced_lines, split_row_unescaped, table_spans};
 use crate::semantic::properties::strip_ticks;
 use crate::validate_document::is_placeholder;
 use crate::vocab::AllowedLinks;
@@ -180,42 +180,17 @@ fn check_place(
     links: &AllowedLinks,
 ) -> Result<(), String> {
     match place {
-        FactPlace::Field { name, is } => {
-            let locator = dsl
-                .and_then(|dsl| dsl.yield_pattern.r#match.as_ref())
-                .and_then(|keys| keys.get(name))
-                .ok_or_else(|| {
-                    format!(
-                        "names {name:?}, which is no key of body_extraction.yield_pattern.match"
-                    )
-                })?;
-            if !is.is_empty() && reads_whole_rows(locator) {
-                return Err(format!(
-                    "has `is` on {name:?}, whose table_row names no `column`: a whole row is none of the values"
-                ));
-            }
-            Ok(())
-        }
+        FactPlace::Field { name, .. } => dsl
+            .and_then(|dsl| dsl.yield_pattern.r#match.as_ref())
+            .is_some_and(|keys| keys.contains_key(name))
+            .then_some(())
+            .ok_or_else(|| {
+                format!("names {name:?}, which is no key of body_extraction.yield_pattern.match")
+            }),
         FactPlace::Link { verb } => links
             .contains_key(verb)
             .then_some(())
             .ok_or_else(|| format!("names the link {verb:?}, which is no key of allowed_links")),
-    }
-}
-
-/// Whether `locator` can only give table rows, and never the cells of one
-/// column.
-fn reads_whole_rows(locator: &Locator) -> bool {
-    chain(locator)
-        .iter()
-        .all(|one| matches!(one, LocatorPrimitive::TableRow { column: None, .. }))
-}
-
-/// The primitives of `locator`, in the order in which they are tried.
-fn chain(locator: &Locator) -> &[LocatorPrimitive] {
-    match locator {
-        Locator::Primitive(one) => std::slice::from_ref(one),
-        Locator::Fallback(chain) => chain.as_slice(),
     }
 }
 
@@ -285,11 +260,27 @@ pub fn shown_facts(
     archetype: &CompiledArchetype,
     doc: &QuireDocument,
 ) -> BTreeMap<String, BTreeSet<String>> {
+    let mut shown = filled_places(archetype, doc);
+    // Extraction reads comments and a reader does not see them. A fact counts
+    // when the record shows it to both.
+    if let Some(doc) = without_comments(doc) {
+        let seen = filled_places(archetype, &doc);
+        for (kind, facts) in &mut shown {
+            facts.retain(|fact| seen.get(kind).is_some_and(|seen| seen.contains(fact)));
+        }
+    }
+    shown
+}
+
+/// The facts whose places are filled in `doc` as it stands, comments included.
+fn filled_places(
+    archetype: &CompiledArchetype,
+    doc: &QuireDocument,
+) -> BTreeMap<String, BTreeSet<String>> {
     let provides = archetype.provides();
     if provides.is_empty() {
         return BTreeMap::new();
     }
-    let doc = &*without_comments(doc);
     let verbs = stated_verbs(doc);
     let keys = archetype
         .body_extraction()
@@ -298,9 +289,10 @@ pub fn shown_facts(
         FactPlace::Link { verb } => verbs.contains(verb),
         FactPlace::Field { name, is } => {
             keys.and_then(|keys| keys.get(name)).is_some_and(|locator| {
-                located(doc, locator).iter().any(|value| {
+                let (values, text) = located(doc, locator);
+                values.iter().any(|value| {
                     if is.is_empty() {
-                        holds_value(value, reads_code(locator))
+                        holds_value(value, text)
                     } else {
                         is.iter().any(|one| says(value, one))
                     }
@@ -321,22 +313,56 @@ pub fn shown_facts(
         .collect()
 }
 
+/// What the text of a located value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TextOf {
+    /// The source of a code block, where a `#` line is output and no heading.
+    Code,
+    /// The Markdown below a heading.
+    Section,
+    /// The cells of a table row, with a tab between them.
+    Row,
+    /// A cell, a list item, a heading or a frontmatter value.
+    Value,
+}
+
+impl TextOf {
+    /// What `primitive` gives. A match of its `regex` is a plain value.
+    fn given_by(primitive: Option<&LocatorPrimitive>) -> Self {
+        match primitive {
+            Some(LocatorPrimitive::CodeBlock { .. }) => Self::Code,
+            Some(LocatorPrimitive::SectionBody { regex: None, .. }) => Self::Section,
+            Some(LocatorPrimitive::TableRow {
+                column: None,
+                regex: None,
+                ..
+            }) => Self::Row,
+            _ => Self::Value,
+        }
+    }
+}
+
 /// The values of the field `locator` in `doc`, as extraction takes them: the
-/// first one, or all of them when the field declares `multiple: true`.
-fn located(doc: &QuireDocument, locator: &Locator) -> Vec<Value> {
+/// first one, or all of them when the field declares `multiple: true`. With
+/// them what their text is, by the member of a fallback chain that gave them.
+fn located(doc: &QuireDocument, locator: &Locator) -> (Vec<Value>, TextOf) {
     let (values, used) = eval_locator(doc, locator);
     let mut values = crate::extract::drop_whole_value_placeholders(values);
     if !locator.multiple_at(used) {
         values.truncate(1);
     }
-    values
+    let primitive = match locator {
+        Locator::Primitive(one) => Some(one),
+        Locator::Fallback(chain) => chain.get(used),
+    };
+    (values, TextOf::given_by(primitive))
 }
 
-/// `doc` as a reader sees it, without its HTML comments. Text in a fenced code
-/// block stays, and so does the frontmatter.
-fn without_comments(doc: &QuireDocument) -> Cow<'_, QuireDocument> {
+/// `doc` as a reader sees it, without its HTML comments; `None` when it has
+/// none. Text in a fenced code block stays, and so does the frontmatter.
+fn without_comments(doc: &QuireDocument) -> Option<QuireDocument> {
     if !doc.raw.contains("<!--") {
-        return Cow::Borrowed(doc);
+        return None;
     }
     let lines: Vec<&str> = doc.raw.split('\n').collect();
     let head = crate::validate_document::body_line_offset(&doc.raw).min(lines.len());
@@ -357,51 +383,97 @@ fn without_comments(doc: &QuireDocument) -> Cow<'_, QuireDocument> {
             closed_later,
         )));
     }
-    Cow::Owned(parse_document(&kept.join("\n")))
+    Some(parse_document(&kept.join("\n")))
 }
 
-/// Whether `value` holds anything: text that [`holds_text`], a number, a
-/// boolean, or a list or mapping with such a value. Of `code`, any text is
-/// something.
-fn holds_value(value: &Value, code: bool) -> bool {
+/// Whether `value` holds anything: text that says something, a number, a
+/// boolean, or a list or mapping with such a value.
+fn holds_value(value: &Value, text_of: TextOf) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(_) | Value::Number(_) => true,
-        Value::String(text) if code => !text.trim().is_empty(),
-        Value::String(text) => holds_text(text),
-        Value::Array(items) => items.iter().any(|item| holds_value(item, code)),
-        Value::Object(map) => map.values().any(|item| holds_value(item, code)),
+        Value::String(text) => match text_of {
+            TextOf::Code => !text.trim().is_empty(),
+            TextOf::Section => section_says_something(text),
+            TextOf::Row => text.split('\t').any(is_a_value),
+            TextOf::Value => is_a_value(text),
+        },
+        Value::Array(items) => items.iter().any(|item| holds_value(item, text_of)),
+        Value::Object(map) => map.values().any(|item| holds_value(item, text_of)),
     }
 }
 
-/// Whether `locator` gives the source of a code block, where a `#` line is a
-/// comment or output and no heading.
-fn reads_code(locator: &Locator) -> bool {
-    chain(locator)
-        .iter()
-        .all(|one| matches!(one, LocatorPrimitive::CodeBlock { .. }))
+/// Whether a cell, an item or a frontmatter value holds more than a
+/// placeholder. A ticked box alone is a value.
+fn is_a_value(text: &str) -> bool {
+    text.trim().eq_ignore_ascii_case("[x]") || text.split('\n').any(says_something)
 }
 
-/// Whether a line of `text` says something: not a heading, the header of a
-/// table, a rule, a fence, the bare marker of a list item or a placeholder,
-/// each read without list, quote, code and emphasis marks.
-fn holds_text(text: &str) -> bool {
+/// Whether a line of the Markdown `text` says something: not a heading, the
+/// header of a table, a rule, a fence, the bare marker of a list item or a
+/// placeholder, each read without list, quote and emphasis marks.
+fn section_says_something(text: &str) -> bool {
+    let lines: Vec<&str> = text.split('\n').collect();
     let fenced = fenced_lines(text);
-    let heads: BTreeSet<usize> = located_tables(text)
-        .iter()
-        .map(|table| table.header_line)
-        .filter(|&line| !fenced[line])
-        .collect();
+    let mut part = vec![Line::Text; lines.len()];
+    for span in table_spans(&lines) {
+        // A line of text with a `---` rule below it is no table.
+        if fenced[span.start] || !lines[span.start + 1].contains('|') {
+            continue;
+        }
+        part[span.start] = Line::Mark;
+        part[span.start + 1] = Line::Mark;
+        part[span.start + 2..span.end].fill(Line::Row);
+    }
     let one_line = !text.trim().contains('\n');
-    text.split('\n').enumerate().any(|(at, line)| {
+    lines.iter().enumerate().any(|(at, line)| {
         let line = line.trim();
-        let is_mark = heads.contains(&at)
-            || (!fenced[at] && parse_heading(line).is_some())
+        let unquoted = line.trim_start_matches(['>', ' ']);
+        let is_mark = part[at] == Line::Mark
+            || (!fenced[at] && parse_heading(unquoted).is_some())
             || (!one_line && is_bare_number(line))
             || line.starts_with("```")
             || line.starts_with("~~~");
-        !is_mark && line.split('|').any(says_something)
+        !is_mark
+            && match part[at] {
+                Line::Row => split_row_unescaped(&without_pipes_in_markers(line))
+                    .iter()
+                    .any(|cell| is_a_value(cell)),
+                _ => says_something(line),
+            }
     })
+}
+
+/// What a line of a section is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Text,
+    /// The header or the separator of a table.
+    Mark,
+    /// A row of a table.
+    Row,
+}
+
+/// `row` without the pipes inside its `{{ … }}` markers, which end no cell.
+fn without_pipes_in_markers(row: &str) -> Cow<'_, str> {
+    if !row.contains("{{") {
+        return Cow::Borrowed(row);
+    }
+    let mut out = String::with_capacity(row.len());
+    let mut rest = row;
+    while let Some((before, marker)) = rest.split_once("{{") {
+        out.push_str(before);
+        out.push_str("{{");
+        let Some((name, after)) = marker.split_once("}}") else {
+            rest = marker;
+            break;
+        };
+        out.extend(name.chars().map(|c| if c == '|' { ' ' } else { c }));
+        out.push_str("}}");
+        rest = after;
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
 }
 
 /// Whether `line` is the number of an ordered list item without its text.
@@ -427,13 +499,19 @@ fn says_something(text: &str) -> bool {
 
 /// Whether `text` is a placeholder of a required field (FR-032-AC-7), but for
 /// `todo` and `tbd` at the start of another word or sentence: `Todorova` is a
-/// name, and `Todo conforme` says in Spanish that all is well.
+/// name, `TODO-12` is an id, and `Todo conforme` says in Spanish that all is
+/// well.
 fn is_unfilled(text: &str) -> bool {
+    let text = text.trim_matches(['(', ')', '[', ']']);
     let word: String = text.chars().take_while(|c| c.is_alphanumeric()).collect();
     if !["todo", "tbd"].contains(&word.to_lowercase().as_str()) {
         return is_placeholder(text) && !starts_with_a_sentinel(text);
     }
-    let rest = text[word.len()..].trim_start();
+    let after = &text[word.len()..];
+    if after.starts_with('-') && after[1..].starts_with(|c: char| c.is_alphanumeric()) {
+        return false;
+    }
+    let rest = after.trim_start_matches(|c: char| c.is_whitespace() || c == '.');
     rest.is_empty() || rest.starts_with(':') || word.chars().all(char::is_uppercase)
 }
 
@@ -464,9 +542,11 @@ fn names_a_target(target: &str) -> bool {
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(')'))
         .and_then(|rest| rest.split_once("]("))
+        // Several links are more than one address.
+        .filter(|(_, address)| !address.contains("]("))
         .map_or(target, |(_, address)| address);
     let address = address.trim().trim_matches(['<', '>']);
-    !address.contains("{{") && holds_text(address)
+    !address.contains("{{") && says_something(address)
 }
 
 /// The verbs of the links that a record states: its frontmatter
@@ -524,8 +604,12 @@ mod tests {
             json!("todo: ask Ada"),
             json!("TODO ask Ada"),
             json!("\u{2014}"),
+            json!("- {{ r | upper }}\n- {{ s }}"),
+            json!("| A | B |\n|---|---|\n| {{ a | upper }} | TBD |"),
+            json!("> ### Timeline"),
+            json!("(TBD)\n[TBD]\nTbd."),
         ] {
-            assert!(!holds_value(&blank, false), "{blank}");
+            assert!(!holds_value(&blank, TextOf::Section), "{blank}");
         }
         for value in [
             json!("a"),
@@ -545,9 +629,62 @@ mod tests {
             json!("12."),
             json!("+"),
             json!("2026-01-12"),
+            json!("Passed | 80 %\n---"),
+            json!("TODO-12"),
+            json!("- #4711"),
         ] {
-            assert!(holds_value(&value, false), "{value}");
+            assert!(holds_value(&value, TextOf::Section), "{value}");
         }
+    }
+
+    #[ix_trace_rs::trace("FR-106-AC-7")]
+    #[test]
+    fn a_row_is_judged_by_its_cells_and_a_cell_is_no_markdown_block() {
+        for blank in [
+            "tbd\ttbd\ttbd",
+            "-\tTBD\t-",
+            "{{ a }}\tTBD\t",
+            "placeholder\tplaceholder",
+            "\t\t",
+        ] {
+            assert!(!holds_value(&json!(blank), TextOf::Row), "{blank}");
+        }
+        for row in [
+            "TBD\tearly warning\t2026-01-02",
+            "# 1\trestored\t2026-01-02",
+            "[x]\t\t",
+        ] {
+            assert!(holds_value(&json!(row), TextOf::Row), "{row}");
+        }
+        for value in [
+            json!("# 4711"),
+            json!("[x]"),
+            json!("a | b"),
+            json!(["", "x"]),
+        ] {
+            assert!(holds_value(&value, TextOf::Value), "{value}");
+        }
+        for blank in [
+            json!("[ ]"),
+            json!("#"),
+            json!(["{{ a | b }}"]),
+            json!("TBD"),
+        ] {
+            assert!(!holds_value(&blank, TextOf::Value), "{blank}");
+        }
+    }
+
+    /// A header of many columns costs nothing for each short row below it.
+    #[ix_trace_rs::trace("FR-106-AC-7")]
+    #[test]
+    fn a_wide_header_over_many_short_rows_is_read_without_its_cells() {
+        let text = format!(
+            "|{}\n|{}\n{}",
+            "a|".repeat(100_000),
+            "-|".repeat(100_000),
+            "||\n".repeat(100_000)
+        );
+        assert!(!holds_value(&json!(text), TextOf::Section));
     }
 
     #[ix_trace_rs::trace("FR-106-AC-3")]
