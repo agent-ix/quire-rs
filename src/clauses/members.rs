@@ -1,9 +1,8 @@
-//! The members a clause-set file may hold (FR-073).
+//! The members a clause-set or crosswalk-set file may hold (FR-073, FR-101).
 //!
 //! The typed reader ignores a member it does not know, so a file could carry the
 //! text or a title of its source and load. This check reads the whole file
-//! against `schemas/input/clause-set-v1.schema.json` before the typed reader
-//! does.
+//! against its schema in `schemas/input` before the typed reader does.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -13,32 +12,67 @@ use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::Validator;
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize;
 use serde_json::Value;
 
+use super::CrosswalkRow;
 use crate::parser::repeated_keys::{keys_repeated_in, repeated_json_key, RepeatedKey};
 
-const SCHEMA: &str = include_str!("../../schemas/input/clause-set-v1.schema.json");
-
-fn validator() -> Result<&'static Validator, String> {
-    static VALIDATOR: OnceLock<Result<Validator, String>> = OnceLock::new();
-    VALIDATOR
-        .get_or_init(|| {
-            let schema: Value = serde_json::from_str(SCHEMA).map_err(|error| error.to_string())?;
-            jsonschema::options()
-                .with_draft(jsonschema::Draft::Draft202012)
-                .build(&schema)
-                .map_err(|error| error.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+/// A kind of set file.
+pub(super) struct Form {
+    schema: &'static str,
+    validator: OnceLock<Result<Validator, String>>,
+    /// What a finding calls the file.
+    name: &'static str,
+    /// The member that lists the entries of the set.
+    entries: &'static str,
+    /// What a finding calls the entry at an index.
+    entry_name: fn(&Value, usize) -> String,
+    /// Where the typed reader fails in a file whose members are all declared, when
+    /// the form can say more than the reader does.
+    typed_fault: fn(&Value) -> Option<String>,
 }
 
-/// Why `bytes` may not load as a clause set: the file cannot be read whole, a
+pub(super) static CLAUSE_SET: Form = Form {
+    schema: include_str!("../../schemas/input/clause-set-v1.schema.json"),
+    validator: OnceLock::new(),
+    name: "the clause set",
+    entries: "clauses",
+    entry_name: clause_name,
+    typed_fault: |_| None,
+};
+
+pub(super) static CROSSWALK_SET: Form = Form {
+    schema: include_str!("../../schemas/input/crosswalk-set-v1.schema.json"),
+    validator: OnceLock::new(),
+    name: "the crosswalk set",
+    entries: "rows",
+    entry_name: row_name,
+    typed_fault: row_fault,
+};
+
+impl Form {
+    fn validator(&self) -> Result<&Validator, String> {
+        self.validator
+            .get_or_init(|| {
+                let schema: Value =
+                    serde_json::from_str(self.schema).map_err(|error| error.to_string())?;
+                jsonschema::options()
+                    .with_draft(jsonschema::Draft::Draft202012)
+                    .build(&schema)
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
+/// Why `bytes` may not load as a set of this form: the file cannot be read whole, a
 /// key is given twice, or a member is not declared. The typed reader skips what
 /// it does not know and accepts there what a full read refuses, so a file that
 /// this check cannot read is refused and not left to it.
-#[implements("FR-073-AC-15", "FR-073-AC-16", "FR-073-AC-18")]
-pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
+#[implements("FR-073-AC-15", "FR-073-AC-16", "FR-073-AC-18", "FR-101-AC-10")]
+pub(super) fn check(form: &Form, bytes: &[u8], is_json: bool) -> Result<(), String> {
     let document: Result<Value, String> = if is_json {
         serde_json::from_slice(bytes).map_err(|error| error.to_string())
     } else {
@@ -58,12 +92,13 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
     };
     if let Some((path, reason)) = repeated {
         let index = path
-            .strip_prefix("clauses[")
+            .strip_prefix(form.entries)
+            .and_then(|rest| rest.strip_prefix('['))
             .and_then(|rest| rest.split_once(']'))
             .and_then(|(index, _)| index.parse().ok());
         return Err(match (document.as_ref(), index) {
             (Ok(document), Some(index)) => {
-                format!("{reason}, in {}", clause_name(document, index))
+                format!("{reason}, in {}", (form.entry_name)(document, index))
             }
             _ => reason,
         });
@@ -80,7 +115,7 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
             .deserialize(serde_yaml::Deserializer::from_slice(bytes))
             .map_err(|error| error.to_string())?;
     }
-    let Some(error) = validator()?.iter_errors(&document).next() else {
+    let Some(error) = form.validator()?.iter_errors(&document).next() else {
         return Ok(());
     };
     let pointer = error.instance_path().to_string();
@@ -89,8 +124,10 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
         segments.next(),
         segments.next().and_then(|s| s.parse().ok()),
     ) {
-        (Some("clauses"), Some(index)) => clause_name(&document, index),
-        _ => "the clause set".to_string(),
+        (Some(entries), Some(index)) if entries == form.entries => {
+            (form.entry_name)(&document, index)
+        }
+        _ => form.name.to_string(),
     };
     let at = if pointer.is_empty() { "/" } else { &pointer };
     Err(match error.kind() {
@@ -98,8 +135,21 @@ pub(super) fn check(bytes: &[u8], is_json: bool) -> Result<(), String> {
             let fields: Vec<String> = unexpected.iter().map(|name| format!("{name:?}")).collect();
             format!("unknown field {} in {place} (at {at})", fields.join(", "))
         }
-        _ => format!("{error} in {place} (at {at})"),
+        // The value may hold clause text or a rationale, so it is not shown.
+        _ => format!("{} in {place} (at {at})", error.masked()),
     })
+}
+
+/// Why the typed reader refused `bytes`, which passed [`check`].
+pub(super) fn typed_refusal(form: &Form, bytes: &[u8], is_json: bool, error: String) -> String {
+    let document: Option<Value> = if is_json {
+        serde_json::from_slice(bytes).ok()
+    } else {
+        serde_yaml::from_slice(bytes).ok()
+    };
+    document
+        .and_then(|document| (form.typed_fault)(&document))
+        .unwrap_or(error)
 }
 
 /// The key under which `serde_json` reads a mapping as the JSON in its string.
@@ -187,4 +237,40 @@ fn clause_name(document: &Value, index: usize) -> String {
         Some(id) => format!("clause {id:?}"),
         None => format!("the clause at index {index}"),
     }
+}
+
+fn row_name(document: &Value, index: usize) -> String {
+    let row = &document["rows"][index];
+    match (row["fromClause"].as_str(), row["toClause"].as_str()) {
+        (Some(from), Some(to)) => format!("row {from:?} to {to:?}"),
+        _ => format!("the row at index {index}"),
+    }
+}
+
+/// The first row that the typed reader refuses, with the key of its set.
+#[implements("FR-101-AC-3")]
+fn row_fault(document: &Value) -> Option<String> {
+    let rows = document["rows"].as_array()?;
+    let (index, error) = rows.iter().enumerate().find_map(|(index, row)| {
+        let error = CrosswalkRow::deserialize(row).err()?;
+        // Serde says "invalid number" for a value that does not fit and does not
+        // name the member.
+        let strength = &row["strength"];
+        let reason = match Option::<u8>::deserialize(strength) {
+            Ok(_) => error.to_string(),
+            Err(_) if strength.is_number() => {
+                format!("the strength {strength} is no integer from 1 to 10")
+            }
+            Err(_) => "the strength is no integer from 1 to 10".to_string(),
+        };
+        Some((index, reason))
+    })?;
+    let part = |name: &str| document[name].as_str().unwrap_or("?");
+    Some(format!(
+        "crosswalk set {}/{}@{}: {}: {error}",
+        part("authority"),
+        part("id"),
+        part("version"),
+        row_name(document, index)
+    ))
 }

@@ -53,6 +53,8 @@ struct Inner {
     by_module_and_name: std::collections::BTreeMap<(String, String), Arc<CompiledArchetype>>,
     clause_sets:
         std::collections::BTreeMap<crate::clauses::ClauseSetKey, Arc<crate::clauses::ClauseSet>>,
+    crosswalk_sets:
+        std::collections::BTreeMap<crate::clauses::ClauseSetKey, Arc<crate::clauses::CrosswalkSet>>,
     module_paths: std::collections::BTreeMap<String, PathBuf>,
     module_versions: std::collections::BTreeMap<String, Option<String>>,
     lint_rules: Vec<crate::lint::LintRule>,
@@ -294,6 +296,7 @@ impl Registry {
             archetypes,
             by_module_and_name,
             clause_sets,
+            crosswalk_sets,
             module_paths,
             module_versions,
             lint_rules,
@@ -376,6 +379,7 @@ impl Registry {
                 archetypes,
                 by_module_and_name,
                 clause_sets,
+                crosswalk_sets,
                 module_paths,
                 module_versions,
                 lint_rules,
@@ -473,6 +477,11 @@ impl Registry {
     /// Iterate all loaded clause sets in authority/id/version order.
     pub fn clause_sets(&self) -> impl Iterator<Item = &crate::clauses::ClauseSet> {
         self.inner.clause_sets.values().map(Arc::as_ref)
+    }
+
+    /// Iterate all loaded crosswalk sets in authority/id/version order.
+    pub fn crosswalk_sets(&self) -> impl Iterator<Item = &crate::clauses::CrosswalkSet> {
+        self.inner.crosswalk_sets.values().map(Arc::as_ref)
     }
 
     /// Resolve one exact immutable clause-set version.
