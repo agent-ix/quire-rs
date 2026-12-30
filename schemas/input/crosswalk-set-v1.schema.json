@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "crosswalk-set-v1",
+  "description": "The members a crosswalk-set file may hold, at every level (FR-101). Values of members the engine reads are checked by the engine.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": true,
+    "authority": true,
+    "id": true,
+    "title": true,
+    "version": true,
+    "rights": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "structure": true,
+        "text": true,
+        "clearance_ref": true,
+        "licence": { "type": "string" },
+        "attribution": { "type": "string" },
+        "share_alike": { "type": "string" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "method": true, "basis": true }
+    },
+    "from": { "$ref": "#/$defs/key" },
+    "to": { "$ref": "#/$defs/key" },
+    "rows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fromClause": true,
+          "toClause": true,
+          "relationship": true,
+          "strength": true,
+          "sourceRelation": true,
+          "rationale": true
+        }
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "authority": true, "id": true, "version": true }
+    }
+  }
+}

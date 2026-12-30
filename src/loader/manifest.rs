@@ -348,6 +348,9 @@ pub struct Manifest {
     /// The files are data; no domain vocabulary is compiled into the engine.
     #[serde(default, deserialize_with = "clause_set_paths")]
     pub clause_sets: Vec<String>,
+    /// Crosswalk-set files, resolved relative to the module root (FR-101).
+    #[serde(default, deserialize_with = "crosswalk_set_paths")]
+    pub crosswalk_sets: Vec<String>,
     /// Declarative advisory lint rules (FR-036). Previously this key
     /// was inert; it is now typed — a malformed rule fails manifest
     /// parse like any other shape error.
@@ -953,10 +956,25 @@ fn note_explicit_nulls(bytes: &[u8], manifest: &mut Manifest) -> Result<(), Stri
     Ok(())
 }
 
-/// Deserialize `clause_sets` as a list of strings (FR-083-AC-1). YAML
-/// stringifies a bare scalar entry (`- 1`) instead of failing, so each entry is
-/// checked to be a string node.
+/// Deserialize `clause_sets` as a list of strings (FR-083-AC-1).
 fn clause_set_paths<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    set_paths(deserializer, "clause_sets")
+}
+
+/// Deserialize `crosswalk_sets` as a list of strings (FR-101-AC-2).
+fn crosswalk_set_paths<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    set_paths(deserializer, "crosswalk_sets")
+}
+
+/// Deserialize a list of path strings. YAML stringifies a bare scalar entry
+/// (`- 1`) instead of failing, so each entry is checked to be a string node.
+fn set_paths<'de, D>(deserializer: D, key: &str) -> Result<Vec<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -967,7 +985,7 @@ where
         .map(|item| match item {
             serde_yaml::Value::String(path) => Ok(path),
             other => Err(D::Error::custom(format!(
-                "clause_sets entries must be path strings, found {other:?}"
+                "{key} entries must be path strings, found {other:?}"
             ))),
         })
         .collect()
