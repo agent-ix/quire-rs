@@ -129,7 +129,7 @@ pub enum QuireError {
 
 /// One per-archetype load failure, aggregated by
 /// [`QuireError::ArchetypeLoadError`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ArchetypeLoadFailure {
     pub module: String,
     pub archetype: String,

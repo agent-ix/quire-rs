@@ -154,6 +154,16 @@ ambiguity: repeats are skipped by canonical path and emit no diagnostic. Two
 diagnose — that is a real ambiguity in the declared set, and the caller is the
 only party who can resolve it.
 
+A program that asks several questions about one closed set names the set with
+each of them, and compiling its schemas is most of the time of such a program.
+The process SHALL therefore keep the result of the last closed sets and give it
+again for a later load of the same set, in whatever order its roots are named. A
+kept result SHALL be used only while every file and directory below the roots is
+the same, compared by name and content and not by time or size. The result is
+then the one that a new load gives, so nothing but the time differs. A set with a
+link, with an entry that is neither a file nor a directory or cannot be read, or
+with more than 20,000 entries or 64 MiB is loaded each time.
+
 A consumer that resolves user-controlled path strings (e.g. a CLI receiving a
 repeatable `--module <PATH>`) SHALL state its resolution order in `--help`, so a
 caller can tell whether a declared set adds to or replaces the ambient one
@@ -321,6 +331,10 @@ unreachable, and an unreachable target is one nobody acts on.
 
 ## Change Records
 
+> **CR (2026-12-30, PLAT-3524):** a closed module set that did not change is
+> compiled once per process and adds AC-34 and AC-35. A package for one law loaded
+> the same 22 modules 21 times.
+
 > **CR (2026-12-24, PLAT-2562, schema of another module):** defines an installed
 > module as one of the same load, lets a `frontmatter_schema_ref` name a file of
 > one, confined to the root of that module, amends AC-24 and adds AC-32 and AC-33.
@@ -381,6 +395,8 @@ unreachable, and an unreachable target is one nobody acts on.
 | FR-013-AC-31 | Where a manifest key or a `$ref` names a pipe, a socket or a directory in the module, or a link to one inside the root, the load returns without waiting on it, what names it fails, and the module's other archetypes load. A `manifest.yaml` that is a pipe or a directory fails the load with a `QuireError::ManifestError`. | Test |
 | FR-013-AC-32 | A `frontmatter_schema_ref` `../<folder>/<file>` that names a file of another module of the same load gives an archetype that validates by that schema, for a search-root load and for a closed set, whichever of the two modules is read first, also when two modules name each other's files, when the folder of the other module is a link, and when the file is a link that ends inside that module. A `$ref` of that schema to a sibling file is read from the other module. When the module has no such file, the archetype fails, and the failure names the reference. | Test |
 | FR-013-AC-33 | A `frontmatter_schema_ref` that leads up is refused as in AC-24, with nothing of the target in a failure or diagnostic, when it ends in a folder that is no module of the load (also when that folder has a `manifest.yaml`), in the search root itself or in the module that has the reference; when it goes through another module of the load and leaves it by a `..` segment or a link, also into a third module of the load; and in every `load_module`. The same reference under `data_schema.schema`, `record_validation.schema`, `clause_sets` or `crosswalk_sets` is refused in every load, and so is a link of the module that ends in another module of the load. A `$ref` of a schema of another module that ends outside that module fails the archetype in the same way. | Test |
+| FR-013-AC-34 | A second load of the same closed set in one process compiles no schema again and gives the same modules, also when the roots are named in another order. | Test |
+| FR-013-AC-35 | After any change below a root (a file changed with its size and time kept, added or removed, a directory renamed) the set is loaded again. A set with a link in it is loaded each time. | Test |
 
 ## Dependencies
 

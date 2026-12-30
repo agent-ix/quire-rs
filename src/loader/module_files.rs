@@ -208,7 +208,7 @@ fn follow_links(path: &Path) -> io::Result<PathBuf> {
 
 /// The bytes of the regular file at `below`; anything else there is an error.
 #[implements("FR-013-AC-31")]
-fn read_file(root: &Path, below: &Path) -> io::Result<Vec<u8>> {
+pub(super) fn read_file(root: &Path, below: &Path) -> io::Result<Vec<u8>> {
     let mut file = open_below(root, below)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
