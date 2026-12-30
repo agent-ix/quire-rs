@@ -148,6 +148,7 @@ pub enum ConstraintKeyword {
     MaxLength,
     Pattern,
     EnumValues,
+    NotEnumValues,
     NonEmpty,
     Unique,
     Format,
@@ -203,6 +204,13 @@ pub enum Constraint {
     #[serde(rename = "EnumValuesConstraint")]
     EnumValues {
         #[serde(deserialize_with = "enum_values_keyword")]
+        keyword: ConstraintKeyword,
+        values: Vec<EnumConstraintValue>,
+    },
+    /// Read from a declaration only: no constraint cell writes it.
+    #[serde(rename = "NotEnumValuesConstraint")]
+    NotEnumValues {
+        #[serde(deserialize_with = "not_enum_values_keyword")]
         keyword: ConstraintKeyword,
         values: Vec<EnumConstraintValue>,
     },
@@ -297,6 +305,13 @@ where
     required_keyword(deserializer, ConstraintKeyword::EnumValues)
 }
 
+fn not_enum_values_keyword<'de, D>(deserializer: D) -> Result<ConstraintKeyword, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    required_keyword(deserializer, ConstraintKeyword::NotEnumValues)
+}
+
 fn non_empty_keyword<'de, D>(deserializer: D) -> Result<ConstraintKeyword, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -343,6 +358,7 @@ pub const KERNEL_SCALARS: &[&str] = &[
     "Float64",
     "String",
     "Timestamp",
+    "Date",
     "Duration",
     "Bytes",
     "JsonObject",

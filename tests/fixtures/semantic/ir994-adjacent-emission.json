@@ -234,5 +234,27 @@
       "kind": "boolean",
       "value": true
     }
+  ],
+  "additional_decoded_constraints": [
+    {
+      "kind": "NotEnumValuesConstraint",
+      "value": {
+        "keyword": "notEnumValues",
+        "values": [
+          {
+            "kind": "string",
+            "value": "alpha"
+          },
+          {
+            "kind": "number",
+            "value": 42
+          },
+          {
+            "kind": "boolean",
+            "value": true
+          }
+        ]
+      }
+    }
   ]
 }

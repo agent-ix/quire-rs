@@ -1073,6 +1073,45 @@ fn float_scalars_resolve_in_fields_parameters_and_returns() {
     );
 }
 
+#[trace("FR-070-AC-15")]
+#[test]
+fn a_date_resolves_in_fields_fences_parameters_and_returns() {
+    let date = json!({ "kind": "KernelScalar", "value": "Date" });
+    for body in [table_of("Date"), fence_of("Date", "attribute")] {
+        let out = extract_body(&body, bundle());
+        assert_eq!(out.diagnostics, [], "{body}");
+        let fields = fields_json(&out);
+        let fields = fields.as_array().expect("fields are an array");
+        assert!(
+            fields.iter().any(|field| field["type"]["target"] == date),
+            "{fields:?}"
+        );
+    }
+    let lower_case = extract_body(&table_of("date"), bundle());
+    assert!(
+        lower_case
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "semantic.unresolved-type"),
+        "{:?}",
+        lower_case.diagnostics
+    );
+    let operations = quire_rs::semantic::extract_operations(
+        &artifact_with_operations(
+            "### due\n\n| Param | Type | Multiplicity | Constraints |\n|---|---|---|---|\n| from | Date | 1 | |\n\nReturns: Date[0..*]\n",
+        ),
+        &context("o.md", bundle()),
+        &[],
+    );
+    assert_eq!(operations.diagnostics, []);
+    let declared = serde_json::to_value(&operations.operations).expect("operations serialize");
+    assert_eq!(
+        declared[0]["params"][0]["type"]["target"], date,
+        "{declared}"
+    );
+    assert_eq!(declared[0]["returns"]["target"], date, "{declared}");
+}
+
 // agent-ix/filament-core-data FR-032 marks these kernel scalars `unitAllowed`.
 // The pinned schema crate does not export that table, so the list is stated here.
 #[trace("FR-070-AC-16")]

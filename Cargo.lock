@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "agent-ix-semantic-schema"
 version = "0.3.1"
-source = "git+https://github.com/agent-ix/filament-core-data?tag=semantic-schema-v0.10.0#f609cac7924e5b201f63e63a72457b9e15910289"
+source = "git+https://github.com/agent-ix/filament-core-data?rev=514dc8d565b525c5ad077ebe8d3dadba392dcf94#514dc8d565b525c5ad077ebe8d3dadba392dcf94"
 
 [[package]]
 name = "ahash"

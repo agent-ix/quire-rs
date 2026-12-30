@@ -42,7 +42,7 @@ pub const MODULE_MANIFEST_SCHEMA: &str = agent_ix_semantic_schema::MODULE_MANIFE
 pub fn embedded_semantic_core_version() -> &'static str {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
-        let (_, text) = agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS
+        let (_, text) = agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS_0_4_7
             .first()
             .expect("the embedded semantic-core bundle is never empty");
         let doc: serde_json::Value =
@@ -60,7 +60,7 @@ pub fn embedded_semantic_core_version() -> &'static str {
 
 /// The embedded semantic-core bundle: the only one there is.
 pub fn semantic_core_bundle() -> &'static [(&'static str, &'static str)] {
-    agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS
+    agent_ix_semantic_schema::SEMANTIC_CORE_SCHEMAS_0_4_7
 }
 
 /// A separately embedded relationship schema, selected by its full identity.

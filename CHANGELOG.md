@@ -7,6 +7,14 @@ bumps; once 1.0 ships, semver is strict.
 
 ## [Unreleased]
 
+### A field can hold a day (PLAT-3345)
+
+- `Date` is a kernel scalar: a calendar day (`YYYY-MM-DD`) with no time zone. A `Properties` type cell, a `sysml` attribute, an operation parameter and `Returns:` accept it (FR-070-AC-15). It takes no unit.
+- The embedded semantic-core schemas are version 0.4.7. A `$ref` to an earlier version still resolves to the embedded file.
+- `Constraint` and `ConstraintKeyword` have the new variant `NotEnumValues`, a constraint kind semantic-core publishes since 0.4.6. No constraint cell writes it. An exhaustive match must add it.
+- A bundle artifact named `Date` is no longer reached by the bare token `Date`, because a kernel scalar name comes first.
+- **Changed:** a key of `semantic.imports` must be a package identity, `<owner>/<name>` in lower case, with further `/<name>` segments allowed. Another key, such as `units`, is refused with `semantic.invalid-value` (FR-069-AC-60).
+
 ### Exemptions, rules for every link, records kept apart, and names in tables (PLAT-3337, PLAT-3340, PLAT-3344, PLAT-3346)
 
 - A `required_relations` entry can declare `unless: {field, values}`: a document whose frontmatter field holds one of the values is exempt, and one that states nothing is still obliged (FR-058-AC-57 to AC-62).
