@@ -418,6 +418,8 @@ fn plain_sentences_in_an_optional_section_are_not_unread_criteria() {
         "- The producer supports one engine; FR-059 and\n  FR-060 remain open, see\n  PLAT-2396.",
         "The limits of FR-001-AC-1 and (FR-174), in part, hold here at 5:30.",
         "Step 1: stop. Step 2: wait.",
+        "SHA-256: the only digest.",
+        "- ISO-27001: applies.\n- UTF-8: always.",
     ] {
         let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
         assert_eq!(found, (0, true), "{text}");
@@ -491,6 +493,91 @@ fn sentences_below_a_heading_that_promises_criteria_are_unread() {
             .map(|unread| unread.path.as_str())
             .collect();
         assert_eq!(unread, ["NFR-001.md"], "{text}");
+    }
+}
+
+/// The heading with a colon or a note behind it was in no finding, and neither
+/// were the sentences below it.
+#[trace("FR-050-AC-94")]
+#[test]
+fn a_criteria_heading_with_a_note_behind_it_is_unread() {
+    let table = TABLE.replace("FR-001", "NFR-001");
+    for heading in [
+        "Acceptance Criteria:",
+        "Acceptance Criteria (AC)",
+        "Acceptance Criteria (AC):",
+        "Aceptance Criteria",
+    ] {
+        for text in ["It stops.", "- It stops.\n- It waits.", table.as_str()] {
+            let nfr = HEADER.replace("FR", "NFR") + &format!("## {heading}\n\n{text}\n");
+            let report = report_of_two_kinds("note", &[("NFR-001.md", nfr)]);
+            let [unread] = report.unread_documents.as_slice() else {
+                panic!("{heading}, {text}: {:?}", report.unread_documents);
+            };
+            assert!(unread.message.contains(heading), "{}", unread.message);
+        }
+    }
+    for body in [
+        "## Acceptance Criteria (AC)\n",
+        "## Notes (AC)\n\nIt stops.\n",
+        "## Criteria of others\n\nIt stops.\n",
+    ] {
+        let nfr = HEADER.replace("FR", "NFR") + body;
+        let report = report_of_two_kinds("no-note", &[("NFR-001.md", nfr)]);
+        assert!(report.unread_documents.is_empty(), "{body}");
+    }
+}
+
+/// A criterion written below its table was in no count and no finding.
+#[trace("FR-049-AC-37", "FR-050-AC-84")]
+#[test]
+fn a_criterion_in_a_line_below_the_table_is_reported_and_fails_strict() {
+    let read = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let of = |name: &str, below: &str| {
+        let text = format!("{read}\n{below}\n");
+        let report = report_of_two_kinds(name, &[("FR-001.md", text)]);
+        let found: Vec<_> = (report.diagnostics.iter())
+            .filter(|found| found.reason == "id-outside-id-column")
+            .map(|found| (found.value.clone().unwrap_or_default(), found.line))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|refusal| !refusal.inherited.is_empty());
+        assert_eq!(refused, !found.is_empty(), "{below}");
+        found
+    };
+    let line = Some(read.lines().count() + 2);
+    for below in [
+        "- FR-001-AC-3: It holds.",
+        "**FR-001-AC-3** It holds.",
+        "* `FR-001-AC-3` It holds.",
+        "1. FR-001-AC-3 - it holds.",
+        "FR-001-AC-3. It holds.",
+        "- [FR-001-AC-3](#x) It holds.",
+        "- [ ] FR-001-AC-3 It holds.",
+        "- AC-3: It holds.",
+        "Criterion AC-3: it holds.",
+        "- **FR-001-AC-3**: is the valve shut, it holds.",
+        "- FR-001-AC-3",
+    ] {
+        let found = of("line", below);
+        assert_eq!(found, [("FR-001-AC-3".to_string(), line)], "{below}");
+    }
+    for below in [
+        "It holds at night.",
+        "- FR-001-AC-1: see the drawing.",
+        "FR-001-AC-3 is withdrawn. Its row is removed.",
+        "FR-001-AC-3 and FR-001-AC-4 are withdrawn.",
+        "FR-001-AC-3, FR-001-AC-4 and AC-5 are withdrawn.",
+        "- **FR-001-AC-3** (RETIRED): It held.",
+        "- FR-001-AC-3: withdrawn.",
+        "- FR-002-AC-3: the same limit holds.",
+        "- SHA-256: the only digest.",
+        "The limit of FR-001-AC-3 was lower.",
+        "```\nFR-001-AC-3: It holds.\n```",
+        "<!-- FR-001-AC-3: It holds. -->",
+        "## Notes\n\n- FR-001-AC-3: It holds.",
+    ] {
+        assert_eq!(of("sentence", below), [], "{below}");
     }
 }
 

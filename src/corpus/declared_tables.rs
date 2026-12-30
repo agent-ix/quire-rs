@@ -453,17 +453,6 @@ impl ScanContext {
             let mut sources = model.obligations.iter();
             sources.any(|source| source.target.as_deref() == Some(name))
         };
-        // A heading below which another kind of document has to state criteria
-        // promises them here too.
-        let names_criteria = |heading: &str| {
-            let mut targets = model.trace_targets.iter();
-            targets.any(|target| {
-                target.required
-                    && states_criteria(&target.name)
-                    && (target.section.as_ref())
-                        .is_some_and(|sections| sections.matches(heading.trim()))
-            })
-        };
         let mut unread = BTreeMap::new();
         for (declaration, diagnostic) in &self.diagnostics {
             let (ScanDiagnostic::SectionMatchesNothing { document, .. }
@@ -475,7 +464,9 @@ impl ScanContext {
             let is_prose = match diagnostic {
                 ScanDiagnostic::SectionHoldsNoTable { matched, .. } => {
                     (self.prose).contains(&(declaration.clone(), document.clone()))
-                        && !matched.iter().any(|heading| names_criteria(heading))
+                        && !matched
+                            .iter()
+                            .any(|heading| promises_criteria(model, heading))
                 }
                 _ => false,
             };
@@ -666,8 +657,10 @@ pub(crate) fn empty_criteria(
 
 /// The documents that hold rows under a heading that looks like a misspelled
 /// criteria section: no `obligations:` source of their archetype declares it,
-/// and it differs from a declared name by at most two character edits.
-#[implements("FR-050-AC-89")]
+/// and it differs from a declared name by at most two character edits. A name
+/// that promises criteria is also recognized with a colon or a note in brackets
+/// behind it, and below it sentences count as rows do.
+#[implements("FR-050-AC-89", "FR-050-AC-94")]
 pub(crate) fn misspelled_criteria(
     spec: &Spec,
     root: &Path,
@@ -684,19 +677,31 @@ pub(crate) fn misspelled_criteria(
             if own.iter().any(|sections| sections.matches(heading)) {
                 return false;
             }
-            let near = own
-                .iter()
-                .flat_map(|sections| sections.names())
-                .any(|name| !name.contains('*') && edits_within(heading, name, 2));
-            near && tables_of_sections(
-                doc.body(),
-                &doc.path,
-                &SectionNames::from(heading.as_str()),
-            )
-            .iter()
-            .any(|(_, _, table)| {
+            let bare = without_note(heading);
+            let mut names = own.iter().flat_map(|sections| sections.names());
+            let near = names.find(|name| {
+                !name.contains('*')
+                    && (edits_within(heading, name, 2)
+                        || (edits_within(bare, name, 2) && promises_criteria(model, name)))
+            });
+            let Some(near) = near else {
+                return false;
+            };
+            let section = SectionNames::from(heading.as_str());
+            let mut tables = tables_of_sections(doc.body(), &doc.path, &section).into_iter();
+            let has_text = || {
+                let mut found = crate::query::sections(doc.body(), None).into_iter();
+                found.any(|found| {
+                    section.matches(&found.heading)
+                        && crate::lint::section_subtree_text(found)
+                            .lines()
+                            .map(str::trim)
+                            .any(|line| !line.is_empty() && !line.starts_with('|'))
+                })
+            };
+            tables.any(|(_, _, table)| {
                 matches!(table, ScannedTable::Table { rows, .. } if !rows.is_empty())
-            })
+            }) || (promises_criteria(model, near) && has_text())
         });
         if let Some(heading) = found {
             let document = relative_path(root, &doc.path);
@@ -712,6 +717,28 @@ pub(crate) fn misspelled_criteria(
         }
     }
     unread
+}
+
+/// A heading without a colon and without a note in brackets at its end:
+/// `Acceptance Criteria` for `Acceptance Criteria (AC):`.
+fn without_note(heading: &str) -> &str {
+    let bare = heading.trim().trim_end_matches(':').trim_end();
+    match bare.strip_suffix(')').and_then(|rest| rest.split_once('(')) {
+        Some((name, _)) => name.trim_end(),
+        None => bare,
+    }
+}
+
+/// Whether some kind of document has to state criteria below `heading`. Such a
+/// heading promises them in every other kind too.
+fn promises_criteria(model: &TraceabilityModel, heading: &str) -> bool {
+    let mut targets = model.trace_targets.iter();
+    targets.any(|target| {
+        target.required
+            && (model.obligations.iter())
+                .any(|source| source.target.as_deref() == Some(target.name.as_str()))
+            && (target.section.as_ref()).is_some_and(|sections| sections.matches(heading.trim()))
+    })
 }
 
 /// Whether `a` and `b`, ignoring case, differ by at most `limit` insertions,
@@ -1176,25 +1203,33 @@ fn stem_of(id: &str) -> Option<&str> {
 
 /// The rows in no table (see [`crate::query::stray_rows_of`]) under the
 /// declared `sections` of the documents [`scan`] reads, each cell under a
-/// column that no declaration can name.
+/// column that no declaration can name. A line of text there that gives a
+/// criterion its number, as in a list below the table, is a row with that id.
+#[implements("FR-049-AC-37")]
 fn stray_rows(
     spec: &Spec,
     root: &Path,
     scope: DeclaredScope<'_>,
     sections: Option<&SectionNames>,
 ) -> Vec<ScannedRow> {
-    fn collect(
-        found: &[QuireSection],
+    fn collect<'d>(
+        found: &'d [QuireSection],
         sections: &SectionNames,
-        inside: bool,
+        (document, declared): (&str, Option<&'d str>),
         out: &mut Vec<(Vec<String>, usize)>,
     ) {
         for section in found {
-            let inside = inside || sections.matches(&section.heading);
-            if inside {
+            let is_declared = sections.matches(&section.heading);
+            let declared = declared.or(is_declared.then_some(section.heading.as_str()));
+            if let Some(heading) = declared {
                 out.extend(crate::query::stray_rows_of(section));
+                let lines = crate::query::loose_lines_of(section).into_iter();
+                out.extend(lines.filter_map(|(line, at)| {
+                    let id = (!line.contains('|')).then(|| numbered(line, document, heading));
+                    Some((vec![id??], at))
+                }));
             }
-            collect(&section.children, sections, inside, out);
+            collect(&section.children, sections, (document, declared), out);
         }
     }
     let Some(sections) = sections else {
@@ -1206,7 +1241,7 @@ fn stray_rows(
             continue;
         }
         let mut rows = Vec::new();
-        collect(&doc.body().sections, sections, false, &mut rows);
+        collect(&doc.body().sections, sections, (&doc.id, None), &mut rows);
         let line_offset = crate::validate_document::body_line_offset(doc.raw());
         for (cells, line) in rows {
             let columns: Vec<String> = (0..cells.len()).map(|i| format!("\0{i}")).collect();
@@ -1224,6 +1259,64 @@ fn stray_rows(
         }
     }
     out
+}
+
+/// Words that make a line about an id a sentence, when they follow it directly.
+const SENTENCE_WORDS: [&str; 30] = [
+    "and", "applies", "apply", "are", "as", "covers", "for", "from", "had", "has", "have", "hold",
+    "holds", "in", "is", "names", "needs", "of", "on", "or", "remain", "remains", "says", "stay",
+    "stays", "through", "to", "was", "were", "with",
+];
+
+/// Words that say that an id has no criterion any more.
+const RETIRED_WORDS: [&str; 14] = [
+    "deleted",
+    "deprecated",
+    "dropped",
+    "merged",
+    "moved",
+    "obsolete",
+    "removed",
+    "replaced",
+    "reserved",
+    "retired",
+    "superseded",
+    "unused",
+    "void",
+    "withdrawn",
+];
+
+/// The criterion id that a line of text gives its criterion, whole: `FR-001-AC-3`
+/// for `- FR-001-AC-3: it stops.`, `**FR-001-AC-3** It stops.` and, below
+/// `Acceptance Criteria` of FR-001, `AC-3: it stops.` A sentence about an id,
+/// such as `FR-001-AC-3 is withdrawn.`, gives none.
+#[implements("FR-049-AC-37")]
+fn numbered(line: &str, document: &str, heading: &str) -> Option<String> {
+    static NUMBERED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?x)^\s*(?:(?:[-+*]|\d+[.)])\s+)?(?:\[[\ xX]\]\s+)?(?:[A-Za-z]+\ )?[*_`\[(]*
+              (?P<id>(?P<stem>[A-Za-z][\w-]*-)?(?P<letters>[A-Za-z]+)-\d+)
+              [*_`\])]*(?:\([^)\s]*\))?(?P<mark>\s*[:.\x{2013}\x{2014}-](?:\s|[*_`]|$))?
+              [*_`\s(]*(?P<word>[A-Za-z]*)(?P<more>.*)$",
+        )
+        .expect("a valid pattern")
+    });
+    let found = NUMBERED.captures(line)?;
+    let (word, more) = (found["word"].to_lowercase(), found["more"].trim_start());
+    let is_list_of_ids = word.is_empty() && more.starts_with([',', '.', '/', '&']);
+    let is_sentence = found.name("mark").is_none() && SENTENCE_WORDS.contains(&word.as_str());
+    if is_list_of_ids || is_sentence || RETIRED_WORDS.contains(&word.as_str()) {
+        return None;
+    }
+    let id = &found["id"];
+    let has_stem = found.name("stem").is_some();
+    (has_stem || stands_for(&found["letters"], heading.trim())).then(|| {
+        if has_stem || document.is_empty() {
+            id.to_owned()
+        } else {
+            format!("{document}-{id}")
+        }
+    })
 }
 
 /// The non-table sources [`scan_text`] reads.
@@ -1694,6 +1787,12 @@ fn document_headings(doc: &QuireDocument) -> Vec<String> {
     out
 }
 
+/// Letters before a number that name a standard or a method, not a criterion.
+const NAMES_WITH_NUMBERS: [&str; 21] = [
+    "AES", "ANSI", "BS", "CRC", "CVE", "CWE", "DIN", "DO", "EN", "HTTP", "IEC", "IEEE", "IP",
+    "ISO", "MD", "NIST", "RFC", "RSA", "SHA", "TLS", "UTF",
+];
+
 /// Whether plain text of the declared sections gives a criterion its number. A
 /// line does when it begins with an id before a colon (`CON-1:`, `Constraint
 /// C1:`), or with one whose letters stand for the section (`C1.` or `**CON-1**`
@@ -1726,7 +1825,9 @@ fn numbers_a_criterion(doc: &QuireDocument, id: &str, sections: &SectionNames) -
                     LABEL.captures(line).is_some_and(|label| {
                         // `Step 1:` numbers a step, and `AC 1:` a criterion.
                         let is_word = &label["gap"] == " " && label["letters"].len() > 3;
-                        (label["end"].contains(':') && !is_word)
+                        let is_name = NAMES_WITH_NUMBERS
+                            .contains(&label["letters"].to_ascii_uppercase().as_str());
+                        (label["end"].contains(':') && !is_word && !is_name)
                             || stands_for(&label["letters"], heading)
                     })
                 })
@@ -2029,9 +2130,9 @@ pub(crate) fn scan_finding(
             root.join(document),
             if columns.is_empty() {
                 format!(
-                    "'{id}' is in a row of {document} that belongs to no table, as after a blank \
-                     line, and no table gives that id, so the row is in no count of declaration \
-                     '{declaration}'. Move the row into the table with the id column(s) {}",
+                    "'{id}' is in a row or line of {document} that belongs to no table, as after a \
+                     blank line, and no table gives that id, so it is in no count of declaration \
+                     '{declaration}'. Move it into the table with the id column(s) {}",
                     declared_list(id_columns)
                 )
             } else {

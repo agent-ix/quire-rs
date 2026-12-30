@@ -482,6 +482,23 @@ fn outermost_named<'d>(doc: &'d QuireDocument, heading: &str) -> Vec<&'d QuireSe
 /// one and one in an HTML comment is none.
 #[implements("FR-047-AC-21", "FR-049-AC-34")]
 pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)> {
+    loose_lines_of(section)
+        .into_iter()
+        .filter(|(line, _)| line.contains('|'))
+        .map(|(line, at)| {
+            let mut cells = split_row_unescaped(line);
+            if !line.trim_start().starts_with('|') {
+                cells.truncate(1);
+            }
+            (cells, at)
+        })
+        .collect()
+}
+
+/// The lines of the section's own text that belong to no table, with their body
+/// lines. A line in a fenced code block, an indented one and one in an HTML
+/// comment is none.
+pub(crate) fn loose_lines_of(section: &QuireSection) -> Vec<(&str, usize)> {
     let fenced = fenced_lines(&section.content);
     let tables = located_tables(&section.content);
     let in_table = |line: usize| {
@@ -498,11 +515,7 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
         if fenced[index] || in_table(index) {
             continue;
         }
-        let piped = line.trim_start().starts_with('|');
-        let is_row = !in_comment
-            && line.contains('|')
-            && !line.starts_with("    ")
-            && !line.starts_with('\t');
+        let is_loose = !in_comment && !line.starts_with("    ") && !line.starts_with('\t');
         let closed_later = last_close.is_some_and(|close| close > index);
         let mut from = 0;
         while let Some(at) = if in_comment {
@@ -513,13 +526,9 @@ pub(crate) fn stray_rows_of(section: &QuireSection) -> Vec<(Vec<String>, usize)>
             from = at + if in_comment { 3 } else { 4 };
             in_comment = !in_comment;
         }
-        if is_row {
-            let mut cells = split_row_unescaped(line);
-            if !piped {
-                cells.truncate(1);
-            }
+        if is_loose {
             // The content begins on the line after the heading.
-            out.push((cells, section.start_line + 1 + index));
+            out.push((line, section.start_line + 1 + index));
         }
     }
     out
