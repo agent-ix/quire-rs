@@ -110,6 +110,14 @@ fn adjacent_fixture() -> Value {
     .unwrap()
 }
 
+/// The published constraint kinds that a declaration can hold and no cell writes.
+fn decoded_only(fixture: &Value) -> Vec<Value> {
+    fixture["additional_decoded_constraints"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
 #[trace("FR-070-AC-1", "FR-070-AC-4", "FR-070-AC-6")]
 #[test]
 fn ir994_public_extraction_emits_every_adjacent_constraint_form() {
@@ -185,6 +193,7 @@ fn ir994_adjacent_declarations_round_trip_and_old_wire_is_refused() {
         .collect();
     constraints.push(json!({"kind":"EnumValuesConstraint","value":{
         "keyword":"enumValues","values":fixture["additional_decoded_enum_values"]}}));
+    constraints.extend(decoded_only(&fixture));
     for target in [
         json!({"kind":"KernelScalar","value":"Integer"}),
         json!({"kind":"SemanticId","value":"ix://agent-ix/fixture/type/Order"}),
@@ -213,7 +222,7 @@ fn ir994_adjacent_declarations_round_trip_and_old_wire_is_refused() {
                     assert!(!gate.is_valid(&raw_numeric));
                     assert!(serde_json::from_value::<FieldDecl>(raw_numeric).is_err());
                 }
-                "EnumValuesConstraint" => {
+                "EnumValuesConstraint" | "NotEnumValuesConstraint" => {
                     let mut raw_values = value.clone();
                     raw_values["constraints"][0]["value"]["values"] = Value::Array(
                         constraint["value"]["values"]
@@ -250,12 +259,9 @@ fn ir994_every_constraint_kind_refuses_every_other_inner_keyword() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|case| {
-            (
-                case["expected"]["kind"].as_str().unwrap().to_owned(),
-                case["expected"].clone(),
-            )
-        })
+        .map(|case| case["expected"].clone())
+        .chain(decoded_only(&fixture))
+        .map(|constraint| (constraint["kind"].as_str().unwrap().to_owned(), constraint))
         .collect();
     let owner: Value = serde_json::from_str(
         embedded::semantic_core_bundle()
