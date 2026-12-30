@@ -714,3 +714,63 @@ fn a_cargo_target_with_required_features_is_gated() {
     );
     assert_eq!(status(&report), CoverageMatrixStatus::Gated);
 }
+
+#[trace("FR-050-AC-92", "FR-050-AC-84")]
+#[test]
+fn one_criterion_id_in_two_requirements_is_reported_and_fails_strict() {
+    let fr = |id: &str, rows: &str| {
+        let table = TABLE.replace("FR-001-AC-1", &format!("{id}-AC-1"));
+        let header = HEADER.replace("FR-001", id);
+        format!("{header}## Acceptance Criteria\n\n{table}{rows}")
+    };
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let mark = ["FR-001-AC-1", "FR-002-AC-1", "FR-003-AC-1"]
+        .map(|id| test_fn(&id.to_lowercase().replace('-', "_"), "").replace("FR-001-AC-1", id))
+        .join("\n");
+    let named = |name: &str, documents: &[(&str, String)]| {
+        let root = tmpdir(&format!("criteria-{name}"));
+        let (scope, source) = (root.join("spec"), root.join("code"));
+        for (path, text) in documents {
+            write(&scope.join(path), text);
+        }
+        write(&source.join("lib.rs"), &mark);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&source), model);
+        let report = compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute");
+        let found: Vec<_> = (report.diagnostics.iter())
+            .filter(|found| found.reason == "repeated-row-id")
+            .map(|found| (found.line.is_some(), found.message.clone()))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|r| r.inherited.contains(&StrictCause::RepeatedRowIds));
+        assert_eq!(refused, !found.is_empty(), "{found:?}");
+        found
+    };
+    let one = ("a.md", fr("FR-001", ""));
+    let two = ("b.md", fr("FR-002", ""));
+    let opposite = "| FR-001-AC-1 | It never does. | Unit |\n";
+    let clean = named("clean", &[one.clone(), two.clone()]);
+    assert_eq!(clean, []);
+    // Two documents with one id are a finding of their own.
+    let copy = named("copy", &[one.clone(), ("b.md", fr("FR-001", ""))]);
+    assert_eq!(copy, []);
+    let line = |path: &str| {
+        let text = one.1.lines().position(|l| l.contains("| FR-001-AC-1 |"));
+        (
+            true,
+            format!(
+                "{path}: FR-001-AC-1 is a row of a.md:{} too",
+                text.unwrap() + 1
+            ),
+        )
+    };
+    let more = ("c.md", fr("FR-003", opposite));
+    // Whatever the order in which they are given, and for each later document.
+    let found = named(
+        "three",
+        &[more, ("b.md", fr("FR-002", opposite)), one.clone()],
+    );
+    assert_eq!(found, [line("b.md"), line("c.md")]);
+}

@@ -41,7 +41,7 @@ mod row_binding;
 use declarations::criteria_counts;
 use diagnostics::{
     catch_all_documents, hollow_denominators, repeated_document_diagnostics,
-    repeated_key_diagnostics, repeated_row_diagnostics,
+    repeated_key_diagnostics, repeated_row_diagnostics, shared_criterion_diagnostics,
 };
 use reconcile::reconcile;
 
@@ -1154,6 +1154,8 @@ fn compute_inner(
     report
         .diagnostics
         .extend(repeated_row_diagnostics(&report.minted_targets));
+    let shared = shared_criterion_diagnostics(spec, model, root, &report.minted_targets);
+    report.diagnostics.extend(shared);
     report
         .diagnostics
         .extend(repeated_document_diagnostics(spec, model, root));

@@ -301,6 +301,55 @@ pub(super) fn repeated_row_diagnostics(minted: &[MintedTargetRecord]) -> Vec<Cov
         .collect()
 }
 
+/// One diagnostic for each criterion id that a row of an earlier requirement
+/// gives too: one mark backs both rows, whatever their words are. Documents
+/// with one id are `repeated-document-id`, and that names their rows as well.
+#[implements("FR-050-AC-92")]
+pub(super) fn shared_criterion_diagnostics(
+    spec: &Spec,
+    model: &TraceabilityModel,
+    root: &Path,
+    minted: &[MintedTargetRecord],
+) -> Vec<CoverageDiagnostic> {
+    let criteria: BTreeSet<&str> = (model.obligations.iter())
+        .filter_map(|source| source.target.as_deref())
+        .collect();
+    let documents: BTreeMap<String, &str> = (spec.documents().iter())
+        .map(|doc| (relative_path(root, &doc.path), doc.id.as_str()))
+        .collect();
+    // The first line of an id in each document, by path.
+    let mut lines: BTreeMap<(&str, &str), BTreeMap<&str, usize>> = BTreeMap::new();
+    for record in minted {
+        if criteria.contains(record.target.as_str()) {
+            let of_id = lines.entry((&record.id, &record.target)).or_default();
+            let line = of_id.entry(&record.document).or_insert(record.line);
+            *line = record.line.min(*line);
+        }
+    }
+    let mut out = Vec::new();
+    for ((id, target), places) in lines {
+        let mut places = places.into_iter();
+        let Some((first, first_line)) = places.next() else {
+            continue;
+        };
+        let holder = documents.get(first);
+        out.extend(
+            places
+                .filter(|(path, _)| documents.get(*path) != holder)
+                .map(|(path, line)| CoverageDiagnostic {
+                    declaration: target.to_string(),
+                    reason: "repeated-row-id".to_string(),
+                    message: format!("{path}: {id} is a row of {first}:{first_line} too"),
+                    path: Some(path.to_string()),
+                    line: Some(line),
+                    value: Some(id.to_string()),
+                    guidance: None,
+                }),
+        );
+    }
+    out
+}
+
 /// Documents whose every extractable criterion is the `universal` catch-all
 /// (FR-050-AC-28, #261).
 ///
