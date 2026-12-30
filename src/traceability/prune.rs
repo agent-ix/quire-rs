@@ -1251,6 +1251,7 @@ fn check_obligation(
 
 /// FR-058: every rule rejects a declaration whose runtime effect would be
 /// silent and wrong rather than absent.
+#[implements("FR-058-AC-62")]
 fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
     check_named("required_relations", &relation.name)?;
     check_field("required_relations", &relation.name, "from", &relation.from)?;
@@ -1262,6 +1263,16 @@ fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
                 relation.name
             )
         })?;
+    }
+    // Each document that `where` selects would be exempt, so nothing is obliged.
+    if let (Some(selector), Some(unless)) = (&relation.selector, &relation.unless) {
+        if selector.field == unless.field && selector.folded.is_subset(&unless.folded) {
+            return Err(format!(
+                "traceability: required_relations entry '{}' has an `unless` that exempts every \
+                 value its `where` selects for field '{}', so it obliges no document",
+                relation.name, unless.field
+            ));
+        }
     }
     // No accepted verb means no edge can satisfy the relation, so EVERY `from`
     // document would be reported.

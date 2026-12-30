@@ -45,8 +45,12 @@ traceability:
 | `link` | The link of FR-107 from an owner to the records that list its values |
 | `lists` | The table of a linked record: its `section` and the `item_column` whose cells each hold one value |
 
-The table and its values are read as [FR-110](./FR-110-row-names.md) reads a table and its names. An empty
-cell lists nothing, and so does a linked record without the section or the column.
+The table and its values are read as [FR-110](./FR-110-row-names.md) reads a table and its names: comments are
+left out, and a cell of several links is one value. An empty cell lists nothing, and so does a linked record
+without the section or the column.
+
+An owner that the model-level `exclude` ([FR-050](./FR-050-declarative-coverage-computation.md)) matches is
+none. Its path is read below the root of the member that holds it, whichever member the findings are for.
 
 ### Findings
 
@@ -60,7 +64,8 @@ The engine SHALL report a `trace:<check>` finding, advisory by default, for:
 
 A value listed several times under one owner, in one record or in several, has one owner. A record that two
 owners link to lists its values under both. Owners of different archetypes are compared with each other, and
-owners in several loaded members are too. Findings follow the order of
+owners in several loaded members are too. A finding names a record that states no `id` by
+its uuid, or by its path when it has none. Findings follow the order of
 [FR-091](./FR-091-ordered-field-consistency.md).
 
 ### Load-time validation
@@ -81,12 +86,16 @@ nothing declares are handled as FR-107 handles them.
 | FR-111-AC-5 | A dangling edge of `link`, a row outside every table and a table with two `Kind` columns each yield a finding at the site that links there. | Test |
 | FR-111-AC-6 | Each malformed entry listed under load-time validation drops only itself, naming it; two modules declaring one name with different bodies drop both, and identical bodies are one entry; an entry naming an archetype nothing declares reports `trace:undeclared-relation-vocabulary`. | Test |
 | FR-111-AC-7 | Sites in two loaded members that share a kind yield one finding, naming the repository of the other site; an edge authored from the inventory with the declared inverse label, or as a `## Relationships` row, is read; findings are the same in any document order, advisory by default and tunable per `check`. | Test |
+| FR-111-AC-8 | With `exclude: ['spec/archive/**']`, a site in the archive of one member and a site of another that share a kind yield no finding; an archived site and two others in three members yield one finding that names the two others. | Test |
+| FR-111-AC-9 | A cell of several links is one kind, stated whole, and no kind of its links; a comment in a cell is no part of the kind, and a cell with a comment only lists none. | Test |
+| FR-111-AC-10 | A site without an `id` is named by its uuid, or by its path when it has none, in the finding for a shared kind and in the one for a dangling edge. | Test |
 
 ## Constraints
 
 | ID | Constraint | Type | Validation |
 |----|-----------|------|------------|
 | FR-111-CON-1 | The engine SHALL hold no archetype, verb, section or column for a single owner; the manifest declares each. | Design | Inspection |
+| FR-111-CON-2 | The engine SHALL read the owners and their records once for a corpus, not once for each member. | Performance | Inspection |
 
 ## Dependencies
 

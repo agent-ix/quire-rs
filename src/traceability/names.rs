@@ -105,8 +105,41 @@ pub(super) fn check_row_names(rule: &RowNames) -> Result<(), String> {
         if let Some(column) = &place.item_column {
             check_field(section, entry, "item_column", column)?;
         }
+        check_place(entry, &rule.rows, place)?;
     }
     check_token(section, entry, &rule.check)
+}
+
+/// Refuse a place that `rows` itself is: its names could never be unknown, or
+/// its text never one name.
+fn check_place(entry: &str, rows: &ItemTable, place: &NamePlace) -> Result<(), String> {
+    let heading = place.section.names().join("' or '");
+    let Some(column) = &place.item_column else {
+        let is_table = |heading| place.section.covers(heading);
+        return if rows.section.matchers.iter().any(is_table) {
+            Err(format!(
+                "traceability: row_names entry '{entry}' has a `named_in` place '{heading}' \
+                 without `item_column` whose section holds the `rows` table, so its text is \
+                 never one name"
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let same_column = column.trim().eq_ignore_ascii_case(rows.item_column.trim());
+    if same_column
+        && place
+            .section
+            .matchers
+            .iter()
+            .all(|m| rows.section.covers(m))
+    {
+        return Err(format!(
+            "traceability: row_names entry '{entry}' has a `named_in` place '{heading}' whose \
+             `{column}` cells are the `rows` themselves, so every name in it is known"
+        ));
+    }
+    Ok(())
 }
 
 /// Shape-validate one `single_owner` entry (FR-111).

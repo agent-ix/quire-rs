@@ -19,7 +19,7 @@
 //! its `Dangling` classification are not touched.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ix_trace_rs::implements;
 
@@ -602,6 +602,11 @@ pub(crate) struct RelationContext {
     agreement_links: BTreeMap<String, AgreementLinks>,
     /// The `link` of each `single_owner` entry (FR-111).
     owner_links: BTreeMap<String, RelationEdges>,
+    /// The findings of each `single_owner` entry over the whole corpus, which
+    /// are the same in every view. The validation of a corpus fills them in.
+    pub(crate) owner_findings: BTreeMap<String, OwnerFindings>,
+    /// Each member's repository root, in member order.
+    roots: Vec<PathBuf>,
     /// The run's evaluation date, read once (FR-105).
     pub(crate) evaluation_date: Option<crate::traceability::EvaluationDate>,
 }
@@ -623,6 +628,10 @@ pub(crate) struct AgreementLinks {
     pub(crate) link: Vec<RelationEdges>,
     pub(crate) reaches: Option<RelationEdges>,
 }
+
+/// The target and the message of each finding of a `single_owner` entry, by the
+/// slot of the owner that reports it.
+pub(crate) type OwnerFindings = BTreeMap<usize, Vec<(String, String)>>;
 
 impl RelationContext {
     /// Read every declared relation's edges. `roots` is each member's
@@ -721,6 +730,8 @@ impl RelationContext {
             order_links,
             agreement_links,
             owner_links,
+            owner_findings: BTreeMap::new(),
+            roots: roots.iter().map(|root| root.to_path_buf()).collect(),
             rows,
             evaluation_date: registry.evaluation_date(),
         }
@@ -749,6 +760,12 @@ impl RelationContext {
     /// The edges of the `link` of the `single_owner` entry `name`.
     pub(crate) fn owner_link(&self, name: &str) -> Option<&RelationEdges> {
         self.owner_links.get(name)
+    }
+
+    /// The repository root of `member`; a member without one has the first.
+    pub(crate) fn root_of(&self, member: usize) -> Option<&Path> {
+        let root = self.roots.get(member).or_else(|| self.roots.first());
+        root.map(PathBuf::as_path)
     }
 
     /// The edges stated in document bodies, across the whole corpus.

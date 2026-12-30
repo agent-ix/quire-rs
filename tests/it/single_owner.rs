@@ -257,3 +257,84 @@ fn owners_in_two_members_are_compared_and_every_edge_form_is_read() {
     let raised = validate(&corpus(&docs), &registry.with_grammar_severity(severity));
     assert!(raised.errors.iter().any(|f| f.reason == "two-sites"));
 }
+
+#[trace("FR-111-AC-8")]
+#[test]
+fn an_owner_is_excluded_by_the_root_of_its_own_member() {
+    let exclude = format!("{KINDS}  exclude: ['spec/archive/**']\n");
+    let (_m, registry) = load(&exclude);
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    let live = |id: &'static str| corpus(&[site(id, &["I-1"]), inventory("I-1", &["pump"])]);
+    let archived = |path: &'static str, id: &'static str| {
+        let (_, text) = site(id, &["I-1"]);
+        corpus(&[(path, text), inventory("I-1", &["pump"])])
+    };
+    let run =
+        |members: &[(&str, &TempDir)]| messages(&validate_members(members, &registry), "two-sites");
+    let (one, two) = (live("S-1"), archived("archive/S-9", "S-9"));
+    assert_eq!(run(&[("acme/one", &one), ("acme/two", &two)]), [""; 0]);
+    assert_eq!(run(&[("acme/two", &two), ("acme/one", &one)]), [""; 0]);
+
+    // The excluded site would be the first owner, and the one that reports.
+    let (a, b, c) = (archived("archive/S-0", "S-0"), live("S-1"), live("S-1"));
+    let found = run(&[("acme/a", &a), ("acme/b", &b), ("acme/c", &c)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("site: 'S-1' (in 'I-1'), 'acme/c:S-1' (in 'acme/c:I-1')"),
+        "{found:?}"
+    );
+}
+
+#[trace("FR-111-AC-9")]
+#[test]
+fn a_cell_of_several_links_is_one_value_and_a_comment_is_none() {
+    let with = |first: &str, second: &str| {
+        run(&[
+            site("S-1", &["I-1"]),
+            site("S-2", &["I-2"]),
+            inventory("I-1", &[first]),
+            inventory("I-2", &[second]),
+        ])
+    };
+    for list in ["[a](#a), [b](#b)", "[a](#a) and [b](#b)", "[a](#a),[b](#b)"] {
+        assert_eq!(with(list, "a"), [""; 0], "{list}");
+        let found = with(list, list);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains(&format!("Kind '{list}'")), "{found:?}");
+    }
+    for one in ["[a](#a)", "a <!-- the large one -->", "<!-- large --> `a`"] {
+        let found = with(one, "a");
+        assert_eq!(found.len(), 1, "{one}: {found:?}");
+        assert!(found[0].contains("Kind 'a'"), "{one}: {found:?}");
+    }
+    assert_eq!(with("<!-- none -->", "<!-- none -->"), [""; 0]);
+}
+
+#[trace("FR-111-AC-10")]
+#[test]
+fn an_owner_without_an_id_is_named_by_its_key() {
+    let uuid = "0b9c1f3e-5f0a-4c7e-9d55-1f6f0a7c2b11";
+    let unnamed = |key: &str| {
+        let (_, text) = site("S-0", &["I-1", "I-9"]);
+        ("S-0", text.replace("id: S-0\n", key))
+    };
+    let docs = |key: &str| {
+        [
+            unnamed(key),
+            site("S-1", &["I-2"]),
+            inventory("I-1", &["pump"]),
+            inventory("I-2", &["pump"]),
+        ]
+    };
+    let found = run(&docs(&format!("uuid: {uuid}\n")));
+    let part = |part: &str| found.iter().any(|m| m.contains(part));
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(part(&format!("'{uuid}' (in 'I-1')")), "{found:?}");
+    assert!(part(&format!("'{uuid}' has a holds link to 'I-9'")));
+    let found = run(&docs(""));
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found.iter().all(|m| m.contains("spec/S-0.md'")),
+        "{found:?}"
+    );
+}

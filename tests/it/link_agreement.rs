@@ -628,3 +628,42 @@ fn a_malformed_step_or_rule_drops_only_its_entry() {
         serde_json::from_value(json).expect("reads back");
     assert_eq!(back, model.link_agreement);
 }
+
+#[trace("FR-109-AC-12")]
+#[test]
+fn documents_that_link_through_one_record_are_each_compared_with_all_it_leads_to() {
+    let device: &[(&str, &str)] = &[("needs", "K-1"), ("stored_at", "S-1")];
+    let (_m, registry) = apart(APART);
+    let docs = [
+        ("D-1", record("D-1", "device", "", device)),
+        ("D-2", record("D-2", "device", "", device)),
+        ("D-3", record("D-3", "device", "", &[("stored_at", "S-1")])),
+        (
+            "K-1",
+            record(
+                "K-1",
+                "part",
+                "",
+                &[("has_spare", "D-3"), ("has_spare", "D-9")],
+            ),
+        ),
+        ("S-1", record("S-1", "site", "", &[])),
+    ];
+    let found = messages(&validate(&corpus(&docs), &registry), "spare-beside");
+    let by = "declared by 'spare-elsewhere'";
+    let expected: Vec<String> = ["D-1", "D-2"]
+        .iter()
+        .flat_map(|id| {
+            [
+                format!(
+                    "'{id}' names 'S-1', and so does 'D-3', which it links to through 'K-1' — {by}"
+                ),
+                format!(
+                    "'{id}' links to 'K-1', which has a spare_for link to 'D-9', which is not \
+                     loaded — {by}"
+                ),
+            ]
+        })
+        .collect();
+    assert_eq!(found, expected);
+}

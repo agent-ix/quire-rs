@@ -700,3 +700,51 @@ fn a_malformed_unless_drops_its_relation_alone() {
         assert_eq!(relations[0].name, "kept");
     }
 }
+
+#[trace("FR-058-AC-62")]
+#[test]
+fn an_unless_that_exempts_all_that_where_selects_drops_the_relation() {
+    let load = |tag: &str, selected: &str, field: &str, exempt: &str| {
+        let yaml = format!(
+            "    where: {{field: quality_attribute, values: {selected}}}\n    \
+             unless: {{field: {field}, values: {exempt}}}\n"
+        );
+        Registry::load_module(&module_with(tag, &yaml)).expect("load")
+    };
+    for (i, (selected, exempt)) in [
+        ("[security]", "[security]"),
+        ("[security]", "[usability, ' Security ']"),
+        ("[security, usability]", "[usability, security]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let registry = load(
+            &format!("unless_all_{i}"),
+            selected,
+            "quality_attribute",
+            exempt,
+        );
+        let (kind, item, reason) = crate::declaration_drop::sole_drop(&registry);
+        assert_eq!((kind, item.as_str()), ("required_relation", "sel"));
+        assert!(
+            reason.contains("`unless` that exempts every value"),
+            "{reason}"
+        );
+    }
+    for (i, (field, exempt)) in [
+        ("quality_attribute", "[usability]"),
+        ("stage", "[security, usability]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let registry = load(
+            &format!("unless_some_{i}"),
+            "[security, usability]",
+            field,
+            exempt,
+        );
+        assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    }
+}

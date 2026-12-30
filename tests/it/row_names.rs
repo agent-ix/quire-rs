@@ -189,6 +189,16 @@ fn a_malformed_entry_drops_only_itself() {
          check: unknown-stage}\n"
             .to_string(),
         format!("{STAGES}{STAGES}"),
+        // The place is the table itself, or its section read as text.
+        STAGES.replace("item_column: Follows", "item_column: ' stage '"),
+        STAGES
+            .replace(
+                "section: Stages, item_column: Stage}",
+                "section: [Steps, Stages], item_column: Stage}",
+            )
+            .replace("item_column: Follows", "item_column: Stage"),
+        STAGES.replace("section: Last Stage", "section: stages"),
+        STAGES.replace("section: Last Stage", "section: [Last Stage, Stages]"),
     ] {
         let (_m, registry) = load(&format!("{good}{entry}"));
         let (kind, item, _) = crate::declaration_drop::sole_drop(&registry);
@@ -239,4 +249,87 @@ fn each_member_is_checked_against_its_own_table_and_severity_is_tunable() {
     let raised = validate_members(&members, &registry.with_grammar_severity(severity));
     let errors = raised.errors.iter().filter(|f| f.reason == "unknown-stage");
     assert_eq!(errors.count(), 1);
+}
+
+#[trace("FR-110-AC-6")]
+#[test]
+fn a_place_beside_the_rows_is_kept() {
+    for entry in [
+        // Another section with the same column, and a heading that only a
+        // pattern for the rows also selects.
+        STAGES.replace(
+            "section: Stages, item_column: Follows",
+            "section: Runs, item_column: Stage",
+        ),
+        STAGES.replace(
+            "section: Stages, item_column: Stage}",
+            "section: '*Stage*', item_column: Stage}",
+        ),
+    ] {
+        let (_m, registry) = load(&entry);
+        assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    }
+    let (_m, registry) = load(&STAGES.replace("section: Last Stage", "section: stages"));
+    let (_, _, reason) = crate::declaration_drop::sole_drop(&registry);
+    assert!(reason.contains("`named_in` place 'stages'"), "{reason}");
+}
+
+#[trace("FR-110-AC-8")]
+#[test]
+fn several_links_are_one_name_and_only_a_whole_link_is_unwrapped() {
+    let rows = "| cut | |\n| sand | |\n";
+    for list in [
+        "[cut](#cut), [sand](#sand)",
+        "[cut](#cut) and [sand](#sand)",
+        "[cut](#cut),[sand](#sand)",
+        "[cut](#cut)[sand](#sand)",
+        "[cut](#cut \"x\"), [sand](#sand \"y\")",
+        "[cut](<#cut>), [sand](<#sand>)",
+        "[cut][c], [sand][s]",
+    ] {
+        let body = table(&format!("{rows}| pack | {list} |\n")) + &last(list);
+        let found = found(STAGES, &body);
+        assert_eq!(found.len(), 2, "{list}: {found:?}");
+        for ((_, message), role) in found.iter().zip(["Follows", "Last Stage"]) {
+            assert!(
+                message.contains(&format!("names '{list}' as {role}")),
+                "{message}"
+            );
+        }
+    }
+    for one in [
+        "[cut](#cut)",
+        "**[`cut`](#cut)**",
+        "[cut](a_(b).md)",
+        "[cut](#cut \"the, first\")",
+        "[cut](#cut (first))",
+        "[cut](<#the cut>)",
+        "[cut][c]",
+        "[cut][]",
+    ] {
+        let body = table(&format!("{rows}| pack | {one} |\n")) + &last(one);
+        assert_eq!(found(STAGES, &body), [], "{one}");
+    }
+}
+
+#[trace("FR-110-AC-9")]
+#[test]
+fn a_comment_and_a_thematic_break_are_no_part_of_a_name() {
+    let rows = "| cut <!-- first --> | <!-- nothing yet --> |\n\
+                | <!-- later --> `sand` | cut <!-- always --> |\n";
+    for text in [
+        "cut\n\n---",
+        "***\n\nsand\n\n* * *",
+        "---",
+        "cut <!-- for now -->\n\n___",
+    ] {
+        assert_eq!(found(STAGES, &(table(rows) + &last(text))), [], "{text}");
+    }
+    let body = table(rows) + &last("ship\n\n---");
+    let unknown = found(STAGES, &body);
+    assert_eq!(unknown.len(), 1, "{unknown:?}");
+    assert_eq!(unknown[0].0, line_of(&body, "ship"));
+    let two = found(STAGES, &(table(rows) + &last("cut\n\n---\n\nsand")));
+    assert_eq!(two.len(), 1, "{two:?}");
+    assert!(two[0].1.contains("more than one line of text"), "{two:?}");
 }

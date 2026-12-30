@@ -16,19 +16,20 @@ mod row_order;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ix_trace_rs::implements;
 use serde_json::Value;
 
 use super::declared_tables::ExcludeSet;
-use super::relation_edges::{RelationContext, RelationEdges};
-use super::spec::Spec;
+use super::relation_edges::{OwnerFindings, RelationContext, RelationEdges};
+use super::spec::{artifact_key, Spec};
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
 use crate::grammar::GrammarSeverity;
 use crate::registry::Registry;
 use crate::traceability::{
-    fold_selector_value, FieldConsistency, RecordLink, RequiredField, TraceabilityModel,
-    VocabularyRule, WhereSelector,
+    fold_selector_value, FieldConsistency, RecordLink, RequiredField, SingleOwner,
+    TraceabilityModel, VocabularyRule, WhereSelector,
 };
 
 /// The `trace:` check token of a stated value outside its ranking `enum`.
@@ -141,15 +142,7 @@ pub(crate) fn validate_field_rules(
     {
         return;
     }
-    let mut run = Run {
-        spec,
-        registry,
-        root,
-        context,
-        exclude: ExcludeSet::compile_validated(&model.exclude),
-        carried: carried_vocabulary(registry),
-        found: Vec::new(),
-    };
+    let mut run = Run::new(spec, registry, model, root, context);
 
     for message in std::mem::take(&mut run.carried.mismatches) {
         run.module_level(VOCABULARY_MISMATCH, message);
@@ -202,6 +195,28 @@ pub(crate) fn validate_field_rules(
                 .at_line(found.line),
         );
     }
+}
+
+/// The findings of each `single_owner` entry over the whole corpus `spec`, for
+/// [`RelationContext::owner_findings`]: read once, reported by each view.
+pub(crate) fn owner_findings(
+    spec: &Spec,
+    registry: &Registry,
+    root: &Path,
+    context: &RelationContext,
+) -> BTreeMap<String, OwnerFindings> {
+    let Some(model) = registry
+        .traceability()
+        .filter(|model| !model.single_owner.is_empty())
+    else {
+        return BTreeMap::new();
+    };
+    let run = Run::new(spec, registry, model, root, context);
+    let findings = |rule: &SingleOwner| {
+        let edges = context.owner_link(&rule.name)?;
+        Some((rule.name.clone(), run.owner_findings(rule, edges)))
+    };
+    model.single_owner.iter().filter_map(findings).collect()
 }
 
 /// A frontmatter value a document states: present, and not null, blank or an
@@ -269,6 +284,26 @@ fn sorted(names: &[String]) -> Vec<&str> {
         .collect()
 }
 
+impl<'a> Run<'a> {
+    fn new(
+        spec: &'a Spec,
+        registry: &'a Registry,
+        model: &TraceabilityModel,
+        root: &'a Path,
+        context: &'a RelationContext,
+    ) -> Self {
+        Self {
+            spec,
+            registry,
+            root,
+            context,
+            exclude: ExcludeSet::compile_validated(&model.exclude),
+            carried: carried_vocabulary(registry),
+            found: Vec::new(),
+        }
+    }
+}
+
 impl Run<'_> {
     fn module_level(&mut self, check: &str, message: String) {
         self.found.push(Found {
@@ -281,15 +316,16 @@ impl Run<'_> {
         });
     }
 
-    /// A document's id, qualified by its repository when it lives in another
-    /// member than `relative_to` (FR-085).
+    /// A document's id, or its artifact key when it states none, qualified by
+    /// its repository when it lives in another member than `relative_to`
+    /// (FR-085).
     fn named(&self, slot: usize, relative_to: usize) -> String {
-        let id = &self.spec.doc(slot).id;
+        let id = artifact_key(self.spec.doc(slot));
         match self.spec.member_identity(self.spec.member_of(slot)) {
             Some(repo) if self.spec.member_of(slot) != self.spec.member_of(relative_to) => {
                 format!("{repo}:{id}")
             }
-            _ => id.clone(),
+            _ => id,
         }
     }
 
@@ -344,12 +380,18 @@ impl Run<'_> {
 
     /// Like [`Self::documents_of`], but over the whole corpus whatever the
     /// view: a pair is read where either end lives, so each document's own
-    /// findings are reported once, by its own member's view.
+    /// findings are reported once, by its own member's view. A document is
+    /// excluded by its path below its own member's root.
+    #[implements("FR-091-AC-20", "FR-111-AC-8")]
     fn corpus_documents_of(&self, archetypes: &[String]) -> Vec<usize> {
         let mut slots: Vec<usize> = sorted(archetypes)
             .into_iter()
             .flat_map(|archetype| self.spec.corpus_type_slots(archetype))
-            .filter(|&slot| !self.exclude.excludes(self.root, &self.spec.doc(slot).path))
+            .filter(|&slot| {
+                let root = self.context.root_of(self.spec.member_of(slot));
+                let path = &self.spec.doc(slot).path;
+                !self.exclude.excludes(root.unwrap_or(self.root), path)
+            })
             .collect();
         slots.sort_unstable();
         slots.dedup();

@@ -115,7 +115,7 @@ they yield no finding. A module that requires the link declares it as a `require
 
 An edge to an archetype outside `to` reaches nothing. A finding names the records a linked record was
 reached through when `link` has two steps, and one record reached through several is one linked record. A
-finding is reported by the member that holds the `from` document; the other records may be in another
+record that states no `id` is named by its uuid, or by its path when it has none. A finding is reported by the member that holds the `from` document; the other records may be in another
 loaded member. Findings follow the order of [FR-091](./FR-091-ordered-field-consistency.md).
 
 ### Load-time validation
@@ -142,6 +142,7 @@ declares are handled as FR-107 handles them.
 | FR-109-AC-9 | With `rule: different`, a device with no part, no spare or no site, and a spare with no site, yield no finding; a dangling edge of `subject`, of either step of `link` or of `reaches` yields a finding naming its target; a device that is its own spare is not compared with itself. | Test |
 | FR-109-AC-10 | With `rule: same`, a `link` of two steps compares the records at its last step and reports a document from which the last step reaches none; `link` written as a list of one link gives the findings of that link. | Test |
 | FR-109-AC-11 | An entry with an empty `link`, one of three steps, a step without `edges`, a null `rule` or an unknown one drops only itself, naming it; a step naming an archetype nothing declares reports `trace:undeclared-relation-vocabulary`; an unknown key in a step refuses the module, naming the key. | Test |
+| FR-109-AC-12 | Two devices that need one part are each compared with every spare of that part, and a dangling spare of the part yields a finding for each of the two. | Test |
 
 ## Constraints
 

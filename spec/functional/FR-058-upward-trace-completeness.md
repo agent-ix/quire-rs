@@ -199,7 +199,9 @@ FR-084 report and the FR-068 assurance projection leave out the same documents a
 `field` or a `values` entry that nothing has reports under `trace:undeclared-relation-vocabulary` by the
 rule for `where` above. A finding from a relation with `unless` names the `unless` field and values and
 the document's own value (`absent` when it has none), so a misspelt value is seen beside the finding it
-causes. A malformed `unless` drops its relation alone, naming the relation and `unless`.
+causes. A malformed `unless` drops its relation alone, naming the relation and `unless`. So does one that,
+for the same `field` as `where`, holds each of the values of `where`: every selected document would be
+exempt, and the relation would oblige none.
 
 ### Selecting record keys to carry (PLAT-1441)
 
@@ -558,6 +560,7 @@ case that needs no help.
 | FR-058-AC-59 | A relation whose `unless` field is neither a property of the `from` archetype's frontmatter schema nor carried by any `from` document, or whose `unless` value is outside the field's schema `enum` and held by no `from` document, reports `trace:undeclared-relation-vocabulary` naming the relation, `unless` and the entry. | Test |
 | FR-058-AC-60 | Module load rejects an `unless` that is null, is not a mapping of `field` and `values`, or whose `field` or `values` is missing, blank, empty or duplicated after folding, naming the relation and `unless`, and drops that relation only. | Test |
 | FR-058-AC-61 | A finding from a relation with `unless` names the `unless` field, its values and the document's value as authored, or `absent`; a finding from a relation without it is unchanged. | Test |
+| FR-058-AC-62 | Module load drops a relation, naming it and `unless`, when `where` and `unless` name one field and each value of `where` equals one of `unless` after trimming and ASCII case folding; a relation whose `unless` leaves a value of `where`, or names another field, is kept. | Test |
 
 ## Constraints
 

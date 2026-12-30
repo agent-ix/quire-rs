@@ -51,11 +51,14 @@ traceability:
 
 - Every table under a declared section that has the column once is read, and their rows form one list. Column
   names compare without ASCII case. A column header is read without code, emphasis or link marks.
-- A name is the text of a cell without the code or emphasis marks around it and without a link around it. Two
-  names are equal when their text is, case included.
-- An empty cell names nothing. A cell holds one name: a list of names is one unknown name.
-- The text of a section is its own lines, those of its subsections and comments left out. One line of text is
-  one name, read as a cell is. A section without text names nothing.
+- A name is the text of a cell without its HTML comments, the code or emphasis marks around it and the link
+  around it. Two names are equal when their text is, case included.
+- A link is taken off only when the whole text is one link. A cell holds one name, so a list of names, links
+  included, is one unknown name: `[a](#a), [b](#b)` is not read as `a`.
+- An empty cell names nothing, and so does one that holds a comment only.
+- The text of a section is its own lines. Those of its subsections, comments and thematic breaks (`---`,
+  `***`, `___`) are left out. One line of text is one name, read as a cell is. A section without text names
+  nothing.
 
 ### Findings
 
@@ -77,7 +80,14 @@ that holds the document. Findings follow the order of [FR-091](./FR-091-ordered-
 
 An entry drops itself alone, named in the load failure, for a blank or duplicate `name`, an empty `from`, a
 missing or blank `section`, a blank or null `item_column`, a `rows` without one, an empty `named_in`, and a
-`check` that cannot form a severity key. Conflicts between modules and archetypes that nothing declares are
+`check` that cannot form a severity key. It also drops itself for a `named_in` place that `rows` itself is:
+
+- one with the `item_column` of `rows` and no `section` outside those of `rows`, because every name in it is
+  a row;
+- one without `item_column` that names a `section` of `rows`, because the text there is a table and never one
+  name.
+
+Conflicts between modules and archetypes that nothing declares are
 handled as [FR-107](./FR-107-field-limits.md) handles them.
 
 ## Acceptance Criteria
@@ -91,6 +101,8 @@ handled as [FR-107](./FR-107-field-limits.md) handles them.
 | FR-110-AC-5 | A `Last Stage` section of two lines, a row cut off from its table by a blank line, a row with more cells than its header, and a table with two `Follows` columns each yield a finding. | Test |
 | FR-110-AC-6 | Each malformed entry listed under load-time validation drops only itself, naming it; two modules declaring one name with different bodies drop both, and identical bodies are one entry; an entry naming an archetype nothing declares reports `trace:undeclared-relation-vocabulary`. | Test |
 | FR-110-AC-7 | Findings are advisory by default and tunable per `check` through the FR-057 registry, and in a corpus of two members each document is checked against its own table and reported once. | Test |
+| FR-110-AC-8 | A cell and a section line of several links, separated by a comma, a word or nothing, are each one unknown name that the finding states whole; one link, with a title, brackets in its target, a target in angle brackets or a reference label, is its text. | Test |
+| FR-110-AC-9 | A comment in a cell of `rows` or of a `named_in` column is no part of the name, and a cell with a comment only names nothing. A `Last Stage` section of one line and thematic breaks names that line; one of thematic breaks only names nothing; two lines with a break between them yield a finding. | Test |
 
 ## Constraints
 

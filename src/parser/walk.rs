@@ -307,7 +307,7 @@ pub(super) fn list_marker(line: &str) -> Option<Marker> {
 }
 
 /// A line of three or more `-`, `*` or `_` (one kind, spaces between allowed).
-fn is_thematic_break(line: &str) -> bool {
+pub(crate) fn is_thematic_break(line: &str) -> bool {
     let text: &str = line.trim();
     let Some(first) = text.chars().next().filter(|c| matches!(c, '-' | '*' | '_')) else {
         return false;

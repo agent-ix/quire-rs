@@ -172,6 +172,12 @@ impl SectionMatcher {
             Self::Wildcard(pattern) => wildcard_match(pattern, normalized_heading),
         }
     }
+
+    /// Whether this selects every heading that `other` does, as far as the two
+    /// declarations alone show it.
+    fn covers(&self, other: &Self) -> bool {
+        self == other || matches!(other, Self::Exact(name) if self.matches(name))
+    }
 }
 
 /// `*` matches any run of characters, including none. Greedy left-to-right,
@@ -241,6 +247,11 @@ impl SectionNames {
     pub fn matches(&self, heading: &str) -> bool {
         let normalized = crate::query::normalize_heading(heading).to_lowercase();
         self.matchers.iter().any(|m| m.matches(&normalized))
+    }
+
+    /// Whether one of these names selects the headings that `matcher` does.
+    fn covers(&self, matcher: &SectionMatcher) -> bool {
+        self.matchers.iter().any(|own| own.covers(matcher))
     }
 
     /// True when nothing at all was declared — an empty sequence, which

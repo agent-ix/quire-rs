@@ -12,10 +12,12 @@ use ix_trace_rs::implements;
 use super::row_order::unread_message;
 use super::{Found, Run};
 use crate::ast::QuireSection;
-use crate::corpus::declared_tables::{plain_tables, trim_marks, undecorated, ScannedTable};
+use crate::corpus::declared_tables::{plain_tables, trim_marks, ScannedTable};
+use crate::corpus::relation_edges::{OwnerFindings, RelationEdges};
 use crate::corpus::spec::artifact_key;
 use crate::corpus::walk::LoadedDocument;
 use crate::parser::outside_rows::without_comments;
+use crate::parser::walk::is_thematic_break;
 use crate::query::sections;
 use crate::traceability::{RowNames, SectionNames, SingleOwner};
 
@@ -67,8 +69,72 @@ pub(super) fn column_cells(doc: &LoadedDocument, section: &SectionNames, column:
     out
 }
 
-/// The lines of text of `section`, comments left out, each with its index
-/// below the heading.
+/// The name that `text`, a cell or the text of a section, holds: its text
+/// without comments, the code and emphasis marks around it and the link around
+/// it. `None` when nothing is left. Text that is more than one link is one name
+/// as it stands, so that a list of names is never read as its first.
+#[implements("FR-110-AC-8", "FR-110-AC-9", "FR-111-AC-9")]
+fn name_of(text: &str) -> Option<String> {
+    let (text, _) = without_comments(text, false);
+    let bare = trim_marks(&text);
+    let name = trim_marks(link_text(bare).unwrap_or(bare));
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The text of `cell` when all of it is one Markdown link.
+fn link_text(cell: &str) -> Option<&str> {
+    let (text, rest) = cell.strip_prefix('[')?.split_once(']')?;
+    let is_whole = match rest.strip_prefix('[') {
+        Some(label) => label
+            .strip_suffix(']')
+            .is_some_and(|label| !label.contains(['[', ']'])),
+        None => is_destination(rest.strip_prefix('(')?.strip_suffix(')')?),
+    };
+    (is_whole && !text.contains('[')).then_some(text)
+}
+
+/// Whether `inside` is what the round brackets of one link hold: a target, and
+/// a title or none.
+fn is_destination(inside: &str) -> bool {
+    let inside = inside.trim();
+    let (target, title) = match inside.strip_prefix('<') {
+        Some(rest) => match rest.split_once('>') {
+            Some((_, title)) => ("", title),
+            None => return false,
+        },
+        None => inside
+            .split_once(char::is_whitespace)
+            .unwrap_or((inside, "")),
+    };
+    let title = title.trim();
+    let is_title = [('"', '"'), ('\'', '\''), ('(', ')')]
+        .iter()
+        .any(|&(open, close)| {
+            title
+                .strip_prefix(open)
+                .and_then(|rest| rest.strip_suffix(close))
+                .is_some_and(|inner| !inner.contains([open, close]))
+        });
+    is_balanced(target) && (title.is_empty() || is_title)
+}
+
+/// Whether every round bracket of a link target is closed inside it. One that
+/// closes the link itself is not, and more than one link follows from there.
+pub(super) fn is_balanced(target: &str) -> bool {
+    let mut open = 0_usize;
+    for c in target.chars() {
+        match c {
+            '(' => open += 1,
+            ')' if open == 0 => return false,
+            ')' => open -= 1,
+            _ => {}
+        }
+    }
+    open == 0
+}
+
+/// The lines of text of `section`, each with its index below the heading.
+/// Comments and thematic breaks are no text.
 fn text_lines(section: &QuireSection) -> Vec<(usize, Cow<'_, str>)> {
     let lines: Vec<&str> = section.content.split('\n').collect();
     let last_close = lines.iter().rposition(|line| line.contains("-->"));
@@ -85,7 +151,7 @@ fn text_lines(section: &QuireSection) -> Vec<(usize, Cow<'_, str>)> {
         let closed_later = last_close.is_some_and(|close| close > index);
         let (text, open) = without_comments(text, closed_later);
         in_comment = open;
-        if !text.trim().is_empty() {
+        if !text.trim().is_empty() && !is_thematic_break(&text) {
             out.push((index, text));
         }
     }
@@ -105,10 +171,7 @@ fn section_names(doc: &LoadedDocument, names: &SectionNames) -> Stated {
         let line_of = |index: usize| offset + section.start_line + 1 + index + 1;
         match text_lines(section).as_slice() {
             [] => {}
-            [(_, text)] if trim_marks(text).is_empty() => {}
-            [(index, text)] => {
-                out.names.push((line_of(*index), text.trim().to_string()));
-            }
+            [(index, text)] => out.names.push((line_of(*index), text.to_string())),
             [(index, _), ..] => out.unread.push((
                 line_of(*index),
                 format!(
@@ -137,10 +200,10 @@ impl Run<'_> {
         for slot in self.documents_of(&rule.from) {
             let doc = self.spec.doc(slot);
             let rows = column_cells(doc, &rule.rows.section, column);
-            let known: BTreeSet<&str> = rows
+            let known: BTreeSet<String> = rows
                 .names
                 .iter()
-                .map(|(_, cell)| undecorated(cell))
+                .filter_map(|(_, cell)| name_of(cell))
                 .collect();
             let mut problems = rows.unread;
             for place in &rule.named_in {
@@ -156,8 +219,8 @@ impl Run<'_> {
                     .unwrap_or_default()
                     .trim();
                 problems.extend(used.names.iter().filter_map(|(line, used)| {
-                    let name = undecorated(used);
-                    (!known.contains(name)).then(|| {
+                    let name = name_of(used)?;
+                    (!known.contains(&name)).then(|| {
                         let message = format!(
                             "names '{name}' as {role}, which is no {column} of a '{table}' table"
                         );
@@ -186,28 +249,52 @@ impl Run<'_> {
         "FR-111-AC-2",
         "FR-111-AC-3",
         "FR-111-AC-4",
-        "FR-111-AC-5"
+        "FR-111-AC-5",
+        "FR-111-AC-10"
     )]
     pub(super) fn single_owner(&mut self, rule: &SingleOwner) {
         let context = self.context;
-        let Some(edges) = context.owner_link(&rule.name) else {
-            return;
-        };
+        let findings = context.owner_findings.get(&rule.name);
+        for (&owner, found) in findings.into_iter().flatten() {
+            if !self.spec.in_view(owner) {
+                continue;
+            }
+            for (target, message) in found {
+                self.found.push(Found {
+                    check: rule.check.clone(),
+                    path: self.spec.doc(owner).path.clone(),
+                    via: String::new(),
+                    target: target.clone(),
+                    line: None,
+                    message: format!("{message} — declared by '{}'", rule.name),
+                });
+            }
+        }
+    }
+
+    /// Every finding of `rule` over the whole corpus, whatever the view: an
+    /// owner in another member can share a value with one of this view.
+    pub(super) fn owner_findings(
+        &self,
+        rule: &SingleOwner,
+        edges: &RelationEdges,
+    ) -> OwnerFindings {
         let spec = self.spec;
         let column = rule.lists.item_column.trim();
+        let verbs = rule.link.edges.join("/");
+        let mut out = OwnerFindings::new();
         let mut read: BTreeMap<usize, Stated> = BTreeMap::new();
         // Value -> owner -> the records of the owner that list it.
         let mut listed: BTreeMap<String, BTreeMap<usize, BTreeSet<usize>>> = BTreeMap::new();
-        // Another member's owner can share a value with one of this view, so
-        // every owner is read; each finding is reported by one view only.
         for owner in self.corpus_documents_of(&rule.from) {
             let linked = self.linked(&rule.link, edges, owner);
+            let id = artifact_key(spec.doc(owner));
             let mut problems: Vec<(String, String)> = linked
                 .dangling
                 .into_iter()
                 .map(|target| {
-                    let verbs = rule.link.edges.join("/");
-                    let message = format!("has a {verbs} link to '{target}', which is not loaded");
+                    let message =
+                        format!("'{id}' has a {verbs} link to '{target}', which is not loaded");
                     (target, message)
                 })
                 .collect();
@@ -215,25 +302,18 @@ impl Run<'_> {
                 let cells = read
                     .entry(record)
                     .or_insert_with(|| column_cells(spec.doc(record), &rule.lists.section, column));
-                for (_, cell) in &cells.names {
-                    listed
-                        .entry(undecorated(cell).to_string())
-                        .or_default()
-                        .entry(owner)
-                        .or_default()
-                        .insert(record);
+                for value in cells.names.iter().filter_map(|(_, cell)| name_of(cell)) {
+                    let owners = listed.entry(value).or_default();
+                    owners.entry(owner).or_default().insert(record);
                 }
-                let name = self.named(record, owner);
                 problems.extend(cells.unread.iter().map(|(_, unread)| {
-                    (name.clone(), format!("links to '{name}', which {unread}"))
+                    let name = self.named(record, owner);
+                    let message = format!("'{id}' links to '{name}', which {unread}");
+                    (name, message)
                 }));
             }
-            if !spec.in_view(owner) {
-                continue;
-            }
-            let id = artifact_key(spec.doc(owner));
-            for (target, message) in problems {
-                self.owner_finding(rule, owner, target, format!("'{id}' {message}"));
+            if !problems.is_empty() {
+                out.insert(owner, problems);
             }
         }
 
@@ -242,15 +322,12 @@ impl Run<'_> {
                 continue;
             }
             let mut order: Vec<usize> = owners.keys().copied().collect();
-            order.sort_by_key(|&slot| {
+            order.sort_by_cached_key(|&slot| {
                 let doc = spec.doc(slot);
                 let repo = spec.member_identity(spec.member_of(slot));
                 (repo, artifact_key(doc), &doc.path)
             });
             let first = order[0];
-            if !spec.in_view(first) {
-                continue;
-            }
             let named: Vec<String> = order
                 .iter()
                 .map(|owner| {
@@ -266,18 +343,8 @@ impl Run<'_> {
                 rule.from.join("/"),
                 named.join(", ")
             );
-            self.owner_finding(rule, first, value, message);
+            out.entry(first).or_default().push((value, message));
         }
-    }
-
-    fn owner_finding(&mut self, rule: &SingleOwner, owner: usize, target: String, message: String) {
-        self.found.push(Found {
-            check: rule.check.clone(),
-            path: self.spec.doc(owner).path.clone(),
-            via: String::new(),
-            target,
-            line: None,
-            message: format!("{message} — declared by '{}'", rule.name),
-        });
+        out
     }
 }
