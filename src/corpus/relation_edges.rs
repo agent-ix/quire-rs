@@ -10,7 +10,7 @@
 //!   document of the target's member is read as an edge to that document, with
 //!   the criterion id kept on the reading (CR-417);
 //! * a `## Relationships` row is read as an edge beside the frontmatter ones
-//!   (FR-058-AC-54, AC-55), and so is an item of a link column of the typed
+//!   (FR-058-AC-54, AC-55, FR-096-AC-31), and so is an item of a link column of the typed
 //!   `## Properties` table (FR-058-AC-56).
 //!
 //! Nothing here is engine knowledge: the verbs come from the relation, the
@@ -85,7 +85,7 @@ fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<Scanne
 /// The edges the corpus states as `## Relationships` rows. Each target is
 /// looked up as a frontmatter target is; whether the row is well formed is
 /// document validation's concern.
-#[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55")]
+#[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55", "FR-096-AC-31")]
 fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
     let section = SectionNames::from(RELATIONSHIPS_SECTION);
     let mut edges = Vec::new();
@@ -640,18 +640,12 @@ impl RelationContext {
         let model = registry.traceability();
         let relates = model.is_some_and(reads_edges);
         let flows = model.is_some_and(|model| !model.flow_rules.is_empty());
-        let links = if relates || flows {
-            field_link_edges(spec, registry)
-        } else {
-            Vec::new()
-        };
-        let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &links);
-        let mut rows = if relates {
-            row_edges(spec, registry)
-        } else {
-            Vec::new()
-        };
-        rows.extend(links);
+        let mut rows = Vec::new();
+        if relates || flows {
+            rows.extend(row_edges(spec, registry));
+            rows.extend(field_link_edges(spec, registry));
+        }
+        let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &rows);
         let authored = Authored { spec, rows: &rows };
         let criteria = CriterionIndex::build(authored, registry, roots);
         let edges = registry

@@ -21,8 +21,8 @@ use serde::Serialize;
 use super::declared_tables::{relative_path, ExcludeSet};
 use super::relation_edges::{RelationContext, RelationEdges};
 use super::required_relations::{
-    excluded_by_to_require, holds_selected, is_satisfied, obliged, passes_to_require,
-    rejected_by_to_where,
+    excluded_by_to_require, holds_selected, is_satisfied, names_kind_mismatch, obliged,
+    passes_to_require, rejected_by_to_where,
 };
 use super::spec::Spec;
 use super::unread::{require_all_read, InputsUnread, UnreadInput};
@@ -834,6 +834,7 @@ impl Context<'_> {
             )
         };
 
+        let names_mismatch = names_kind_mismatch(relation);
         let seen = edges.matches(relation.direction, slot);
         let entry = |other: usize, field: String, reason: Option<String>| {
             let value = corpus
@@ -880,7 +881,7 @@ impl Context<'_> {
                 // Only the obliged document's own outgoing edge names a wrong
                 // kind; under `incoming` a wrong-kind source is not a link and
                 // not a mismatch (FR-085-AC-25).
-                Some(other) if found.outgoing && !accepts(other) => {
+                Some(other) if names_mismatch && found.outgoing && !accepts(other) => {
                     let member = corpus.member_of(other);
                     mismatched.insert(
                         key_of(other, &reading.verb),

@@ -713,6 +713,10 @@ pub struct RequiredRelation {
     /// declaration is deserialized.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub to_require: Vec<EndpointTest>,
+    /// Whether each counterpart of an accepted kind must pass `to_selector` and
+    /// `to_require`, not only one (FR-058-AC-63..67).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub every: bool,
     /// Optional edge conditions narrowing the obligation to `from` documents
     /// that have an edge matching at least one of them (FR-058-AC-30..35).
     /// Empty means no narrowing. Validated once, when the declaration is
@@ -754,6 +758,9 @@ struct RawRequiredRelation {
     /// `to_require: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     to_require: Option<serde_json::Value>,
+    /// `every: null` stays `Some(Null)` so it is rejected, not read as absent.
+    #[serde(default, deserialize_with = "deserialize_present")]
+    every: Option<serde_json::Value>,
     /// `when_any: null` stays `Some(Null)` so it is rejected, not read as absent.
     #[serde(default, deserialize_with = "deserialize_present")]
     when_any: Option<serde_json::Value>,
@@ -792,6 +799,17 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             })?,
             None => Vec::new(),
         };
+        let every = match raw.every {
+            Some(serde_json::Value::Bool(every)) => every,
+            Some(_) => {
+                return Err(format!(
+                    "traceability: required_relations entry '{}' has an invalid `every`: it must \
+                     be true or false",
+                    raw.name
+                ))
+            }
+            None => false,
+        };
         let when_any = match raw.when_any.as_ref() {
             Some(value) => EdgeCondition::parse_list(&raw.name, value)?,
             None => Vec::new(),
@@ -813,6 +831,7 @@ impl TryFrom<RawRequiredRelation> for RequiredRelation {
             unless,
             to_selector,
             to_require,
+            every,
             when_any,
             record_keys,
         })

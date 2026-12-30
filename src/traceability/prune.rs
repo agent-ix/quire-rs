@@ -1251,7 +1251,7 @@ fn check_obligation(
 
 /// FR-058: every rule rejects a declaration whose runtime effect would be
 /// silent and wrong rather than absent.
-#[implements("FR-058-AC-62")]
+#[implements("FR-058-AC-62", "FR-058-AC-67")]
 fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
     check_named("required_relations", &relation.name)?;
     check_field("required_relations", &relation.name, "from", &relation.from)?;
@@ -1273,6 +1273,14 @@ fn check_required_relation(relation: &RequiredRelation) -> Result<(), String> {
                 relation.name, unless.field
             ));
         }
+    }
+    // Each counterpart of an accepted kind passes, so `every` asks nothing more.
+    if relation.every && relation.to_selector.is_none() && relation.to_require.is_empty() {
+        return Err(format!(
+            "traceability: required_relations entry '{}' has an `every` with neither `to_where` \
+             nor `to_require`, so there is nothing each linked record must pass",
+            relation.name
+        ));
     }
     // No accepted verb means no edge can satisfy the relation, so EVERY `from`
     // document would be reported.
