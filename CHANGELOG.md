@@ -14,6 +14,16 @@ bumps; once 1.0 ships, semver is strict.
 - `Constraint` has the new variant `NotEnumValues`, a constraint kind semantic-core publishes since 0.4.6. No constraint cell writes it. An exhaustive match must add it.
 - A bundle artifact named `Date` is no longer reached by the bare token `Date`, because a kernel scalar name comes first.
 
+### Crosswalk sets
+
+- A module can list crosswalk sets under `crosswalk_sets`: files that map the clauses of one clause set to those of another, with a key, rights and provenance of their own (FR-101). The requirement was withdrawn on December 26 and is restored. An engine before this version refuses a manifest with this key.
+- `resolve_crosswalk_set` says whether both clause sets are loaded and names the clauses they lack. `crosswalk_index` looks up inline crosswalks and crosswalk-set rows from either end. Neither says that one clause closes another.
+- Of two sets with one key, `crosswalk_index` and `resolve_crosswalk_set` take the first, as the registry does.
+- A load error for a value of the wrong JSON type in a clause-set or crosswalk-set file names the place and no longer shows the value, which may hold clause text.
+- `DuplicateClauseSet` writes the key as `authority/id@version`, like every other message.
+- `check_publishable` also reports a crosswalk set with `rights.text: licensed`. `RestrictedClauseSet` has the new field `kind`, and `LoadedModule` and `Manifest` the new field `crosswalk_sets`. A struct literal must add them.
+- `ClauseSetKey` displays as `authority/id@version`, and `ClauseRef` is ordered.
+
 ## [0.75.0] — 2026-12-28
 
 ### Links of one field (PLAT-3330)
