@@ -128,4 +128,4 @@ No real publication name, clause identifier or mapping appears in the repository
 ## Dependencies
 
 - **Upstream**: [FR-013](./FR-013-archetype-loader.md), [FR-073](./FR-073-generic-clause-sets.md), [FR-083](./FR-083-clause-set-publishability.md)
-- **Downstream**: `agent-ix/quoin` installs modules with crosswalk sets; `agent-ix/dossier` for the crosswalk list, the suggestions and the related-clauses view; `agent-ix/quire-cli` for `quire publish-check`.
+- **Downstream**: `agent-ix/quoin` installs modules with crosswalk sets; a consumer lists the crosswalks and shows related clauses; `agent-ix/quire-cli` for `quire publish-check`.
