@@ -53,6 +53,7 @@ mod field_links;
 mod field_rules;
 mod filament_boundary_audit;
 mod filament_core_fixtures;
+mod flow_rule_rows;
 mod flow_rules;
 mod formalizes_relation;
 mod frontmatter_owned_keys;
@@ -123,10 +124,12 @@ mod relationship_rows;
 mod release_workflow;
 mod repeated_keys;
 mod required_relations;
+mod required_relations_every;
 mod required_relations_to_where;
 mod required_relations_when_any;
 mod required_relations_where;
 mod robustness;
+mod row_names;
 mod row_order;
 mod section_bodies;
 mod section_tables;
@@ -145,6 +148,7 @@ mod semantic_systems;
 #[cfg(feature = "shell-symbols")]
 mod shell_symbols;
 #[cfg(feature = "rust-symbols")]
+mod single_owner;
 mod skeptic_reading;
 #[cfg(any(
     feature = "rust-symbols",

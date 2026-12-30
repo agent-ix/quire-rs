@@ -65,7 +65,7 @@ A row carries:
 | `verification` | The aggregate verification status of the row, below |
 | `linked` | The documents on the other end of an accepted edge, ordered by repo, then id |
 | `dangling` | Accepted-verb edges whose target is absent, each naming the reference as authored |
-| `kind_mismatch` | Accepted-verb edges whose target resolved to an archetype outside `to`, each naming the target and its archetype |
+| `kind_mismatch` | Accepted-verb edges whose target resolved to an archetype outside `to`, each naming the target and its archetype; empty for a relation with `every: true`, which such an edge does not concern |
 | `to_rejected` | Present only when a relation's `to_where` rejected, or a `to_require` test excluded ([FR-105](./FR-105-linked-record-conditions.md)), a counterpart of an accepted kind: each names the counterpart, the field and its value as authored, and for a `to_require` exclusion the reason |
 
 A `linked` entry carries the document's `id`, `path`, `archetype`, `repo` when present, the accepted

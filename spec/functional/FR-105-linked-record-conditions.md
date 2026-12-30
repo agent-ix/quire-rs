@@ -113,7 +113,8 @@ evaluation date ([NFR-006](../non-functional/NFR-006-determinism.md)).
 - **Required relation.** An edge satisfies the relation only when its counterpart is of an accepted
   `to` kind, passes `to_where`, and passes every `to_require` test. A dangling edge never satisfies a
   relation that has `to_require`, whatever `to` says: it has no frontmatter to test. Several
-  counterparts satisfy the relation when any one passes. A finding names each counterpart of an
+  counterparts satisfy the relation when any one passes, or, when the relation has `every: true`
+  ([FR-058](./FR-058-upward-trace-completeness.md)), when each one of a `to` kind does. A finding names each counterpart of an
   accepted kind that `to_require` excluded, with the field and the reason. The FR-084 row lists the
   same counterparts in `to_rejected` with a `reason`, its `linked` and `state` agree with the finding,
   and the FR-068 assurance projection reports the same availability.

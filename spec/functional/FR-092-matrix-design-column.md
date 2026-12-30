@@ -52,7 +52,7 @@ holding the same `document` path give two entries.
 
 A requirement entry gains `design`, an array with one block per design relation that obliges the
 entry's document, in `design_relations` order. A block is
-`{"relation", "check", "state", "elements", "dangling", "kind_mismatch"}`:
+`{"relation", "check", "state", "elements", "dangling", "kind_mismatch", "to_rejected"}`:
 
 - `relation` and `check`: the relation's name and its `trace:<check>` token, as the FR-086 row carries them.
 - `state`: `covered` or `uncovered`, the FR-086 row's `state`.
@@ -62,6 +62,8 @@ entry's document, in `design_relations` order. A block is
   or an ADR in the architecture module). `kind` is omitted when the element has no `type`, `repo` is
   omitted when the member has no identity, and `realized_criteria` is FR-086's.
 - `dangling` and `kind_mismatch`: the FR-086 row's lists, unchanged.
+- `to_rejected`: the row's list, omitted when it is empty. Under a relation with `every: true` a block can be
+  `uncovered` with elements, and this list names those that fail.
 
 An entry that has `design` also carries the document `id`, and carries `criticality` as FR-050 and
 [FR-082](./FR-082-coverage-matrix-criticality.md) state for any entry. When the module declares `carried_fields`,
@@ -134,6 +136,7 @@ module, `design_matrix` SHALL return the error alongside entries produced by its
 | FR-092-AC-19 | When one required relation is dropped and a valid sibling relation remains, `design_matrix` returns the valid sibling's entries and reports the dropped relation in `errors`. | Test |
 | FR-092-AC-20 | `compute_coverage_for_design_matrix` returns coverage from retained declarations when only required relations were dropped, so `design_matrix` can retain valid siblings and report each dropped relation; other dropped declaration kinds and ordinary coverage remain strict. | Test |
 | FR-092-AC-21 | `design_matrix` carries `unread_documents` and `unread_sources` as FR-084-AC-33 and FR-084-AC-34 state them. | Test |
+| FR-092-AC-22 | Under a relation with `every: true`, a requirement with one passing and one failing element has an `uncovered` block with the passing one in `elements` and the failing one in `to_rejected`; a block with none rejected has no `to_rejected` key. | Test |
 
 ## Constraints
 

@@ -273,7 +273,7 @@ pub fn validate_bundle(
     reference_root: &Path,
 ) -> BundleReport {
     let spec = &*spec.with_reference_fields(registry);
-    let criteria = RelationContext::build(spec, registry, &[reference_root]);
+    let criteria = relation_context(spec, registry, &[reference_root]);
     let mut report = dropped_declaration_report(registry);
     let part = validate_view(
         spec,
@@ -286,6 +286,18 @@ pub fn validate_bundle(
     report.errors.extend(part.errors);
     report.warnings.extend(part.warnings);
     report
+}
+
+/// What the checks read beyond the documents of one view, with the findings
+/// that only the whole corpus shows. `roots` holds each member's repository
+/// root, in member order.
+fn relation_context(corpus: &Spec, registry: &Registry, roots: &[&Path]) -> RelationContext {
+    let mut context = RelationContext::build(corpus, registry, roots);
+    if let Some(root) = roots.first() {
+        context.owner_findings =
+            crate::corpus::field_rules::owner_findings(corpus, registry, root, &context);
+    }
+    context
 }
 
 /// One `declared-model-dropped` error for each traceability declaration the
@@ -337,7 +349,7 @@ pub fn validate_corpus(
     let mut report = dropped_declaration_report(registry);
     let corpus = &*corpus.with_reference_fields(registry);
     let reference_roots: Vec<&Path> = roots.iter().map(|(_, reference)| *reference).collect();
-    let criteria = RelationContext::build(corpus, registry, &reference_roots);
+    let criteria = relation_context(corpus, registry, &reference_roots);
     for (member, (document_root, reference_root)) in roots.iter().enumerate() {
         let part = validate_view(
             &corpus.member_view(member),
