@@ -2485,7 +2485,7 @@ pub(crate) fn mask_source_string_contents(span: &str, language: SourceLanguage) 
 /// instead. Filtered here rather than spliced out of the raw argument text,
 /// which would leave behind an empty quoted pair (`""`) that a naive
 /// comma-split misreads as a literal empty id.
-#[implements("FR-051-AC-4", "FR-051-AC-61")]
+#[implements("FR-051-AC-4", "FR-051-AC-61", "FR-051-AC-116")]
 fn verifies_form_ids(
     symbol: &Symbol,
     span: &str,
@@ -2671,7 +2671,8 @@ pub(crate) fn writes_a_comment(marker: &TraceMarkerForm, language: SourceLanguag
     "FR-051-AC-91",
     "FR-051-AC-97",
     "FR-051-AC-101",
-    "FR-051-AC-107"
+    "FR-051-AC-107",
+    "FR-051-AC-116"
 )]
 fn marker_candidates<'a>(
     symbol: &'a Symbol,
@@ -2687,6 +2688,19 @@ fn marker_candidates<'a>(
         }
     };
     match symbol.language {
+        SourceLanguage::Rust
+            if marker.syntax == Some(crate::traceability::TraceMarkerSyntax::RustAttribute) =>
+        {
+            if symbol.position != marker.syntax {
+                return Vec::new();
+            }
+            symbol
+                .attributes
+                .iter()
+                .filter(|node| !is_rust_cfg_attr(&node.text))
+                .map(of(Place::Whole))
+                .collect()
+        }
         SourceLanguage::Rust | SourceLanguage::Python | SourceLanguage::Typescript => {
             let nodes = symbol.attributes.iter().chain(&symbol.body_calls);
             let written = nodes.map(|node| Candidate {
@@ -2733,6 +2747,23 @@ fn marker_candidates<'a>(
             place: Place::Text,
         }],
     }
+}
+
+/// Rust's parser has already identified the outer attribute and masked its comments.
+/// A conditional wrapper may contain a marker, but never supplies one itself.
+#[implements("FR-051-AC-116")]
+fn is_rust_cfg_attr(text: &str) -> bool {
+    let Some((path, _)) = text
+        .strip_prefix('#')
+        .and_then(|text| text.trim_start().strip_prefix('['))
+        .and_then(|text| text.split_once('('))
+    else {
+        return false;
+    };
+    matches!(
+        path.rsplit(':').next().map(str::trim),
+        Some("cfg_attr" | "r#cfg_attr")
+    )
 }
 
 /// `text` with each comma that closes a list blanked, lines and byte offsets
@@ -4211,6 +4242,148 @@ mod tests {
     /// A one-file Rust extraction, mirroring [`py`] above.
     fn rs(source: &str) -> SymbolExtraction {
         crate::symbols::extract_file("src/lib.rs", SourceLanguage::Rust, source)
+    }
+
+    #[trace("FR-051-AC-116")]
+    #[test]
+    fn declared_rust_verifies_form_reads_only_whole_attached_attributes() {
+        let mut model = iso_model();
+        let doc: TraceMarkerForm = serde_yaml::from_str(
+            r#"
+name: rust-doc-trace
+language: rust
+syntax: rust_attribute
+pattern: '#\[doc\s*=\s*"Trace:\s*([A-Z0-9,-]+)"\]'
+"#,
+        )
+        .expect("portable marker declaration");
+        model.trace_tags.markers.extend([
+            doc,
+            TraceMarkerForm {
+                syntax: Some(crate::traceability::TraceMarkerSyntax::RustAttribute),
+                name: "conditional-rust-doc-trace".to_owned(),
+                language: SourceLanguage::Rust,
+                pattern: r#"#\[\s*cfg_attr\(any\(\),\s*doc\s*=\s*"Trace:\s*([A-Z0-9,-]+)"\)\]"#
+                    .to_owned(),
+                template: None,
+                entry_paths: None,
+            },
+            TraceMarkerForm {
+                syntax: Some(crate::traceability::TraceMarkerSyntax::RustAttribute),
+                name: "partial-rust-doc-trace".to_owned(),
+                language: SourceLanguage::Rust,
+                pattern: r"Trace:\s*([A-Z0-9-]+)".to_owned(),
+                template: None,
+                entry_paths: None,
+            },
+        ]);
+        assert_eq!(model.validate(), vec![]);
+
+        let extraction = rs(r##"
+mod tests {
+    #[doc = "Trace: FR-901-AC-1,TC-901"]
+    #[test]
+    fn attached() {
+        let _ = r#"#[doc = "Trace: FR-901-AC-2"]"#;
+        #[doc = "Trace: FR-901-AC-3"]
+        fn local_helper() {}
+        local_helper();
+    }
+}
+
+// #[doc = "Trace: FR-901-AC-4"]
+/// `#[doc = "Trace: FR-901-AC-5"]`
+#[test]
+fn commented() {}
+
+#[doc = "Trace: FR-901-AC-6"]
+fn helper() {}
+
+#[test]
+#[cfg_attr(any(), doc = "Trace: FR-901-AC-7")]
+fn nested() {}
+
+#[cfg(any())]
+#[test]
+#[doc = "Trace: FR-901-AC-8"]
+fn inactive() {}
+
+#[test]
+
+#[doc = "Trace: FR-901-AC-12"]
+fn separated() {}
+
+#[test]
+fn intervening_item() {}
+
+#[doc = "Trace: FR-901-AC-13"]
+fn across_intervening_item() {}
+
+#[doc = "Trace: FR-901-AC-9"]
+fn called_helper() {}
+
+fuzz_target!(|_: &[u8]| { called_helper(); });
+
+fn enclosing() {
+    #[test]
+    #[doc = "Trace: FR-901-AC-10"]
+    fn inner() {}
+
+    mod local {
+        #[test]
+        #[doc = "Trace: FR-901-AC-11"]
+        fn inner() {}
+    }
+}
+"##);
+        assert!(extraction.diagnostics.is_empty());
+        assert!(extraction.symbols.iter().any(|symbol| {
+            symbol.kind == SymbolKind::FuzzTarget
+                && symbol
+                    .attributes
+                    .iter()
+                    .any(|attribute| attribute.text.contains("FR-901-AC-9"))
+        }));
+        let graph = bind(&extraction, &model);
+        let mut claims: Vec<_> = graph
+            .verifies
+            .iter()
+            .map(|claim| {
+                (
+                    claim.symbol.as_str(),
+                    claim.trace_id.as_str(),
+                    claim.form.as_str(),
+                    claim.ignored,
+                )
+            })
+            .collect();
+        claims.sort_unstable();
+        assert_eq!(
+            claims,
+            [
+                ("inactive", "FR-901-AC-8", "rust-doc-trace", true),
+                ("separated", "FR-901-AC-12", "rust-doc-trace", false),
+                ("tests::attached", "FR-901-AC-1", "rust-doc-trace", false),
+                ("tests::attached", "TC-901", "rust-doc-trace", false),
+            ]
+        );
+    }
+
+    #[trace("FR-051-AC-116")]
+    #[test]
+    fn rust_verifies_attribute_requires_rust() {
+        let mut model = TraceabilityModel::default();
+        model.trace_tags.markers.push(TraceMarkerForm {
+            syntax: Some(crate::traceability::TraceMarkerSyntax::RustAttribute),
+            name: "foreign-attribute".to_owned(),
+            language: SourceLanguage::Python,
+            pattern: r"(anything)".to_owned(),
+            template: None,
+            entry_paths: None,
+        });
+        let failures = model.validate();
+        assert_eq!(failures.len(), 1);
+        assert!(format!("{failures:?}").contains("foreign-attribute"));
     }
 
     #[trace("FR-077-AC-2")]

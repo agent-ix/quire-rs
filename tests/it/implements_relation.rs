@@ -422,12 +422,12 @@ fn declared_attribute_syntax_excludes_data_and_preserves_exact_owners() {
 
 #[trace("FR-062-AC-12")]
 #[test]
-fn invalid_attribute_guards_refuse_the_named_module_form() {
+fn rust_verifies_and_implements_invalid_attribute_guards_refuse_the_named_module_form() {
     for (syntax, language, section) in [
         ("unknown", "rust", "implements"),
         ("rust_attribute", "python", "implements"),
         ("rust_attribute", "typescript", "implements"),
-        ("rust_attribute", "rust", "markers"),
+        ("rust_attribute", "python", "markers"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let error = guarded_registry(dir.path(), GUARDED_PATTERN, Some(syntax), language, section)

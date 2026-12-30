@@ -140,6 +140,7 @@ use super::{
     annotation_comments, comment_node, leading_span, marker_node, marker_text, RawSymbol, Run,
     SymbolKind,
 };
+use crate::traceability::TraceMarkerSyntax;
 
 /// The last path segments of the attributes that make a function a test
 /// (FR-051-AC-3, AC-27).
@@ -588,7 +589,7 @@ fn container_symbol(
 /// resolvable `name` field, which the grammar guarantees it always does for
 /// these two kinds — kept as a guard rather than a panic, matching this
 /// crate's no-panic-in-production-code convention.
-#[implements("FR-051-AC-32")]
+#[implements("FR-051-AC-32", "FR-051-AC-116")]
 fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<RawSymbol> {
     let node = place.node();
     let name = field_text(node, "name", source)?;
@@ -597,9 +598,11 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     // Rust's built-in `#[test]`. Keeping them in the same symbol kind lets the
     // existing trace binder attach `#[trace(...)]`
     // tags without treating production functions as evidence.
-    let is_test = TEST_ATTRIBUTES
-        .iter()
-        .any(|name| has_attribute(place, source, name))
+    let native_test = is_native_module_test(place, source);
+    let is_test = native_test
+        || TEST_ATTRIBUTES
+            .iter()
+            .any(|name| has_attribute(place, source, name))
         || has_kani_proof_attribute(place, source);
     let kind = if is_test {
         SymbolKind::TestFunction
@@ -617,7 +620,7 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
     let leading_line = leading_span(place, is_annotation_node);
     Some(RawSymbol {
         attributes: declaration_attributes(place, source),
-        position: None,
+        position: native_test.then_some(TraceMarkerSyntax::RustAttribute),
         qualified_name,
         kind,
         line: node.start_position().row + 1,
@@ -629,6 +632,33 @@ fn function_symbol(place: Place<'_, '_>, source: &str, scope: &Scope) -> Option<
         body_calls: Vec::new(),
         run,
     })
+}
+
+/// Rust's built-in harness only discovers free test functions reached through modules.
+#[implements("FR-051-AC-116")]
+fn is_native_module_test(place: Place<'_, '_>, source: &str) -> bool {
+    let node = place.node();
+    if node.kind() != "function_item"
+        || !for_each_leading_attribute(place, source, true, |path, attribute| {
+            path == "test" && attribute.child_count() == 1
+        })
+    {
+        return false;
+    }
+    let mut parent = node.parent();
+    while let Some(scope) = parent {
+        match scope.kind() {
+            "source_file" => return true,
+            "declaration_list" => {
+                let Some(module) = scope.parent().filter(|node| node.kind() == "mod_item") else {
+                    return false;
+                };
+                parent = module.parent();
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Read only sibling attribute syntax associated with this declaration.
@@ -699,12 +729,13 @@ fn is_annotation_node(node: Node) -> bool {
     )
 }
 
-/// Walk the contiguous leading annotation block once and apply a path
-/// predicate to each outer attribute. Comments and blank-line boundaries
-/// retain the same semantics as [`leading_span`].
+/// Apply a path predicate to each leading outer attribute. Native test
+/// discovery follows Rust's attachment across blank lines (FR-051-AC-113).
+/// Other callers retain the old annotation-span boundary.
 fn for_each_leading_attribute(
     place: Place<'_, '_>,
     source: &str,
+    across_blank_lines: bool,
     mut predicate: impl FnMut(&str, Node) -> bool,
 ) -> bool {
     let mut current = place.node();
@@ -713,7 +744,7 @@ fn for_each_leading_attribute(
             break;
         }
         let boundary_row = current.start_position().row;
-        if boundary_row.saturating_sub(prev.end_position().row) > 1 {
+        if !across_blank_lines && boundary_row.saturating_sub(prev.end_position().row) > 1 {
             break;
         }
         if prev.kind() == "attribute_item" {
@@ -744,13 +775,13 @@ fn for_each_leading_attribute(
 /// PLAT-305 pass (`#[ignore]` before `#[test]` — every attribute in the
 /// block is checked, not only the one immediately above the declaration).
 fn has_attribute(place: Place<'_, '_>, source: &str, segment: &str) -> bool {
-    for_each_leading_attribute(place, source, |path, _| {
+    for_each_leading_attribute(place, source, false, |path, _| {
         path.trim_start_matches("::").rsplit("::").next() == Some(segment)
     })
 }
 
 fn has_kani_proof_attribute(place: Place<'_, '_>, source: &str) -> bool {
-    for_each_leading_attribute(place, source, |path, attribute| {
+    for_each_leading_attribute(place, source, false, |path, attribute| {
         let normalized = path.trim_start_matches("::");
         if matches!(normalized, "kani::proof" | "kani::proof_for_contract") {
             return true;

@@ -218,14 +218,15 @@ pub struct Symbol {
     /// above a C or C++ definition (FR-051-AC-91), or the C# attributes or Java
     /// annotations on it (FR-051-AC-97, FR-051-AC-101).
     pub attributes: Vec<SourceAttribute>,
-    /// The structural `implements` syntax this declaration's position admits
+    /// The structural trace syntax this declaration's position admits
     /// (FR-062): `python_decorator` for a Python `def` or `class`,
     /// `typescript_decorator` for a class or method, `typescript_wrapper` for a
     /// `const`/`let`/`var`-bound function, `c_macro` for a C or C++ definition,
     /// `csharp_attribute` for a C# declaration other than a namespace, `java_annotation` for a Java
-    /// declaration. `None` where the language declares no
+    /// declaration, or `rust_attribute` for a native Rust test (FR-051-AC-116).
+    /// `None` where the language declares no
     /// structural position (a TypeScript `function` declaration, a `describe` suite,
-    /// the file's module container, Rust).
+    /// the file's module container, a Rust production declaration).
     pub position: Option<TraceMarkerSyntax>,
     pub language: SourceLanguage,
     /// Repo-relative path, `/`-separated so identities are platform-stable.
