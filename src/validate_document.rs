@@ -1655,7 +1655,7 @@ fn table_or_list_status(
 /// - `placeholder` — whole-value, case-insensitive.
 /// - `none specified` — whole-value, case-insensitive.
 /// - empty value — handled by the caller (the empty string).
-fn is_placeholder(text: &str) -> bool {
+pub(crate) fn is_placeholder(text: &str) -> bool {
     let lower = text.to_lowercase();
     // Whole-value sentinels.
     const WHOLE_VALUE_SENTINELS: &[&str] = &["placeholder", "none specified"];

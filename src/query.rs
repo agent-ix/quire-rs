@@ -351,7 +351,7 @@ impl LocatedTable {
 
 /// Every pipe-delimited table in `content`, fenced ones included.
 #[implements("FR-010-AC-13")]
-fn located_tables(content: &str) -> Vec<LocatedTable> {
+pub(crate) fn located_tables(content: &str) -> Vec<LocatedTable> {
     let lines: Vec<&str> = content.split('\n').collect();
     let mut out = Vec::new();
     let mut i = 0;

@@ -457,7 +457,7 @@ fn validate_needs(clause: &Clause) -> Result<(), ClauseSetError> {
                     .any(|fact| fact.is_empty() || fact.trim() != fact)
             {
                 return Err(invalid(format!(
-                    "must name the facts of {kind:?} for {output:?}, each once"
+                    "must name the facts of {kind:?} for {output:?}, each once and without spaces around it"
                 )));
             }
         }

@@ -142,6 +142,8 @@ fn a_kind_that_says_nothing_fails_the_manifest() {
         ("{description: x, facts: {}}", "facts"),
         ("{description: x, facts: {a: ' '}}", "\"a\""),
         ("{description: x, facts: {a: b}, roles: []}", "roles"),
+        ("{description: x, facts: {' a': b}}", "\" a\""),
+        ("{description: x, facts: {'': b}}", "\"\""),
     ] {
         let tmp = TempDir::new().unwrap();
         module(
@@ -153,6 +155,11 @@ fn a_kind_that_says_nothing_fails_the_manifest() {
         let error = Registry::load_from(&[tmp.path()]).unwrap_err().to_string();
         assert!(error.contains(part), "{body}: {error}");
     }
+    let tmp = TempDir::new().unwrap();
+    let padded = "evidence_kinds: {' k': {description: x, facts: {a: b}}}\n";
+    module(tmp.path(), "m", padded, None);
+    let error = Registry::load_from(&[tmp.path()]).unwrap_err().to_string();
+    assert!(error.contains("\" k\""), "{error}");
 }
 
 #[trace("FR-106-AC-2")]
@@ -171,6 +178,16 @@ fn the_first_of_two_different_kinds_wins_and_is_reported() {
         Diagnostic::DuplicateEvidenceKind { name, modules }
             if name == "completed-training" && modules == &["a", "b"]
     )));
+
+    let tmp = TempDir::new().unwrap();
+    module(tmp.path(), "a", KINDS, None);
+    module(tmp.path(), "b", KINDS, None);
+    assert!(Registry::load_strict(&[tmp.path()]).is_ok());
+    module(tmp.path(), "b", &other, None);
+    let refused = Registry::load_strict(&[tmp.path()])
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("completed-training"), "{refused}");
 }
 
 #[trace("FR-106-AC-4")]
@@ -275,6 +292,123 @@ fn a_record_shows_the_facts_that_it_fills() {
         ),
     ] {
         assert_eq!(shown(&registry, &record), facts, "{record}");
+    }
+}
+
+#[trace("FR-106-AC-7")]
+#[test]
+fn a_link_without_a_real_target_shows_nothing() {
+    let registry = registry(&[("a", KINDS), ("b", TRAINING)]);
+    let row = |target: &str| WHO.replace("ix://example/people/P-1", target);
+    for target in [
+        "{{ person }}",
+        "`{{ person }}`",
+        "ix://example/people/{{ id }}",
+        "TBD",
+        "``",
+        "-",
+    ] {
+        let record = course_result("", "", &row(target));
+        assert!(shown(&registry, &record).is_empty(), "row {target}");
+        let front = format!("relationships:\n  - {{target: '{target}', type: trained}}\n");
+        let record = course_result(&front, "", "");
+        assert!(shown(&registry, &record).is_empty(), "frontmatter {target}");
+    }
+    let blank = "relationships:\n  - {target: ' ', type: trained}\n";
+    assert!(shown(&registry, &course_result(blank, "", "")).is_empty());
+}
+
+#[trace("FR-106-AC-7", "FR-106-AC-8")]
+#[test]
+fn a_link_counts_from_every_table_that_a_reader_sees() {
+    let registry = registry(&[("a", KINDS), ("b", TRAINING)]);
+    let head = "| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n";
+    let other = WHO.replace("trained", "enrolled");
+    for (rows, facts) in [
+        (format!("{other}\n```\n{head}{WHO}```\n"), &[][..]),
+        (format!("{other}\n<!--\n{head}{WHO}-->\n"), &[]),
+        (format!("{other}<!-- {} -->\n", WHO.trim_end()), &[]),
+        (format!("{other}\nMore links.\n\n{head}{WHO}"), &["person"]),
+        (WHO.replace("trained", "**trained**"), &["person"]),
+        (format!("{WHO}\n<!-- one trainee -->\n"), &["person"]),
+    ] {
+        let record = course_result("", "", &rows);
+        assert_eq!(shown(&registry, &record), facts, "{record}");
+    }
+}
+
+#[trace("FR-106-AC-7")]
+#[test]
+fn a_section_that_says_nothing_fills_no_place() {
+    let any = TRAINING.replace("{field: outcome, is: [passed, completed]}", "outcome");
+    let registry = registry(&[("a", KINDS), ("b", &any)]);
+    for body in [
+        "<!-- fill -->",
+        "<!--\nSay what came out.\n-->",
+        "### Score\n\n### Remarks",
+        "- {{ outcome }}\n- {{ remarks }}",
+        "`{{ outcome }}`",
+        "TBD",
+        "| Part | Outcome |\n|---|---|",
+    ] {
+        let record = course_result("", body, "");
+        assert!(shown(&registry, &record).is_empty(), "{body}");
+    }
+    for body in [
+        "<!-- fill -->\nPassed with 80 %.",
+        "### Score\n\n80 %",
+        "```\n<!-- 80 % -->\n```",
+    ] {
+        let record = course_result("", body, "");
+        assert_eq!(shown(&registry, &record), ["completed"], "{body}");
+    }
+}
+
+#[trace("FR-106-AC-8", "FR-106-AC-11")]
+#[test]
+fn a_field_is_read_as_extraction_reads_it() {
+    const COLUMN: &str =
+        "{from: table_row, under_section: Attempts, column: Result, required: false}";
+    let section = "{from: section_body, after_heading: Outcome, required: true}";
+    let load =
+        |locator: &str| registry(&[("a", KINDS), ("b", &TRAINING.replace(section, locator))]);
+    let record = format!(
+        "{}\n## Attempts\n\n| No | Result |\n|---|---|\n| 1 | failed |\n| 2 | passed |\n",
+        course_result("", "", "")
+    );
+    // One value: the first row, as `extract` gives it.
+    assert!(shown(&load(COLUMN), &record).is_empty());
+    let all = COLUMN.replace("required", "multiple: true, required");
+    assert_eq!(shown(&load(&all), &record), ["completed"]);
+
+    // A whole row is none of the values of `is`, so the type is refused.
+    let rows = load(&COLUMN.replace("column: Result, ", ""));
+    assert!(rows.archetype("course_result").is_none());
+    let reason = &rows.failures()[0].reason;
+    assert!(
+        reason.contains("provides.completed-training.completed") && reason.contains("`column`"),
+        "{reason}"
+    );
+}
+
+#[trace("FR-106-AC-8")]
+#[test]
+fn a_boolean_or_a_number_is_compared_by_its_text() {
+    let flag = TRAINING
+        .replace("[passed, completed]", "['true', '1']")
+        .replace(
+            "{from: section_body, after_heading: Outcome, required: true}",
+            "{from: frontmatter_field, path: [passed], required: false}",
+        );
+    let registry = registry(&[("a", KINDS), ("b", &flag)]);
+    for (value, facts) in [
+        ("true", &["completed"][..]),
+        ("1", &["completed"]),
+        ("false", &[]),
+        ("0", &[]),
+    ] {
+        let record = course_result(&format!("passed: {value}\n"), "", "");
+        assert_eq!(shown(&registry, &record), facts, "{value}");
     }
 }
 

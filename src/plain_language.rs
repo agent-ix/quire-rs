@@ -598,7 +598,7 @@ fn is_table_delimiter(cells: &[String]) -> bool {
         })
 }
 
-fn strip_list_marker(line: &str) -> (bool, &str) {
+pub(crate) fn strip_list_marker(line: &str) -> (bool, &str) {
     if let Some(rest) = line
         .strip_prefix("- ")
         .or_else(|| line.strip_prefix("* "))
@@ -621,7 +621,7 @@ fn is_alert_marker(line: &str) -> bool {
     line.starts_with("[!") && line.ends_with(']') && line.len() > 3
 }
 
-fn strip_html_comments(line: &str, in_comment: &mut bool, closed_later: bool) -> String {
+pub(crate) fn strip_html_comments(line: &str, in_comment: &mut bool, closed_later: bool) -> String {
     let mut rest = line;
     let mut out = String::new();
     loop {

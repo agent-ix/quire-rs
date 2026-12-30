@@ -41,7 +41,7 @@ pub(crate) fn frontmatter_key_line(raw: &str, path: &[String]) -> Option<usize> 
 /// FR-011-AC-17: drop resolved values that are a whole-value `{{…}}`
 /// placeholder marker. Used on the extract path so a placeholder-only
 /// locator contributes nothing (a required miss if nothing remains).
-fn drop_whole_value_placeholders(values: Vec<Value>) -> Vec<Value> {
+pub(crate) fn drop_whole_value_placeholders(values: Vec<Value>) -> Vec<Value> {
     values
         .into_iter()
         .filter(|v| match v {

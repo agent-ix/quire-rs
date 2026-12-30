@@ -457,7 +457,7 @@ impl<'a> FenceTracker<'a> {
 /// Parse an ATX heading line per the TS/Py regex `^(#{1,6})\s+(.+)$`,
 /// returning `(level, stripped_text)` or `None` if `line` is not a
 /// heading. Leading whitespace before `#` is NOT permitted.
-pub(super) fn parse_heading(line: &str) -> Option<(usize, String)> {
+pub(crate) fn parse_heading(line: &str) -> Option<(usize, String)> {
     let bytes: &[u8] = line.as_bytes();
     let mut hashes: usize = 0;
     while hashes < bytes.len() && bytes[hashes] == b'#' {
