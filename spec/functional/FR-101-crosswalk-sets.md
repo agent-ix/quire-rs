@@ -7,6 +7,8 @@ relationships:
     type: "extends"
   - target: "ix://agent-ix/quire-rs/spec/functional/FR-083"
     type: "extends"
+  - target: "ix://agent-ix/quire-rs/spec/functional/FR-013"
+    type: "references"
   - target: "ix://agent-ix/quire-rs/spec/stakeholder/StR-001"
     type: "traces_to"
 ---
@@ -15,8 +17,9 @@ relationships:
 ## Description
 
 > **CR note (2026-12-29):** this requirement was withdrawn on 2026-12-26
-> (PLAT-2752), because no module was known to use the format. One does, so it is
-> restored and built. The criterion ids are the same, and AC-10 and AC-11 are new.
+> (PLAT-2752), because it was not built, no module was known to use the format and
+> the project that owned it was complete. A module uses it, so it is restored and
+> built. The criterion ids are the same, and AC-10 to AC-12 are new.
 
 A **crosswalk set** is a module file that maps the clauses of one clause set to
 the clauses of another. It has its own key `authority/id@version`, its own
@@ -29,7 +32,9 @@ A crosswalk set file (`schemaVersion: crosswalk-set-v1`, JSON or YAML) carries:
 
 - `authority`, `id`, `title`, `version`: the set's key and name.
 - `rights`: the [FR-073](./FR-073-generic-clause-sets.md) `ClauseSetRights`
-  shape. `text` governs the row rationales.
+  shape. `text` governs the row rationales. As in a clause set, `licence`,
+  `attribution` and `share_alike` are notes for a reader of the file, and the
+  engine does not keep them.
 - `provenance`: `method` (free text naming how the rows were made) and an
   optional `basis` naming any public method the relationships follow.
 - `from` and `to`: the two clause-set keys, each an exact
@@ -79,7 +84,9 @@ set), its direction and its own vocabulary, with a row's `sourceRelation`. An en
 
 `LoadedModule::crosswalk_sets` and `Registry::crosswalk_sets` give the loaded sets.
 When two modules contribute one key with different contents, the registry keeps the
-first, as for clause sets, and strict loading refuses.
+first, as for clause sets, and strict loading refuses. `crosswalk_index` and
+`resolve_crosswalk_set` also take the first set with a key, of clause sets and of
+crosswalk sets, and skip later ones.
 
 A crosswalk set whose `rights.text` is `licensed` is restricted, and
 `check_publishable` reports it with the clause sets it already reports, marked as
@@ -100,7 +107,7 @@ another clause without a person deciding so.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-101-AC-1 | A module whose manifest lists a synthetic `example.invalid` crosswalk set under `crosswalk_sets` loads, and the set round-trips through JSON and YAML with every field and row order unchanged. | Test |
+| FR-101-AC-1 | A module whose manifest lists a synthetic `example.invalid` crosswalk set under `crosswalk_sets` loads, and the set round-trips through JSON and YAML with every field and row order unchanged, other than the three notes in `rights` that the engine does not keep. | Test |
 | FR-101-AC-2 | A `crosswalk_sets` value that is not a list of strings, a path escaping the module root, or a file without `rights` fails load with an error naming the key or the file. | Test |
 | FR-101-AC-3 | Loading rejects a row with an unknown `relationship`, an empty or whitespace-only `rationale`, a `strength` outside 1 to 10, a duplicate (`fromClause`, `toClause`) pair, a set whose `from` equals `to`, and rows in a set with `rights.text: none`; each error names the set key and the row's clause ids. | Test |
 | FR-101-AC-4 | `resolve_crosswalk_set` against loaded sets that contain both sides returns both sides `available` and no findings; with rows naming a clause id absent from the `to` set it returns one entry in `unknown_clauses`, naming that id and side. | Test |
@@ -110,7 +117,8 @@ another clause without a person deciding so.
 | FR-101-AC-8 | No public type or function of the clause engine accepts a crosswalk entry and returns a binding, discharge or compliance value; a scan of the crosswalk module's public API finds none. | Inspection |
 | FR-101-AC-9 | A module with no `crosswalk_sets` key loads as before, and every existing FR-073 inline-crosswalk test passes unchanged. | Test |
 | FR-101-AC-10 | A member that the schema does not declare, at the root, in `rights`, `provenance`, `from`, `to` or a row, and a member given twice, fail load with an error naming the file, the member and, for a row, its clause ids. | Test |
-| FR-101-AC-11 | Of two modules that contribute one crosswalk-set key with different contents the first is kept and a `DuplicateCrosswalkSet` diagnostic names the key and both modules; equal contents give no diagnostic, and strict loading refuses the conflict. | Test |
+| FR-101-AC-11 | Of two modules that contribute one crosswalk-set key with different contents the first is kept and a `DuplicateCrosswalkSet` diagnostic names the key and both modules; equal contents give no diagnostic, and strict loading refuses the conflict. `crosswalk_index` holds the rows of the first only, and `resolve_crosswalk_set` checks against the first of two clause sets with one key. | Test |
+| FR-101-AC-12 | When `rows`, a row or another object of the file has the wrong JSON type, the load error names the place and holds no text of a rationale. The same holds for the text of a clause in a clause-set file. | Test |
 
 ## Constraints
 
@@ -119,5 +127,5 @@ No real publication name, clause identifier or mapping appears in the repository
 
 ## Dependencies
 
-- **Upstream**: [FR-073](./FR-073-generic-clause-sets.md), [FR-083](./FR-083-clause-set-publishability.md)
-- **Downstream**: `agent-ix/quire-cli` for a crosswalk view and publish-check output; `agent-ix/quoin` for the related-clauses view beside the requirements mapping matrix.
+- **Upstream**: [FR-013](./FR-013-archetype-loader.md), [FR-073](./FR-073-generic-clause-sets.md), [FR-083](./FR-083-clause-set-publishability.md)
+- **Downstream**: `agent-ix/quoin` installs modules with crosswalk sets; `agent-ix/dossier` for the crosswalk list, the suggestions and the related-clauses view; `agent-ix/quire-cli` for `quire publish-check`.

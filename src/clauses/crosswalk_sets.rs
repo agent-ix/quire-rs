@@ -211,7 +211,8 @@ pub struct CrosswalkResolution {
 }
 
 /// Resolve both ends of `set` against the clause sets in `loaded`. A side that is
-/// not loaded is `Unavailable`, and no row is checked against it.
+/// not loaded is `Unavailable`, and no row is checked against it. Of two loaded
+/// sets with one key the first counts, as in the registry.
 #[implements("FR-101-AC-4", "FR-101-AC-5")]
 pub fn resolve_crosswalk_set<'a>(
     set: &CrosswalkSet,
@@ -222,9 +223,9 @@ pub fn resolve_crosswalk_set<'a>(
     for clause_set in loaded {
         let key = clause_set.key();
         if key == set.from {
-            from = Some(clause_set);
+            from.get_or_insert(clause_set);
         } else if key == set.to {
-            to = Some(clause_set);
+            to.get_or_insert(clause_set);
         }
     }
     let mut unknown_clauses = Vec::new();
@@ -346,13 +347,19 @@ impl CrosswalkIndex {
     }
 }
 
-/// Gather the inline crosswalks and the crosswalk-set rows of `modules`.
-#[implements("FR-101-AC-6")]
+/// Gather the inline crosswalks and the crosswalk-set rows of `modules`. Of two
+/// sets of one kind with one key only the first counts, as in the registry.
+#[implements("FR-101-AC-6", "FR-101-AC-7", "FR-101-AC-11")]
 pub fn crosswalk_index(modules: &[LoadedModule]) -> CrosswalkIndex {
     let mut index = CrosswalkIndex::default();
+    let mut clause_sets = BTreeSet::new();
+    let mut crosswalk_sets = BTreeSet::new();
     for module in modules {
         for set in &module.clause_sets {
             let key = set.key();
+            if !clause_sets.insert(key.clone()) {
+                continue;
+            }
             let licensed = set.rights.text == TextRights::Licensed;
             for crosswalk in &set.crosswalks {
                 index.push(CrosswalkEntry {
@@ -369,6 +376,9 @@ pub fn crosswalk_index(modules: &[LoadedModule]) -> CrosswalkIndex {
             }
         }
         for set in &module.crosswalk_sets {
+            if !crosswalk_sets.insert(set.key()) {
+                continue;
+            }
             let licensed = set.rights.text == TextRights::Licensed;
             for row in &set.rows {
                 index.push(CrosswalkEntry {

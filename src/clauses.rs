@@ -702,10 +702,11 @@ fn read_set_file<T: DeserializeOwned>(
     };
     members::check(form, &bytes, is_json).map_err(refused)?;
     if is_json {
-        serde_json::from_slice(&bytes).map_err(|error| refused(error.to_string()))
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
     } else {
-        serde_yaml::from_slice(&bytes).map_err(|error| refused(error.to_string()))
+        serde_yaml::from_slice(&bytes).map_err(|error| error.to_string())
     }
+    .map_err(|error| refused(members::typed_refusal(form, &bytes, is_json, error)))
 }
 
 fn validate_expr(

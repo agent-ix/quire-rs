@@ -12,8 +12,10 @@ use ix_trace_rs::implements;
 use jsonschema::error::ValidationErrorKind;
 use jsonschema::Validator;
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize;
 use serde_json::Value;
 
+use super::CrosswalkRow;
 use crate::parser::repeated_keys::{keys_repeated_in, repeated_json_key, RepeatedKey};
 
 /// A kind of set file.
@@ -26,6 +28,9 @@ pub(super) struct Form {
     entries: &'static str,
     /// What a finding calls the entry at an index.
     entry_name: fn(&Value, usize) -> String,
+    /// Where the typed reader fails in a file whose members are all declared, when
+    /// the form can say more than the reader does.
+    typed_fault: fn(&Value) -> Option<String>,
 }
 
 pub(super) static CLAUSE_SET: Form = Form {
@@ -34,6 +39,7 @@ pub(super) static CLAUSE_SET: Form = Form {
     name: "the clause set",
     entries: "clauses",
     entry_name: clause_name,
+    typed_fault: |_| None,
 };
 
 pub(super) static CROSSWALK_SET: Form = Form {
@@ -42,6 +48,7 @@ pub(super) static CROSSWALK_SET: Form = Form {
     name: "the crosswalk set",
     entries: "rows",
     entry_name: row_name,
+    typed_fault: row_fault,
 };
 
 impl Form {
@@ -64,7 +71,7 @@ impl Form {
 /// key is given twice, or a member is not declared. The typed reader skips what
 /// it does not know and accepts there what a full read refuses, so a file that
 /// this check cannot read is refused and not left to it.
-#[implements("FR-073-AC-15", "FR-073-AC-16", "FR-073-AC-18")]
+#[implements("FR-073-AC-15", "FR-073-AC-16", "FR-073-AC-18", "FR-101-AC-10")]
 pub(super) fn check(form: &Form, bytes: &[u8], is_json: bool) -> Result<(), String> {
     let document: Result<Value, String> = if is_json {
         serde_json::from_slice(bytes).map_err(|error| error.to_string())
@@ -128,8 +135,21 @@ pub(super) fn check(form: &Form, bytes: &[u8], is_json: bool) -> Result<(), Stri
             let fields: Vec<String> = unexpected.iter().map(|name| format!("{name:?}")).collect();
             format!("unknown field {} in {place} (at {at})", fields.join(", "))
         }
-        _ => format!("{error} in {place} (at {at})"),
+        // The value may hold clause text or a rationale, so it is not shown.
+        _ => format!("{} in {place} (at {at})", error.masked()),
     })
+}
+
+/// Why the typed reader refused `bytes`, which passed [`check`].
+pub(super) fn typed_refusal(form: &Form, bytes: &[u8], is_json: bool, error: String) -> String {
+    let document: Option<Value> = if is_json {
+        serde_json::from_slice(bytes).ok()
+    } else {
+        serde_yaml::from_slice(bytes).ok()
+    };
+    document
+        .and_then(|document| (form.typed_fault)(&document))
+        .unwrap_or(error)
 }
 
 /// The key under which `serde_json` reads a mapping as the JSON in its string.
@@ -225,4 +245,32 @@ fn row_name(document: &Value, index: usize) -> String {
         (Some(from), Some(to)) => format!("row {from:?} to {to:?}"),
         _ => format!("the row at index {index}"),
     }
+}
+
+/// The first row that the typed reader refuses, with the key of its set.
+#[implements("FR-101-AC-3")]
+fn row_fault(document: &Value) -> Option<String> {
+    let rows = document["rows"].as_array()?;
+    let (index, error) = rows.iter().enumerate().find_map(|(index, row)| {
+        let error = CrosswalkRow::deserialize(row).err()?;
+        // Serde says "invalid number" for a value that does not fit and does not
+        // name the member.
+        let strength = &row["strength"];
+        let reason = match Option::<u8>::deserialize(strength) {
+            Ok(_) => error.to_string(),
+            Err(_) if strength.is_number() => {
+                format!("the strength {strength} is no integer from 1 to 10")
+            }
+            Err(_) => "the strength is no integer from 1 to 10".to_string(),
+        };
+        Some((index, reason))
+    })?;
+    let part = |name: &str| document[name].as_str().unwrap_or("?");
+    Some(format!(
+        "crosswalk set {}/{}@{}: {}: {error}",
+        part("authority"),
+        part("id"),
+        part("version"),
+        row_name(document, index)
+    ))
 }

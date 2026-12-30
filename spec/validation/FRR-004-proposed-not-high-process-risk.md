@@ -40,4 +40,5 @@ was built, was withdrawn on 2026-12-26 and is now built. The rating is unchanged
 
 | Activity | Acceptance criterion |
 |---|---|
+| Inspect the crosswalk module's public API for any binding, discharge or compliance result. | FR-101-AC-8 |
 | Run the focused acceptance check for FR-102: inspect that an applied overlay leaves the binding report unchanged. | FR-102-AC-5 |

@@ -94,7 +94,7 @@ fn name_file(root: &Path, key: &str, reference: &str) {
                     serde_yaml::to_value(json!({"schema": reference, "locate_absence_at": "id"}))
                         .unwrap();
             }
-            _ => manifest["clause_sets"][0] = reference.into(),
+            _ => manifest[key] = serde_yaml::to_value([reference]).unwrap(),
         }
     });
 }
@@ -160,6 +160,7 @@ fn no_manifest_key_reaches_a_file_outside_the_module() {
             "data_schema",
             "record_validation",
             "clause_sets",
+            "crosswalk_sets",
         ] {
             let tmp = TempDir::new().unwrap();
             let root = module(&tmp);
@@ -178,6 +179,7 @@ fn no_manifest_key_reaches_a_file_outside_the_module() {
                 }
                 let left = match key {
                     "clause_sets" => registry.clause_sets().count() == 0,
+                    "crosswalk_sets" => registry.crosswalk_sets().count() == 0,
                     _ => registry.archetype("entity").is_none(),
                 };
                 if !left || registry.archetype("enumeration").is_none() {
@@ -505,6 +507,7 @@ fn a_named_file_that_is_not_a_regular_file_fails_what_names_it() {
         let reasons = reasons(&registry);
         let left = match key {
             "clause_sets" => registry.clause_sets().count() == 0,
+            "crosswalk_sets" => registry.crosswalk_sets().count() == 0,
             _ => registry.archetype("entity").is_none(),
         };
         if reasons.len() != 1
@@ -521,6 +524,7 @@ fn a_named_file_that_is_not_a_regular_file_fails_what_names_it() {
         "data_schema",
         "record_validation",
         "clause_sets",
+        "crosswalk_sets",
     ] {
         for reference in ["pipe.json", "pipe-link.json", "socket.json", "dir.json"] {
             let reference = format!("schemas/{reference}");
@@ -804,7 +808,12 @@ fn a_reference_that_leads_up_reaches_only_a_named_file_of_a_module_of_the_load()
         );
         name_file(&root, "frontmatter_schema_ref", "schemas/front.json");
 
-        for key in ["data_schema", "record_validation", "clause_sets"] {
+        for key in [
+            "data_schema",
+            "record_validation",
+            "clause_sets",
+            "crosswalk_sets",
+        ] {
             let manifest = fs::read(root.join("manifest.yaml")).unwrap();
             for reference in [SHARED, OWN_LINK] {
                 name_file(&root, key, reference);

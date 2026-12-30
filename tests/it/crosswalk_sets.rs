@@ -182,10 +182,30 @@ fn a_malformed_list_a_path_that_leaves_and_a_file_without_rights_fail_load() {
 fn a_row_or_set_that_breaks_a_rule_is_named() {
     let set = "example.invalid/widgets-to-gears@1";
     let row = "row \"W-2\" to \"G-1\"";
-    let cases: [(&str, Value, &[&str]); 10] = [
+    let cases: [(&str, Value, &[&str]); 17] = [
         ("/rows/0/rationale", json!(" \n"), &[set, row, "rationale"]),
         ("/rows/0/strength", json!(0), &[set, row, "strength"]),
         ("/rows/0/strength", json!(11), &[set, row, "strength"]),
+        // Values that the typed reader refuses.
+        ("/rows/0/strength", json!(256), &[set, row, "256"]),
+        ("/rows/0/strength", json!(-1), &[set, row, "-1"]),
+        ("/rows/0/strength", json!(4.5), &[set, row, "4.5"]),
+        (
+            "/rows/0/relationship",
+            json!("satisfies"),
+            &[set, row, "satisfies"],
+        ),
+        (
+            "/rows/0/sourceRelation",
+            json!("satisfies"),
+            &[set, row, "satisfies"],
+        ),
+        (
+            "/rows/2/rationale",
+            json!([7]),
+            &[set, "row \"W-1\" to \"G-2\""],
+        ),
+        ("/rows/2/toClause", json!([7]), &[set, "row at index 2"]),
         (
             "/rows/0/fromClause",
             json!("W-1"),
@@ -209,23 +229,14 @@ fn a_row_or_set_that_breaks_a_rule_is_named() {
     for (pointer, value, needles) in cases {
         let mut document = crosswalk();
         *document.pointer_mut(pointer).unwrap() = value;
-        let reason = refusal(&document);
-        for needle in needles {
-            assert!(reason.contains(needle), "{pointer}: {reason}");
+        // JSON is YAML, and this file goes through the YAML reader.
+        let yaml = load("set.yaml", &document.to_string());
+        assert_eq!(yaml.failures.len(), 1, "{pointer}");
+        for reason in [&refusal(&document), &yaml.failures[0].reason] {
+            for needle in needles {
+                assert!(reason.contains(needle), "{pointer}: {reason}");
+            }
         }
-    }
-
-    for (pointer, value) in [
-        ("/rows/0/relationship", json!("satisfies")),
-        ("/rows/0/sourceRelation", json!("satisfies")),
-    ] {
-        let mut document = crosswalk();
-        *document.pointer_mut(pointer).unwrap() = value;
-        let reason = refusal(&document);
-        assert!(
-            reason.contains("satisfies") && reason.contains("set.json"),
-            "{pointer}: {reason}"
-        );
     }
 
     let mut other = crosswalk();
@@ -470,4 +481,131 @@ fn a_key_with_two_contents_keeps_the_first_and_names_both_modules() {
         strict.to_string().contains("DuplicateCrosswalkSet"),
         "{strict}"
     );
+}
+
+#[test]
+#[trace("FR-101-AC-12")]
+fn a_value_of_the_wrong_type_is_refused_without_its_text() {
+    let mut rows = crosswalk()["rows"].clone();
+    rows[0]["rationale"] = json!(SENTINEL);
+    let first = rows[0].clone();
+    for (pointer, value, place) in [
+        ("/rows", json!({"first": first}), "in the crosswalk set"),
+        ("/rows/0", json!(SENTINEL), "in the row at index 0"),
+        ("/rows/0", json!([first]), "in the row at index 0"),
+        ("/from", json!([SENTINEL]), "in the crosswalk set"),
+        ("/provenance", json!(SENTINEL), "in the crosswalk set"),
+    ] {
+        let mut document = crosswalk();
+        *document.pointer_mut(pointer).unwrap() = value;
+        let reason = refusal(&document);
+        assert!(
+            reason.contains(place) && reason.contains(pointer),
+            "{pointer}: {reason}"
+        );
+        assert!(!reason.contains(SENTINEL), "{pointer}: {reason}");
+    }
+
+    let mut set = clause_set("widgets", "1", &["W-1"]);
+    set["clauses"] = json!({"id": "W-1", "force": "mandatory", "text": SENTINEL});
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "clauses-as-a-mapping",
+        "clause_sets: [set.json]\n",
+        &[("set.json", set.to_string())],
+    );
+    let failures = load_single_module(dir.path()).failures;
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0].reason.contains("/clauses"),
+        "{}",
+        failures[0].reason
+    );
+    assert!(!format!("{failures:?}").contains(SENTINEL));
+}
+
+#[test]
+#[trace("FR-101-AC-11")]
+fn the_lookups_take_the_first_set_with_a_key() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, relationship, clauses) in [
+        ("module-a", "equal", &["G-1", "G-2"][..]),
+        ("module-b", "no_relationship", &[]),
+    ] {
+        let mut set = crosswalk();
+        set["rows"][0]["relationship"] = json!(relationship);
+        let mut gears = clause_set("gears", "2", clauses);
+        if let Some(clause) = clauses.first() {
+            gears["crosswalks"] = json!([{
+                "sourceClause": clause,
+                "target": {"set": key("widgets", "1"), "clause": "W-1"},
+                "relation": "informative"
+            }]);
+        }
+        write(
+            &dir.path().join(name),
+            name,
+            "clause_sets: [gears.json]\ncrosswalk_sets: [set.json]\n",
+            &[
+                ("gears.json", gears.to_string()),
+                ("set.json", set.to_string()),
+            ],
+        );
+    }
+    let modules: Vec<_> = ["module-a", "module-b"]
+        .iter()
+        .flat_map(|name| load_single_module(&dir.path().join(name)).modules)
+        .collect();
+    let index = crosswalk_index(&modules);
+    assert_eq!(index.entries().len(), 4);
+    let relations: Vec<_> = index
+        .at(&clause("widgets", "1", "W-2"))
+        .map(|(_, entry)| entry.relation.clone())
+        .collect();
+    assert_eq!(
+        relations,
+        [CrosswalkEntryRelation::Set(CrosswalkRelationship::Equal)]
+    );
+    // The second module has the same clause set without the inline crosswalk and
+    // without the clauses.
+    let sets = modules.iter().flat_map(|module| &module.clause_sets);
+    let resolution = resolve_crosswalk_set(&loaded(&crosswalk()), sets.map(AsRef::as_ref));
+    assert_eq!(resolution.to, CrosswalkAvailability::Available);
+    assert!(resolution.unknown_clauses.is_empty(), "{resolution:?}");
+}
+
+#[test]
+#[trace("FR-083-AC-6", "FR-083-AC-8", "FR-101-AC-7")]
+fn restricted_crosswalk_sets_come_after_restricted_clause_sets() {
+    let mut set = crosswalk();
+    set["id"] = json!("a-crosswalk");
+    set["rights"]["text"] = json!("licensed");
+    let mut clauses = clause_set("z-clauses", "1", &["Z-1"]);
+    clauses["rights"]["text"] = json!("licensed");
+    for (manifest, expected) in [
+        (
+            "clause_sets: [clauses.json]\ncrosswalk_sets: [set.json]\n",
+            &["z-clauses", "a-crosswalk"][..],
+        ),
+        ("crosswalk_sets: [set.json]\n", &["a-crosswalk"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "restricted",
+            manifest,
+            &[
+                ("clauses.json", clauses.to_string()),
+                ("set.json", set.to_string()),
+            ],
+        );
+        let outcome = load_single_module(dir.path());
+        assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+        let ids: Vec<_> = check_publishable(&outcome.modules[0])
+            .into_iter()
+            .map(|set| set.id)
+            .collect();
+        assert_eq!(ids, expected);
+    }
 }

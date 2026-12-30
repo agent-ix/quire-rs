@@ -1587,54 +1587,27 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         .flat_map(|m| m.lint_rules.iter().cloned())
         .collect();
 
-    let mut clause_sets: BTreeMap<crate::clauses::ClauseSetKey, Arc<crate::clauses::ClauseSet>> =
-        BTreeMap::new();
-    let mut clause_set_origins: BTreeMap<crate::clauses::ClauseSetKey, String> = BTreeMap::new();
-    for module in &outcome.modules {
-        for set in &module.clause_sets {
-            let key = set.key();
-            match clause_sets.get(&key) {
-                None => {
-                    clause_sets.insert(key.clone(), Arc::clone(set));
-                    clause_set_origins.insert(key, module.name.clone());
-                }
-                Some(existing) if existing.as_ref() == set.as_ref() => {}
-                Some(_) => outcome.diagnostics.push(Diagnostic::DuplicateClauseSet {
-                    key: format!("{}/{}/{}", key.authority, key.id, key.version),
-                    modules: vec![
-                        clause_set_origins.get(&key).cloned().unwrap_or_default(),
-                        module.name.clone(),
-                    ],
-                }),
-            }
-        }
+    // FR-073, FR-101: clause sets and crosswalk sets by key, first-wins.
+    let (clause_sets, conflicts) = merge_sets(
+        &outcome.modules,
+        |module| &module.clause_sets,
+        |set| set.key(),
+    );
+    for (key, modules) in conflicts {
+        outcome
+            .diagnostics
+            .push(Diagnostic::DuplicateClauseSet { key, modules });
     }
-
-    // ── FR-101: crosswalk sets by key, first-wins like clause sets. ──
-    let mut crosswalk_sets: BTreeMap<_, (Arc<crate::clauses::CrosswalkSet>, String)> =
-        BTreeMap::new();
-    for module in &outcome.modules {
-        for set in &module.crosswalk_sets {
-            match crosswalk_sets.entry(set.key()) {
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert((Arc::clone(set), module.name.clone()));
-                }
-                std::collections::btree_map::Entry::Occupied(first) => {
-                    let (existing, first_module) = first.get();
-                    if existing != set {
-                        outcome.diagnostics.push(Diagnostic::DuplicateCrosswalkSet {
-                            key: first.key().to_string(),
-                            modules: vec![first_module.clone(), module.name.clone()],
-                        });
-                    }
-                }
-            }
-        }
+    let (crosswalk_sets, conflicts) = merge_sets(
+        &outcome.modules,
+        |module| &module.crosswalk_sets,
+        |set| set.key(),
+    );
+    for (key, modules) in conflicts {
+        outcome
+            .diagnostics
+            .push(Diagnostic::DuplicateCrosswalkSet { key, modules });
     }
-    let crosswalk_sets = crosswalk_sets
-        .into_iter()
-        .map(|(key, (set, _))| (key, set))
-        .collect();
 
     // ── FR-040: merge the edge_types + roles registries (first-wins,
     // mirroring archetype merge). A name re-declared with a *differing*
@@ -1789,10 +1762,9 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
             .diagnostics
             .push(Diagnostic::DuplicateEvidenceKind { name, modules });
     }
-    let sets = clause_sets.iter().map(|(key, set)| {
-        let module = clause_set_origins.get(key).map_or("", String::as_str);
-        (module, set.as_ref())
-    });
+    let sets = clause_sets
+        .values()
+        .map(|(set, module)| (module.as_str(), set.as_ref()));
     outcome
         .diagnostics
         .extend(crate::evidence_kinds::unknown_evidence(
@@ -1805,8 +1777,8 @@ pub fn flatten_into_registry(mut outcome: LoadOutcome) -> RegistryShape {
         archetypes: active_archetypes,
         evidence_kinds,
         by_module_and_name,
-        clause_sets,
-        crosswalk_sets,
+        clause_sets: without_origin(clause_sets),
+        crosswalk_sets: without_origin(crosswalk_sets),
         module_paths,
         module_versions,
         lint_rules,
@@ -1863,6 +1835,42 @@ fn merge_vocab<V: Clone + PartialEq>(
     pick: impl Fn(&LoadedModule) -> &BTreeMap<String, V>,
 ) -> (BTreeMap<String, V>, VocabConflicts) {
     merge_vocab_by(modules, pick, |left, right| left == right)
+}
+
+/// Sets by key, each with the name of the module it is from.
+type SetsWithOrigin<T> = BTreeMap<crate::clauses::ClauseSetKey, (Arc<T>, String)>;
+
+/// The sets of [`merge_sets`] without the modules they are from.
+fn without_origin<T>(sets: SetsWithOrigin<T>) -> BTreeMap<crate::clauses::ClauseSetKey, Arc<T>> {
+    sets.into_iter().map(|(key, (set, _))| (key, set)).collect()
+}
+
+/// Merge the sets that `pick` gives of each module, first-wins by key, each with
+/// the name of the module it is from. A later set with other contents gives a
+/// conflict: its key, and the names of the module that has the key and of the
+/// later one.
+#[implements("FR-101-AC-11")]
+fn merge_sets<T: PartialEq>(
+    modules: &[LoadedModule],
+    pick: impl Fn(&LoadedModule) -> &[Arc<T>],
+    key: impl Fn(&T) -> crate::clauses::ClauseSetKey,
+) -> (SetsWithOrigin<T>, VocabConflicts) {
+    let mut first = BTreeMap::new();
+    let mut conflicts = Vec::new();
+    for module in modules {
+        for set in pick(module) {
+            let (existing, origin) = first
+                .entry(key(set))
+                .or_insert_with(|| (Arc::clone(set), module.name.clone()));
+            if existing != set {
+                conflicts.push((
+                    key(set).to_string(),
+                    vec![origin.clone(), module.name.clone()],
+                ));
+            }
+        }
+    }
+    (first, conflicts)
 }
 
 #[implements("FR-040-AC-1")]
