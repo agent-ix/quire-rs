@@ -44,7 +44,7 @@ its own declaration location even where the FR-026 adjacency view deduplicates
 several declarations into one logical edge.
 
 [FR-096](./FR-096-flow-rules.md) may reuse the navigation primitive over the
-same corpus. Its two-step limit, inverse handling, field comparison, endpoint
+same corpus. Its three-step limit, inverse handling, field comparison, endpoint
 set semantics and findings remain defined there. The path query reports
 witnesses even where several lead to the same endpoint.
 [FR-099](./FR-099-diff-impact-analysis.md) still owns source-diff selection,

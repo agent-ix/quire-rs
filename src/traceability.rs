@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
+mod described;
 mod endpoint_tests;
 mod field_limits;
 mod field_rules;
@@ -27,6 +28,7 @@ mod flow_rules;
 mod names;
 mod prune;
 
+pub use described::DescribedField;
 pub(crate) use endpoint_tests::{first_exclusion, parse_instant, Instant};
 pub use endpoint_tests::{DateError, EndpointCheck, EndpointTest, EvaluationDate, Exclusion};
 pub use field_limits::{
@@ -541,6 +543,9 @@ pub struct TraceabilityModel {
     /// Values that the linked records of one document only may list (FR-111).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub single_owner: Vec<SingleOwner>,
+    /// Records that describe a field and link to what the field links to (FR-112).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub described_fields: Vec<DescribedField>,
     /// Generic rules evaluated over authored fields and resolved relations (FR-096).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_rules: Vec<FlowRule>,
@@ -566,7 +571,7 @@ pub struct TraceabilityModel {
 
 /// The keys a `traceability:` section may hold. A key outside this set is a
 /// manifest written for a newer engine.
-pub(crate) const SECTION_KEYS: [&str; 27] = [
+pub(crate) const SECTION_KEYS: [&str; 28] = [
     "exclude",
     "source_exclude",
     "trace_targets",
@@ -590,6 +595,7 @@ pub(crate) const SECTION_KEYS: [&str; 27] = [
     "link_agreement",
     "row_names",
     "single_owner",
+    "described_fields",
     "flow_rules",
     "path_policies",
     "path_families",
@@ -2085,6 +2091,7 @@ impl TraceabilityModel {
             && self.link_agreement.is_empty()
             && self.row_names.is_empty()
             && self.single_owner.is_empty()
+            && self.described_fields.is_empty()
             && self.flow_rules.is_empty()
             && self.path_policies.is_empty()
             && self.path_families.is_empty()

@@ -912,6 +912,10 @@ fn a_check_of_a_field_or_name_declaration_is_reserved() {
             "single_owner:\n  - {{name: d, from: [alpha], link: {link}, \
              lists: {{section: S, item_column: I}}, check: taken}}"
         ),
+        format!(
+            "described_fields:\n  - {{name: d, from: [alpha], field: state, link: {link}, \
+             edges: [links_to], to: [beta], check: taken}}"
+        ),
     ];
     for declaration in declarations {
         for (check, is_reserved) in [("taken", true), ("free", false)] {

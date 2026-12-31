@@ -2069,6 +2069,11 @@ fn merge_traceability(modules: &[LoadedModule]) -> crate::traceability::Traceabi
                 merged.single_owner.push(rule.clone());
             }
         }
+        for rule in &m.described_fields {
+            if !merged.described_fields.iter().any(|r| r.name == rule.name) {
+                merged.described_fields.push(rule.clone());
+            }
+        }
         // FR-096: flow declarations and their remediation vocabulary merge
         // first-wins by name, like the other named traceability entries.
         for rule in &m.flow_rules {

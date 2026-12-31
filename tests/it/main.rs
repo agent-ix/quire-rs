@@ -42,6 +42,7 @@ mod declared_reference_fields;
     feature = "typescript-symbols"
 ))]
 mod deep_nesting;
+mod described_fields;
 mod design_join;
 mod design_matrix;
 mod determinism;

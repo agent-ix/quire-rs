@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use super::described::check_described_field;
 use super::field_limits::{check_field_limit, check_link_agreement, check_row_order};
 use super::field_rules::{
     check_carried_field, check_field_consistency, check_required_field, check_vocabulary_rule,
@@ -74,6 +75,8 @@ pub enum DeclarationKind {
     RowNames,
     /// One `single_owner` entry.
     SingleOwner,
+    /// One `described_fields` entry.
+    DescribedField,
     /// One `flow_rules` entry.
     FlowRule,
     /// One traceability table assertion.
@@ -127,6 +130,7 @@ impl DeclarationKind {
             Self::LinkAgreement => "link_agreement",
             Self::RowNames => "row_names",
             Self::SingleOwner => "single_owner",
+            Self::DescribedField => "described_field",
             Self::FlowRule => "flow_rule",
             Self::TableAssertion => "table_assertion",
             Self::Remediation => "remediation",
@@ -163,6 +167,7 @@ impl DeclarationKind {
             Self::LinkAgreement => "link_agreement",
             Self::RowNames => "row_names",
             Self::SingleOwner => "single_owner",
+            Self::DescribedField => "described_fields",
             Self::FlowRule => "flow_rules",
             Self::TableAssertion => "table_assertions",
             Self::Remediation => "remediations",
@@ -591,6 +596,14 @@ impl TraceabilityModel {
             check_single_owner,
             &mut out,
         );
+        self.described_fields = screen(
+            DeclarationKind::DescribedField,
+            std::mem::take(&mut self.described_fields),
+            Duplicates::Reject,
+            |r| r.name.as_str(),
+            check_described_field,
+            &mut out,
+        );
         self.flow_rules = screen(
             DeclarationKind::FlowRule,
             std::mem::take(&mut self.flow_rules),
@@ -784,6 +797,7 @@ impl TraceabilityModel {
             K::LinkAgreement => self.link_agreement.retain(|d| d.name != item),
             K::RowNames => self.row_names.retain(|d| d.name != item),
             K::SingleOwner => self.single_owner.retain(|d| d.name != item),
+            K::DescribedField => self.described_fields.retain(|d| d.name != item),
             K::FlowRule => self.flow_rules.retain(|d| d.name != item),
             K::TableAssertion => self.table_assertions.retain(|d| d.name() != item),
             K::Remediation => self.remediations.retain(|d| d.name != item),

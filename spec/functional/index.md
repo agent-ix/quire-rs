@@ -106,3 +106,4 @@ description: "Index of artifacts in this directory."
 * [FR-109: Link agreement: the records a record links to concern the same record it does, or must not](./FR-109-link-agreement.md)
 * [FR-110: Row names: a name used in a document is a row of its table](./FR-110-row-names.md)
 * [FR-111: Single owner: a value is listed under one document only](./FR-111-single-owner.md)
+* [FR-112: Described fields: a record that describes a field links to what the field links to](./FR-112-described-fields.md)
