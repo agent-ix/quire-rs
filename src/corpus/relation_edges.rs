@@ -604,9 +604,9 @@ pub(crate) struct RelationContext {
     owner_links: BTreeMap<String, RelationEdges>,
     /// The links of each `described_fields` entry (FR-112).
     description_links: BTreeMap<String, DescriptionLinks>,
-    /// What the fields of each document link to, by its slot: the name of a
-    /// field with one edge of a link column.
-    field_links: BTreeMap<usize, Vec<(String, Edge)>>,
+    /// What the fields of each document link to, by its slot. Read only for
+    /// `described_fields`.
+    field_links: BTreeMap<usize, FieldLinks>,
     /// The findings of each `single_owner` entry over the whole corpus, which
     /// are the same in every view. The validation of a corpus fills them in.
     pub(crate) owner_findings: BTreeMap<String, OwnerFindings>,
@@ -634,6 +634,11 @@ pub(crate) struct AgreementLinks {
     pub(crate) reaches: Option<RelationEdges>,
 }
 
+/// The links of the fields of one document: the verb and the record of each item
+/// of a link column, by the name of the field. The record is `None` when nothing
+/// loaded answers to the item.
+pub(crate) type FieldLinks = BTreeMap<String, Vec<(String, Option<usize>)>>;
+
 /// The edges a `described_fields` entry reads.
 #[derive(Debug)]
 pub(crate) struct DescriptionLinks {
@@ -656,23 +661,35 @@ impl RelationContext {
         let relates = model.is_some_and(reads_edges);
         let flows = model.is_some_and(|model| !model.flow_rules.is_empty());
         let mut rows = Vec::new();
-        // How many of `rows` a document states of itself, not of its fields.
+        // How many of `rows` a document states of itself; the others belong to
+        // the fields in `fields`.
         let mut stated = 0;
-        let mut field_links: BTreeMap<usize, Vec<(String, Edge)>> = BTreeMap::new();
+        let mut fields = Vec::new();
         if relates || flows {
             rows.extend(row_edges(spec, registry));
             stated = rows.len();
             for (field, edge) in field_link_edges(spec, registry) {
-                if model.is_some_and(|model| !model.described_fields.is_empty()) {
-                    let links = field_links.entry(edge.source_slot).or_default();
-                    links.push((field, edge.clone()));
-                }
+                fields.push(field);
                 rows.push(edge);
             }
         }
         let flow_edges = super::flow_rules::FlowEdges::build(spec, registry, &rows);
         let authored = Authored { spec, rows: &rows };
         let criteria = CriterionIndex::build(authored, registry, roots);
+        let mut field_links: BTreeMap<usize, FieldLinks> = BTreeMap::new();
+        if model.is_some_and(|model| !model.described_fields.is_empty()) {
+            for (field, edge) in fields.into_iter().zip(&rows[stated..]) {
+                let of_document = field_links.entry(edge.source_slot).or_default();
+                let links = of_document.entry(field).or_default();
+                for end in ends_of(spec, &criteria, edge) {
+                    let record = match end {
+                        End::Doc(slot, _) => Some(slot),
+                        End::Absent(_) => None,
+                    };
+                    links.push((edge.edge_type.clone(), record));
+                }
+            }
+        }
         let edges = registry
             .traceability()
             .map(|model| {
@@ -803,17 +820,9 @@ impl RelationContext {
         self.description_links.get(name)
     }
 
-    /// The link-column edges of the field `field` of the document at `slot`.
-    pub(crate) fn links_of_field<'a>(
-        &'a self,
-        slot: usize,
-        field: &'a str,
-    ) -> impl Iterator<Item = &'a Edge> {
-        let links = self.field_links.get(&slot).map_or(&[][..], Vec::as_slice);
-        links
-            .iter()
-            .filter(move |(name, _)| name == field)
-            .map(|(_, edge)| edge)
+    /// The links of the fields of the document at `slot` (FR-112).
+    pub(crate) fn field_links(&self, slot: usize) -> Option<&FieldLinks> {
+        self.field_links.get(&slot)
     }
 
     /// The repository root of `member`; a member without one has the first.

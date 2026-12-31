@@ -53,12 +53,12 @@ traceability:
 | `edges` | The verbs whose targets are compared |
 | `to` | Archetypes of the compared targets; a target of another archetype is left out on both sides |
 
-The describing record's side is the outgoing edges of `edges` that it states of itself, in its frontmatter or its
-`## Relationships` rows ([FR-058](./FR-058-upward-trace-completeness.md)); the link columns of its own fields are no part
-of it. The other side is each item that a link column
+The describing record's side is its outgoing edges of `edges`, read from frontmatter and `## Relationships` rows as
+[FR-058](./FR-058-upward-trace-completeness.md) reads them, so a link that the other end states by the inverse verb
+counts; the link columns of its own fields are no part of it. The other side is each item that a link column
 of `edges` holds in the row of the holder's `## Properties` table whose `Field` cell is the value of `field`,
 with backticks left out. The two are compared as the records they resolve to, so two ways to name one record
-are equal. The holder can be in another loaded member.
+are equal, and on both sides the ID of an acceptance criterion names the document that states it. The holder can be in another loaded member.
 
 ### Findings
 
@@ -90,6 +90,7 @@ nothing declares are handled as FR-107 handles them, and so is a `field` that no
 | FR-112-AC-4 | A field named in backticks in the table is found; the row of another field is not read, and neither is a link column of a verb outside `edges`. An item of an archetype outside `to` in the same cell is left out, and a cell with only such an item yields nothing. The labels of the column's own `## Properties` rows are not read as its own. | Test |
 | FR-112-AC-5 | Each malformed entry listed under load-time validation drops only itself, naming it; two modules declaring one name with different bodies drop both, and identical bodies are one entry; an entry naming an archetype nothing declares, or a `field` nothing has, reports `trace:undeclared-relation-vocabulary`. | Test |
 | FR-112-AC-6 | With a `link` of one step the holder is the record it reaches. A store that holds two devices, whose `serial` carries different labels, yields a finding for the device the column differs from. A device in another member is compared and named with its repository, and a column that states its links as `## Relationships` rows is read. Findings are the same in any document order, advisory by default and tunable per `check`. | Test |
+| FR-112-AC-7 | A column that names the criterion of another label, or whose field's cell does, yields a finding; one that names a criterion of the same label yields none. A label that states by the inverse verb that the column carries it counts as the column's label. | Test |
 
 ## Constraints
 

@@ -21,6 +21,11 @@ fn module(name: &str, entries: &str) -> TempDir {
     let dir = TempDir::new().expect("tempdir");
     write(
         dir.path(),
+        "schemas/label.json",
+        r#"{"type": "object", "properties": {"level": {"enum": ["high", "low"]}}}"#,
+    );
+    write(
+        dir.path(),
         "manifest.yaml",
         &format!(
             "name: {name}\nmanifest_version: 1.0.0\nversion: 0.1.0\ndescription: x\n\
@@ -34,7 +39,7 @@ fn module(name: &str, entries: &str) -> TempDir {
              - {{name: column, allowed_links: {{stands_in: [store, device], carries: [label, unit]}}}}\n\
              - {{name: store, allowed_links: {{holds: [device]}}}}\n\
              - {{name: device, allowed_links: {{carries: [label, unit], measures: [label]}}}}\n\
-             - {{name: label}}\n- {{name: unit}}\n\
+             - {{name: label, frontmatter_schema_ref: schemas/label.json}}\n- {{name: unit}}\n\
              traceability:\n  described_fields:\n{entries}"
         ),
     );
@@ -153,9 +158,13 @@ fn what_cannot_be_compared_is_not_reported() {
         let docs = [lone, labeled.clone(), store("S-2", &[])];
         assert_eq!(found(&docs), [""; 0], "{text}");
     }
-    let dangling = device("D-1", &[("serial", "L-9")]);
-    let docs = [column("C-1", "serial", "S-1", &["L-2"]), dangling];
-    assert_eq!(found(&docs), [""; 0]);
+    for cell in ["L-9", "L-1, L-9"] {
+        let docs = [
+            column("C-1", "serial", "S-1", &["L-2"]),
+            device("D-1", &[("serial", cell)]),
+        ];
+        assert_eq!(found(&docs), [""; 0], "{cell}");
+    }
 }
 
 #[trace("FR-112-AC-4")]
@@ -198,6 +207,58 @@ fn a_target_of_another_archetype_and_the_columns_own_rows_are_left_out() {
     );
     let docs = [(id, text), device("D-1", &[("serial", "L-1")])];
     assert_eq!(found(&docs), [""; 0]);
+}
+
+/// A label that states the criterion `<id>-AC-1`.
+fn label_with_criterion(id: &'static str) -> Doc {
+    let table =
+        format!("\n## Acceptance Criteria\n\n| ID | Criteria |\n|---|---|\n| {id}-AC-1 | x |\n");
+    (id, record(id, "label", "", &[]) + &table)
+}
+
+#[trace("FR-112-AC-7")]
+#[test]
+fn a_criterion_names_the_record_that_states_it_on_either_side() {
+    let (_m, registry) = load(&format!(
+        "{LABELS}  trace_targets:\n  - {{name: criterion, archetype: label, section: Acceptance \
+         Criteria, id_column: ID}}\n  obligations:\n  - {{name: criterion, target: criterion, \
+         statement_column: Criteria}}\n"
+    ));
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    let with = |own: &str, cell: &str| {
+        let docs = [
+            column("C-1", "serial", "S-1", &[own]),
+            store("S-1", &["D-1"]),
+            device("D-1", &[("serial", cell)]),
+            label_with_criterion("L-1"),
+            label_with_criterion("L-2"),
+        ];
+        messages(&validate(&corpus(&docs), &registry), "label-differs").len()
+    };
+    assert_eq!((with("L-2", "L-1-AC-1"), with("L-1", "L-1-AC-1")), (1, 0));
+    assert_eq!((with("L-2-AC-1", "L-1"), with("L-1-AC-1", "L-1")), (1, 0));
+}
+
+#[trace("FR-112-AC-7")]
+#[test]
+fn a_link_stated_from_the_other_end_counts() {
+    let dir = module("described", LABELS);
+    let path = dir.path().join("manifest.yaml");
+    let text = std::fs::read_to_string(&path).expect("manifest");
+    let carries = "carries: {description: x, category: traceability";
+    let inverse = text.replace(carries, &format!("{carries}, inverse: carried_by"));
+    std::fs::write(&path, inverse).expect("written");
+    let registry = Registry::load_module(dir.path()).expect("loads");
+    let docs = [
+        column("C-1", "serial", "S-1", &[]),
+        store("S-1", &["D-1"]),
+        device("D-1", &[("serial", "L-1")]),
+        ("L-1", record("L-1", "label", "", &[])),
+        ("L-2", record("L-2", "label", "", &[("carried_by", "C-1")])),
+    ];
+    let found = messages(&validate(&corpus(&docs), &registry), "label-differs");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("'C-1' carries 'L-2'"), "{found:?}");
 }
 
 #[trace("FR-112-AC-5")]
@@ -305,20 +366,25 @@ fn each_holder_is_compared_and_the_order_of_documents_is_not_read() {
     let (_m, registry) = load(LABELS);
     let mut docs = vec![
         column("C-1", "serial", "S-1", &["L-2"]),
+        column("C-2", "serial", "S-1", &["L-1"]),
+        column("C-3", "colour", "S-1", &["L-1"]),
         store("S-1", &["D-1", "D-2"]),
-        device("D-1", &[("serial", "L-1")]),
+        device("D-1", &[("serial", "L-1"), ("colour", "L-1")]),
         device("D-2", &[("serial", "L-2")]),
     ];
     docs.extend(labels);
     let report = validate(&corpus(&docs), &registry);
     let once = messages(&report, "label-differs");
-    assert_eq!(once.len(), 1, "{once:?}");
-    assert!(once[0].contains("'D-1'"), "{once:?}");
+    assert_eq!(once.len(), 2, "{once:?}");
+    for (message, pair) in once.iter().zip([["'C-1'", "'D-1'"], ["'C-2'", "'D-2'"]]) {
+        assert!(pair.iter().all(|id| message.contains(id)), "{once:?}");
+    }
     let renamed = TempDir::new().expect("tempdir");
     for (index, (_, body)) in docs.iter().rev().enumerate() {
         write(renamed.path(), &format!("spec/{index}.md"), body);
     }
-    let again = messages(&validate(&renamed, &registry), "label-differs");
+    let mut again = messages(&validate(&renamed, &registry), "label-differs");
+    again.sort();
     assert_eq!(again, once);
 
     let mut severity = GrammarSeverityMap::new();
@@ -368,7 +434,7 @@ fn a_flow_rule_follows_three_links() {
     let rule = |path: &str| {
         format!(
             "{LABELS}  flow_rules:\n  - {{name: far, subject: [column], check: far-label, \
-             rationale: x, match: [{{path: {path}, field: id, present: true}}]}}\n"
+             rationale: x, match: [{{path: {path}, field: level, any_of: [high]}}]}}\n"
         )
     };
     let (_m, registry) = load(&rule(steps));
@@ -379,16 +445,18 @@ fn a_flow_rule_follows_three_links() {
             store("S-1", holds),
             store("S-2", &[]),
             device("D-1", &[("serial", label)]),
-            ("L-1", record("L-1", "label", "", &[])),
+            ("L-1", record("L-1", "label", "level: high\n", &[])),
+            ("L-2", record("L-2", "label", "level: low\n", &[])),
         ];
         messages(&validate(&corpus(&docs), &registry), "far-label").len()
     };
     assert_eq!(denied(&["D-1"], "L-1", "S-1"), 1);
+    assert_eq!(denied(&["D-1"], "L-2", "S-1"), 0);
     let docs = [
         column("C-1", "serial", "S-1", &[]),
         store("S-1", &["D-1"]),
         ("D-1", record("D-1", "device", "", &[("carries", "L-1")])),
-        ("L-1", record("L-1", "label", "", &[])),
+        ("L-1", record("L-1", "label", "level: high\n", &[])),
     ];
     let stated = messages(&validate(&corpus(&docs), &registry), "far-label");
     assert_eq!(stated.len(), 1, "{stated:?}");

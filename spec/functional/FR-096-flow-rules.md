@@ -23,8 +23,8 @@ Tracked by Linear PLAT-1533; amended for PLAT-1769.
 The `traceability` kinds of [FR-058](./FR-058-upward-trace-completeness.md) and
 [FR-091](./FR-091-ordered-field-consistency.md) cannot state a rule such as "a connection that
 carries a classification holding category X **and** crosses a boundary of trust level Y, **unless**
-a control with safeguard Z protects it, is denied". That rule is an AND of conditions, each one or
-two edges away from the subject, each reading a **field at the other end** of the edge.
+a control with safeguard Z protects it, is denied". That rule is an AND of conditions, each one to
+three edges away from the subject, each reading a **field at the other end** of the edge.
 `required_relations` tests an edge, never a field of the document behind it; `where` tests one
 scalar field of the `from` document only; `when_any` is an OR over edge existence.
 
