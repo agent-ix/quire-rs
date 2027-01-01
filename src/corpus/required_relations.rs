@@ -25,7 +25,7 @@ use super::relation_edges::{Match, RelationContext, RelationEdges};
 use ix_trace_rs::implements;
 
 use super::resolve::Edge;
-use super::spec::Spec;
+use super::spec::{artifact_key, Spec};
 use super::validate::{pack, BundleFinding, BundleReport};
 use super::vocabulary_coverage::{declares_property, enum_at};
 use super::walk::LoadedDocument;
@@ -201,8 +201,10 @@ fn check_declaration_is_live(
             ),
         ));
     }
-    if let Some(selector) = &relation.selector {
-        check_selector_is_live(spec, registry, relation, selector, root, out);
+    for role in [SelectorRole::Where, SelectorRole::Unless] {
+        if let Some(selector) = role.selector(relation) {
+            check_selector_is_live(spec, registry, relation, selector, role, root, out);
+        }
     }
     check_to_require_is_live(spec, registry, relation, root, out);
 }
@@ -259,7 +261,42 @@ fn check_to_require_is_live(
     }
 }
 
-/// Report a `where` that selects nothing (FR-058-AC-22): a `field` that is
+/// Which selector of the obliged side a liveness finding is about.
+#[derive(Clone, Copy)]
+enum SelectorRole {
+    /// `where`: which documents carry the obligation.
+    Where,
+    /// `unless`: which of them are exempt.
+    Unless,
+}
+
+impl SelectorRole {
+    fn selector(self, relation: &RequiredRelation) -> Option<&WhereSelector> {
+        match self {
+            Self::Where => relation.selector.as_ref(),
+            Self::Unless => relation.unless.as_ref(),
+        }
+    }
+
+    /// The verb and key a finding names the selector by.
+    fn named(self) -> &'static str {
+        match self {
+            Self::Where => "selects on `where`",
+            Self::Unless => "exempts on `unless`",
+        }
+    }
+
+    /// What a dead field leaves, and what a dead value does.
+    fn consequences(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Where => ("the relation matches nothing", "selects nothing"),
+            Self::Unless => ("the relation exempts nothing", "exempts nothing"),
+        }
+    }
+}
+
+/// Report a `where` that selects nothing (FR-058-AC-22), or an `unless` that
+/// exempts nothing (FR-058-AC-59): a `field` that is
 /// neither a property of the `from` archetype's frontmatter schema nor carried
 /// by any `from` document, or a `values` entry outside the field's schema
 /// `enum` and held by no `from` document. Both comparisons trim and ASCII fold.
@@ -269,10 +306,13 @@ fn check_selector_is_live(
     registry: &Registry,
     relation: &RequiredRelation,
     selector: &WhereSelector,
+    role: SelectorRole,
     root: &Path,
     out: &mut Vec<(PathBuf, String, String, String)>,
 ) {
     let field = selector.field();
+    let named = role.named();
+    let (dead_field, dead_value) = role.consequences();
     let docs = spec.corpus_by_type(&relation.from);
     let schema = registry
         .archetype(&relation.from)
@@ -291,8 +331,8 @@ fn check_selector_is_live(
 
     if !carried && !schema.is_some_and(|s| declares_property(s, field)) {
         push(format!(
-            "required relation '{}' selects on `where` field '{field}', which is not a property \
-             of '{}' frontmatter and no '{}' document carries it, so the relation matches nothing",
+            "required relation '{}' {named} field '{field}', which is not a property of '{}' \
+             frontmatter and no '{}' document carries it, so {dead_field}",
             relation.name, relation.from, relation.from
         ));
         return;
@@ -318,9 +358,9 @@ fn check_selector_is_live(
         let folded = fold_selector_value(entry);
         if !members.contains(&folded) && !held.contains(&folded) {
             push(format!(
-                "required relation '{}' selects on `where` value '{entry}' for field '{field}', \
-                 which is outside the field's declared enum and held by no '{}' document, so \
-                 that value selects nothing",
+                "required relation '{}' {named} value '{entry}' for field '{field}', which is \
+                 outside the field's declared enum and held by no '{}' document, so that value \
+                 {dead_value}",
                 relation.name, relation.from
             ));
         }
@@ -357,8 +397,9 @@ fn check_relation(
         // reported whether or not the relation is otherwise satisfied. Only the
         // obliged document's own outgoing reading names a mismatch: under
         // `incoming` a wrong-kind source simply leaves the relation
-        // unsatisfied (FR-085-AC-25).
-        if !accepted_targets.is_empty() && relation.direction != RelationDirection::Incoming {
+        // unsatisfied (FR-085-AC-25). Under `every` a record of another kind
+        // is not counted, so it is no mismatch either (FR-058-AC-64).
+        if names_kind_mismatch(relation) {
             for found in seen.iter().filter(|m| m.outgoing) {
                 let Some(target) = found.counterpart else {
                     continue;
@@ -396,9 +437,19 @@ fn check_relation(
                 ));
             }
         }
-        let satisfied = seen_satisfies(spec, relation, &seen, on);
-        if satisfied {
+        if seen_satisfies(spec, relation, &seen, on) {
             continue;
+        }
+        let selection = selection_note(relation, doc, selected_value);
+        if relation.every {
+            let failing = failing_counterparts(spec, relation, slot, &seen, on);
+            if !failing.is_empty() {
+                out.extend(failing.into_iter().map(|failure| {
+                    let message = format!("{failure}{selection}");
+                    (doc.path.clone(), doc.id.clone(), check.clone(), message)
+                }));
+                continue;
+            }
         }
 
         let verbs = relation.edges.join("/");
@@ -445,12 +496,7 @@ fn check_relation(
             message.push_str(&format!(
                 ", `{}` of the other end must be {} (`to_where`)",
                 selector.field(),
-                selector
-                    .values()
-                    .iter()
-                    .map(|v| format!("'{v}'"))
-                    .collect::<Vec<_>>()
-                    .join("/")
+                quoted_values(selector)
             ));
             if !rejected.is_empty() {
                 let named: Vec<String> = rejected
@@ -470,14 +516,103 @@ fn check_relation(
                 .collect();
             message.push_str(&format!(", `to_require` excluded: {}", named.join(", ")));
         }
-        if let (Some(sel), Some(value)) = (relation.selector.as_ref(), selected_value) {
-            message.push_str(&format!(
-                ", selected because `{}` is '{value}'",
-                sel.field()
-            ));
-        }
+        message.push_str(&selection);
         out.push((doc.path.clone(), doc.id.clone(), check.clone(), message));
     }
+}
+
+/// Whether an obliged document's own edge to a record outside `to` is a kind
+/// mismatch: `to` names a kind, the document can be the source, and the
+/// relation does not leave records of another kind out of account (`every`).
+pub(crate) fn names_kind_mismatch(relation: &RequiredRelation) -> bool {
+    !relation.to.is_empty() && relation.direction != RelationDirection::Incoming && !relation.every
+}
+
+/// Why a finding is about `doc`: the `where` value that selected it, and the
+/// `unless` value that did not exempt it.
+fn selection_note(
+    relation: &RequiredRelation,
+    doc: &LoadedDocument,
+    selected_value: Option<&str>,
+) -> String {
+    let mut note = String::new();
+    if let (Some(sel), Some(value)) = (relation.selector.as_ref(), selected_value) {
+        note.push_str(&format!(
+            ", selected because `{}` is '{value}'",
+            sel.field()
+        ));
+    }
+    if let Some(exempt) = relation.unless.as_ref() {
+        let value = doc.frontmatter().and_then(|fm| fm.get(exempt.field()));
+        note.push_str(&format!(
+            ", not exempt: `{}` is {}, not {} (`unless`)",
+            exempt.field(),
+            display_value(value),
+            quoted_values(exempt)
+        ));
+    }
+    note
+}
+
+/// The values of a selector as a finding lists them.
+fn quoted_values(selector: &WhereSelector) -> String {
+    let quoted: Vec<String> = selector.values().iter().map(|v| format!("'{v}'")).collect();
+    quoted.join("/")
+}
+
+/// One sentence for each counterpart that fails a relation with `every`: the
+/// record, the verbs that link it, and the field and value it fails on.
+#[implements("FR-058-AC-63")]
+fn failing_counterparts(
+    spec: &Spec,
+    relation: &RequiredRelation,
+    slot: usize,
+    seen: &[Match<'_>],
+    on: Option<EvaluationDate>,
+) -> Vec<String> {
+    let sentence = |other: usize, field: &str, why: String| {
+        let verbs: BTreeSet<&str> = seen
+            .iter()
+            .filter(|m| m.counterpart == Some(other))
+            .map(|m| m.reading.verb.as_str())
+            .collect();
+        let repo = spec.member_identity(spec.member_of(other));
+        let name = match repo {
+            Some(repo) if repo_differs(spec, slot, other) => {
+                format!("{repo}:{}", artifact_key(spec.doc(other)))
+            }
+            _ => artifact_key(spec.doc(other)),
+        };
+        format!(
+            "'{}' is linked by '{}' to '{name}', whose `{field}` {why} — '{}' asks it of every \
+             such record",
+            spec.doc(slot).id,
+            verbs.into_iter().collect::<Vec<_>>().join("/"),
+            relation.name
+        )
+    };
+    let selected = relation.to_selector.as_ref().map(|selector| {
+        rejected_by_to_where(spec, relation, seen)
+            .into_iter()
+            .map(|(other, value)| {
+                let why = format!(
+                    "is {}, not {} (`to_where`)",
+                    display_value(value),
+                    quoted_values(selector)
+                );
+                sentence(other, selector.field(), why)
+            })
+            .collect::<Vec<_>>()
+    });
+    let required = excluded_by_to_require(spec, relation, seen, on)
+        .into_iter()
+        .map(|(other, field, why)| sentence(other, &field, format!("fails `to_require` ({why})")));
+    selected.into_iter().flatten().chain(required).collect()
+}
+
+/// Whether two documents are in members of different identity.
+fn repo_differs(spec: &Spec, one: usize, other: usize) -> bool {
+    spec.member_identity(spec.member_of(one)) != spec.member_identity(spec.member_of(other))
 }
 
 /// A selector-field value for a finding: the string as authored, `absent`, or
@@ -500,7 +635,7 @@ pub(crate) struct Obliged<'a> {
 }
 
 /// The documents `relation` obliges in the view `spec` sees: the `from` kind,
-/// then `where`, then `when_any`, then `exclude`, in id order. Shared by the
+/// then `where`, then `unless`, then `when_any`, then `exclude`, in id order. Shared by the
 /// finding check, the relation report and the assurance projection so all
 /// three select the same population.
 pub(crate) fn obliged<'a>(
@@ -522,6 +657,13 @@ pub(crate) fn obliged<'a>(
             },
             None => None,
         };
+        if relation
+            .unless
+            .as_ref()
+            .is_some_and(|exempt| holds_selected(doc, exempt))
+        {
+            continue;
+        }
         if !relation.when_any.is_empty() && !edges.holds_condition(slot) {
             continue;
         }
@@ -548,7 +690,10 @@ pub(crate) fn is_satisfied(
     seen_satisfies(spec, relation, &edges.matches(relation.direction, slot), on)
 }
 
-/// Whether any of the readings seen at a document is an accepted counterpart.
+/// Whether the readings seen at a document satisfy the relation: one of them is
+/// an accepted counterpart and, under `every`, no counterpart of an accepted
+/// kind fails.
+#[implements("FR-058-AC-63", "FR-058-AC-64", "FR-058-AC-65")]
 fn seen_satisfies(
     spec: &Spec,
     relation: &RequiredRelation,
@@ -556,11 +701,19 @@ fn seen_satisfies(
     on: Option<EvaluationDate>,
 ) -> bool {
     let accepted_targets: BTreeSet<&str> = relation.to.iter().map(String::as_str).collect();
-    seen.iter().any(|m| {
-        target_is_accepted(spec, m.counterpart, &accepted_targets)
-            && target_is_selected(spec, m.counterpart, relation.to_selector.as_ref())
+    let passes = |m: &Match<'_>| {
+        target_is_selected(spec, m.counterpart, relation.to_selector.as_ref())
             && passes_to_require(spec, m.counterpart, relation, on)
-    })
+    };
+    let mut counted = seen
+        .iter()
+        .filter(|m| target_is_accepted(spec, m.counterpart, &accepted_targets));
+    if relation.every {
+        // The kind of a record that is not loaded is not known.
+        let mut loaded = counted.filter(|m| m.counterpart.is_some()).peekable();
+        return loaded.peek().is_some() && loaded.all(passes);
+    }
+    counted.any(passes)
 }
 
 /// Whether the counterpart at `slot` passes every `to_require` test
@@ -640,11 +793,12 @@ fn target_is_accepted(spec: &Spec, slot: Option<usize>, accepted: &BTreeSet<&str
         .is_some_and(|ty| accepted.contains(ty))
 }
 
-/// Whether `document` is selected by a `to_where` (FR-058-AC-49): its
-/// frontmatter field holds one of the selector's values. The one definition
-/// the finding check, the report and the assurance projection share.
-#[implements("FR-058-AC-49")]
-pub(crate) fn to_where_selects(document: &LoadedDocument, selector: &WhereSelector) -> bool {
+/// Whether `document` is selected by a `to_where` (FR-058-AC-49) or exempted by
+/// an `unless` (FR-058-AC-57): its frontmatter field holds one of the selector's
+/// values. The one definition the finding check, the report and the assurance
+/// projection share.
+#[implements("FR-058-AC-49", "FR-058-AC-57")]
+pub(crate) fn holds_selected(document: &LoadedDocument, selector: &WhereSelector) -> bool {
     document
         .frontmatter()
         .and_then(|fm| fm.get(selector.field()))
@@ -658,7 +812,7 @@ fn target_is_selected(spec: &Spec, slot: Option<usize>, selector: Option<&WhereS
     let Some(selector) = selector else {
         return true;
     };
-    slot.is_some_and(|slot| to_where_selects(spec.doc(slot), selector))
+    slot.is_some_and(|slot| holds_selected(spec.doc(slot), selector))
 }
 
 /// The counterparts of an accepted kind that `to_where` rejects, with their
@@ -676,7 +830,7 @@ pub(crate) fn rejected_by_to_where<'a>(
         .iter()
         .filter_map(|m| m.counterpart)
         .filter(|&slot| target_is_accepted(spec, Some(slot), &accepted))
-        .filter(|&slot| !to_where_selects(spec.doc(slot), selector))
+        .filter(|&slot| !holds_selected(spec.doc(slot), selector))
         .collect();
     sort_by_repo_then_id(spec, &mut slots);
     slots

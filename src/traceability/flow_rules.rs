@@ -294,8 +294,8 @@ fn check_condition(rule: &str, condition: &FlowCondition) -> Result<(), String> 
         return Err(bad("`field` is blank"));
     }
     for path in &condition.paths {
-        if path.len() > 2 {
-            return Err(bad("a `path` may contain at most two steps"));
+        if path.len() > 3 {
+            return Err(bad("a `path` may contain at most three steps"));
         }
         for step in path {
             if step.edge.trim().is_empty() {

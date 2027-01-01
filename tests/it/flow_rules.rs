@@ -884,6 +884,73 @@ fn duplicate_rule_names_across_modules_fail_with_both_module_names() {
 
 #[test]
 #[trace("FR-096-AC-25")]
+fn a_check_of_a_field_or_name_declaration_is_reserved() {
+    let link = "{edges: [links_to], direction: outgoing, to: [beta]}";
+    let declarations = [
+        "field_consistency:\n  - {name: d, from: [alpha], field: state, edges: [links_to], \
+         direction: outgoing, to: [beta], to_field: single, order_from: {archetype: alpha, \
+         field: state}, rule: not_below, check: taken}"
+            .to_string(),
+        "required_fields:\n  - {name: d, from: [alpha], field: state, check: taken}".to_string(),
+        "vocabulary:\n  - {name: d, from: [alpha], field: state, carried: c, check: taken}"
+            .to_string(),
+        "field_limits:\n  - {name: d, from: [alpha], field: state, at_most: {time: end}, \
+         check: taken}"
+            .to_string(),
+        format!(
+            "row_order:\n  - {{name: d, from: [alpha], section: S, order_column: O, \
+             item_column: I, after: {link}, check: taken}}"
+        ),
+        format!(
+            "link_agreement:\n  - {{name: d, from: [alpha], subject: {link}, link: {link}, \
+             reaches: {link}, check: taken}}"
+        ),
+        "row_names:\n  - {name: d, from: [alpha], rows: {section: S, item_column: I}, \
+         named_in: [{section: T}], check: taken}"
+            .to_string(),
+        format!(
+            "single_owner:\n  - {{name: d, from: [alpha], link: {link}, \
+             lists: {{section: S, item_column: I}}, check: taken}}"
+        ),
+        format!(
+            "described_fields:\n  - {{name: d, from: [alpha], field: state, link: {link}, \
+             edges: [links_to], to: [beta], check: taken}}"
+        ),
+    ];
+    for declaration in declarations {
+        for (check, is_reserved) in [("taken", true), ("free", false)] {
+            let dir = TempDir::new().expect("tempdir");
+            let text = format!(
+                "name: reserved\nversion: 0.1.0\ndescription: x\narchetypes:\n\
+                 - {{kind: alpha, name: alpha, defaults: {{id_pattern: 'A-{{next:03d}}'}}}}\n\
+                 - {{kind: beta, name: beta, defaults: {{id_pattern: 'B-{{next:03d}}'}}}}\n\
+                 edge_types:\n  links_to: {{description: x, category: traceability}}\n\
+                 traceability:\n  flow_rules:\n  - {{name: flow, subject: [alpha], match: \
+                 [{{path: [], field: id, present: true}}], check: {check}, rationale: x}}\n  \
+                 {declaration}\n"
+            );
+            std::fs::write(dir.path().join("manifest.yaml"), text).expect("write");
+            let registry = Registry::load_module(dir.path()).expect("loads");
+            if is_reserved {
+                let (kind, item, reason) = crate::declaration_drop::sole_drop(&registry);
+                assert_eq!(
+                    (kind, item.as_str()),
+                    ("flow_rule", "flow"),
+                    "{declaration}"
+                );
+                assert!(
+                    reason.contains("check 'taken' already reported"),
+                    "{reason}"
+                );
+            } else {
+                assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-096-AC-25")]
 fn flow_rules_can_share_a_new_severity_check() {
     let registry = registry_with(
         "  - name: first\n    subject: [alpha]\n    match: [{path: [], field: state, any_of: [open]}]\n    check: shared-check\n    rationale: First rule.\n  - name: second\n    subject: [alpha]\n    match: [{path: [], field: approval, absent: true}]\n    check: shared-check\n    rationale: Second rule.\n",

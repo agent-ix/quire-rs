@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::relation_report::{
     design_join, DanglingEntry, DroppedRelation, KindMismatchEntry, LinkedEntry,
-    RelationReportError, RelationReportMember, RelationRow, RowState,
+    RelationReportError, RelationReportMember, RelationRow, RowState, ToRejectedEntry,
 };
 use super::spec::Spec;
 use super::unread::{require_all_read, InputsUnread, UnreadInput};
@@ -60,6 +60,10 @@ pub struct DesignBlock {
     pub dangling: Vec<DanglingEntry>,
     /// Accepted-verb edges whose target is outside the relation's `to`.
     pub kind_mismatch: Vec<KindMismatchEntry>,
+    /// Linked elements that fail the relation's `to_where` or `to_require`.
+    /// With `every`, a block that lists elements can be `uncovered` for these.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub to_rejected: Vec<ToRejectedEntry>,
 }
 
 impl DesignBlock {
@@ -90,6 +94,7 @@ impl DesignBlock {
             elements,
             dangling: row.dangling,
             kind_mismatch: row.kind_mismatch,
+            to_rejected: row.to_rejected,
         }
     }
 }

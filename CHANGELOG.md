@@ -14,6 +14,35 @@ bumps; once 1.0 ships, semver is strict.
 - `is` compares a boolean or a number by its text, so `is: ['true']` works.
 - A blank or padded name of an evidence kind or a fact fails its manifest.
 
+### A field can hold a day (PLAT-3345)
+
+- `Date` is a kernel scalar: a calendar day (`YYYY-MM-DD`) with no time zone. A `Properties` type cell, a `sysml` attribute, an operation parameter and `Returns:` accept it (FR-070-AC-15). It takes no unit.
+- The embedded semantic-core schemas are version 0.4.7. A `$ref` to an earlier version still resolves to the embedded file.
+- `Constraint` and `ConstraintKeyword` have the new variant `NotEnumValues`, a constraint kind semantic-core publishes since 0.4.6. No constraint cell writes it. An exhaustive match must add it.
+- A bundle artifact named `Date` is no longer reached by the bare token `Date`, because a kernel scalar name comes first.
+- **Changed:** a key of `semantic.imports` must be a package identity, `<owner>/<name>` in lower case, with further `/<name>` segments allowed. Another key, such as `units`, is refused with `semantic.invalid-value` (FR-069-AC-60).
+
+### Exemptions, rules for every link, records kept apart, and names in tables (PLAT-3337, PLAT-3340, PLAT-3344, PLAT-3346)
+
+- A `required_relations` entry can declare `unless: {field, values}`: a document whose frontmatter field holds one of the values is exempt, and one that states nothing is still obliged (FR-058-AC-57 to AC-62).
+- A `required_relations` entry can declare `every: true`: each linked record of a `to` archetype must pass `to_where` and `to_require`, not only one. Each that fails is a finding that names it and its value. A link to a record of another archetype is not counted and is no kind mismatch (FR-058-AC-63 to AC-68).
+- **Changed:** flow rules read links stated as `## Relationships` rows, as the other declarations that name verbs do. A record whose links are rows was accepted unchecked; it can now get a finding, and the flow report lists those links (FR-096-AC-31, AC-32).
+- A `link_agreement` entry can declare `rule: different`: a record and the records it links to must not name the same subject. Its `link` can be a list of two steps, the second followed from each record that the first reaches (FR-109-AC-8 to AC-12). An entry without these keys gives the same findings as before.
+- A module can declare `traceability.row_names`: a name in a table cell, or the one line of a section, must be a row of a table in the same document (FR-110).
+- A module can declare `traceability.single_owner`: a value that the linked records of one document list must be listed under no other document (FR-111).
+- The model-level `exclude` is matched against a document's path below the root of its own member when a check compares records of several members, `field_consistency` included (FR-091-AC-20, FR-111-AC-8).
+- A finding of a check that compares records names one that states no `id` by its uuid or its path, not as `''`.
+- A `row_order` or `lists` cell with two links and no space between them, `[A](#a),[B](#b)`, is reported as naming no loaded document. It was read as its first link.
+- `TraceabilityModel` has the new fields `row_names` and `single_owner`, `RequiredRelation` has `unless` and `every`, `LinkAgreement` has `rule`, and `DeclarationKind` has the variants `RowNames` and `SingleOwner`. `LinkAgreement::link` is now a `Vec<RecordLink>`. A struct literal or an exhaustive match must add them.
+- Two proposed records, FRR-005 and FRR-006, rate the process risk of FR-105 to FR-112. No person has reviewed them.
+- An engine before this version refuses a manifest that uses any of these keys. So upgrade the engine before the modules that use them.
+
+### Flow rules that read the label of a field, and records that describe one (PLAT-3330)
+
+- A flow rule's `path` can have three steps. So a rule can follow a connection to the record it carries, and from there to the label of one of the record's fields (FR-096-AC-6, FR-096-AC-33).
+- A module can declare `traceability.described_fields`: a record that describes a field of another record must link to the same records of the declared archetypes as the field's link column (FR-112).
+- `TraceabilityModel` has the new field `described_fields`, and `DeclarationKind` the variant `DescribedField`. An engine before this version refuses a manifest with this key or with a path of three steps.
+
 ### Crosswalk sets
 
 - A module can list crosswalk sets under `crosswalk_sets`: files that map the clauses of one clause set to those of another, with a key, rights and provenance of their own (FR-101). The requirement was withdrawn on December 26 and is restored. An engine before this version refuses a manifest with this key.

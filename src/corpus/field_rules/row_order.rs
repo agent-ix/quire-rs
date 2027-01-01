@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ix_trace_rs::implements;
 
+use super::names::is_balanced;
 use super::{Found, Linked, Run};
 use crate::corpus::declared_tables::{
     plain_tables, trim_marks, undecorated, ScannedRow, ScannedTable, UnreadRow,
@@ -63,7 +64,7 @@ fn link_of(cell: &str) -> Option<(&str, &str)> {
             .and_then(|rest| rest.strip_suffix(quote))
             .is_some_and(|inner| !inner.contains(quote))
     });
-    (title.is_empty() || quoted).then_some((text, target))
+    (is_balanced(target) && (title.is_empty() || quoted)).then_some((text, target))
 }
 
 /// What a finding says of a line a table reader does not read.

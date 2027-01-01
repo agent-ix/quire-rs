@@ -78,6 +78,9 @@ requirement has no design element and which declaration asked. A requirement is 
 the join because it has no edge, or only a dangling or wrong-kind one. A wrong-kind source under an
 `incoming` relation leaves the requirement a gap and yields no `kind_mismatch` entry
 (FR-085-AC-25); only a relation whose direction is `outgoing` or `either` lists `kind_mismatch`.
+Under a relation with `every: true` ([FR-058](./FR-058-upward-trace-completeness.md)) a requirement whose
+elements do not all pass is `uncovered` too: `linked` holds the elements that pass and `to_rejected` those
+that fail.
 
 **Either end may author the edge.** The join reads edges as FR-058 does, including the counterpart
 reading of FR-058 (CR-416): the design element may author the realizing verb toward the requirement,

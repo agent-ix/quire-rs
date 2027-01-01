@@ -3180,6 +3180,29 @@ fn import_types_shape() {
     );
 }
 
+#[trace("FR-069-AC-60")]
+#[test]
+fn an_import_key_is_a_package_identity() {
+    let load_with = |key: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let imports = format!("{{ '{key}': '1.0.0' }}");
+        importer(&tmp, "importer", "agent-ix/importer", &imports, None);
+        reasons(&load(&tmp.path().join("importer")))
+    };
+    for key in ["acme/units", "acme/units/length"] {
+        assert!(load_with(key).is_empty(), "{key}: {:?}", load_with(key));
+    }
+    for key in ["units", "Acme/Units"] {
+        let found = load_with(key);
+        assert!(
+            found
+                .iter()
+                .any(|r| r.starts_with("semantic.invalid-value: semantic.imports")),
+            "{key}: {found:?}"
+        );
+    }
+}
+
 #[trace("FR-069-AC-17")]
 // import_types are checked only against a loaded provider at the declared
 // version.

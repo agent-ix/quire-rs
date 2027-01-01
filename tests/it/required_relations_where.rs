@@ -8,8 +8,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
+use quire_rs::corpus::{relation_report, RelationReportMember, Spec};
 use quire_rs::grammar::{GrammarSeverityLevel, GrammarSeverityMap};
-use quire_rs::{validate_bundle_at, BundleFinding, BundlePosture, BundleReport, Registry};
+use quire_rs::symbols::extract_tree;
+use quire_rs::symbols::trace::SymbolGraph;
+use quire_rs::{
+    build_assurance_export, validate_bundle_at, AssuranceInput, BundleFinding, BundlePosture,
+    BundleReport, Registry,
+};
 
 fn fixture_module() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -501,4 +507,244 @@ fn tc2257_a_where_that_selects_nothing_reports_itself() {
     assert!(dead(&run(&root, &folded_held)).is_empty());
 
     fs::remove_dir_all(&root).ok();
+}
+
+/// An `unless` over `quality_attribute`, whose schema has an `enum`.
+const UNLESS: &str = "    unless: {field: quality_attribute, values: [usability]}\n";
+
+#[trace("FR-058-AC-57", "FR-058-AC-61")]
+#[test]
+fn unless_exempts_only_a_document_that_holds_the_value() {
+    let root = tmpdir("unless");
+    write(&root, "T-001.md", &threat("T-001", None));
+    let edge = Some(("mitigates", "T-001"));
+    for (id, field, edge) in [
+        ("N-001", attr("usability"), None),
+        ("N-002", attr("\" Usability \""), None),
+        ("N-003", attr("usability"), edge),
+        ("N-004", attr("security"), None),
+        ("N-005", attr("security"), edge),
+        ("N-006", String::new(), None),
+        ("N-007", attr("~"), None),
+        ("N-008", attr("\"\""), None),
+        ("N-009", attr("[usability]"), None),
+        ("N-010", attr("7"), None),
+        ("N-011", String::new(), edge),
+        ("N-012", attr("usabilty"), None),
+    ] {
+        write(&root, &format!("{id}.md"), &nfr(id, &field, edge));
+    }
+    let registry = Registry::load_module(&module_with("unless", UNLESS)).expect("load");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    let report = run(&root, &registry);
+    assert_eq!(
+        ids(&report, "sel-check"),
+        ["N-004", "N-006", "N-007", "N-008", "N-009", "N-010", "N-012"]
+    );
+    let text = |id: &str| {
+        let found = findings(&report, "sel-check");
+        let one = found.iter().find(|f| f.message.contains(id));
+        one.expect("a finding").message.clone()
+    };
+    for (id, held) in [
+        ("N-004", "'security'"),
+        ("N-006", "absent"),
+        ("N-012", "'usabilty'"),
+    ] {
+        let named =
+            format!("not exempt: `quality_attribute` is {held}, not 'usability' (`unless`)");
+        assert!(text(id).ends_with(&named), "{}", text(id));
+    }
+
+    let plain = Registry::load_module(&module_with("unless_none", "")).expect("load");
+    let report = run(&root, &plain);
+    assert_eq!(ids(&report, "sel-check").len(), 9);
+    assert!(findings(&report, "sel-check")
+        .iter()
+        .all(|f| f.message.ends_with("declared by 'sel'")));
+}
+
+#[trace("FR-058-AC-58")]
+#[test]
+fn unless_composes_with_the_other_selectors_and_the_report() {
+    let root = tmpdir("unless_all");
+    write(
+        &root,
+        "T-001.md",
+        &threat("T-001", Some(("needs", "N-001"))),
+    );
+    write(
+        &root,
+        "T-002.md",
+        &threat("T-002", Some(("needs", "N-002"))),
+    );
+    write(
+        &root,
+        "T-004.md",
+        &threat("T-004", Some(("needs", "N-004"))),
+    );
+    for (id, stage) in [
+        ("N-001", "stage: planned"),
+        ("N-002", "stage: live"),
+        ("N-003", "stage: live"),
+        ("N-004", ""),
+    ] {
+        let field = format!("{}\n{stage}", attr("security"));
+        write(&root, &format!("{id}.md"), &nfr(id, &field, None));
+    }
+    let other = format!("{}\nstage: live", attr("usability"));
+    write(&root, "N-005.md", &nfr("N-005", &other, None));
+    let all = "    where: {field: quality_attribute, values: [security]}\n    \
+               unless: {field: stage, values: [planned]}\n    \
+               when_any: [{verb: needs, direction: incoming, other: [Threat]}]\n    \
+               exclude: ['N-004.md']\n";
+    let registry = Registry::load_module(&module_with("unless_all", all)).expect("load");
+    assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    assert_eq!(ids(&run(&root, &registry), "sel-check"), ["N-002"]);
+
+    let only = "    unless: {field: stage, values: [planned]}\n";
+    let registry = Registry::load_module(&module_with("unless_rows", only)).expect("load");
+    let spec = Spec::from_path(&root);
+    let member = RelationReportMember {
+        root: &root,
+        matrix: &[],
+        unread_sources: &[],
+    };
+    let report = relation_report(&spec, &registry, &[member], &[]).expect("report");
+    let rows: Vec<&str> = report.relations[0]
+        .rows
+        .iter()
+        .map(|row| row.document.id.as_str())
+        .collect();
+    let obliged = ["N-002", "N-003", "N-004", "N-005"];
+    assert_eq!(rows, obliged);
+
+    let export = build_assurance_export(AssuranceInput {
+        spec: &spec,
+        registry: &registry,
+        corpus_root: root.as_path(),
+        symbols: &extract_tree(&root),
+        symbol_graph: &SymbolGraph::default(),
+    })
+    .expect("export");
+    let subjects: Vec<&str> = export
+        .relation_observations
+        .iter()
+        .filter_map(|o| o.subject.as_deref())
+        .collect();
+    assert_eq!(subjects, obliged);
+}
+
+#[trace("FR-058-AC-59")]
+#[test]
+fn an_unless_that_exempts_nothing_reports_itself() {
+    let root = tmpdir("unless_dead");
+    write(&root, "T-001.md", &threat("T-001", None));
+    write(&root, "N-001.md", &nfr("N-001", &attr("security"), None));
+    let dead = |tag: &str, unless: &str| -> Vec<String> {
+        let registry = Registry::load_module(&module_with(tag, unless)).expect("load");
+        findings(&run(&root, &registry), "undeclared-relation-vocabulary")
+            .iter()
+            .map(|f| f.message.clone())
+            .collect()
+    };
+    assert_eq!(dead("unless_live", UNLESS), [""; 0]);
+    let field = dead(
+        "unless_field",
+        &UNLESS.replace("quality_attribute", "atribute"),
+    );
+    assert_eq!(field.len(), 1, "{field:?}");
+    for part in ["'sel'", "`unless` field 'atribute'", "exempts nothing"] {
+        assert!(field[0].contains(part), "{part}: {field:?}");
+    }
+    let value = dead(
+        "unless_value",
+        &UNLESS.replace("[usability]", "[usability, usabilty]"),
+    );
+    assert_eq!(value.len(), 1, "{value:?}");
+    for part in ["'sel'", "`unless` value 'usabilty'", "exempts nothing"] {
+        assert!(value[0].contains(part), "{part}: {value:?}");
+    }
+}
+
+#[trace("FR-058-AC-60")]
+#[test]
+fn a_malformed_unless_drops_its_relation_alone() {
+    let kept =
+        "  - {name: kept, from: NFR, edges: [mitigates], to: [Threat], direction: outgoing, \
+                check: kept-check}\n";
+    for (i, bad) in [
+        "~",
+        "usability",
+        "{values: [a]}",
+        "{field: ' ', values: [a]}",
+        "{field: 1, values: [a]}",
+        "{field: f}",
+        "{field: f, values: []}",
+        "{field: f, values: a}",
+        "{field: f, values: [' ']}",
+        "{field: f, values: [a, ' A ']}",
+        "{field: f, values: [a], none_of: [b]}",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let yaml = format!("    unless: {bad}\n{kept}");
+        let registry =
+            Registry::load_module(&module_with(&format!("unless_bad_{i}"), &yaml)).expect("load");
+        let (kind, item, reason) = crate::declaration_drop::sole_drop(&registry);
+        assert_eq!((kind, item.as_str()), ("required_relation", "sel"));
+        assert!(reason.contains("`unless`"), "{bad}: {reason}");
+        let relations = &registry.traceability().expect("model").required_relations;
+        assert_eq!(relations.len(), 1, "{bad}");
+        assert_eq!(relations[0].name, "kept");
+    }
+}
+
+#[trace("FR-058-AC-62")]
+#[test]
+fn an_unless_that_exempts_all_that_where_selects_drops_the_relation() {
+    let load = |tag: &str, selected: &str, field: &str, exempt: &str| {
+        let yaml = format!(
+            "    where: {{field: quality_attribute, values: {selected}}}\n    \
+             unless: {{field: {field}, values: {exempt}}}\n"
+        );
+        Registry::load_module(&module_with(tag, &yaml)).expect("load")
+    };
+    for (i, (selected, exempt)) in [
+        ("[security]", "[security]"),
+        ("[security]", "[usability, ' Security ']"),
+        ("[security, usability]", "[usability, security]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let registry = load(
+            &format!("unless_all_{i}"),
+            selected,
+            "quality_attribute",
+            exempt,
+        );
+        let (kind, item, reason) = crate::declaration_drop::sole_drop(&registry);
+        assert_eq!((kind, item.as_str()), ("required_relation", "sel"));
+        assert!(
+            reason.contains("`unless` that exempts every value"),
+            "{reason}"
+        );
+    }
+    for (i, (field, exempt)) in [
+        ("quality_attribute", "[usability]"),
+        ("stage", "[security, usability]"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let registry = load(
+            &format!("unless_some_{i}"),
+            "[security, usability]",
+            field,
+            exempt,
+        );
+        assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+    }
 }

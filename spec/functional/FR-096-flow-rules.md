@@ -23,8 +23,8 @@ Tracked by Linear PLAT-1533; amended for PLAT-1769.
 The `traceability` kinds of [FR-058](./FR-058-upward-trace-completeness.md) and
 [FR-091](./FR-091-ordered-field-consistency.md) cannot state a rule such as "a connection that
 carries a classification holding category X **and** crosses a boundary of trust level Y, **unless**
-a control with safeguard Z protects it, is denied". That rule is an AND of conditions, each one or
-two edges away from the subject, each reading a **field at the other end** of the edge.
+a control with safeguard Z protects it, is denied". That rule is an AND of conditions, each one to
+three edges away from the subject, each reading a **field at the other end** of the edge.
 `required_relations` tests an edge, never a field of the document behind it; `where` tests one
 scalar field of the `from` document only; `when_any` is an OR over edge existence.
 
@@ -84,7 +84,7 @@ A **condition** holds a path, a field, and one test:
 
 | Key | Meaning |
 |---|---|
-| `path` | A list of 0, 1 or 2 steps, naming the documents the field is read from |
+| `path` | A list of 0 to 3 steps, naming the documents the field is read from |
 | `any_path` | In place of `path`: a non-empty list of paths. The condition reads the union of the documents at the end of the paths |
 | `field` | A top-level frontmatter key of the documents at the end of the path. The `id` of a document is read as the frontmatter key `id`, with no special case |
 | `any_of` | A non-empty list of values |
@@ -98,17 +98,22 @@ document is the source) or `incoming` (it is the target), and `to` is a non-empt
 archetypes. An optional `require` list of endpoint tests keeps only the reached documents that pass
 them ([FR-105](./FR-105-linked-record-conditions.md)). A step follows the resolved edges of the verb from the current document to documents of
 one of the `to` archetypes. Edge resolution is that of FR-058, including declared inverses
-(FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md));
-an edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
+(FR-058-AC-23) and edges across corpus members ([FR-085](./FR-085-cross-repository-edge-resolution.md)).
+A link stated as a `## Relationships` row or in a link column is followed as one in frontmatter is, by the
+rules of [FR-058](./FR-058-upward-trace-completeness.md) (Edges authored as rows), and a link stated in
+several forms is one edge.
+An edge whose target is absent, or whose other end is outside `to`, contributes nothing. A second
 step starts from the documents the first step reached, and the end of the path is the set of
 documents the last step reached, each once. A path of zero steps ends at the subject itself, so a
 condition on a subject's own field is `path: []`.
 
-A path of more than two steps is refused at load. Two steps cover the longest chain the rules need:
-a sink reaches its data through `{edge: delivers_to, direction: incoming, to: [connection-like]}`
-then `{edge: carries, direction: outgoing, to: [classification-like]}`. When a document can also
-reach data directly, the condition gives `any_path: [<two-step path>, <one-step path>]`, and holds
-when the end of either path satisfies the field test.
+A path of more than three steps is refused at load. Three steps cover the longest chain the rules need:
+a sink reaches its data through `{edge: delivers_to, direction: incoming, to: [connection-like]}`,
+then `{edge: carries, direction: outgoing, to: [record-like]}`, then
+`{edge: carries, direction: outgoing, to: [classification-like]}`, which the record's own link columns
+can state ([FR-075](./FR-075-model-feature-extraction.md)). When a document can also reach data over a
+shorter chain, the condition gives `any_path: [<three-step path>, <two-step path>]`, and holds when the
+end of either path satisfies the field test.
 
 [FR-103](./FR-103-versioned-path-queries.md) defines a separate typed path
 operation over the same resolved corpus. Flow rules use this section's
@@ -191,7 +196,7 @@ fails on:
 - a duplicate rule name, or a duplicate remediation name;
 - an empty `match`, an empty or blank `check` or `rationale`, a `check` that cannot form a
   `trace:<check>` key, or a blank entry anywhere in a list;
-- a path of more than two steps, a condition with both `path` and `any_path` or with neither, or with
+- a path of more than three steps, a condition with both `path` and `any_path` or with neither, or with
   none or more than one of `any_of`, `absent` and `present`, or `absent` or `present` set to anything
   but `true`;
 - any key outside those listed in this requirement.
@@ -223,7 +228,9 @@ remediations:
   first-step endpoint and points to the subject, so the author edits each **first-step document**,
   deleting its `edge` entries that target the subject; the subject itself is not edited. The
   remediation `description` states the edge and which document is edited. An edge starting at a
-  second step is neither the subject's nor an endpoint's edge to the subject and is never removed.
+  second step is neither the subject's nor an endpoint's edge to the subject and is never removed. An
+`edge` entry is each form that states the link: a frontmatter relationship, a `## Relationships` row, and
+an item of a link column.
 
 A rule may name only a remediation whose model change would clear **that rule's** denial; naming a
 fix that cannot is refused at load. A remediation **matches** a rule when:
@@ -322,7 +329,7 @@ other work. The CLI flag, its human rendering and exit codes belong to `quire-cl
 | FR-096-AC-3 | A sink with `kind: llm_prompt` and `processor_agreement: not_covered`, fed by a connection through `delivers_to` that carries `health`, is denied under the sink rule that matches `kind` and a `processor_agreement` outside `covered`/`not_applicable`; the same sink with `processor_agreement: covered` is not denied, and with `unknown` it is denied. | Test |
 | FR-096-AC-4 | A sink whose data arrives by both the two-step path (`delivers_to` incoming, then `carries` outgoing) and its own `carries` edge is read through `any_path`: the condition holds when either path ends at a document holding the value, and the denial names the documents from both paths once each. | Test |
 | FR-096-AC-5 | A rule whose `any_of` names a value outside the `enum` of that field in the end archetype's schema (for example `medical` where the schema admits `health`, `personal`, `financial`) fails module load with an error naming the rule and the value; the same rule with an in-`enum` value loads, and a value differing from a member only by case or surrounding whitespace loads. | Test |
-| FR-096-AC-6 | Each of these fails module load naming the rule: an unknown archetype in `subject`; an unknown archetype in a step `to`; an unknown edge verb; a `remediations` entry that is not declared; a duplicate rule name; an empty `match`; a path of three steps; a condition holding both `path` and `any_path`, or neither; a condition with two of `any_of`/`absent`/`present`; a blank `check`. | Test |
+| FR-096-AC-6 | Each of these fails module load naming the rule: an unknown archetype in `subject`; an unknown archetype in a step `to`; an unknown edge verb; a `remediations` entry that is not declared; a duplicate rule name; an empty `match`; a path of four steps; a condition holding both `path` and `any_path`, or neither; a condition with two of `any_of`/`absent`/`present`; a blank `check`. | Test |
 | FR-096-AC-7 | A remediation whose `adds` matches none of the rule's `unless_any` conditions (wrong `edge`, `direction`, `from`, `field` or `value`) fails load when the rule names it, naming the rule and the remediation; the same remediation unnamed by any rule loads. A `sets` that matches no zero-step condition fails likewise, and so does a `removes` whose edge and direction do not begin every path of one `match` condition: an edge only at a second step, or an `any_path` holding one path that does not begin with it, is refused. An `incoming` `removes` is valid on the same terms. A `removes` whose edge and direction begin every path of an `any_of` or `present` condition (for example an `any_path` of two paths both beginning with the removed step) loads. | Test |
 | FR-096-AC-8 | A corpus with no document carrying the facts a starter-style rule reads (no connection-like document with a classification-like edge) yields no finding from any `flow_rules` declaration. | Test |
 | FR-096-AC-9 | `absent: true` holds when no document at the end of the path has the field and when the path ends at no document; `present: true` with `field: id` holds exactly when at least one edge of the step exists; `absent` and `present` are exact complements for one path and field. | Test |
@@ -341,12 +348,15 @@ other work. The CLI flag, its human rendering and exit codes belong to `quire-cl
 | FR-096-AC-22 | The engine source names no archetype, verb, field or value of a data-flow, privacy or security model. | Inspection |
 | FR-096-AC-23 | `flow_rules` is the only engine kind this requirement adds; `remediations` is a vocabulary read by it, and no check, relation or report outside this FR and FR-084's flow section reads either. | Inspection |
 | FR-096-AC-24 | A condition whose `field` is declared by no end archetype's frontmatter schema (for example `regulated_categores` for `regulated_categories`) fails module load naming the rule and the field; the correct spelling loads, and `field: id` loads. A remediation whose `field` is not declared by its archetype's schema fails load likewise. | Test |
-| FR-096-AC-25 | A rule whose `check` equals a `trace:` check the engine reports (for example `dangling-trace-reference`) or one named by a `required_relations` entry fails module load naming the rule and the check; two flow rules sharing one new `check` load, and one `--severity` entry for that key governs both. | Test |
+| FR-096-AC-25 | A rule whose `check` equals a `trace:` check the engine reports (for example `dangling-trace-reference`) or one named by a `required_relations` entry or by any other trace declaration with a `check` fails module load naming the rule and the check; two flow rules sharing one new `check` load, and one `--severity` entry for that key governs both. | Test |
 | FR-096-AC-26 | For a condition field whose schema property refers locally to a schema with an `enum`, every declared enum value is accepted in `any_of` and an out-of-enum value is refused at module load naming the rule, field, and value; the same behavior holds when the local `$ref` is on the field's array `items`. | Test |
 | FR-096-AC-27 | A missing, cyclic, or remote `$ref` encountered while resolving a flow-rule enum is not fetched or treated as an unconstrained field: module load fails closed with a diagnostic identifying the schema reference location and the flow rule and field. | Test |
 | FR-096-AC-28 | A field with an inline enum, including an inline array-item enum, continues to accept every declared `any_of` value and reject an out-of-enum value at module load; its `vocabularies` members and order remain unchanged. | Test |
 | FR-096-AC-29 | A module with an unexecutable flow rule `bad` (a `subject` naming an undeclared archetype) and a valid rule `ok`, selected beside a module declaring `required_relations`, loads the relations and `ok`, records one failure naming `bad`, and evaluates `ok`; `validate_bundle` reports `trace:declared-model-dropped` naming the rule (FR-058-AC-38, FR-058-AC-41). | Test |
 | FR-096-AC-30 | (PLAT-3330) A step follows an item of a link column of the typed `## Properties` table ([FR-075](./FR-075-model-feature-extraction.md), CR-002) as it follows a frontmatter edge of that verb, from either end: a rule over `carries` denies a subject whose only `carries` edge is such an item, and does not deny it once the item is removed. | Test |
+| FR-096-AC-31 | A step follows a `## Relationships` row of its verb as it follows a frontmatter edge, at the first and at the second step of a path, from either end, through the declared inverse label, and to a record of another loaded member; a `require` test on the step reads the record the row names. A rule denies a subject whose links are rows with the text of the denial for the same links in frontmatter, and once when a link is in both. A row with no loaded target, one to an archetype outside `to`, and one in a document of a module without the `relationships` mapping contribute nothing, so `absent` holds and `present` does not. | Test |
+| FR-096-AC-32 | The flow report over links stated as rows has the `facts` edges and the `denials` it has over the same links in frontmatter, and its denials are those of validation. A module that declares `flow_rules` and no other declaration that names verbs reads the rows. | Test |
+| FR-096-AC-33 | A rule with a path of three steps matches a subject whose third step reaches a document that satisfies the field test, also when the third step is stated in a link column of the `## Properties` table; it does not match when any one of the three links is absent. | Test |
 
 ## Constraints
 

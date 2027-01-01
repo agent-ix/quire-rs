@@ -713,6 +713,37 @@ fn an_out_of_enum_target_in_another_member_is_reported_once_by_its_own_member() 
     assert!(found(&report, "tier-below-prism").is_empty());
 }
 
+#[trace("FR-091-AC-20")]
+#[test]
+fn a_document_is_excluded_by_the_root_of_its_own_member() {
+    let shed = TempDir::new().expect("tempdir");
+    write(
+        shed.path(),
+        "manifest.yaml",
+        "name: shed\nversion: 0.1.0\ndescription: x\ntraceability:\n  \
+         exclude: ['spec/archive/**']\n",
+    );
+    let (glyphs, prisms) = (fixture("glyph"), fixture("prism"));
+    let registry =
+        Registry::load_module_set(&[&glyphs, &prisms, shed.path()]).expect("modules load");
+    let outside = |glyph_path: &str| {
+        let a = repo(&[
+            (glyph_path, glyph("GLY-001", Some("dim"), &[])),
+            (
+                "BRG-001",
+                bridge("BRG-001", &["GLY-001"], &["ix://o/b/spec/PRI-001"]),
+            ),
+        ]);
+        let b = repo(&[("PRI-001", prism("PRI-001", Some("blazing")))]);
+        let members = [("o/a", &a), ("o/b", &b)];
+        let report = crate::link_agreement::validate_members(&members, &registry);
+        found(&report, "undeclared-field-value").len()
+    };
+    assert_eq!(outside("GLY-001"), 1);
+    // Nothing the check reads reaches the prism then.
+    assert_eq!(outside("archive/GLY-001"), 0);
+}
+
 #[trace("FR-091-AC-13")]
 #[test]
 fn dangling_wrong_kind_and_unloaded_targets_join_nothing_and_a_loaded_member_does() {

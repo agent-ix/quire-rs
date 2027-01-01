@@ -180,12 +180,13 @@ type FlowEdgeReads = BTreeMap<String, BTreeSet<(String, String, Vec<String>)>>;
 type ConditionPathReads<'a> = Vec<(Vec<String>, Vec<(Vec<String>, &'a FlowStep)>)>;
 
 impl FlowEdges {
-    /// The resolved edges of `spec` and `field_links`, the edges stated in the
-    /// link columns of its documents.
-    pub(crate) fn build(spec: &Spec, registry: &Registry, field_links: &[Edge]) -> Self {
+    /// The resolved edges of `spec` and of `stated`, the edges its documents
+    /// state in their bodies: `## Relationships` rows and link columns. A link
+    /// stated in several forms is one neighbor.
+    pub(crate) fn build(spec: &Spec, registry: &Registry, stated: &[Edge]) -> Self {
         let mut neighbors: BTreeMap<(usize, String, bool), BTreeSet<usize>> = BTreeMap::new();
         let inverse = registry.inverse_index();
-        for edge in spec.corpus_edges().iter().chain(field_links) {
+        for edge in spec.corpus_edges().iter().chain(stated) {
             let Some(target) = edge.target_slot else {
                 continue;
             };

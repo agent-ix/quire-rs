@@ -290,7 +290,7 @@ fn unquoted(line: &str) -> Option<&str> {
 }
 
 /// `text` without its comments, and whether the last one stays open.
-fn without_comments(text: &str, closed_later: bool) -> (Cow<'_, str>, bool) {
+pub(crate) fn without_comments(text: &str, closed_later: bool) -> (Cow<'_, str>, bool) {
     let Some(mut open) = comment_opener(text, 0, closed_later) else {
         return (Cow::Borrowed(text), false);
     };
