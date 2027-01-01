@@ -632,7 +632,7 @@ impl Archetype {
 ///
 /// Returns the typed [`Manifest`] or a `String` error message suitable
 /// for wrapping in `QuireError::ManifestError`.
-#[implements("FR-074-AC-7")]
+#[implements("FR-074-AC-7", "FR-106-AC-1")]
 pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     refuse_repeated_keys(bytes)?;
     let (mut manifest, section_errors) = deserialize_manifest(bytes)?;
@@ -654,6 +654,12 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     }
     // FR-106-AC-1: a kind that cannot say what it shows is no kind.
     for (kind, def) in &manifest.evidence_kinds {
+        if !crate::evidence_kinds::is_name(kind) {
+            return Err(format!(
+                "evidence_kinds entry {kind:?}: a kind is {}",
+                crate::evidence_kinds::A_NAME
+            ));
+        }
         if let Some(part) = def.empty_part() {
             return Err(format!("evidence_kinds entry '{kind}' has {part}"));
         }

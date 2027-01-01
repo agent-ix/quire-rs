@@ -29,6 +29,7 @@ use super::declared_tables::{
 use super::resolve::{extract_target_id, is_single_reference, Edge, Resolution};
 use super::spec::{artifact_key, Spec};
 use super::walk::LoadedDocument;
+use crate::ast::QuireDocument;
 use crate::registry::Registry;
 use crate::semantic::field_links::{declares_field_links, stated_links};
 use crate::semantic::properties::PROPERTIES_SECTION;
@@ -69,8 +70,9 @@ fn states_rows(doc: &LoadedDocument, registry: &Registry) -> bool {
 
 /// The rows of `doc`'s `## Relationships` tables, with the rows a blank line or
 /// a line of text has cut off from their table.
-fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<ScannedRow> {
-    let found = plain_tables(doc.body(), &doc.path, section);
+pub(crate) fn relationship_rows(doc: &QuireDocument, path: &Path) -> Vec<ScannedRow> {
+    let section = SectionNames::from(RELATIONSHIPS_SECTION);
+    let found = plain_tables(doc, path, &section);
     let tables = found
         .tables
         .into_iter()
@@ -88,7 +90,6 @@ fn relationship_rows(doc: &LoadedDocument, section: &SectionNames) -> Vec<Scanne
 /// document validation's concern.
 #[implements("FR-058-AC-53", "FR-058-AC-54", "FR-058-AC-55", "FR-096-AC-31")]
 fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
-    let section = SectionNames::from(RELATIONSHIPS_SECTION);
     let mut edges = Vec::new();
     for slot in (0..spec.member_count()).flat_map(|member| spec.member_slots(member)) {
         let doc = spec.doc(slot);
@@ -97,7 +98,7 @@ fn row_edges(spec: &Spec, registry: &Registry) -> Vec<Edge> {
         if !doc.raw().contains(RELATIONSHIPS_SECTION) || !states_rows(doc, registry) {
             continue;
         }
-        for row in relationship_rows(doc, &section) {
+        for row in relationship_rows(doc.body(), &doc.path) {
             let cell = |column| trim_marks(row.cell_raw(column).unwrap_or_default());
             let (verb, reference) = (cell("Verb"), cell("Target"));
             if verb.is_empty() || reference.is_empty() {
