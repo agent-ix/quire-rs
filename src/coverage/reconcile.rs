@@ -688,7 +688,9 @@ pub(super) fn reconcile(
     // metric is built in `compute`, where every other one is.
     let minting_census = ctx.census();
     let mut unread_criteria = ctx.unread_criteria(model);
-    for found in declared_tables::misspelled_criteria(spec, root, model) {
+    let misspelled = declared_tables::misspelled_criteria(spec, root, model);
+    let empty = declared_tables::empty_criteria(spec, root, model);
+    for found in misspelled.into_iter().chain(empty) {
         if !unread_criteria
             .iter()
             .any(|unread| unread.path == found.path)

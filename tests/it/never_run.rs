@@ -1,4 +1,4 @@
-//! FR-050-AC-88/89, FR-051-AC-113: a test that never runs backs nothing, a
+//! FR-050-AC-88 to 91, FR-051-AC-113: a test that never runs backs nothing, a
 //! gated test is reported as gated, and unread criteria are named.
 
 use std::fs;
@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ix_trace_rs::trace;
 use quire_rs::coverage::{compute, CoverageMatrixStatus, CoverageReport};
+use quire_rs::evidence::{strict_decision, StrictCause, WaiverPolicy};
 use quire_rs::symbols::{extract_file, extract_tree, trace};
 use quire_rs::traceability::SourceLanguage;
 use quire_rs::{Registry, Spec};
@@ -264,6 +265,83 @@ fn unread_criteria_are_named_and_refused() {
     assert!(control.unread_documents.is_empty());
 }
 
+/// A table with its header and no row: the requirement is in no count.
+#[trace("FR-050-AC-90")]
+#[test]
+fn a_requirement_without_a_criterion_is_named_and_refused() {
+    let header_only = TABLE.replace("| FR-001-AC-1 | The system shall do it. | Test |\n", "");
+    let empty = format!("## Acceptance Criteria\n\n{header_only}");
+    let named = report("no-row", &empty, &[]);
+    let [unread] = named.unread_documents.as_slice() else {
+        panic!("one document: {:?}", named.unread_documents);
+    };
+    assert_eq!(unread.path, "FR-001.md");
+    assert_eq!(unread.reason.as_str(), "criteria-not-read");
+    assert_eq!(
+        unread.message,
+        "it states no criterion: the table under 'Acceptance Criteria' has no row"
+    );
+    assert!(named.require_all_read().is_err());
+
+    // One table of the section with a row is enough.
+    for body in [
+        format!("{empty}\nAnd also:\n\n{TABLE}"),
+        format!("## Acceptance Criteria\n\n{TABLE}\nAnd also:\n\n{header_only}"),
+    ] {
+        let read = report("one-row", &body, &[]);
+        assert!(read.unread_documents.is_empty(), "{body}");
+    }
+}
+
+/// Two requirements that say the opposite under one number: the one test
+/// would back both.
+#[trace("FR-050-AC-91", "FR-050-AC-84")]
+#[test]
+fn one_number_for_two_requirements_is_reported_and_fails_strict() {
+    let fr = |id: &str, criterion: &str| {
+        let table = TABLE.replace("FR-001-AC-1", criterion);
+        let header = HEADER.replace("FR-001", id);
+        format!("{header}## Acceptance Criteria\n\n{table}")
+    };
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let mark = test_fn("t", "").replace("FR-001-AC-1", "FR-002-AC-1");
+    let named = |documents: &[(&str, String)]| {
+        let root = tmpdir(&format!("numbers-{}", documents.len()));
+        let (scope, source) = (root.join("spec"), root.join("code"));
+        for (path, text) in documents {
+            write(&scope.join(path), text);
+        }
+        write(&source.join("lib.rs"), &mark);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&source), model);
+        let spec = Spec::from_path(&scope);
+        let report = compute(&spec, &registry, &graph, &scope).expect("compute");
+        let found: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|found| found.reason == "repeated-document-id")
+            .map(|found| (found.path.clone().unwrap(), found.message.clone()))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|r| r.inherited.contains(&StrictCause::RepeatedDocumentIds));
+        assert_eq!(refused, !found.is_empty());
+        found
+    };
+    let one = ("a.md", fr("FR-002", "FR-002-AC-1"));
+    let other = ("b.md", fr("FR-002", "FR-002-AC-1"));
+    let third = ("c.md", fr("FR-002", "FR-002-AC-2"));
+    let expected = |path: &str| (path.into(), format!("{path}: FR-002 is the id of a.md too"));
+    // Whatever the order in which they are given.
+    assert_eq!(
+        named(&[third, other, one.clone()]),
+        [expected("b.md"), expected("c.md")]
+    );
+    let next = ("b.md", fr("FR-003", "FR-003-AC-1"));
+    assert_eq!(named(&[one, next]), []);
+}
+
 const OPTIONAL_SECTION_MODULE: &str = r"name: optional-constraints
 version: 0.1.0
 artifact_types:
@@ -313,6 +391,227 @@ fn a_misspelled_optional_section_is_named_and_an_absent_one_is_not() {
     assert_eq!(unread(&good), 0, "an absent optional section");
     let dropped = TABLE.replace("AC-1", "CON-1");
     assert_eq!(unread(&format!("{good}\n## Constraint\n\n{dropped}")), 1);
+}
+
+/// An optional section can hold plain sentences: they were "not read".
+#[trace("FR-050-AC-93")]
+#[test]
+fn plain_sentences_in_an_optional_section_are_not_unread_criteria() {
+    let root = tmpdir("prose");
+    write(&root.join("module/manifest.yaml"), OPTIONAL_SECTION_MODULE);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    let good = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let answer = |body: &str| {
+        write(&scope.join("FR-001.md"), body);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&root.join("module")), model);
+        let report = compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute");
+        let is_said = (report.diagnostics.iter()).any(|d| d.reason == "section-holds-no-table");
+        (report.unread_documents.len(), is_said)
+    };
+    for text in [
+        "The answer comes in one second.",
+        "- The answer comes in one second.\n- It is UTF-8.",
+        "1. The answer comes in 1 second.",
+        "SHA-256 is the only digest.\n\n`UTF-8` text only.",
+        "- The producer supports one engine; FR-059 and\n  FR-060 remain open, see\n  PLAT-2396.",
+        "The limits of FR-001-AC-1 and (FR-174), in part, hold here at 5:30.",
+        "Step 1: stop. Step 2: wait.",
+        "SHA-256: the only digest.",
+        "- ISO-27001: applies.\n- UTF-8: always.",
+    ] {
+        let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
+        assert_eq!(found, (0, true), "{text}");
+    }
+    for text in [
+        "- CON-1: it stops.",
+        "It is fast.\n\n1. **FR-001-CON-1** it stops.",
+        "CON-1 it stops.",
+        "It stops, which is FR-001-CON-1.",
+        "### More\n\n* `CON-1` it stops.",
+        "Constraint CON-1: it stops.",
+        "- CON-1a: it stops.",
+        "C1. It stops.",
+        "- con 1: it stops.",
+        "- R-7: it stops.",
+        "Constraint 1 is that it stops.",
+    ] {
+        let found = answer(&format!("{good}\n## Constraints\n\n{text}\n"));
+        assert_eq!(found, (1, true), "{text}");
+    }
+    let prose = format!("{HEADER}## Acceptance Criteria\n\nIt stops.\n");
+    assert_eq!(answer(&prose).0, 1, "a required section");
+}
+
+/// The FR of [`OPTIONAL_SECTION_MODULE`] has to state criteria below this
+/// heading, and an NFR may.
+const TWO_KINDS: [(&str, &str); 2] = [
+    (
+        "artifact_types:\n",
+        "artifact_types:\n- name: NFR\n  grammar_ref: iso-spec-core\n",
+    ),
+    (
+        "  obligations:\n",
+        "  - name: nfr-criterion\n    archetype: NFR\n    section: Acceptance Criteria\n    \
+         id_column: ID\n    required: false\n  obligations:\n  - name: nfr-criterion\n    \
+         target: nfr-criterion\n    statement_column: Criteria\n    \
+         method_column: Verification\n",
+    ),
+];
+
+fn report_of_two_kinds(name: &str, documents: &[(&str, String)]) -> CoverageReport {
+    let root = tmpdir(name);
+    let module = TWO_KINDS
+        .iter()
+        .fold(OPTIONAL_SECTION_MODULE.to_string(), |module, (from, to)| {
+            module.replacen(from, to, 1)
+        });
+    write(&root.join("module/manifest.yaml"), &module);
+    let registry = Registry::load_module(&root.join("module")).expect("load module");
+    let scope = root.join("spec");
+    for (path, text) in documents {
+        write(&scope.join(path), text);
+    }
+    let model = registry.traceability().expect("model");
+    let graph = trace::bind(&extract_tree(&root.join("module")), model);
+    compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute")
+}
+
+#[trace("FR-050-AC-93")]
+#[test]
+fn sentences_below_a_heading_that_promises_criteria_are_unread() {
+    let nfr = HEADER.replace("FR", "NFR");
+    for text in [
+        "It stops.",
+        "- It stops.\n- It waits.",
+        "Criterion: it stops.",
+    ] {
+        let nfr = format!("{nfr}## Acceptance Criteria\n\n{text}\n");
+        let report = report_of_two_kinds("promise", &[("NFR-001.md", nfr)]);
+        let unread: Vec<_> = (report.unread_documents.iter())
+            .map(|unread| unread.path.as_str())
+            .collect();
+        assert_eq!(unread, ["NFR-001.md"], "{text}");
+    }
+}
+
+/// The heading with a colon or a note behind it was in no finding, and neither
+/// were the sentences below it.
+#[trace("FR-050-AC-94")]
+#[test]
+fn a_criteria_heading_with_a_note_behind_it_is_unread() {
+    let table = TABLE.replace("FR-001", "NFR-001");
+    for heading in [
+        "Acceptance Criteria:",
+        "Acceptance Criteria (AC)",
+        "Acceptance Criteria (AC):",
+        "Aceptance Criteria",
+    ] {
+        for text in ["It stops.", "- It stops.\n- It waits.", table.as_str()] {
+            let nfr = HEADER.replace("FR", "NFR") + &format!("## {heading}\n\n{text}\n");
+            let report = report_of_two_kinds("note", &[("NFR-001.md", nfr)]);
+            let [unread] = report.unread_documents.as_slice() else {
+                panic!("{heading}, {text}: {:?}", report.unread_documents);
+            };
+            assert!(unread.message.contains(heading), "{}", unread.message);
+        }
+    }
+    for body in [
+        "## Acceptance Criteria (AC)\n",
+        "## Notes (AC)\n\nIt stops.\n",
+        "## Criteria of others\n\nIt stops.\n",
+    ] {
+        let nfr = HEADER.replace("FR", "NFR") + body;
+        let report = report_of_two_kinds("no-note", &[("NFR-001.md", nfr)]);
+        assert!(report.unread_documents.is_empty(), "{body}");
+    }
+}
+
+/// A criterion written below its table was in no count and no finding.
+#[trace("FR-049-AC-37", "FR-050-AC-84")]
+#[test]
+fn a_criterion_in_a_line_below_the_table_is_reported_and_fails_strict() {
+    let read = format!("{HEADER}## Acceptance Criteria\n\n{TABLE}");
+    let of = |name: &str, below: &str| {
+        let text = format!("{read}\n{below}\n");
+        let report = report_of_two_kinds(name, &[("FR-001.md", text)]);
+        let found: Vec<_> = (report.diagnostics.iter())
+            .filter(|found| found.reason == "id-outside-id-column")
+            .map(|found| (found.value.clone().unwrap_or_default(), found.line))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|refusal| !refusal.inherited.is_empty());
+        assert_eq!(refused, !found.is_empty(), "{below}");
+        found
+    };
+    let line = Some(read.lines().count() + 2);
+    for below in [
+        "- FR-001-AC-3: It holds.",
+        "**FR-001-AC-3** It holds.",
+        "* `FR-001-AC-3` It holds.",
+        "1. FR-001-AC-3 - it holds.",
+        "FR-001-AC-3. It holds.",
+        "- [FR-001-AC-3](#x) It holds.",
+        "- [ ] FR-001-AC-3 It holds.",
+        "- AC-3: It holds.",
+        "Criterion AC-3: it holds.",
+        "- **FR-001-AC-3**: is the valve shut, it holds.",
+        "- FR-001-AC-3",
+    ] {
+        let found = of("line", below);
+        assert_eq!(found, [("FR-001-AC-3".to_string(), line)], "{below}");
+    }
+    for below in [
+        "It holds at night.",
+        "- FR-001-AC-1: see the drawing.",
+        "FR-001-AC-3 is withdrawn. Its row is removed.",
+        "FR-001-AC-3 and FR-001-AC-4 are withdrawn.",
+        "FR-001-AC-3, FR-001-AC-4 and AC-5 are withdrawn.",
+        "- **FR-001-AC-3** (RETIRED): It held.",
+        "- FR-001-AC-3: withdrawn.",
+        "- FR-002-AC-3: the same limit holds.",
+        "- SHA-256: the only digest.",
+        "The limit of FR-001-AC-3 was lower.",
+        "```\nFR-001-AC-3: It holds.\n```",
+        "<!-- FR-001-AC-3: It holds. -->",
+        "## Notes\n\n- FR-001-AC-3: It holds.",
+    ] {
+        assert_eq!(of("sentence", below), [], "{below}");
+    }
+}
+
+/// The same number in a table of another kind was in no finding.
+#[trace("FR-050-AC-92")]
+#[test]
+fn one_criterion_id_in_two_kinds_of_tables_is_reported() {
+    let table = format!("## Acceptance Criteria\n\n{TABLE}");
+    let fr = format!("{HEADER}{table}");
+    let of = |name: &str, documents: &[(&str, String)]| {
+        let report = report_of_two_kinds(name, documents);
+        (report.diagnostics.iter())
+            .filter(|found| found.reason == "repeated-row-id")
+            .map(|found| (found.path.clone().unwrap_or_default(), found.line))
+            .collect::<Vec<_>>()
+    };
+    let again = |text: &str| Some(text.lines().count());
+    let constraints = TABLE.replace("do it", "never do it");
+
+    let other = format!("{}{table}", HEADER.replace("FR", "NFR"));
+    let documents = [("a.md", fr.clone()), ("b.md", other.clone())];
+    assert_eq!(of("nfr", &documents), [("b.md".into(), again(&other))]);
+
+    let below = HEADER.replace("FR-001", "FR-002") + "## Constraints\n\n" + &constraints;
+    let documents = [("a.md", fr.clone()), ("b.md", below.clone())];
+    let found = of("other", &documents);
+    assert_eq!(found, [("b.md".into(), again(&below))]);
+
+    let twice = format!("{fr}\n## Constraints\n\n{constraints}");
+    let found = of("same", &[("a.md", twice.clone())]);
+    assert_eq!(found, [("a.md".into(), again(&twice))]);
+
+    let own = format!("{fr}\n## Constraints\n\n{}", TABLE.replace("AC-1", "CON-1"));
+    assert_eq!(of("clean", &[("a.md", own)]), []);
 }
 
 fn run_states(path: &str, language: SourceLanguage, source: &str) -> Vec<(String, bool, bool)> {
@@ -635,4 +934,64 @@ fn a_cargo_target_with_required_features_is_gated() {
         "required-features",
     );
     assert_eq!(status(&report), CoverageMatrixStatus::Gated);
+}
+
+#[trace("FR-050-AC-92", "FR-050-AC-84")]
+#[test]
+fn one_criterion_id_in_two_requirements_is_reported_and_fails_strict() {
+    let fr = |id: &str, rows: &str| {
+        let table = TABLE.replace("FR-001-AC-1", &format!("{id}-AC-1"));
+        let header = HEADER.replace("FR-001", id);
+        format!("{header}## Acceptance Criteria\n\n{table}{rows}")
+    };
+    let module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/traceability/iso-obligations");
+    let registry = Registry::load_module(&module).expect("load module");
+    let mark = ["FR-001-AC-1", "FR-002-AC-1", "FR-003-AC-1"]
+        .map(|id| test_fn(&id.to_lowercase().replace('-', "_"), "").replace("FR-001-AC-1", id))
+        .join("\n");
+    let named = |name: &str, documents: &[(&str, String)]| {
+        let root = tmpdir(&format!("criteria-{name}"));
+        let (scope, source) = (root.join("spec"), root.join("code"));
+        for (path, text) in documents {
+            write(&scope.join(path), text);
+        }
+        write(&source.join("lib.rs"), &mark);
+        let model = registry.traceability().expect("model");
+        let graph = trace::bind(&extract_tree(&source), model);
+        let report = compute(&Spec::from_path(&scope), &registry, &graph, &scope).expect("compute");
+        let found: Vec<_> = (report.diagnostics.iter())
+            .filter(|found| found.reason == "repeated-row-id")
+            .map(|found| (found.line.is_some(), found.message.clone()))
+            .collect();
+        let refused = strict_decision(&report, &[], WaiverPolicy::Reject)
+            .is_err_and(|r| r.inherited.contains(&StrictCause::RepeatedRowIds));
+        assert_eq!(refused, !found.is_empty(), "{found:?}");
+        found
+    };
+    let one = ("a.md", fr("FR-001", ""));
+    let two = ("b.md", fr("FR-002", ""));
+    let opposite = "| FR-001-AC-1 | It never does. | Unit |\n";
+    let clean = named("clean", &[one.clone(), two.clone()]);
+    assert_eq!(clean, []);
+    // Two documents with one id are a finding of their own.
+    let copy = named("copy", &[one.clone(), ("b.md", fr("FR-001", ""))]);
+    assert_eq!(copy, []);
+    let line = |path: &str| {
+        let text = one.1.lines().position(|l| l.contains("| FR-001-AC-1 |"));
+        (
+            true,
+            format!(
+                "{path}: FR-001-AC-1 is a row of a.md:{} too",
+                text.unwrap() + 1
+            ),
+        )
+    };
+    let more = ("c.md", fr("FR-003", opposite));
+    // Whatever the order in which they are given, and for each later document.
+    let found = named(
+        "three",
+        &[more, ("b.md", fr("FR-002", opposite)), one.clone()],
+    );
+    assert_eq!(found, [line("b.md"), line("c.md")]);
 }

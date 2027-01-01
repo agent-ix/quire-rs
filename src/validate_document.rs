@@ -21,6 +21,7 @@
 
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use jsonschema::error::ValidationErrorKind;
@@ -28,12 +29,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::ast::{QuireDocument, QuireSection};
+use crate::corpus::declared_tables::rows_of;
 use crate::extract::assert_eval::{evaluate_assert, unread_tables, AssertReason};
 use crate::extract::dsl::ExtractionDsl;
 use crate::extract::locator::{Locator, LocatorPrimitive};
 use crate::loader::compile::{CompiledArchetype, PropertyFieldRow};
 use crate::parser::outside_rows::OUTSIDE_TABLE;
 use crate::semantic::frontmatter_owned::FRONTMATTER_LINE;
+use crate::traceability::TraceTargetSource;
 use crate::validation_stack::validating;
 
 /// Why a [`ValidationError`] was raised. Mirrors the FR-032 reason
@@ -1083,6 +1086,8 @@ fn validate_in_registry_core(
         errors.extend(found);
     }
 
+    warnings.extend(repeated_row_id_warnings(registry, archetype, &doc));
+
     let resolved_links = registry.resolve_allowed_links(archetype, object_archetype);
     // Skip the check entirely when neither axis declares any vocabulary —
     // an undeclared archetype must not flag every edge (open vocabulary).
@@ -1137,6 +1142,47 @@ fn validate_in_registry_core(
     );
 
     ValidationResult::new(errors, warnings)
+}
+
+/// One warning for each id that a table of a trace target gives on more than
+/// one line of the document: one test then backs two texts. The corpus report
+/// names it as `repeated-row-id` (FR-050-AC-87), and a strict verdict refuses.
+#[implements("FR-032-AC-17")]
+fn repeated_row_id_warnings(
+    registry: &crate::Registry,
+    archetype: &CompiledArchetype,
+    doc: &QuireDocument,
+) -> Vec<ValidationWarning> {
+    let mut repeated: BTreeMap<(usize, String), usize> = BTreeMap::new();
+    let targets = registry
+        .traceability()
+        .into_iter()
+        .flat_map(|model| &model.trace_targets)
+        .filter(|target| target.archetype == archetype.name);
+    for target in targets {
+        let (TraceTargetSource::TableRow { id_column }, Some(sections)) =
+            (&target.source, &target.section)
+        else {
+            continue;
+        };
+        let mut first: BTreeMap<String, usize> = BTreeMap::new();
+        for row in rows_of(doc, Path::new(""), sections) {
+            for id in row.ids(id_column) {
+                let line = *first.entry(id.to_string()).or_insert(row.line);
+                if line != row.line {
+                    repeated.insert((row.line, id.to_string()), line);
+                }
+            }
+        }
+    }
+    repeated
+        .into_iter()
+        .map(|((line, id), first)| ValidationWarning {
+            message: format!("{id} is the id of the row on line {first} too"),
+            line: Some(line),
+            reason: ValidationReason::Assert,
+        })
+        .collect()
 }
 
 /// `(edge_type, target)` pairs from the document's frontmatter
@@ -2596,6 +2642,49 @@ semantic:
         // Identical errors to the type-only path (no object layer ran).
         let type_only = validate_document(fr, doc);
         assert_eq!(composed.errors, type_only.errors);
+    }
+
+    /// Tracked by PLAT-3545: one test then backed two opposite criteria.
+    #[test]
+    #[trace("FR-032-AC-17")]
+    fn an_id_on_two_rows_of_a_criteria_table_is_one_warning_per_further_row() {
+        let manifest = br#"
+name: criteria-test
+artifact_types:
+- name: FR
+- name: Note
+traceability:
+  trace_targets:
+  - name: acceptance-criterion
+    archetype: FR
+    section: Acceptance Criteria
+    id_column: ID
+"#;
+        let registry = crate::Registry::from_inline_parts(manifest, &BTreeMap::new()).unwrap();
+        assert!(registry.failures().is_empty(), "{:?}", registry.failures());
+        let warnings = |archetype: &str, last: &str| {
+            let doc = format!(
+                "---\nid: FR-001\ntitle: T\n---\n## Acceptance Criteria\n\n\
+                 | ID | Criteria |\n|---|---|\n| FR-001-AC-1 | It stops. |\n\
+                 | FR-001-AC-2 | It logs. |\n| {last} | It never stops. |\n"
+            );
+            let archetype = registry.archetype(archetype).unwrap();
+            validate_document_in_registry(&registry, archetype, &doc)
+                .warnings
+                .into_iter()
+                .filter(|warning| warning.message.contains("is the id of"))
+                .collect::<Vec<_>>()
+        };
+        assert!(warnings("FR", "FR-001-AC-3").is_empty());
+        assert!(warnings("Note", "FR-001-AC-1").is_empty());
+        let found = warnings("FR", "FR-001-AC-1");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].line, Some(11));
+        assert_eq!(found[0].reason, ValidationReason::Assert);
+        assert_eq!(
+            found[0].message,
+            "FR-001-AC-1 is the id of the row on line 9 too"
+        );
     }
 
     /// Registry with FR + aggregate_root each declaring `allowed_links`

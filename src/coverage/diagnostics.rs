@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ix_trace_rs::implements;
 
-use crate::corpus::declared_tables::{relative_path, ExcludeSet};
+use crate::corpus::declared_tables::{relative_path, CriteriaSources, ExcludeSet};
 use crate::corpus::Spec;
 use crate::metric::Metric;
 use crate::registry::Registry;
@@ -93,6 +93,11 @@ pub(super) fn guidance_for(diagnostic: &CoverageDiagnostic) -> crate::finding::F
             format!("frontmatter key `{value}`"),
             locus,
             "keep one of the entries, and join their values when both are meant",
+        ),
+        "repeated-document-id" => FindingGuidance::remedy(
+            format!("id `{value}`"),
+            locus,
+            "give each requirement its own id, or remove the copy",
         ),
         "repeated-row-id" => FindingGuidance::remedy(
             format!("id `{value}`"),
@@ -232,6 +237,42 @@ pub(super) fn repeated_key_diagnostics(
         .collect()
 }
 
+/// One diagnostic for each requirement document whose id an earlier one has. A
+/// mark names one id, so one test backs the criteria of both.
+#[implements("FR-050-AC-91")]
+pub(super) fn repeated_document_diagnostics(
+    spec: &Spec,
+    model: &TraceabilityModel,
+    root: &Path,
+) -> Vec<CoverageDiagnostic> {
+    let sources = CriteriaSources::of(model);
+    let mut holders: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for doc in spec.documents() {
+        if !doc.id.is_empty() && !sources.sections_of(root, doc).is_empty() {
+            let paths = holders.entry(&doc.id).or_default();
+            paths.push(relative_path(root, &doc.path));
+        }
+    }
+    let mut out = Vec::new();
+    for (id, mut paths) in holders {
+        paths.sort();
+        let mut paths = paths.into_iter();
+        let Some(first) = paths.next() else {
+            continue;
+        };
+        out.extend(paths.map(|path| CoverageDiagnostic {
+            declaration: "frontmatter".to_string(),
+            reason: "repeated-document-id".to_string(),
+            message: format!("{path}: {id} is the id of {first} too"),
+            path: Some(path),
+            line: None,
+            value: Some(id.to_string()),
+            guidance: None,
+        }));
+    }
+    out
+}
+
 /// One diagnostic for each id that a trace target mints on more than one line
 /// of one document: each line is counted, and one mark backs them all.
 #[implements("FR-050-AC-87")]
@@ -258,6 +299,61 @@ pub(super) fn repeated_row_diagnostics(minted: &[MintedTargetRecord]) -> Vec<Cov
             })
         })
         .collect()
+}
+
+/// One diagnostic for each criterion id that a row of an earlier requirement
+/// gives too: one mark backs both rows, whatever their words are. Documents
+/// with one id are `repeated-document-id`, and that names their rows as well.
+#[implements("FR-050-AC-92")]
+pub(super) fn shared_criterion_diagnostics(
+    spec: &Spec,
+    model: &TraceabilityModel,
+    root: &Path,
+    minted: &[MintedTargetRecord],
+) -> Vec<CoverageDiagnostic> {
+    let criteria: BTreeSet<&str> = (model.obligations.iter())
+        .filter_map(|source| source.target.as_deref())
+        .collect();
+    let documents: BTreeMap<String, &str> = (spec.documents().iter())
+        .map(|doc| (relative_path(root, &doc.path), doc.id.as_str()))
+        .collect();
+    // Each row of an id by path and line, with its target.
+    let mut rows: BTreeMap<&str, BTreeMap<(&str, usize), &str>> = BTreeMap::new();
+    for record in minted {
+        if criteria.contains(record.target.as_str()) {
+            (rows.entry(&record.id).or_default())
+                .insert((&record.document, record.line), &record.target);
+        }
+    }
+    let mut out = Vec::new();
+    for (id, rows) in rows {
+        let mut rows = rows.into_iter();
+        let Some(((first, first_line), of_first)) = rows.next() else {
+            continue;
+        };
+        let holder = documents.get(first);
+        // One place for each other document, and for each other kind of table in
+        // the first one. A second row of one table has its own diagnostic.
+        let mut said = BTreeSet::new();
+        for ((path, line), target) in rows {
+            let is_other = documents.get(path) != holder;
+            let is_other_kind = path == first && target != of_first;
+            if !(is_other || is_other_kind) || !said.insert((path, is_other_kind.then_some(target)))
+            {
+                continue;
+            }
+            out.push(CoverageDiagnostic {
+                declaration: target.to_string(),
+                reason: "repeated-row-id".to_string(),
+                message: format!("{path}: {id} is a row of {first}:{first_line} too"),
+                path: Some(path.to_string()),
+                line: Some(line),
+                value: Some(id.to_string()),
+                guidance: None,
+            });
+        }
+    }
+    out
 }
 
 /// Documents whose every extractable criterion is the `universal` catch-all

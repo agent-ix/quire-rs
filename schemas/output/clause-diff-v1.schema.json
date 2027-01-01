@@ -39,9 +39,29 @@
       }
     },
     "outputCatalog": { "$ref": "#/$defs/outputCatalogDiff" },
+    "sourceWords": {
+      "description": "The clauses of both editions whose own words changed at the source, and how many have no digest in one of the editions.",
+      "type": "object",
+      "required": ["rule", "explanation"],
+      "additionalProperties": false,
+      "properties": {
+        "rule": { "$ref": "#/$defs/words" },
+        "explanation": { "$ref": "#/$defs/words" }
+      }
+    },
     "engine": { "$ref": "#/$defs/engine" }
   },
   "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "words": {
+      "type": "object",
+      "required": ["changed", "notCompared"],
+      "additionalProperties": false,
+      "properties": {
+        "changed": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "notCompared": { "type": "integer", "minimum": 0 }
+      }
+    },
     "producers": {
       "type": "array",
       "minItems": 1,
@@ -159,6 +179,15 @@
           ]
         },
         "notExcludable": { "type": "string", "minLength": 1 },
+        "sourceDigests": {
+          "description": "Fingerprints of the source's own words: the SHA-256 of the UTF-8 text with each run of white space as one space and none at the ends.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": { "$ref": "#/$defs/digest" },
+            "explanation": { "$ref": "#/$defs/digest" }
+          }
+        },
         "needs": {
           "description": "Expected output name to evidence kind to the facts a record of that kind has to show (FR-106).",
           "type": "object",

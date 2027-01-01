@@ -19,6 +19,8 @@ use crate::loader::LoadedModule;
 mod crosswalk_sets;
 mod members;
 mod overlay;
+mod words;
+
 pub(crate) use crosswalk_sets::load_crosswalk_set;
 pub use crosswalk_sets::{
     crosswalk_index, resolve_crosswalk_set, CrosswalkAvailability, CrosswalkEntry,
@@ -30,6 +32,7 @@ pub use overlay::{
     apply_text_overlay, load_text_overlay, parse_text_overlay, OverlaidClause, OverlaidClauseSet,
     OverlayError, TextOverlay,
 };
+pub use words::{SourceDigests, SourceWordsDiff, WordsDiff};
 
 const SCHEMA_VERSION: &str = "clause-set-v1";
 
@@ -190,6 +193,9 @@ pub struct Clause {
         skip_serializing_if = "Option::is_none"
     )]
     pub not_excludable: Option<String>,
+    /// Fingerprints of the source's own words, which the pack may not hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_digests: Option<SourceDigests>,
 }
 
 /// Evidence kind → the facts a record of that kind has to show. A record of
@@ -357,6 +363,7 @@ impl ClauseSet {
                 }
             }
             validate_needs(clause)?;
+            words::validate(clause)?;
             if clause
                 .not_excludable
                 .as_deref()
@@ -387,6 +394,30 @@ impl ClauseSet {
             }
         }
         Ok(())
+    }
+
+    /// The dimensions that the applicability of at least one clause asks for. The
+    /// value of any other one decides nothing in [`Self::evaluate`].
+    #[implements("FR-073-AC-19")]
+    #[must_use]
+    pub fn asked_dimensions(&self) -> BTreeSet<&str> {
+        let mut asked = BTreeSet::new();
+        let rules = self.clauses.iter().map(|clause| &clause.applicability);
+        let mut open: Vec<_> = rules.flatten().collect();
+        while let Some(rule) = open.pop() {
+            match rule {
+                ApplicabilityExpr::All { terms } | ApplicabilityExpr::Any { terms } => {
+                    open.extend(terms);
+                }
+                ApplicabilityExpr::Not { term } => open.push(term),
+                ApplicabilityExpr::Eq { dimension, .. }
+                | ApplicabilityExpr::In { dimension, .. }
+                | ApplicabilityExpr::AtLeast { dimension, .. } => {
+                    asked.insert(dimension.as_str());
+                }
+            }
+        }
+        asked
     }
 
     #[implements("FR-073-AC-3", "FR-073-AC-13")]
@@ -611,6 +642,19 @@ pub struct ClauseSetDiff {
     pub removed: Vec<Clause>,
     pub changed: Vec<ChangedClause>,
     pub output_catalog: OutputCatalogDiff,
+    /// What the digests of the source's own words say. A change there is not
+    /// among `changed`, because the pack itself says the same as before.
+    #[serde(default)]
+    pub source_words: SourceWordsDiff,
+}
+
+/// Whether the pack says something else of the clause.
+fn differs_in_the_pack(before: &Clause, after: &Clause) -> bool {
+    let own = |clause: &Clause| Clause {
+        source_digests: None,
+        ..clause.clone()
+    };
+    own(before) != own(after)
 }
 
 pub fn diff_clause_sets(
@@ -646,7 +690,7 @@ pub fn diff_clause_sets(
         .iter()
         .filter_map(|(id, before_clause)| {
             let after_clause = after_by_id.get(id)?;
-            (*before_clause != *after_clause).then(|| ChangedClause {
+            differs_in_the_pack(before_clause, after_clause).then(|| ChangedClause {
                 clause_id: (*id).to_string(),
                 before: (*before_clause).clone(),
                 after: (*after_clause).clone(),
@@ -661,6 +705,7 @@ pub fn diff_clause_sets(
         removed,
         changed,
         output_catalog: diff_output_catalogs(&before.output_catalog, &after.output_catalog),
+        source_words: words::diff(before, after),
     })
 }
 
@@ -1058,6 +1103,7 @@ mod tests {
                 expected_outputs: vec!["test-result".into()],
                 needs: BTreeMap::new(),
                 not_excludable: None,
+                source_digests: None,
             }],
             crosswalks: Vec::new(),
         }
@@ -1134,6 +1180,39 @@ mod tests {
         assert_eq!(high.clauses[0].outcome, BindingOutcome::Binding);
         let incomparable = set.evaluate(&BTreeMap::from([("impact".into(), "special".into())]));
         assert_eq!(incomparable.clauses[0].outcome, BindingOutcome::Unresolved);
+    }
+
+    #[test]
+    #[trace("FR-073-AC-19")]
+    fn the_dimensions_that_a_clause_asks_for_are_found_at_every_depth() {
+        let eq = |dimension: &str| ApplicabilityExpr::Eq {
+            dimension: dimension.into(),
+            value: "x".into(),
+        };
+        let one_of = ApplicabilityExpr::In {
+            dimension: "region".into(),
+            values: vec!["x".into()],
+        };
+        let not = ApplicabilityExpr::Not {
+            term: Box::new(ApplicabilityExpr::Any {
+                terms: vec![eq("kind"), one_of],
+            }),
+        };
+        let mut fixture = set("1.0.0");
+        assert_eq!(fixture.asked_dimensions(), BTreeSet::from(["impact"]));
+        let mut second = fixture.clauses[0].clone();
+        second.applicability = Some(ApplicabilityExpr::All {
+            terms: vec![eq("size"), not],
+        });
+        fixture.clauses.push(second);
+        assert_eq!(
+            fixture.asked_dimensions(),
+            BTreeSet::from(["impact", "kind", "region", "size"])
+        );
+        for clause in &mut fixture.clauses {
+            clause.applicability = None;
+        }
+        assert_eq!(fixture.asked_dimensions(), BTreeSet::new());
     }
 
     #[test]
@@ -1339,11 +1418,122 @@ mod tests {
             expected_outputs: Vec::new(),
             needs: BTreeMap::new(),
             not_excludable: None,
+            source_digests: None,
         });
         let diff = diff_clause_sets(&before, &after).unwrap();
         assert_eq!(diff.added[0].id, "W-2");
         assert_eq!(diff.changed[0].clause_id, "W-1");
         assert!(diff.removed.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-073-AC-20")]
+    fn a_digest_of_the_source_is_kept_and_checked() {
+        let digest = |of: char| format!("sha256:{}", of.to_string().repeat(64));
+        let mut marked = set("1.0.0");
+        marked.clauses[0].source_digests = Some(SourceDigests {
+            rule: None,
+            explanation: Some(digest('a')),
+        });
+        marked.validate().unwrap();
+        let written = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            written["clauses"][0]["sourceDigests"],
+            serde_json::json!({ "explanation": digest('a') })
+        );
+        let read: ClauseSet = serde_json::from_value(written).unwrap();
+        assert_eq!(read, marked);
+        let unmarked = serde_json::to_value(set("1.0.0")).unwrap();
+        assert!(unmarked["clauses"][0].get("sourceDigests").is_none());
+
+        for wrong in [
+            digest('A'),
+            digest('g'),
+            digest('a').replace("sha256", "sha1"),
+            digest('a')[..70].to_owned(),
+            String::new(),
+        ] {
+            for of_rule in [true, false] {
+                let (rule, explanation) = if of_rule {
+                    (Some(wrong.clone()), None)
+                } else {
+                    (None, Some(wrong.clone()))
+                };
+                marked.clauses[0].source_digests = Some(SourceDigests { rule, explanation });
+                let error = marked.validate().unwrap_err().to_string();
+                let part = if of_rule { "rule" } else { "explanation" };
+                let named = format!("clause \"W-1\" sourceDigests.{part} must be");
+                assert!(error.contains(&named), "{wrong}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-073-AC-21")]
+    fn diff_names_the_clauses_whose_own_words_changed_at_the_source() {
+        let digest = |of: &str| Some(format!("sha256:{}", of.repeat(64)));
+        let edition = |version: &str, clauses: [(&str, Option<String>, Option<String>); 5]| {
+            let mut edition = set(version);
+            let form = edition.clauses[0].clone();
+            edition.clauses = clauses
+                .into_iter()
+                .map(|(id, rule, explanation)| Clause {
+                    id: id.into(),
+                    source_digests: Some(SourceDigests { rule, explanation }),
+                    ..form.clone()
+                })
+                .collect();
+            edition.crosswalks.clear();
+            edition
+        };
+        let before = edition(
+            "1.0.0",
+            [
+                ("W-1", digest("a"), digest("b")),
+                ("W-2", digest("a"), digest("b")),
+                ("W-3", digest("a"), None),
+                ("W-4", None, digest("b")),
+                ("W-5", digest("a"), digest("b")),
+            ],
+        );
+        let after = edition(
+            "2.0.0",
+            [
+                ("W-1", digest("a"), digest("c")),
+                ("W-2", digest("d"), digest("b")),
+                ("W-3", digest("a"), digest("b")),
+                ("W-4", None, digest("b")),
+                ("W-6", digest("a"), digest("b")),
+            ],
+        );
+        let diff = diff_clause_sets(&before, &after).unwrap();
+        let words = |changed: &str, not_compared| WordsDiff {
+            changed: vec![changed.to_owned()],
+            not_compared,
+        };
+        assert_eq!(diff.source_words.rule, words("W-2", 1));
+        assert_eq!(diff.source_words.explanation, words("W-1", 1));
+        assert!(diff.changed.is_empty(), "{:?}", diff.changed);
+        assert_eq!((diff.added.len(), diff.removed.len()), (1, 1));
+
+        let schema: Value =
+            serde_json::from_str(include_str!("../schemas/output/clause-diff-v1.schema.json"))
+                .unwrap();
+        let validator = jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .build(&schema)
+            .unwrap();
+        let written = serde_json::to_value(&diff).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(&written)
+            .map(|error| error.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        // Without a digest nobody knows, and the answer says so.
+        let silent = diff_clause_sets(&set("1.0.0"), &set("2.0.0")).unwrap();
+        assert_eq!(silent.source_words.rule.not_compared, 1);
+        assert_eq!(silent.source_words.explanation.not_compared, 1);
     }
 
     #[test]

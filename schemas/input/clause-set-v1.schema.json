@@ -100,6 +100,7 @@
         "source": { "type": "string" }
       }
     },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
     "dimension": {
       "type": "object",
       "additionalProperties": false,
@@ -126,6 +127,15 @@
         "expectedOutputs": true,
         "needs": true,
         "notExcludable": true,
+        "sourceDigests": {
+          "description": "Fingerprints of the source's own words: the SHA-256 of the UTF-8 text with each run of white space as one space and none at the ends.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": { "$ref": "#/$defs/digest" },
+            "explanation": { "$ref": "#/$defs/digest" }
+          }
+        },
         "reportingObligations": { "type": "array", "items": { "$ref": "#/$defs/reportingObligation" } }
       }
     },

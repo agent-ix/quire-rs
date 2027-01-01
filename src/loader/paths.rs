@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Outcome of resolving a single search-path entry.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum PathDiagnostic {
     /// Entry is usable.
     Ok(PathBuf),

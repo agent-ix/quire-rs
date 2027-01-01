@@ -16,6 +16,7 @@
 pub mod compile;
 mod declarations;
 pub(crate) mod flow_rules;
+mod kept;
 pub mod manifest;
 pub(crate) mod module_files;
 pub mod paths;
@@ -64,7 +65,7 @@ const CLAUSE_SET_LABEL: &str = "<clause-set>";
 const CROSSWALK_SET_LABEL: &str = "<crosswalk-set>";
 
 /// Module-level entry produced by [`load_modules`].
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadedModule {
     pub name: String,
     pub root: PathBuf,
@@ -111,7 +112,7 @@ pub struct LoadedModule {
 }
 
 /// Outcome of a full load pass.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LoadOutcome {
     pub modules: Vec<LoadedModule>,
     pub failures: Vec<ArchetypeLoadFailure>,
@@ -126,7 +127,7 @@ pub struct LoadOutcome {
 
 /// A module whose `manifest.yaml` could not be loaded, in caller-facing form:
 /// the message names the module, its declared version and the parse error.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ManifestFailure {
     pub path: PathBuf,
     pub message: String,
@@ -407,6 +408,7 @@ pub fn load_module_set(module_roots: &[&Path]) -> LoadOutcome {
         .filter(|root| has_manifest_entry(root))
         .collect();
 
+    let mut roots: Vec<&Path> = Vec::with_capacity(module_roots.len());
     for root in module_roots {
         if let Ok(canonical) = std::fs::canonicalize(root) {
             if visited.contains(&canonical) {
@@ -414,7 +416,10 @@ pub fn load_module_set(module_roots: &[&Path]) -> LoadOutcome {
             }
             visited.push(canonical);
         }
-        let mut outcome = load_named_module(root, &installed);
+        roots.push(root);
+    }
+    let load = |root: &Path| load_named_module(root, &installed);
+    for mut outcome in kept::KEPT.each_outcome(&roots, &visited, load) {
         modules.append(&mut outcome.modules);
         failures.append(&mut outcome.failures);
         diagnostics.append(&mut outcome.diagnostics);

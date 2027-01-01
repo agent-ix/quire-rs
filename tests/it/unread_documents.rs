@@ -1112,6 +1112,40 @@ fn an_extension_in_capital_letters_is_a_document_extension() {
     assert_eq!(unread[0].1, Value::Null);
 }
 
+/// A requirement whose name ends with `.markdown` was in no count and no list.
+#[trace("FR-024-AC-23")]
+#[test]
+fn a_document_with_another_markdown_ending_is_named() {
+    let plain = "---\ntitle: Notes\n---\n\nWords.\n";
+    let dir = repository(|root| {
+        write(root, "spec/RULE-002.markdown", LOST);
+        write(root, "spec/deep/RULE-002.MKD", LOST);
+        write(root, "spec/notes.markdown", plain);
+        write(root, "spec/words.markdown", "RULE-002 is a rule.\n");
+        write(root, "spec/RULE-002.txt", LOST);
+        // Without an id, without a head, and with a letter in Latin-1.
+        write(root, "spec/RULE-003.markdown", plain);
+        write(root, "spec/RULE-004-b.markdown", "Words.\n");
+        let latin = [LOST.as_bytes(), b"R\xe8gle\n"].concat();
+        std::fs::write(root.join("spec/other.markdown"), latin).expect("write");
+        write(root, "spec/utf-8.markdown", plain);
+    });
+    let (documents, unread) = counted(dir.path());
+    assert_eq!(documents, ["spec/RULE-001.md"]);
+    for (_, unread) in unread {
+        let unread = unread.as_array().expect("unread documents").iter();
+        let named: Vec<_> = unread.map(|one| &one["path"]).collect();
+        let expected = [
+            "spec/RULE-002.markdown",
+            "spec/RULE-003.markdown",
+            "spec/RULE-004-b.markdown",
+            "spec/deep/RULE-002.MKD",
+            "spec/other.markdown",
+        ];
+        assert_eq!(named, expected);
+    }
+}
+
 /// A source file whose tests are missing is named by every report, and fails
 /// the strict verdict although the counts pass.
 #[trace("FR-050-AC-82", "FR-051-AC-81", "FR-084-AC-34", "FR-092-AC-21")]

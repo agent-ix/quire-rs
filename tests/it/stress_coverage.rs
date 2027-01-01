@@ -122,12 +122,12 @@ fn a_repeated_row_is_counted_reported_and_fails_strict() {
     assert!(refused_for_repeats(&report));
 }
 
-#[trace("FR-050-AC-87")]
+#[trace("FR-050-AC-87", "FR-050-AC-92")]
 #[test]
 fn one_id_in_two_documents_is_no_repeat() {
-    let one = fr("FR-001", &["FR-001-AC-1"]);
+    let of = |id: &str| fr(id, &["FR-001-AC-1"]);
     let report = report(
-        &[("a.md", one.clone()), ("b.md", one)],
+        &[("a.md", of("FR-001")), ("b.md", of("FR-002"))],
         &marked("FR-001-AC-1", "t"),
     );
     assert_eq!(counts(&report), (2, 2), "{:?}", report.groups);
